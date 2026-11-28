@@ -26,6 +26,22 @@ pub struct QueueStats {
     pub kicks: u64,
 }
 
+/// The counters that the kernel keeps for the socket of a queue (TRN-39): the
+/// frames that it dropped before this crate could see them. All stay 0 on a
+/// healthy run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KernelCounters {
+    /// Frames that the kernel dropped because the receive ring was full or
+    /// the frame was too long.
+    pub rx_dropped: u64,
+    /// Frames dropped because the receive ring was full.
+    pub rx_ring_full: u64,
+    /// Receive attempts that found the fill ring empty.
+    pub rx_fill_ring_empty_descs: u64,
+    /// Receive descriptors that the kernel found invalid.
+    pub rx_invalid_descs: u64,
+}
+
 /// One queue of a network port that exchanges whole Ethernet frames in batches.
 ///
 /// A transport such as a user space TCP stack owns one value per queue and
@@ -55,6 +71,14 @@ pub trait FrameIo: Send {
     ///
     /// Returns the error of the system call that failed.
     fn recv_batch(&mut self, max: usize, frame: &mut dyn FnMut(&[u8])) -> io::Result<usize>;
+
+    /// The counters that the kernel keeps for the socket of this queue, or
+    /// `None` for a queue that has no kernel socket (the in memory queues)
+    /// or when the read fails. The call is a system call: read it every few
+    /// milliseconds, not for every frame.
+    fn kernel_counters(&self) -> Option<KernelCounters> {
+        None
+    }
 
     /// Queues at most `count` frames, which `fill` writes in place.
     ///

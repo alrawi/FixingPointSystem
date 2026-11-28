@@ -21,9 +21,9 @@ use std::io;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use fps_backend_afxdp::{FrameIo, QueueStats};
+use fps_backend_afxdp::{FrameIo, KernelCounters, QueueStats};
 use fps_hosts::wire::{
     ethernet_payload, parse_arp, ARP_REQUEST, ETHERTYPE_ARP, ETHERTYPE_IPV4, ETHERTYPE_IPV6,
     ICMP6_NS, NEXT_HEADER_ICMP6,
@@ -50,6 +50,26 @@ pub struct HandoffCounters {
     /// `(queue id, frames)`: the lane queue first, then its receive only
     /// queues.
     pub rx_by_queue: Vec<(u32, u64)>,
+    /// The most frames that each ring of this lane held at once, as
+    /// `(owner lane, frames)`. A value equal to the ring size means that the
+    /// ring filled up (TRN-39).
+    pub ring_high_water: Vec<(usize, u64)>,
+    /// Frames dropped per owner lane, as `(owner lane, frames)`: the rings
+    /// that fill are the ones with a count here.
+    pub dropped_by_owner: Vec<(usize, u64)>,
+    /// Drops at a moment when the owner had not begun a receive pass for at
+    /// least 1 ms: the owner was descheduled or busy elsewhere. The rest of
+    /// `handoff_dropped` happened while the owner polled but was slower than
+    /// the producer.
+    pub dropped_owner_idle: u64,
+    /// The longest time in microseconds that an owner had not begun a receive
+    /// pass at the moment of a drop.
+    pub drop_owner_age_max_us: u64,
+    /// The kernel counters of the socket of each queue that the lane polls,
+    /// as `(queue id, counters)`, in the order of `rx_by_queue`. They are
+    /// read by the lane thread about every 20 ms and once more when the lane
+    /// stops; all 0 for a queue without a kernel socket.
+    pub kernel: Vec<(u32, KernelCounters)>,
 }
 
 /// The counters of one arm of one lane, shared with the lane thread.
@@ -61,17 +81,65 @@ pub(crate) struct HandoffShared {
     unowned: AtomicU64,
     rx_only: AtomicU64,
     queues: Vec<(u32, AtomicU64)>,
+    rings: Vec<(usize, Arc<Ring>)>,
+    dropped_to: Vec<AtomicU64>,
+    idle_drops: AtomicU64,
+    age_max_us: AtomicU64,
+    kernel: Vec<KernelShared>,
+}
+
+/// The kernel counters of one socket, published by the lane thread.
+#[derive(Debug, Default)]
+struct KernelShared {
+    rx_dropped: AtomicU64,
+    rx_ring_full: AtomicU64,
+    rx_fill_ring_empty_descs: AtomicU64,
+    rx_invalid_descs: AtomicU64,
+}
+
+/// When each lane of an arm began its latest receive pass, in nanoseconds
+/// after `epoch` (plus one, so that 0 means never). A producer reads the
+/// value of the owner when its ring is full.
+#[derive(Debug)]
+struct Beats {
+    epoch: Instant,
+    last: Vec<AtomicU64>,
+}
+
+impl Beats {
+    fn now_ns(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
 }
 
 impl HandoffShared {
-    fn new(ids: impl Iterator<Item = u32>) -> Self {
+    fn new(ids: impl Iterator<Item = u32>, rings: Vec<(usize, Arc<Ring>)>, lanes: usize) -> Self {
+        let queues: Vec<(u32, AtomicU64)> = ids.map(|id| (id, AtomicU64::new(0))).collect();
         Self {
+            kernel: queues.iter().map(|_| KernelShared::default()).collect(),
+            queues,
+            rings,
+            dropped_to: (0..lanes).map(|_| AtomicU64::new(0)).collect(),
+            idle_drops: AtomicU64::new(0),
+            age_max_us: AtomicU64::new(0),
             out: AtomicU64::new(0),
             inbound: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             unowned: AtomicU64::new(0),
             rx_only: AtomicU64::new(0),
-            queues: ids.map(|id| (id, AtomicU64::new(0))).collect(),
+        }
+    }
+
+    fn publish_kernel(&self, queues: &[Box<dyn FrameIo>]) {
+        for (q, slot) in queues.iter().zip(&self.kernel) {
+            if let Some(k) = q.kernel_counters() {
+                slot.rx_dropped.store(k.rx_dropped, Ordering::Relaxed);
+                slot.rx_ring_full.store(k.rx_ring_full, Ordering::Relaxed);
+                slot.rx_fill_ring_empty_descs
+                    .store(k.rx_fill_ring_empty_descs, Ordering::Relaxed);
+                slot.rx_invalid_descs
+                    .store(k.rx_invalid_descs, Ordering::Relaxed);
+            }
         }
     }
 
@@ -86,6 +154,38 @@ impl HandoffShared {
                 .queues
                 .iter()
                 .map(|(id, n)| (*id, n.load(Ordering::Relaxed)))
+                .collect(),
+            ring_high_water: self
+                .rings
+                .iter()
+                .map(|(owner, ring)| (*owner, ring.high.load(Ordering::Relaxed) as u64))
+                .collect(),
+            dropped_by_owner: self
+                .dropped_to
+                .iter()
+                .enumerate()
+                .map(|(owner, n)| (owner, n.load(Ordering::Relaxed)))
+                .filter(|(_, n)| *n > 0)
+                .collect(),
+            dropped_owner_idle: self.idle_drops.load(Ordering::Relaxed),
+            drop_owner_age_max_us: self.age_max_us.load(Ordering::Relaxed),
+            kernel: self
+                .queues
+                .iter()
+                .zip(&self.kernel)
+                .map(|((id, _), k)| {
+                    (
+                        *id,
+                        KernelCounters {
+                            rx_dropped: k.rx_dropped.load(Ordering::Relaxed),
+                            rx_ring_full: k.rx_ring_full.load(Ordering::Relaxed),
+                            rx_fill_ring_empty_descs: k
+                                .rx_fill_ring_empty_descs
+                                .load(Ordering::Relaxed),
+                            rx_invalid_descs: k.rx_invalid_descs.load(Ordering::Relaxed),
+                        },
+                    )
+                })
                 .collect(),
         }
     }
@@ -110,6 +210,8 @@ struct Ring {
     head: AtomicUsize,
     tail: AtomicUsize,
     slot_bytes: usize,
+    /// The most frames that the ring held at once. Only the producer writes.
+    high: AtomicUsize,
 }
 
 impl Ring {
@@ -127,6 +229,7 @@ impl Ring {
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             slot_bytes,
+            high: AtomicUsize::new(0),
         }
     }
 }
@@ -164,6 +267,10 @@ impl Producer {
             word.store(u64::from_le_bytes(bytes), Ordering::Relaxed);
         }
         ring.head.store(head.wrapping_add(1), Ordering::Release);
+        let depth = head.wrapping_sub(tail).wrapping_add(1);
+        if depth > ring.high.load(Ordering::Relaxed) {
+            ring.high.store(depth, Ordering::Relaxed);
+        }
         true
     }
 }
@@ -277,6 +384,8 @@ pub(crate) struct Steered {
     out: Vec<Option<Producer>>,
     inbound: Vec<Consumer>,
     shared: Arc<HandoffShared>,
+    beats: Arc<Beats>,
+    last_publish: u64,
     scratch: Vec<u8>,
 }
 
@@ -328,8 +437,21 @@ pub(crate) fn steer_arm(
     }
     let mut queues: Vec<Box<dyn FrameIo>> = Vec::with_capacity(lanes);
     let mut shared = Vec::with_capacity(lanes);
+    let beats = Arc::new(Beats {
+        epoch: Instant::now(),
+        last: (0..lanes).map(|_| AtomicU64::new(0)).collect(),
+    });
     for (lane, ((qs, out), inbound)) in per_lane.into_iter().zip(out).zip(inbound).enumerate() {
-        let counters = Arc::new(HandoffShared::new(qs.iter().map(|q| q.queue_id())));
+        let rings = out
+            .iter()
+            .enumerate()
+            .filter_map(|(to, p)| p.as_ref().map(|p| (to, Arc::clone(&p.0))))
+            .collect();
+        let counters = Arc::new(HandoffShared::new(
+            qs.iter().map(|q| q.queue_id()),
+            rings,
+            lanes,
+        ));
         shared.push(Arc::clone(&counters));
         queues.push(Box::new(Steered {
             queues: qs,
@@ -338,6 +460,8 @@ pub(crate) fn steer_arm(
             out,
             inbound,
             shared: counters,
+            beats: Arc::clone(&beats),
+            last_publish: 0,
             scratch: vec![0; slot_bytes],
         }));
     }
@@ -350,6 +474,7 @@ fn route(
     owners: &Owners,
     out: &[Option<Producer>],
     shared: &HandoffShared,
+    beats: &Beats,
     frame: &[u8],
     deliver: &mut dyn FnMut(&[u8]),
 ) {
@@ -361,12 +486,43 @@ fn route(
                 .is_some_and(|ring| ring.push(frame));
             let counter = if pushed { &shared.out } else { &shared.dropped };
             counter.fetch_add(1, Ordering::Relaxed);
+            if !pushed {
+                note_drop(owner, shared, beats);
+            }
         }
         Some(_) => deliver(frame),
         None => {
             shared.unowned.fetch_add(1, Ordering::Relaxed);
             deliver(frame);
         }
+    }
+}
+
+/// Records which ring dropped a frame and how long its owner had been away
+/// from the receive pass.
+fn note_drop(owner: usize, shared: &HandoffShared, beats: &Beats) {
+    if let Some(n) = shared.dropped_to.get(owner) {
+        n.fetch_add(1, Ordering::Relaxed);
+    }
+    let began = beats
+        .last
+        .get(owner)
+        .map_or(0, |b| b.load(Ordering::Relaxed));
+    let age_us = beats.now_ns().saturating_sub(began) / 1_000;
+    if age_us >= 1_000 {
+        shared.idle_drops.fetch_add(1, Ordering::Relaxed);
+    }
+    if age_us > shared.age_max_us.load(Ordering::Relaxed) {
+        shared.age_max_us.store(age_us, Ordering::Relaxed);
+    }
+}
+
+/// How often the lane thread publishes the kernel counters of its sockets.
+const KERNEL_PUBLISH_NS: u64 = 20_000_000;
+
+impl Drop for Steered {
+    fn drop(&mut self) {
+        self.shared.publish_kernel(&self.queues);
     }
 }
 
@@ -391,8 +547,18 @@ impl FrameIo for Steered {
             out,
             inbound,
             shared,
+            beats,
+            last_publish,
             scratch,
         } = self;
+        let now = beats.now_ns();
+        if let Some(beat) = beats.last.get(*lane) {
+            beat.store(now.saturating_add(1), Ordering::Relaxed);
+        }
+        if now.saturating_sub(*last_publish) >= KERNEL_PUBLISH_NS {
+            *last_publish = now;
+            shared.publish_kernel(queues);
+        }
         let mut total = 0;
         for ring in inbound.iter() {
             let mut n = 0;
@@ -410,7 +576,7 @@ impl FrameIo for Steered {
         }
         for (i, queue) in queues.iter_mut().enumerate() {
             let n = queue.recv_batch(max, &mut |f| {
-                route(*lane, owners, out, shared, f, frame);
+                route(*lane, owners, out, shared, beats, f, frame);
             })?;
             if n > 0 {
                 let n64 = n as u64;
@@ -477,6 +643,37 @@ mod tests {
         }
         assert!(p.push(&[9; 64]), "room again after the reads");
         assert_eq!(c.pop_into(&mut buf), Some(64));
+    }
+
+    #[test]
+    fn the_high_water_mark_and_the_drop_age_are_counted() {
+        let ring = Arc::new(Ring::new(4, 16));
+        let (p, c) = (Producer(Arc::clone(&ring)), Consumer(Arc::clone(&ring)));
+        let shared = HandoffShared::new([0u32].into_iter(), vec![(1, ring)], 2);
+        let beats = Beats {
+            epoch: Instant::now(),
+            last: (0..2).map(|_| AtomicU64::new(0)).collect(),
+        };
+        let mut buf = [0u8; 16];
+        for _ in 0..3 {
+            assert!(p.push(&[1; 8]));
+        }
+        assert_eq!(c.pop_into(&mut buf), Some(8));
+        assert!(p.push(&[1; 8]) && p.push(&[1; 8]));
+        assert!(!p.push(&[1; 8]));
+        assert_eq!(shared.snapshot().ring_high_water, vec![(1, 4)]);
+        // The owner never began a pass, so its age is the time since start.
+        std::thread::sleep(Duration::from_millis(2));
+        note_drop(1, &shared, &beats);
+        let snap = shared.snapshot();
+        assert_eq!(snap.dropped_by_owner, vec![(1, 1)]);
+        assert_eq!(snap.dropped_owner_idle, 1);
+        assert!(snap.drop_owner_age_max_us >= 1_000);
+        // A owner that just polled is not idle.
+        beats.last[1].store(beats.now_ns() + 1, Ordering::Relaxed);
+        note_drop(1, &shared, &beats);
+        assert_eq!(shared.snapshot().dropped_owner_idle, 1);
+        assert_eq!(shared.snapshot().dropped_by_owner, vec![(1, 2)]);
     }
 
     #[test]
