@@ -75,6 +75,14 @@ The owner's Linux server fat-nuc runs two kinds of work.
 - The coordinator sends only commits that passed CI and the Jev gate, never sends a job between 00:50 and 03:30 UTC, and never sends a secret.
 - Logs that come back are redacted, and a host test result in a pull request quotes only the outcome and the measured values, never an address of the host.
 
+**KVM guest for QA-06.** On 2026-11-28 the owner gave a second server, rtx4k-01, for the KVM measurements, and the coordinator may use it. It also runs the owner's other workloads.
+
+- The guest `fps-qa06` was built by the owner's relay with the script in the relay's task folder: 8 vCPUs, and two virtio_net data ports joined by an isolated bridge on the host.
+- The coordinator reaches the guest over SSH with a key of its own, which never enters the repository, and runs QA-06, TRN-19, TRN-38 and AGT-31 host tests inside it.
+- Inside the guest the coordinator may use sudo, build, and attach XDP programs on `eth1` and `eth2`. It changes nothing on the host itself: no packages, firewall, bridge, libvirt or vhost settings. Those changes go to the owner's relay as a one-off task that the owner starts.
+- Results record the CPU steal of the guest, because another workload shares the host without a cpuset.
+- A result in a pull request names the host and guest, never an address.
+
 ### Self hosted runner check
 
 `tools/swarm/check_self_hosted.py` reads every file of `.github/workflows/` and enforces rules 1 and 2 above, so a workflow that names a self hosted runner cannot reach `main` with a trigger that an outsider or an unreviewed branch can pull. A job is self hosted unless every `runs-on` label is `ubuntu-*`, `windows-*`, or `macos-*`. The label `self-hosted`, the label `fps-bench`, any other name, a runner group, and an expression that the check cannot resolve all count as self hosted, so a typo fails closed. The check fails a self hosted job unless all of these hold.
