@@ -12,9 +12,12 @@
 //!
 //! [`Steered`] wraps the queue of a lane and the receive only queues that the
 //! lane polls. It keeps the frames the lane owns and copies every other frame
-//! into the ring of the owning lane. A ring has one producer and one consumer
-//! (the pair of lanes), and it is built from atomics alone: no lock and no
-//! unsafe code on the frame path.
+//! into the ring of the owning lane. There is one ring per lane and arm
+//! (TRN-39): every other lane produces into it and the owner alone consumes
+//! from it, so the memory of the handoff grows with the lanes and not with
+//! the square of them, and a burst from one lane may use the room that the
+//! others leave. The ring is built from atomics alone (a bounded queue with a
+//! sequence number per slot): no lock and no unsafe code on the frame path.
 
 use std::collections::HashMap;
 use std::io;
@@ -50,9 +53,9 @@ pub struct HandoffCounters {
     /// `(queue id, frames)`: the lane queue first, then its receive only
     /// queues.
     pub rx_by_queue: Vec<(u32, u64)>,
-    /// The most frames that each ring of this lane held at once, as
-    /// `(owner lane, frames)`. A value equal to the ring size means that the
-    /// ring filled up (TRN-39).
+    /// The most frames that the ring of this lane (the one that the other
+    /// lanes fill) held at once, as `(this lane, frames)`. A value equal to
+    /// the ring size means that the ring filled up (TRN-39).
     pub ring_high_water: Vec<(usize, u64)>,
     /// Frames dropped per owner lane, as `(owner lane, frames)`: the rings
     /// that fill are the ones with a count here.
@@ -191,18 +194,24 @@ impl HandoffShared {
     }
 }
 
-/// One slot of a ring: a length and the bytes of the frame packed into words.
+/// One slot of a ring: its turn, a length, and the bytes of the frame packed
+/// into words.
 #[derive(Debug)]
 struct Slot {
+    /// `pos` when the slot is free for the producer that takes position
+    /// `pos`, and `pos + 1` when it holds the frame of that position.
+    seq: AtomicUsize,
     len: AtomicUsize,
     words: Box<[AtomicU64]>,
 }
 
-/// A bounded ring of frames between one producer and one consumer, made of
-/// atomics. The producer writes a slot and then publishes it with a release
-/// store of `head`, and the consumer reads the slot after an acquire load of
-/// `head` and frees it with a release store of `tail`, so a slot is never
-/// read while it is written.
+/// A bounded ring of frames from any number of producers to one consumer,
+/// made of atomics. A producer takes a position with a compare and swap on
+/// `head`, writes the slot, and publishes it with a release store of the
+/// sequence number of the slot. The consumer reads the slot after an acquire
+/// load of the sequence number and frees it with a release store, so a slot is
+/// never read while it is written. The frames of one producer keep their
+/// order.
 #[derive(Debug)]
 struct Ring {
     slots: Box<[Slot]>,
@@ -210,7 +219,7 @@ struct Ring {
     head: AtomicUsize,
     tail: AtomicUsize,
     slot_bytes: usize,
-    /// The most frames that the ring held at once. Only the producer writes.
+    /// The most frames that the ring held at once.
     high: AtomicUsize,
 }
 
@@ -220,7 +229,8 @@ impl Ring {
         let words = slot_bytes.div_ceil(8);
         Self {
             slots: (0..frames)
-                .map(|_| Slot {
+                .map(|i| Slot {
+                    seq: AtomicUsize::new(i),
                     len: AtomicUsize::new(0),
                     words: (0..words).map(|_| AtomicU64::new(0)).collect(),
                 })
@@ -234,7 +244,7 @@ impl Ring {
     }
 }
 
-/// The producing end of a ring. There is one per ring, and it is not `Clone`.
+/// A producing end of a ring. There is one per other lane.
 #[derive(Debug)]
 struct Producer(Arc<Ring>);
 
@@ -250,13 +260,31 @@ impl Producer {
         if frame.len() > ring.slot_bytes {
             return false;
         }
-        let head = ring.head.load(Ordering::Relaxed);
-        let tail = ring.tail.load(Ordering::Acquire);
-        if head.wrapping_sub(tail) > ring.mask {
-            return false;
-        }
-        let Some(slot) = ring.slots.get(head & ring.mask) else {
-            return false;
+        let mut pos = ring.head.load(Ordering::Relaxed);
+        let slot = loop {
+            let Some(slot) = ring.slots.get(pos & ring.mask) else {
+                return false;
+            };
+            let seq = slot.seq.load(Ordering::Acquire);
+            // Wrapping difference as a signed number: 0 means the slot is
+            // free for this position, below 0 that the consumer has not
+            // freed it since the last lap, so the ring is full.
+            let diff = seq.wrapping_sub(pos) as isize;
+            if diff == 0 {
+                match ring.head.compare_exchange_weak(
+                    pos,
+                    pos.wrapping_add(1),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => break slot,
+                    Err(now) => pos = now,
+                }
+            } else if diff < 0 {
+                return false;
+            } else {
+                pos = ring.head.load(Ordering::Relaxed);
+            }
         };
         slot.len.store(frame.len(), Ordering::Relaxed);
         for (word, chunk) in slot.words.iter().zip(frame.chunks(8)) {
@@ -266,11 +294,12 @@ impl Producer {
             }
             word.store(u64::from_le_bytes(bytes), Ordering::Relaxed);
         }
-        ring.head.store(head.wrapping_add(1), Ordering::Release);
-        let depth = head.wrapping_sub(tail).wrapping_add(1);
-        if depth > ring.high.load(Ordering::Relaxed) {
-            ring.high.store(depth, Ordering::Relaxed);
-        }
+        slot.seq.store(pos.wrapping_add(1), Ordering::Release);
+        let depth = pos
+            .wrapping_sub(ring.tail.load(Ordering::Relaxed))
+            .wrapping_add(1);
+        ring.high
+            .fetch_max(depth.min(ring.mask + 1), Ordering::Relaxed);
         true
     }
 }
@@ -280,11 +309,10 @@ impl Consumer {
     fn pop_into(&self, buf: &mut [u8]) -> Option<usize> {
         let ring = &*self.0;
         let tail = ring.tail.load(Ordering::Relaxed);
-        let head = ring.head.load(Ordering::Acquire);
-        if tail == head {
+        let slot = ring.slots.get(tail & ring.mask)?;
+        if slot.seq.load(Ordering::Acquire) != tail.wrapping_add(1) {
             return None;
         }
-        let slot = ring.slots.get(tail & ring.mask)?;
         let len = slot.len.load(Ordering::Relaxed).min(buf.len());
         for (word, chunk) in slot.words.iter().zip(buf.get_mut(..len)?.chunks_mut(8)) {
             let bytes = word.load(Ordering::Relaxed).to_le_bytes();
@@ -293,7 +321,9 @@ impl Consumer {
                 chunk.copy_from_slice(src);
             }
         }
-        ring.tail.store(tail.wrapping_add(1), Ordering::Release);
+        slot.seq
+            .store(tail.wrapping_add(ring.mask + 1), Ordering::Release);
+        ring.tail.store(tail.wrapping_add(1), Ordering::Relaxed);
         Some(len)
     }
 }
@@ -382,7 +412,7 @@ pub(crate) struct Steered {
     lane: usize,
     owners: Arc<Owners>,
     out: Vec<Option<Producer>>,
-    inbound: Vec<Consumer>,
+    inbound: Consumer,
     shared: Arc<HandoffShared>,
     beats: Arc<Beats>,
     last_publish: u64,
@@ -410,24 +440,19 @@ pub(crate) fn steer_arm(
         .map(|q| q.max_frame_len())
         .max()
         .unwrap_or(0);
-    let mut out: Vec<Vec<Option<Producer>>> = (0..lanes)
-        .map(|_| (0..lanes).map(|_| None).collect())
+    let rings: Vec<Arc<Ring>> = (0..lanes)
+        .map(|_| Arc::new(Ring::new(ring_frames, slot_bytes)))
         .collect();
-    let mut inbound: Vec<Vec<Consumer>> = (0..lanes).map(|_| Vec::new()).collect();
-    for from in 0..lanes {
-        for to in 0..lanes {
-            if from == to {
-                continue;
-            }
-            let ring = Arc::new(Ring::new(ring_frames, slot_bytes));
-            if let Some(slot) = out.get_mut(from).and_then(|row| row.get_mut(to)) {
-                *slot = Some(Producer(Arc::clone(&ring)));
-            }
-            if let Some(list) = inbound.get_mut(to) {
-                list.push(Consumer(ring));
-            }
-        }
-    }
+    let out: Vec<Vec<Option<Producer>>> = (0..lanes)
+        .map(|from| {
+            rings
+                .iter()
+                .enumerate()
+                .map(|(to, ring)| (from != to).then(|| Producer(Arc::clone(ring))))
+                .collect()
+        })
+        .collect();
+    let inbound: Vec<Consumer> = rings.iter().map(|r| Consumer(Arc::clone(r))).collect();
     let mut per_lane: Vec<Vec<Box<dyn FrameIo>>> =
         lane_queues.into_iter().map(|q| vec![q]).collect();
     for (k, q) in rx_only.into_iter().enumerate() {
@@ -442,14 +467,13 @@ pub(crate) fn steer_arm(
         last: (0..lanes).map(|_| AtomicU64::new(0)).collect(),
     });
     for (lane, ((qs, out), inbound)) in per_lane.into_iter().zip(out).zip(inbound).enumerate() {
-        let rings = out
-            .iter()
-            .enumerate()
-            .filter_map(|(to, p)| p.as_ref().map(|p| (to, Arc::clone(&p.0))))
-            .collect();
+        let own_ring = rings
+            .get(lane)
+            .map(|r| vec![(lane, Arc::clone(r))])
+            .unwrap_or_default();
         let counters = Arc::new(HandoffShared::new(
             qs.iter().map(|q| q.queue_id()),
-            rings,
+            own_ring,
             lanes,
         ));
         shared.push(Arc::clone(&counters));
@@ -560,20 +584,18 @@ impl FrameIo for Steered {
             shared.publish_kernel(queues);
         }
         let mut total = 0;
-        for ring in inbound.iter() {
-            let mut n = 0;
-            while n < max {
-                let Some(len) = ring.pop_into(scratch) else {
-                    break;
-                };
-                n += 1;
-                shared.inbound.fetch_add(1, Ordering::Relaxed);
-                if let Some(bytes) = scratch.get(..len) {
-                    frame(bytes);
-                }
+        let mut n = 0;
+        while n < max {
+            let Some(len) = inbound.pop_into(scratch) else {
+                break;
+            };
+            n += 1;
+            shared.inbound.fetch_add(1, Ordering::Relaxed);
+            if let Some(bytes) = scratch.get(..len) {
+                frame(bytes);
             }
-            total += n;
         }
+        total += n;
         for (i, queue) in queues.iter_mut().enumerate() {
             let n = queue.recv_batch(max, &mut |f| {
                 route(*lane, owners, out, shared, beats, f, frame);
@@ -674,6 +696,44 @@ mod tests {
         note_drop(1, &shared, &beats);
         assert_eq!(shared.snapshot().dropped_owner_idle, 1);
         assert_eq!(shared.snapshot().dropped_by_owner, vec![(1, 2)]);
+    }
+
+    #[test]
+    fn several_producers_fill_one_ring_and_each_keeps_its_order() {
+        let ring = Arc::new(Ring::new(64, 16));
+        let c = Consumer(Arc::clone(&ring));
+        let threads: Vec<_> = (0..3u8)
+            .map(|id| {
+                let p = Producer(Arc::clone(&ring));
+                std::thread::spawn(move || {
+                    let mut n = 0u32;
+                    while n < 20_000 {
+                        let mut frame = vec![id];
+                        frame.extend_from_slice(&n.to_le_bytes());
+                        if p.push(&frame) {
+                            n += 1;
+                        } else {
+                            std::hint::spin_loop();
+                        }
+                    }
+                })
+            })
+            .collect();
+        let mut buf = [0u8; 16];
+        let mut next = [0u32; 3];
+        while next.iter().any(|n| *n < 20_000) {
+            if let Some(len) = c.pop_into(&mut buf) {
+                assert_eq!(len, 5);
+                let id = usize::from(buf[0]);
+                let n = u32::from_le_bytes([buf[1], buf[2], buf[3], buf[4]]);
+                assert_eq!(n, next[id], "producer {id} lost or reordered a frame");
+                next[id] += 1;
+            }
+        }
+        for t in threads {
+            assert!(t.join().is_ok());
+        }
+        assert_eq!(c.pop_into(&mut buf), None);
     }
 
     #[test]

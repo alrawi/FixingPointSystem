@@ -339,9 +339,13 @@ pub struct DatapathConfig {
     /// queues of [`Datapath::start_on_queues`]. On by default. Off, a lane
     /// serves only its own queue and the receive only queues are closed.
     pub handoff: bool,
-    /// Frames that the ring of one lane pair holds, rounded up to a power of
-    /// two (256 by default). A full ring drops the frame and counts it in
-    /// `handoff_dropped`.
+    /// Frames that the handoff ring of one lane and arm holds, rounded up to
+    /// a power of two (4,096 by default). All the other lanes fill that one
+    /// ring (TRN-39), so it absorbs a burst of 4,096 frames for its lane, about
+    /// 6 MB, whichever lanes send them; a ring that is full drops the frame
+    /// and counts it in `handoff_dropped`. The memory is `2 * lanes *
+    /// handoff_ring * slot` bytes, with a slot of the longest frame: about
+    /// 115 MB at 8 lanes and 230 MB at 16 with 1,700 byte slots.
     pub handoff_ring: usize,
 }
 
@@ -361,7 +365,7 @@ impl Default for DatapathConfig {
             neighbors: None,
             dhcp: None,
             handoff: true,
-            handoff_ring: 256,
+            handoff_ring: 4096,
         }
     }
 }
