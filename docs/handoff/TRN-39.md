@@ -49,18 +49,22 @@ None yet.
 
 ## Host test
 
-Build on the guest (or copy the binary), then run as root:
+Two ways, both as root on fps-qa06, both as plain argv.
 
+1. The setup that showed the drops (agent workers on every lane, now with the lane counters in the agent log):
+```
+bench/qa06/run.sh OUT --agent target/release/fps-agent --backends af_xdp --benchmarks throughput
+```
+The lane line of `fps-agent.log` now ends with `ring_high_water N dropped_owner_idle N drop_owner_age_max_us N kernel_rx_dropped N kernel_rx_ring_full N kernel_rx_fill_empty N` (maxima and sums over both arms of a lane; the parser reads them as lane stats with no change).
+
+2. The example, with the sessions now spread over every lane (one lane in a round robin per session, every host of that lane) and a multi thread runtime:
 ```
 cargo build --release -p fps-backend-afxdp --example lanes_host
-sudo target/release/examples/lanes_host --client eth1 --server eth2 --lanes 8 --sessions 64 --bulk-mb 64 --streams 16
+sudo target/release/examples/lanes_host --client eth1 --server eth2 --lanes 8 --sessions 512 --bulk-mb 32 --streams 64
 ```
+Timeout 600 s. It changes nothing on the host. The `ring`, `kernel`, and `sched` lines give the per ring evidence. Expected today: `failed=0 bad_bytes=0`, and every lane with `handoff_out` far above 0.
 
-- Needs sudo (AF_XDP, `ethtool`). It changes nothing on the host except what lanes_host already does (it restores `ethtool -L` only with `--combined`, which this run does not use).
-- Timeout: 300 s. About 4 GiB each way at 1 to 3 Gbit/s takes well under that.
-- Run it twice: `--lanes 8` and `--lanes 1 --streams 4`.
-- Expected today: `result ... failed=0 bad_bytes=0`, and per lane a `ring` line with `ring_high_water`, `dropped_by_owner`, `dropped_owner_idle`, `drop_owner_age_max_us`, a `kernel` line with the socket counters of each queue, and `sched` lines for every thread. Paste all `trn38 ` lines.
-- After the remedy the same run must show `handoff_dropped=0` on every lane and kernel counters 0.
+After the remedy both must show `handoff_dropped` 0 and kernel counters 0.
 
 ## Verify the current state
 

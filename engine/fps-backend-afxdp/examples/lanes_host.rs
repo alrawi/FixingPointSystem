@@ -9,7 +9,9 @@
 //!
 //! With `--bulk-mb M` every session moves M MiB, half of them from the server
 //! to the client and half the other way, every byte checked, with `--streams`
-//! (16 by default) sessions at once. This is the bulk load of TRN-39. After
+//! (16 by default) sessions at once, spread over every lane and every client
+//! and server host of it, each session from its own source port. Use at
+//! least 8 streams per lane, for example `--lanes 8 --streams 64`. This is the bulk load of TRN-39. After
 //! the run it prints the handoff ring counters of each lane (`ring_high_water`,
 //! `dropped_by_owner`, `dropped_owner_idle`, `drop_owner_age_max_us`), the
 //! kernel counters of every socket (`kernel`), and the scheduling of every
@@ -219,10 +221,18 @@ fn main() {
     };
     let dp =
         Datapath::start_on_queues(lane_list, rx_only, DatapathConfig::default()).expect("start");
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .expect("runtime");
+    let runtime = if bulk > 0 {
+        // Worker threads on every lane, as the agent runs its sessions.
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(lanes.max(2))
+            .enable_time()
+            .build()
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+    }
+    .expect("runtime");
     let _guard = runtime.enter();
     let mut listener = dp.listen(8080).expect("listen");
     runtime.spawn(async move {
@@ -315,9 +325,18 @@ fn main() {
                     if n >= sessions {
                         return;
                     }
-                    let c = usize::try_from(n % clients.len() as u64).unwrap_or(0);
                     let per = servers.len() / lanes;
-                    let lane = c / (clients.len() / lanes);
+                    let (c, lane) = if bulk > 0 {
+                        // Spread over every lane and every host of it, so
+                        // every lane carries bulk at once, as the agent does.
+                        let lane = usize::try_from(n % lanes as u64).unwrap_or(0);
+                        let cper = clients.len() / lanes;
+                        let k = usize::try_from(n / lanes as u64).unwrap_or(0);
+                        (lane * cper + k % cper, lane)
+                    } else {
+                        let c = usize::try_from(n % clients.len() as u64).unwrap_or(0);
+                        (c, c / (clients.len() / lanes))
+                    };
                     let s = lane * per + usize::try_from(n / 7).unwrap_or(0) % per;
                     match connector
                         .connect(clients[c], SocketAddr::new(servers[s], 8080))
@@ -330,7 +349,7 @@ fn main() {
                                 let mut req = [seed; 64];
                                 req[1] = 0xb1;
                                 req[2..10].copy_from_slice(&size.to_le_bytes());
-                                req[10] = u8::try_from(n % 2).unwrap_or(0);
+                                req[10] = u8::try_from((n / lanes as u64) % 2).unwrap_or(0);
                                 let data = chunk(seed);
                                 let mut left = size;
                                 let mut good = session.write_all(&req).await.is_ok();
