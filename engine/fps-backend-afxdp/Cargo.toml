@@ -19,4 +19,4 @@ thiserror = "2"
 [dev-dependencies]
 fps-datapath = { path = "../fps-datapath" }
 fps-tcp-own = { path = "../fps-tcp-own" }
-tokio = { version = "1.54", features = ["io-util", "macros", "rt", "sync", "time"] }
+tokio = { version = "1.54", features = ["io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }

@@ -270,6 +270,16 @@ impl FrameIo for AfXdpQueue {
         self.max_len
     }
 
+    fn kernel_counters(&self) -> Option<crate::frame::KernelCounters> {
+        let k = self.kernel_stats().ok()?;
+        Some(crate::frame::KernelCounters {
+            rx_dropped: k.rx_dropped,
+            rx_ring_full: k.rx_ring_full,
+            rx_fill_ring_empty_descs: k.rx_fill_ring_empty_descs,
+            rx_invalid_descs: k.rx_invalid_descs,
+        })
+    }
+
     fn recv_batch(&mut self, max: usize, frame: &mut dyn FnMut(&[u8])) -> io::Result<usize> {
         let want = u32::try_from(max).unwrap_or(u32::MAX).min(self.ring_size);
         let n = self.rx.available(want);

@@ -53,7 +53,7 @@ pub use config::{
     BindMode, BoundMode, ConfigError, PortConfig, QueueConfig, MAX_RX_QUEUES, XDP_PACKET_HEADROOM,
 };
 pub use error::AfXdpError;
-pub use frame::{FrameIo, QueueStats};
+pub use frame::{FrameIo, KernelCounters, QueueStats};
 pub use select::{
     select_backend, AfXdpFacts, BackendKind, KernelFacts, SelectError, Selection, SelectionInput,
     SelectionReason, Unavailable, XdpSupport, TRANSPORT_AVAILABLE,
