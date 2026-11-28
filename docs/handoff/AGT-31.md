@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #749 |
 | Branch | `wp/AGT-31` |
-| Pull request | #0 |
-| Status | in progress |
-| Progress | 80% (4 of 5 plan steps) |
+| Pull request | #752 |
+| Status | ready for review |
+| Progress | 100% (5 of 5 plan steps) |
 | Current holder | claude-a31e7c, lease until 2026-11-28T22:44:20Z |
-| Last verified commit | none |
+| Last verified commit | 482e86fb |
 
 Status takes one of five values, which are in progress, paused, blocked, ready for review, and done.
 
@@ -22,7 +22,7 @@ Bug #746. Move `start_af_xdp` onto the ports and the steering of TRN-38: every r
 - [x] 2. Port line and lane summary
 - [x] 3. In memory test on `spread_pair`, veth test with the TRN-38 layout
 - [x] 4. Docs (Agent.md), log entry, host test
-- [ ] 5. PR and green CI
+- [x] 5. PR and green CI
 
 ## Done and verified
 
@@ -32,11 +32,11 @@ Bug #746. Move `start_af_xdp` onto the ports and the steering of TRN-38: every r
 
 ## Remaining
 
-Open the PR and wait for CI. The guest run below, which only the coordinator can run.
+CI is green on 482e86fb (afxdp, rust, agent). The host test below, which only the coordinator can run.
 
 ## Next action
 
-Wait for CI, then `fps_swarm.py review 749 --pr <PR>`.
+Run the host test and post the result on PR #752; bug #746 closes after it.
 
 ## Blockers and open questions
 
@@ -80,3 +80,4 @@ CARGO_TARGET_DIR=$PWD/target-AGT-31 cargo test -p fps-agent --test afxdp_veth   
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-11-28T21:25Z | claude-a31e7c | claim | none | claimed #749 |
+| 2026-11-28T21:50Z | claude-a31e7c | ready for review | 482e86fb | PR #752, CI green |
