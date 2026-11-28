@@ -104,6 +104,11 @@ def result_document(
             "hostname": host["hostname"],
             "ports": host["ports"],
             "sysctl": host["sysctl"],
+            **(
+                {"neigh_gc_thresh": host["neigh_gc_thresh"]}
+                if "neigh_gc_thresh" in host
+                else {}
+            ),
         },
         "metrics": metrics,
         "runs": runs,
@@ -131,6 +136,25 @@ def verdict(kernel: float, afxdp: float) -> str:
     if ratio >= 1.0 - TOLERANCE:
         return "within 10%"
     return "BEHIND"
+
+
+def timeout_failures(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """The levels of a backend that lost sessions by connect_timeout, with the share."""
+    out = []
+    for r in doc["runs"]:
+        n = r.get("failed_reasons", {}).get("connect_timeout", 0)
+        attempted = r["metrics"].get("attempted") or 0
+        if n:
+            out.append(
+                {
+                    "bench": r["bench"],
+                    "level": r["level"],
+                    "connect_timeout": n,
+                    "attempted": attempted,
+                    "share": (n / attempted) if attempted else None,
+                }
+            )
+    return out
 
 
 def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -166,6 +190,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "measured_vcpus": vcpus,
         "t1_vcpus": defs.T1_VCPUS,
         "rows": rows,
+        "connect_timeouts": {b: timeout_failures(d) for b, d in docs.items()},
     }
 
 
@@ -245,6 +270,53 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 a=_fmt(row["af_xdp"]["peak"], unit) if "af_xdp" in row else "not run",
             )
         )
+    lines += ["", "## Failed sessions", ""]
+    any_failed = False
+    for backend, doc in docs.items():
+        for tf in timeout_failures(doc):
+            any_failed = True
+            share = "?" if tf["share"] is None else f"{100 * tf['share']:.1f}%"
+            lines.append(
+                f"- **{backend} {tf['bench']} {tf['level']:g} failed by connect_timeout**: "
+                f"{tf['connect_timeout']} of {tf['attempted']:.0f} sessions ({share}). "
+                "The SYN or its answer never arrived, so the numbers of this level "
+                "measure a path that loses frames, not the speed of the backend."
+            )
+        for r in doc["runs"]:
+            other = {
+                k: v
+                for k, v in r.get("failed_reasons", {}).items()
+                if k != "connect_timeout"
+            }
+            if other:
+                any_failed = True
+                lines.append(f"- {backend} {r['bench']} {r['level']:g}: {other}")
+    if not any_failed:
+        lines.append("- No level failed a session.")
+    lines += ["", "## Datapath lanes (AF_XDP)", ""]
+    shown = False
+    for r in docs.get("af_xdp", {}).get("runs", []):
+        stats = r.get("lane_stats", [])
+        if not stats:
+            continue
+        shown = True
+        parts = []
+        for st in stats:
+            body = ", ".join(
+                f"{k} {v}" for k, v in st.items() if k not in ("lane", "panicked")
+            )
+            parts.append(
+                f"lane {st['lane']}: {body}{' PANICKED' if st['panicked'] else ''}"
+            )
+        lines.append(f"- {r['bench']} {r['level']:g}: " + "; ".join(parts))
+    if shown:
+        lines.append(
+            "- The agent prints only the TCP frames and the UDP counters of a lane. It does "
+            "not print the splitter counters (other_dropped, vlan_dropped, nd_unsupported, "
+            "malformed), so frames that a lane drops are not visible here."
+        )
+    else:
+        lines.append("- No lane line in the agent log.")
     lines += ["", "## Ports and bound XDP mode", ""]
     for backend, doc in docs.items():
         ports = doc["host"]["ports"]
@@ -256,6 +328,14 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 f"{p.get('driver', {}).get('driver', '?')}, MTU {p.get('mtu')}, "
                 f"channels combined {ch.get('current', {}).get('combined')} of "
                 f"{ch.get('max', {}).get('combined')}"
+            )
+        neigh = doc["host"].get("neigh_gc_thresh")
+        if neigh:
+            text = ", ".join(
+                f"{k} {v['before']} to {v['after']}" for k, v in neigh.items()
+            )
+            lines.append(
+                f"  - neighbor limits of the initial namespace during the run: {text}"
             )
         bound = doc.get("bound_modes", [])
         for b in bound:

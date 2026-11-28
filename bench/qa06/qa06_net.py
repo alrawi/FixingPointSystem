@@ -37,6 +37,18 @@ SMOKE_WIRES = ("q6w1", "q6w2")
 SMOKE_BRIDGE = "q6br"
 
 
+# The neighbor table limits. They exist in the initial namespace only: a
+# namespace has no /proc/sys/net/ipv4/neigh/default/gc_thresh*, and its tables
+# use the values of the initial namespace. The default limit of 1024 entries
+# drops the ARP of the second thousand client hosts, so the kernel arm raises
+# the limits for the run and puts the old values back.
+NEIGH_KEYS = {
+    "gc_thresh1": 8192,
+    "gc_thresh2": 32768,
+    "gc_thresh3": 65536,
+}
+
+
 class NetError(RuntimeError):
     """A command of the network setup failed."""
 
@@ -76,6 +88,8 @@ class Layout:
     use_namespaces: bool
     saved: dict[str, dict[str, Any]] = field(default_factory=dict)
     active: bool = False
+    # name -> {"before": n, "after": n} for the neighbor limits of the run
+    neigh: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def prefix(self, side: str) -> list[str]:
         """The command prefix that runs a process on the `client` or `server` side."""
@@ -96,6 +110,7 @@ class Layout:
                 raise NetError(f"the namespace {name} exists, a run left it behind")
         self.active = True
         try:
+            self.raise_neigh()
             for name in (NS_CLIENT, NS_SERVER):
                 sh(["ip", "netns", "add", name])
             sh(["ip", "link", "set", "dev", self.client_if, "netns", NS_CLIENT])
@@ -119,18 +134,6 @@ class Layout:
         # The pool addresses are local on the loopback, so the agent binds any of them.
         ip("route", "add", "local", own, "dev", "lo")
         ip("route", "add", other, "dev", interface)
-        # Thousands of pool hosts talk over one port: the default neighbor table
-        # (1024 entries) would drop frames. The namespace is the runner's own.
-        for name, value in (
-            ("gc_thresh1", 8192),
-            ("gc_thresh2", 32768),
-            ("gc_thresh3", 65536),
-        ):
-            sh(
-                ["ip", "netns", "exec", ns, "sysctl", "-qw",
-                 f"net.ipv4.neigh.default.{name}={value}"],
-                check=False,
-            )  # fmt: skip
         for key in ("all", "default", interface):
             sh(
                 ["ip", "netns", "exec", ns, "sysctl", "-qw",
@@ -138,11 +141,42 @@ class Layout:
                 check=False,
             )  # fmt: skip
 
+    def raise_neigh(self) -> None:
+        """Raises the neighbor limits in the initial namespace, and fails if it cannot.
+
+        A limit that is already higher stays. The values before and after are kept
+        in `neigh`, so the result files record them and `teardown` restores them.
+        """
+        for name, want in NEIGH_KEYS.items():
+            key = f"net.ipv4.neigh.default.{name}"
+            before = int(sh(["sysctl", "-n", key]).strip())
+            after = max(before, want)
+            if after != before:
+                sh(["sysctl", "-w", f"{key}={after}"])
+                read = int(sh(["sysctl", "-n", key]).strip())
+                if read != after:
+                    raise NetError(f"{key} is {read} after setting {after}")
+            self.neigh[name] = {"before": before, "after": after}
+
+    def restore_neigh(self) -> list[str]:
+        """Puts the old neighbor limits back. Returns the failures, which are not hidden."""
+        problems = []
+        for name, values in self.neigh.items():
+            if values["after"] == values["before"]:
+                continue
+            key = f"net.ipv4.neigh.default.{name}"
+            try:
+                sh(["sysctl", "-w", f"{key}={values['before']}"])
+            except NetError as e:
+                problems.append(str(e))
+        return problems
+
     def teardown(self) -> None:
         """Moves the ports back and restores them. Safe to call twice."""
         if not self.active:
             return
         self.active = False
+        problems = self.restore_neigh() if self.use_namespaces else []
         if self.use_namespaces:
             for ns, interface in (
                 (NS_CLIENT, self.client_if),
@@ -158,8 +192,12 @@ class Layout:
         for interface, state in self.saved.items():
             for address in state["addresses"]:
                 sh(["ip", "addr", "add", address, "dev", interface], check=False)
-            if not state["up"]:
-                sh(["ip", "link", "set", "dev", interface, "down"], check=False)
+            # Moving a port between namespaces leaves it down, so bring it up again
+            # when it was up before the run.
+            word = "up" if state["up"] else "down"
+            sh(["ip", "link", "set", "dev", interface, word], check=False)
+        if problems:
+            raise NetError("; ".join(problems))
 
 
 def xdp_attached(interface: str) -> bool:

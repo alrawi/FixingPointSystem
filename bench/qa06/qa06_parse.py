@@ -14,7 +14,8 @@ BOUND = re.compile(
     r"backend af_xdp bound port (?P<port>\S+) interface (?P<interface>\S+) "
     r"attach (?P<attach>\S+) queues (?P<queues>\S*) xdp_driver_mode (?P<mode>\S+)"
 )
-LANE = re.compile(r"datapath lane (?P<n>\d+) tcp frames (?P<tcp>\d+)(?P<rest>.*)")
+LANE = re.compile(r"datapath lane (?P<n>\d+) (?P<rest>.*)")
+LANE_PAIR = re.compile(r"([a-z][a-z_ ]*?) (\d+)")
 SUMMARY = re.compile(
     r"fps-agent: (?P<side>client|server) sessions attempted (?P<attempted>\d+) "
     r"succeeded (?P<succeeded>\d+) failed (?P<failed>\d+)"
@@ -29,6 +30,10 @@ class AgentLog:
     bound: list[dict[str, Any]] = field(default_factory=list)
     lanes: int = 0
     lanes_panicked: int = 0
+    # What the agent printed for each lane, as `key: number`. Today the agent
+    # prints tcp frames and the UDP counters only. A key that a later agent adds
+    # (other_dropped, vlan_dropped, ...) lands here without a code change.
+    lane_stats: list[dict[str, Any]] = field(default_factory=list)
     totals: dict[str, dict[str, int]] = field(default_factory=dict)
     verdict: str = ""
     warnings: list[str] = field(default_factory=list)
@@ -57,8 +62,13 @@ def parse_log(text: str) -> AgentLog:
             )
         elif (m := LANE.search(line)) is not None:
             log.lanes += 1
-            if "panicked" in m["rest"]:
+            panicked = "panicked" in m["rest"]
+            if panicked:
                 log.lanes_panicked += 1
+            stats: dict[str, Any] = {"lane": int(m["n"]), "panicked": panicked}
+            for key, value in LANE_PAIR.findall(m["rest"]):
+                stats[key.strip().replace(" ", "_")] = int(value)
+            log.lane_stats.append(stats)
         elif (m := SUMMARY.search(line)) is not None:
             log.totals[m["side"]] = {
                 "attempted": int(m["attempted"]),
@@ -82,6 +92,8 @@ class Snapshot:
     final: bool
     counters: dict[tuple[str, str], float]
     gauges: dict[tuple[str, str], float]
+    # sessions.failed by side and reason
+    reasons: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def _epoch(text: str) -> float:
@@ -107,8 +119,14 @@ def parse_snapshots(text: str) -> list[Snapshot]:
         doc = json.loads(line)
         counters: dict[tuple[str, str], float] = {}
         gauges: dict[tuple[str, str], float] = {}
+        reasons: dict[str, dict[str, int]] = {}
         for c in doc.get("counters", []):
-            key = (c["metric"], c.get("labels", {}).get("side", ""))
+            labels = c.get("labels", {})
+            key = (c["metric"], labels.get("side", ""))
+            if c["metric"] == "sessions.failed" and "count" in c:
+                by = reasons.setdefault(labels.get("side", ""), {})
+                reason = labels.get("reason", "unknown")
+                by[reason] = by.get(reason, 0) + int(c["count"])
             if "count" in c:
                 counters[key] = counters.get(key, 0.0) + float(c["count"])
             elif "gauge" in c:
@@ -121,6 +139,7 @@ def parse_snapshots(text: str) -> list[Snapshot]:
                 final=bool(doc.get("isFinal", False)),
                 counters=counters,
                 gauges=gauges,
+                reasons=reasons,
             )
         )
     return out
@@ -133,11 +152,16 @@ def load_snapshots(path: Path) -> list[Snapshot]:
 def steady_window(
     snaps: list[Snapshot], phase: str = "steady"
 ) -> tuple[Snapshot, Snapshot] | None:
-    """The snapshots that bound the steady phase: the last one before it and the last in it."""
-    inside = [i for i, s in enumerate(snaps) if s.phase == phase]
-    if not inside or inside[0] == 0:
+    """The first and the last snapshot labelled with the steady phase.
+
+    The window holds no ramp and no drain: a snapshot of the last second of the
+    ramp would pull the mean below the offered load. Two snapshots are the
+    least that make an interval.
+    """
+    inside = [s for s in snaps if s.phase == phase]
+    if len(inside) < 2:
         return None
-    return snaps[inside[0] - 1], snaps[inside[-1]]
+    return inside[0], inside[-1]
 
 
 def rate(window: tuple[Snapshot, Snapshot], metric: str, side: str) -> float | None:
@@ -159,6 +183,14 @@ def final_counter(snaps: list[Snapshot], metric: str, side: str) -> float:
     if not snaps:
         return 0.0
     return snaps[-1].counters.get((metric, side), 0.0)
+
+
+def failed_reasons(snaps: list[Snapshot], side: str = "client") -> dict[str, int]:
+    """The failed sessions of the run by reason label, nonzero reasons only."""
+    out: dict[str, int] = {}
+    if not snaps:
+        return out
+    return {reason: n for reason, n in snaps[-1].reasons.get(side, {}).items() if n > 0}
 
 
 def level_metrics(snaps: list[Snapshot]) -> dict[str, float | None]:

@@ -260,6 +260,8 @@ def run_level(
         "cpu": cpu,
         "bound": [b for lg in logs.values() for b in lg.bound],
         "lanes": sum(lg.lanes for lg in logs.values()),
+        "lane_stats": [st for lg in logs.values() for st in lg.lane_stats],
+        "failed_reasons": parse.failed_reasons(snaps, "client"),
         "lanes_panicked": sum(lg.lanes_panicked for lg in logs.values()),
         "files": {s: [str(f[0].name), str(f[1].name)] for s, f in files.items()},
     }
@@ -309,6 +311,7 @@ def run_backend(
                 "server": hostinfo.port_info(args.server_if, layout.prefix("server")),
             }
             host["sysctl"] = hostinfo.sysctl_values(layout.prefix("client"))
+            host["neigh_gc_thresh"] = layout.neigh
         for name in names:
             bench = defs.BENCHMARKS[name]
             for level in ladder[name]:

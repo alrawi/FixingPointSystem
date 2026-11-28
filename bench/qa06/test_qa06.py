@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ import compare
 import qa06
 import qa06_defs as defs
 import qa06_host as host
+import qa06_net as net
 import qa06_parse as parse
 import qa06_report as report
 
@@ -212,14 +214,88 @@ def test_snapshot_window_and_rates() -> None:
     assert [s.phase for s in snaps][-1] == "drain" and snaps[-1].final
     window = parse.steady_window(snaps)
     assert window is not None
-    assert window[1].time - window[0].time == pytest.approx(3.0)
+    assert window[1].time - window[0].time == pytest.approx(2.0)
     m = parse.level_metrics(snaps)
     assert m["sessions_per_s"] == pytest.approx(1000.0)
     assert m["gbps"] == pytest.approx(
         (1e9 + 1e9) * 8 / 1e9
     )  # 2 GB/s over both directions
     assert m["peak_concurrent"] == 120
-    assert m["failed_ratio"] == 0.0 and m["steady_seconds"] == pytest.approx(3.0)
+    assert m["failed_ratio"] == 0.0 and m["steady_seconds"] == pytest.approx(2.0)
+
+
+def test_rates_cover_the_steady_phase_only() -> None:
+    # A slow ramp (100 sessions in its last second) and a drain must not lower the
+    # steady rate of 1,000 per second.
+    lines = [
+        snap(1, 1, "ramp_up", 10, 0, 0),
+        snap(2, 2, "ramp_up", 110, 0, 0),
+        snap(3, 3, "steady", 1110, 0, 0),
+        snap(4, 4, "steady", 2110, 0, 0),
+        snap(5, 5, "steady", 3110, 0, 0),
+        snap(6, 6, "drain", 3200, 0, 0),
+        snap(7, 7, "drain", 3201, 0, 0, final=True),
+    ]
+    snaps = parse.parse_snapshots("\n".join(lines) + "\n")
+    m = parse.level_metrics(snaps)
+    assert m["sessions_per_s"] == pytest.approx(1000.0)
+    assert m["steady_seconds"] == pytest.approx(2.0)
+    run = make_run("session_rate", 1000, "kernel", m["sessions_per_s"] or 0)
+    assert run["passed"] is True
+    # The mean over the whole load would have said 3201 / 6 = 533 per second.
+
+
+def test_one_steady_snapshot_is_not_a_window() -> None:
+    snaps = parse.parse_snapshots(
+        snap(1, 1, "ramp_up", 1, 1, 1) + "\n" + snap(2, 2, "steady", 5, 1, 1) + "\n"
+    )
+    assert parse.steady_window(snaps) is None
+
+
+def test_failed_reasons_and_lane_stats() -> None:
+    doc = json.loads(snap(1, 1, "steady", 10, 1, 1))
+    doc["counters"] += [
+        {
+            "metric": "sessions.failed",
+            "labels": {"side": "client", "reason": "connect_timeout"},
+            "count": "7",
+        },
+        {
+            "metric": "sessions.failed",
+            "labels": {"side": "client", "reason": "aborted"},
+            "count": "0",
+        },
+    ]
+    snaps = parse.parse_snapshots(json.dumps(doc) + "\n")
+    assert parse.failed_reasons(snaps) == {"connect_timeout": 7}
+    log = parse.parse_log(
+        LOG
+        + "fps-agent: datapath lane 2 tcp frames 9 udp datagrams sent 1 delivered 2 accepted 3 other_dropped 44\n"
+    )
+    assert log.lane_stats[0] == {
+        "lane": 0, "panicked": False, "tcp_frames": 3316, "udp_datagrams_sent": 0, "delivered": 0, "accepted": 0,
+    }  # fmt: skip
+    assert log.lane_stats[1]["panicked"] is True
+    assert (
+        log.lane_stats[2]["other_dropped"] == 44
+        and log.lane_stats[2]["tcp_frames"] == 9
+    )
+
+
+def test_summary_says_plainly_when_a_level_failed_by_connect_timeout() -> None:
+    bad = make_run("session_rate", 25000, "af_xdp", 1500, ratio=0.94)
+    bad["failed_reasons"] = {"connect_timeout": 94}
+    bad["metrics"]["attempted"] = 100
+    bad["lane_stats"] = [{"lane": 0, "panicked": False, "tcp_frames": 5}]
+    docs = {"af_xdp": report.result_document("af_xdp", fake_host(), [bad], "t", "t")}
+    summ = report.summary(docs)
+    assert summ["connect_timeouts"]["af_xdp"][0]["connect_timeout"] == 94
+    text = report.render_markdown(docs, summ)
+    assert "failed by connect_timeout**: 94 of 100 sessions (94.0%)" in text
+    assert (
+        "lane 0: tcp_frames 5" in text
+        and "does not print the splitter counters" in text
+    )
 
 
 def test_snapshot_without_steady_phase_has_no_rates() -> None:
@@ -443,6 +519,126 @@ def test_summary_with_one_backend_still_renders() -> None:
     }
     text = report.render_markdown(docs, report.summary(docs))
     assert "not run" in text
+
+
+# ---- network layout --------------------------------------------------------
+
+
+class FakeHost:
+    """Stands in for `net.sh`: a table of sysctls and a record of the commands."""
+
+    def __init__(self, neigh: int = 1024, fail_write: bool = False) -> None:
+        self.sysctl = {f"net.ipv4.neigh.default.{k}": neigh for k in net.NEIGH_KEYS}
+        self.fail_write = fail_write
+        self.commands: list[list[str]] = []
+
+    def __call__(self, argv: list[str], check: bool = True) -> str:
+        self.commands.append(argv)
+        if argv[:2] == ["sysctl", "-n"]:
+            return f"{self.sysctl[argv[2]]}\n"
+        if argv[:2] == ["sysctl", "-w"]:
+            if self.fail_write:
+                raise net.NetError("sysctl: permission denied")
+            key, _, value = argv[2].partition("=")
+            self.sysctl[key] = int(value)
+        return ""
+
+
+def make_layout(up: bool = True) -> net.Layout:
+    layout = net.Layout(
+        "eth1", "eth2", "16.0.0.0/20", "48.0.0.0/24", use_namespaces=True
+    )
+    layout.saved = {
+        i: {"up": up, "mtu": 1500, "addresses": []} for i in ("eth1", "eth2")
+    }
+    layout.active = True
+    return layout
+
+
+def test_neighbor_limits_are_raised_recorded_and_restored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeHost(neigh=1024)
+    monkeypatch.setattr(net, "sh", fake)
+    monkeypatch.setattr(net, "namespace_exists", lambda name: False)
+    layout = make_layout()
+    layout.raise_neigh()
+    assert fake.sysctl["net.ipv4.neigh.default.gc_thresh3"] == 65536
+    assert layout.neigh["gc_thresh3"] == {"before": 1024, "after": 65536}
+    layout.teardown()
+    assert set(fake.sysctl.values()) == {1024}
+
+
+def test_a_higher_neighbor_limit_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeHost(neigh=100000)
+    monkeypatch.setattr(net, "sh", fake)
+    layout = make_layout()
+    layout.raise_neigh()
+    assert layout.neigh["gc_thresh1"] == {"before": 100000, "after": 100000}
+    assert not any(c[:2] == ["sysctl", "-w"] for c in fake.commands)
+
+
+def test_neighbor_limits_that_cannot_be_set_fail_loudly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(net, "sh", FakeHost(fail_write=True))
+    with pytest.raises(net.NetError, match="permission denied"):
+        make_layout().raise_neigh()
+
+
+def test_a_restore_failure_is_raised_after_the_ports_are_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeHost()
+    monkeypatch.setattr(net, "sh", fake)
+    monkeypatch.setattr(net, "namespace_exists", lambda name: False)
+    layout = make_layout()
+    layout.raise_neigh()
+    fake.fail_write = True
+    with pytest.raises(net.NetError):
+        layout.teardown()
+    assert ["ip", "link", "set", "dev", "eth1", "up"] in fake.commands
+
+
+@pytest.mark.parametrize("was_up", [True, False])
+def test_teardown_restores_the_admin_state(
+    monkeypatch: pytest.MonkeyPatch, was_up: bool
+) -> None:
+    fake = FakeHost()
+    monkeypatch.setattr(net, "sh", fake)
+    monkeypatch.setattr(net, "namespace_exists", lambda name: False)
+    layout = make_layout(up=was_up)
+    layout.teardown()
+    word = "up" if was_up else "down"
+    for interface in ("eth1", "eth2"):
+        assert ["ip", "link", "set", "dev", interface, word] in fake.commands
+
+
+@pytest.mark.skipif(
+    os.geteuid() != 0 or shutil.which("ip") is None,
+    reason="the real namespace round trip needs root and ip",
+)
+def test_ports_come_back_up_after_the_namespace_round_trip() -> None:
+    names = ("q6t1", "q6t2", "q6t3", "q6t4")
+    try:
+        for ours, theirs in (("q6t1", "q6t3"), ("q6t2", "q6t4")):
+            net.sh(["ip", "link", "add", ours, "type", "veth", "peer", "name", theirs])
+        for name in names:
+            net.sh(["ip", "link", "set", name, "up"])
+        layout = net.Layout(
+            "q6t1", "q6t2", "16.0.0.0/20", "48.0.0.0/24", use_namespaces=True
+        )
+        layout.setup()
+        assert "q6t1" not in net.sh(
+            ["ip", "-o", "link", "show"]
+        )  # moved into a namespace
+        layout.teardown()
+        for interface in ("q6t1", "q6t2"):
+            assert net.link_state(interface)["up"] is True
+        assert not net.namespace_exists(net.NS_CLIENT)
+    finally:
+        for name in ("q6t1", "q6t2"):
+            net.sh(["ip", "link", "del", name], check=False)
 
 
 # ---- the runner with a fake agent ------------------------------------------
