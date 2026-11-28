@@ -109,6 +109,7 @@ mod classify;
 mod dhcp;
 mod neighbor;
 mod split;
+mod steer;
 mod udp;
 
 use std::io;
@@ -123,7 +124,8 @@ use fps_hosts::{DhcpError, DhcpHosts, Responder, SliceError};
 use fps_tcp_own::clock::{Clock, MonotonicClock};
 use fps_tcp_own::net::Station;
 use fps_tcp_own::{
-    HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnStats, PoolError, Pools,
+    Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnStats, PoolError,
+    Pools,
 };
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
@@ -136,6 +138,7 @@ pub use neighbor::{NeighborConfig, Route};
 pub use split::{
     FrameCounters, FrameHook, HookOutcome, Hooks, Replies, SharedCounters, Splitter, Unsupported,
 };
+pub use steer::HandoffCounters;
 
 /// A session of the datapath: the session of the own stack, which implements
 /// `fps_io::SessionIo` and `AsyncRead` and `AsyncWrite`.
@@ -331,6 +334,15 @@ pub struct DatapathConfig {
     /// settings fail [`Datapath::start`]. The caller waits for the leases
     /// with [`Datapath::wait_leases`] before it opens a session.
     pub dhcp: Option<DhcpSettings>,
+    /// Whether a lane hands the frames that it took from a queue but does not
+    /// own to the owning lane (TRN-38, bug 746), and polls the receive only
+    /// queues of [`Datapath::start_on_queues`]. On by default. Off, a lane
+    /// serves only its own queue and the receive only queues are closed.
+    pub handoff: bool,
+    /// Frames that the ring of one lane pair holds, rounded up to a power of
+    /// two (256 by default). A full ring drops the frame and counts it in
+    /// `handoff_dropped`.
+    pub handoff_ring: usize,
 }
 
 impl Default for DatapathConfig {
@@ -348,6 +360,8 @@ impl Default for DatapathConfig {
             udp: Some(UdpConfig::default()),
             neighbors: None,
             dhcp: None,
+            handoff: true,
+            handoff_ring: 256,
         }
     }
 }
@@ -363,6 +377,8 @@ impl std::fmt::Debug for DatapathConfig {
             .field("udp", &self.udp)
             .field("neighbors", &self.neighbors)
             .field("dhcp", &self.dhcp)
+            .field("handoff", &self.handoff)
+            .field("handoff_ring", &self.handoff_ring)
             .finish_non_exhaustive()
     }
 }
@@ -382,6 +398,11 @@ pub struct LaneStats {
     pub udp_server: UdpStats,
     /// Passes of the lane thread, empty ones included.
     pub loop_passes: u64,
+    /// What the steering layer of the client arm did (all zero when the
+    /// lane has none).
+    pub handoff_client: HandoffCounters,
+    /// What the steering layer of the server arm did.
+    pub handoff_server: HandoffCounters,
 }
 
 /// What a lane reports when it stopped.
@@ -405,6 +426,8 @@ struct Running {
     udp_server: Option<UdpArm>,
     passes: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
+    client_handoff: Option<Arc<steer::HandoffShared>>,
+    server_handoff: Option<Arc<steer::HandoffShared>>,
 }
 
 impl Running {
@@ -424,13 +447,27 @@ impl Running {
                 .map(UdpArm::stats)
                 .unwrap_or_default(),
             loop_passes: self.passes.load(Ordering::Relaxed),
+            handoff_client: self
+                .client_handoff
+                .as_ref()
+                .map(|h| h.snapshot())
+                .unwrap_or_default(),
+            handoff_server: self
+                .server_handoff
+                .as_ref()
+                .map(|h| h.snapshot())
+                .unwrap_or_default(),
         }
     }
 }
 
 /// The index of `ip` in `slice`, or `None` when the slice does not serve it.
 /// A slice that leases serves the addresses that its hosts hold now.
-fn index_in(slice: &HostSlice, board: Option<&Arc<LeaseBoard>>, ip: IpAddr) -> Option<usize> {
+pub(crate) fn index_in(
+    slice: &HostSlice,
+    board: Option<&Arc<LeaseBoard>>,
+    ip: IpAddr,
+) -> Option<usize> {
     let index = match board {
         Some(board) => {
             let IpAddr::V4(a) = ip else { return None };
@@ -509,6 +546,20 @@ fn run_lane(stack: &OwnStack, stop: &AtomicBool, passes: &AtomicU64, spin: u32, 
     }
 }
 
+/// Receive only queues of the two ports, which [`Datapath::start_on_queues`]
+/// gives to the lanes. A device that chooses the receive queue has more
+/// receive queues than lanes, and a frame reaches a socket only on the queue
+/// it arrived on, so the queues that no lane serves get a socket too
+/// (`fps_backend_afxdp::OpenedPort::rx_only`). Queue `k` goes to lane
+/// `k % lanes`.
+#[derive(Default)]
+pub struct RxOnly {
+    /// The receive only queues of the client port.
+    pub client: Vec<Box<dyn FrameIo>>,
+    /// The receive only queues of the server port.
+    pub server: Vec<Box<dyn FrameIo>>,
+}
+
 /// The datapath: the lanes, their threads, and the calls that open sessions.
 pub struct Datapath {
     lanes: Arc<Vec<Running>>,
@@ -535,9 +586,102 @@ impl Datapath {
     /// [`DatapathError::Thread`] when a thread does not start. Lanes that
     /// started before the failure are stopped again.
     pub fn start(lanes: Vec<Lane>, config: DatapathConfig) -> Result<Self, DatapathError> {
+        Self::start_on_queues(lanes, RxOnly::default(), config)
+    }
+
+    /// Starts one thread per lane like [`Datapath::start`], and gives the
+    /// receive only queues of `rx_only` to the lanes (TRN-38). With
+    /// [`DatapathConfig::handoff`] on, each lane keeps the frames it owns and
+    /// hands the others to the lane that owns them, so a frame is served
+    /// whatever queue the device put it on. With the switch off the receive
+    /// only queues are closed and a lane serves its own queue only.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Datapath::start`].
+    pub fn start_on_queues(
+        lanes: Vec<Lane>,
+        rx_only: RxOnly,
+        config: DatapathConfig,
+    ) -> Result<Self, DatapathError> {
         if lanes.is_empty() {
             return Err(DatapathError::NoLanes);
         }
+        let lane_count = lanes.len();
+        let (mut client_queues, mut server_queues, mut pools_list) =
+            (Vec::new(), Vec::new(), Vec::new());
+        for lane in lanes {
+            client_queues.push(lane.client);
+            server_queues.push(lane.server);
+            pools_list.push(lane.pools);
+        }
+        let all_leases = pools_list
+            .iter()
+            .map(Pools::leases)
+            .collect::<Result<Vec<Leases>, _>>()?;
+        let (mut client_handoff, mut server_handoff) =
+            (vec![None; lane_count], vec![None; lane_count]);
+        let RxOnly {
+            client: client_extra,
+            server: server_extra,
+        } = rx_only;
+        if config.handoff
+            && (lane_count > 1 || !client_extra.is_empty() || !server_extra.is_empty())
+        {
+            let blocks = pools_list
+                .iter()
+                .map(Pools::blocks)
+                .collect::<Result<Vec<Blocks>, _>>()?;
+            let owners = |side: Side| {
+                let macs = blocks.iter().enumerate().flat_map(|(n, b)| {
+                    let block = match side {
+                        Side::Client => &b.client,
+                        Side::Server => &b.server,
+                    };
+                    let range = block.range();
+                    (range.offset..range.offset + range.count)
+                        .filter_map(|i| block.mac_of(i))
+                        .map(|m| (m.0, n))
+                        .collect::<Vec<_>>()
+                });
+                let hosts = pools_list
+                    .iter()
+                    .zip(&all_leases)
+                    .map(|(p, l)| match side {
+                        Side::Client => (p.client.clone(), l.client.clone()),
+                        Side::Server => (p.server.clone(), l.server.clone()),
+                    })
+                    .collect();
+                Arc::new(steer::Owners::new(macs, hosts))
+            };
+            let ring = config.handoff_ring;
+            let client = steer::steer_arm(
+                std::mem::take(&mut client_queues),
+                client_extra,
+                &owners(Side::Client),
+                ring,
+            );
+            let server = steer::steer_arm(
+                std::mem::take(&mut server_queues),
+                server_extra,
+                &owners(Side::Server),
+                ring,
+            );
+            client_queues = client.queues;
+            server_queues = server.queues;
+            client_handoff = client.shared.into_iter().map(Some).collect();
+            server_handoff = server.shared.into_iter().map(Some).collect();
+        }
+        let lanes: Vec<Lane> = client_queues
+            .into_iter()
+            .zip(server_queues)
+            .zip(pools_list)
+            .map(|((client, server), pools)| Lane {
+                client,
+                server,
+                pools,
+            })
+            .collect();
         let mut own = config.own.clone();
         own.resolve_next_hop = config.neighbors.is_some();
         // One clock for the stack and the neighbor caches of every lane.
@@ -545,7 +689,7 @@ impl Datapath {
         let mut running = Vec::with_capacity(lanes.len());
         for (n, lane) in lanes.into_iter().enumerate() {
             let (client_responder, server_responder) = responders(&lane.pools)?;
-            let leases = lane.pools.leases()?;
+            let leases = all_leases.get(n).cloned().unwrap_or_default();
             for (board, slice) in [
                 (&leases.client, &lane.pools.client),
                 (&leases.server, &lane.pools.server),
@@ -650,6 +794,8 @@ impl Datapath {
                 udp_server,
                 passes: Arc::new(AtomicU64::new(0)),
                 stop: Arc::new(AtomicBool::new(false)),
+                client_handoff: client_handoff.get_mut(n).and_then(Option::take),
+                server_handoff: server_handoff.get_mut(n).and_then(Option::take),
             });
         }
         let lanes = Arc::new(running);

@@ -49,7 +49,9 @@ mod ring;
 #[allow(unsafe_code)]
 mod sys;
 
-pub use config::{BindMode, BoundMode, ConfigError, PortConfig, QueueConfig, XDP_PACKET_HEADROOM};
+pub use config::{
+    BindMode, BoundMode, ConfigError, PortConfig, QueueConfig, MAX_RX_QUEUES, XDP_PACKET_HEADROOM,
+};
 pub use error::AfXdpError;
 pub use frame::{FrameIo, QueueStats};
 pub use select::{

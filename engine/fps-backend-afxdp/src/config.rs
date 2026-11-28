@@ -90,7 +90,28 @@ pub enum ConfigError {
     /// The interface name is empty or too long for the kernel.
     #[error("interface name {0:?} is empty or longer than 15 bytes")]
     Interface(String),
+    /// The device has more receive queues than [`MAX_RX_QUEUES`], so
+    /// [`crate::open_port`] would have to bind more sockets than it serves.
+    #[error(
+        "{interface} has {count} receive queues, more than the {max} that open_port serves; \
+         lower them with ethtool -L {interface} combined N"
+    )]
+    RxQueues {
+        /// The interface of the port.
+        interface: String,
+        /// The receive queues that the device has.
+        count: u32,
+        /// The limit, [`MAX_RX_QUEUES`].
+        max: u32,
+    },
 }
+
+/// The most receive queues that [`crate::open_port`] binds on one device.
+/// Every receive queue gets a socket with its own UMEM, so the limit bounds
+/// the memory of a port. A device above it is refused with an error that
+/// names `ethtool -L`. A virtio_net device adds one receive queue per CPU when
+/// the program attaches, so 32 queues and 32 CPUs make 64.
+pub const MAX_RX_QUEUES: u32 = 64;
 
 impl QueueConfig {
     /// Checks the settings against `page_size`.

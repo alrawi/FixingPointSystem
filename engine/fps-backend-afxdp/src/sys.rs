@@ -13,6 +13,7 @@ use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 /// `SOL_XDP`, the socket level of AF_XDP options.
 const SOL_XDP: libc::c_int = 283;
@@ -680,7 +681,7 @@ pub enum XdpMode {
 pub(crate) struct Attached {
     _link: OwnedFd,
     _prog: OwnedFd,
-    _map: XskMap,
+    _map: Arc<XskMap>,
     pub mode: XdpMode,
 }
 
@@ -698,7 +699,7 @@ pub(crate) struct LoadError {
 ///
 /// Native mode comes first, and a device without native XDP support gets the
 /// generic mode.
-pub(crate) fn attach_redirect(ifindex: u32, map: XskMap) -> Result<Attached, LoadError> {
+pub(crate) fn attach_redirect(ifindex: u32, map: Arc<XskMap>) -> Result<Attached, LoadError> {
     let insns = redirect_program(map.raw());
     let license = b"GPL\0";
     let mut load = ProgLoad {

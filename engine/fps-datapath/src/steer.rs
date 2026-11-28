@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The steering layer of TRN-38 (bug 746): every frame goes to the lane that
+//! owns it, whatever queue it arrived on.
+//!
+//! A device that chooses the receive queue itself (virtio_net with vhost, a
+//! NIC with RSS) delivers a frame of a lane on any queue. A frame reaches an
+//! AF_XDP socket only on the queue it arrived on, so the datapath binds every
+//! receive queue and moves the frames in user space. The owner of a frame is
+//! the lane that serves the host of its destination MAC address, and for a
+//! broadcast or multicast frame the lane of the target of the ARP request or
+//! neighbor solicitation, or of the client of the DHCP message.
+//!
+//! [`Steered`] wraps the queue of a lane and the receive only queues that the
+//! lane polls. It keeps the frames the lane owns and copies every other frame
+//! into the ring of the owning lane. A ring has one producer and one consumer
+//! (the pair of lanes), and it is built from atomics alone: no lock and no
+//! unsafe code on the frame path.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use fps_backend_afxdp::{FrameIo, QueueStats};
+use fps_hosts::wire::{
+    ethernet_payload, parse_arp, ARP_REQUEST, ETHERTYPE_ARP, ETHERTYPE_IPV4, ETHERTYPE_IPV6,
+    ICMP6_NS, NEXT_HEADER_ICMP6,
+};
+use fps_tcp_own::{HostSlice, LeaseBoard};
+
+/// What the steering layer of one arm of one lane did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandoffCounters {
+    /// Frames that the lane took from a queue and copied into the ring of the
+    /// lane that owns them.
+    pub handoff_out: u64,
+    /// Frames that the lane took from the rings of other lanes.
+    pub handoff_in: u64,
+    /// Frames that the lane could not hand over because the ring of the owner
+    /// was full (or the frame was longer than a slot).
+    pub handoff_dropped: u64,
+    /// Frames that no lane owns. The lane that took them gives them to its
+    /// splitter, which counts and drops them as it did before TRN-38.
+    pub unowned: u64,
+    /// Frames that came from the receive only queues of the lane.
+    pub rx_only_frames: u64,
+    /// Frames taken from each queue that the lane polls, as
+    /// `(queue id, frames)`: the lane queue first, then its receive only
+    /// queues.
+    pub rx_by_queue: Vec<(u32, u64)>,
+}
+
+/// The counters of one arm of one lane, shared with the lane thread.
+#[derive(Debug)]
+pub(crate) struct HandoffShared {
+    out: AtomicU64,
+    inbound: AtomicU64,
+    dropped: AtomicU64,
+    unowned: AtomicU64,
+    rx_only: AtomicU64,
+    queues: Vec<(u32, AtomicU64)>,
+}
+
+impl HandoffShared {
+    fn new(ids: impl Iterator<Item = u32>) -> Self {
+        Self {
+            out: AtomicU64::new(0),
+            inbound: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            unowned: AtomicU64::new(0),
+            rx_only: AtomicU64::new(0),
+            queues: ids.map(|id| (id, AtomicU64::new(0))).collect(),
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> HandoffCounters {
+        HandoffCounters {
+            handoff_out: self.out.load(Ordering::Relaxed),
+            handoff_in: self.inbound.load(Ordering::Relaxed),
+            handoff_dropped: self.dropped.load(Ordering::Relaxed),
+            unowned: self.unowned.load(Ordering::Relaxed),
+            rx_only_frames: self.rx_only.load(Ordering::Relaxed),
+            rx_by_queue: self
+                .queues
+                .iter()
+                .map(|(id, n)| (*id, n.load(Ordering::Relaxed)))
+                .collect(),
+        }
+    }
+}
+
+/// One slot of a ring: a length and the bytes of the frame packed into words.
+#[derive(Debug)]
+struct Slot {
+    len: AtomicUsize,
+    words: Box<[AtomicU64]>,
+}
+
+/// A bounded ring of frames between one producer and one consumer, made of
+/// atomics. The producer writes a slot and then publishes it with a release
+/// store of `head`, and the consumer reads the slot after an acquire load of
+/// `head` and frees it with a release store of `tail`, so a slot is never
+/// read while it is written.
+#[derive(Debug)]
+struct Ring {
+    slots: Box<[Slot]>,
+    mask: usize,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+    slot_bytes: usize,
+}
+
+impl Ring {
+    fn new(frames: usize, slot_bytes: usize) -> Self {
+        let frames = frames.max(2).next_power_of_two();
+        let words = slot_bytes.div_ceil(8);
+        Self {
+            slots: (0..frames)
+                .map(|_| Slot {
+                    len: AtomicUsize::new(0),
+                    words: (0..words).map(|_| AtomicU64::new(0)).collect(),
+                })
+                .collect(),
+            mask: frames - 1,
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+            slot_bytes,
+        }
+    }
+}
+
+/// The producing end of a ring. There is one per ring, and it is not `Clone`.
+#[derive(Debug)]
+struct Producer(Arc<Ring>);
+
+/// The consuming end of a ring. There is one per ring, and it is not `Clone`.
+#[derive(Debug)]
+struct Consumer(Arc<Ring>);
+
+impl Producer {
+    /// Copies `frame` into the ring, and returns `false` when the ring is
+    /// full or the frame does not fit a slot.
+    fn push(&self, frame: &[u8]) -> bool {
+        let ring = &*self.0;
+        if frame.len() > ring.slot_bytes {
+            return false;
+        }
+        let head = ring.head.load(Ordering::Relaxed);
+        let tail = ring.tail.load(Ordering::Acquire);
+        if head.wrapping_sub(tail) > ring.mask {
+            return false;
+        }
+        let Some(slot) = ring.slots.get(head & ring.mask) else {
+            return false;
+        };
+        slot.len.store(frame.len(), Ordering::Relaxed);
+        for (word, chunk) in slot.words.iter().zip(frame.chunks(8)) {
+            let mut bytes = [0u8; 8];
+            if let Some(dst) = bytes.get_mut(..chunk.len()) {
+                dst.copy_from_slice(chunk);
+            }
+            word.store(u64::from_le_bytes(bytes), Ordering::Relaxed);
+        }
+        ring.head.store(head.wrapping_add(1), Ordering::Release);
+        true
+    }
+}
+
+impl Consumer {
+    /// Copies the oldest frame into `buf` and returns its length.
+    fn pop_into(&self, buf: &mut [u8]) -> Option<usize> {
+        let ring = &*self.0;
+        let tail = ring.tail.load(Ordering::Relaxed);
+        let head = ring.head.load(Ordering::Acquire);
+        if tail == head {
+            return None;
+        }
+        let slot = ring.slots.get(tail & ring.mask)?;
+        let len = slot.len.load(Ordering::Relaxed).min(buf.len());
+        for (word, chunk) in slot.words.iter().zip(buf.get_mut(..len)?.chunks_mut(8)) {
+            let bytes = word.load(Ordering::Relaxed).to_le_bytes();
+            let n = chunk.len();
+            if let Some(src) = bytes.get(..n) {
+                chunk.copy_from_slice(src);
+            }
+        }
+        ring.tail.store(tail.wrapping_add(1), Ordering::Release);
+        Some(len)
+    }
+}
+
+/// Who owns a frame of one arm.
+#[derive(Debug)]
+pub(crate) struct Owners {
+    macs: HashMap<[u8; 6], usize>,
+    hosts: Vec<(HostSlice, Option<Arc<LeaseBoard>>)>,
+}
+
+impl Owners {
+    /// `macs` lists the MAC addresses of the hosts of each lane, and `hosts`
+    /// the slice and the lease board of each lane.
+    pub(crate) fn new(
+        macs: impl IntoIterator<Item = ([u8; 6], usize)>,
+        hosts: Vec<(HostSlice, Option<Arc<LeaseBoard>>)>,
+    ) -> Self {
+        let mut map = HashMap::new();
+        for (mac, lane) in macs {
+            map.entry(mac).or_insert(lane);
+        }
+        Self { macs: map, hosts }
+    }
+
+    fn by_ip(&self, ip: IpAddr) -> Option<usize> {
+        self.hosts
+            .iter()
+            .position(|(slice, board)| crate::index_in(slice, board.as_ref(), ip).is_some())
+    }
+
+    /// The lane that owns `frame`, or `None` when no lane does.
+    pub(crate) fn owner_of(&self, frame: &[u8]) -> Option<usize> {
+        let dst: [u8; 6] = frame.get(..6)?.try_into().ok()?;
+        if let Some(lane) = self.macs.get(&dst) {
+            return Some(*lane);
+        }
+        // Broadcast, multicast, or a unicast address of no host.
+        let (pos, ethertype, _, _) = ethernet_payload(frame)?;
+        match ethertype {
+            ETHERTYPE_ARP => {
+                let arp = parse_arp(frame)?;
+                if arp.op != ARP_REQUEST {
+                    return None;
+                }
+                self.by_ip(IpAddr::V4(arp.target_ip))
+            }
+            ETHERTYPE_IPV6 => {
+                let ip = frame.get(pos..)?;
+                if *ip.get(6)? != NEXT_HEADER_ICMP6 || *ip.get(40)? != ICMP6_NS {
+                    return None;
+                }
+                let target: [u8; 16] = ip.get(48..64)?.try_into().ok()?;
+                self.by_ip(IpAddr::V6(Ipv6Addr::from(target)))
+            }
+            ETHERTYPE_IPV4 => {
+                // A DHCP message of a client host, which the server may send
+                // to the broadcast address: the client hardware address of
+                // the BOOTP header names the host.
+                let ip = frame.get(pos..)?;
+                if *ip.first()? >> 4 != 4 || *ip.get(9)? != 17 {
+                    return None;
+                }
+                let udp = ip.get(usize::from(*ip.first()? & 0x0f) * 4..)?;
+                let ports = [
+                    u16::from_be_bytes([*udp.first()?, *udp.get(1)?]),
+                    u16::from_be_bytes([*udp.get(2)?, *udp.get(3)?]),
+                ];
+                if !ports.iter().any(|p| matches!(p, 67 | 68)) {
+                    return None;
+                }
+                // UDP header (8) plus the BOOTP fields up to chaddr (28).
+                let chaddr: [u8; 6] = udp.get(36..42)?.try_into().ok()?;
+                self.macs.get(&chaddr).copied()
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The queue of a lane, the receive only queues that it polls, and the rings
+/// to and from the other lanes of its arm.
+pub(crate) struct Steered {
+    /// `queues[0]` is the queue of the lane. It is the only one that sends.
+    queues: Vec<Box<dyn FrameIo>>,
+    lane: usize,
+    owners: Arc<Owners>,
+    out: Vec<Option<Producer>>,
+    inbound: Vec<Consumer>,
+    shared: Arc<HandoffShared>,
+    scratch: Vec<u8>,
+}
+
+/// The queues of an arm after steering, and the counters of each lane.
+pub(crate) struct ArmSteering {
+    pub(crate) queues: Vec<Box<dyn FrameIo>>,
+    pub(crate) shared: Vec<Arc<HandoffShared>>,
+}
+
+/// Wraps the queue of each lane of an arm. Receive only queue `k` goes to
+/// lane `k % lanes`, which polls it with its own queue.
+pub(crate) fn steer_arm(
+    lane_queues: Vec<Box<dyn FrameIo>>,
+    rx_only: Vec<Box<dyn FrameIo>>,
+    owners: &Arc<Owners>,
+    ring_frames: usize,
+) -> ArmSteering {
+    let lanes = lane_queues.len();
+    let slot_bytes = lane_queues
+        .iter()
+        .chain(rx_only.iter())
+        .map(|q| q.max_frame_len())
+        .max()
+        .unwrap_or(0);
+    let mut out: Vec<Vec<Option<Producer>>> = (0..lanes)
+        .map(|_| (0..lanes).map(|_| None).collect())
+        .collect();
+    let mut inbound: Vec<Vec<Consumer>> = (0..lanes).map(|_| Vec::new()).collect();
+    for from in 0..lanes {
+        for to in 0..lanes {
+            if from == to {
+                continue;
+            }
+            let ring = Arc::new(Ring::new(ring_frames, slot_bytes));
+            if let Some(slot) = out.get_mut(from).and_then(|row| row.get_mut(to)) {
+                *slot = Some(Producer(Arc::clone(&ring)));
+            }
+            if let Some(list) = inbound.get_mut(to) {
+                list.push(Consumer(ring));
+            }
+        }
+    }
+    let mut per_lane: Vec<Vec<Box<dyn FrameIo>>> =
+        lane_queues.into_iter().map(|q| vec![q]).collect();
+    for (k, q) in rx_only.into_iter().enumerate() {
+        if let Some(list) = per_lane.get_mut(k % lanes.max(1)) {
+            list.push(q);
+        }
+    }
+    let mut queues: Vec<Box<dyn FrameIo>> = Vec::with_capacity(lanes);
+    let mut shared = Vec::with_capacity(lanes);
+    for (lane, ((qs, out), inbound)) in per_lane.into_iter().zip(out).zip(inbound).enumerate() {
+        let counters = Arc::new(HandoffShared::new(qs.iter().map(|q| q.queue_id())));
+        shared.push(Arc::clone(&counters));
+        queues.push(Box::new(Steered {
+            queues: qs,
+            lane,
+            owners: Arc::clone(owners),
+            out,
+            inbound,
+            shared: counters,
+            scratch: vec![0; slot_bytes],
+        }));
+    }
+    ArmSteering { queues, shared }
+}
+
+/// Keeps a frame of this lane and hands any other frame over.
+fn route(
+    lane: usize,
+    owners: &Owners,
+    out: &[Option<Producer>],
+    shared: &HandoffShared,
+    frame: &[u8],
+    deliver: &mut dyn FnMut(&[u8]),
+) {
+    match owners.owner_of(frame) {
+        Some(owner) if owner != lane => {
+            let pushed = out
+                .get(owner)
+                .and_then(Option::as_ref)
+                .is_some_and(|ring| ring.push(frame));
+            let counter = if pushed { &shared.out } else { &shared.dropped };
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+        Some(_) => deliver(frame),
+        None => {
+            shared.unowned.fetch_add(1, Ordering::Relaxed);
+            deliver(frame);
+        }
+    }
+}
+
+impl FrameIo for Steered {
+    fn queue_id(&self) -> u32 {
+        self.queues.first().map_or(0, |q| q.queue_id())
+    }
+
+    fn max_frame_len(&self) -> usize {
+        self.queues.first().map_or(0, |q| q.max_frame_len())
+    }
+
+    /// Takes the frames that other lanes handed over, then the frames of the
+    /// lane queue and of its receive only queues. Frames that the lane owns
+    /// go to `frame`, and the others go to the ring of their owner. The count
+    /// is the number of frames taken, handed over ones included.
+    fn recv_batch(&mut self, max: usize, frame: &mut dyn FnMut(&[u8])) -> io::Result<usize> {
+        let Self {
+            queues,
+            lane,
+            owners,
+            out,
+            inbound,
+            shared,
+            scratch,
+        } = self;
+        let mut total = 0;
+        for ring in inbound.iter() {
+            let mut n = 0;
+            while n < max {
+                let Some(len) = ring.pop_into(scratch) else {
+                    break;
+                };
+                n += 1;
+                shared.inbound.fetch_add(1, Ordering::Relaxed);
+                if let Some(bytes) = scratch.get(..len) {
+                    frame(bytes);
+                }
+            }
+            total += n;
+        }
+        for (i, queue) in queues.iter_mut().enumerate() {
+            let n = queue.recv_batch(max, &mut |f| {
+                route(*lane, owners, out, shared, f, frame);
+            })?;
+            if n > 0 {
+                let n64 = n as u64;
+                if let Some((_, count)) = shared.queues.get(i) {
+                    count.fetch_add(n64, Ordering::Relaxed);
+                }
+                if i > 0 {
+                    shared.rx_only.fetch_add(n64, Ordering::Relaxed);
+                }
+            }
+            total += n;
+        }
+        Ok(total)
+    }
+
+    fn send_batch_with(
+        &mut self,
+        count: usize,
+        fill: &mut dyn FnMut(usize, &mut [u8]) -> usize,
+    ) -> io::Result<usize> {
+        match self.queues.first_mut() {
+            Some(q) => q.send_batch_with(count, fill),
+            None => Ok(0),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.queues.first_mut() {
+            Some(q) => q.flush(),
+            None => Ok(()),
+        }
+    }
+
+    fn wait_readable(&mut self, timeout: Duration) -> io::Result<bool> {
+        match self.queues.first_mut() {
+            Some(q) => q.wait_readable(timeout),
+            None => Ok(false),
+        }
+    }
+
+    fn stats(&self) -> QueueStats {
+        self.queues.first().map(|q| q.stats()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ring_keeps_order_bounds_and_odd_lengths() {
+        let ring = Arc::new(Ring::new(4, 64));
+        let (p, c) = (Producer(Arc::clone(&ring)), Consumer(ring));
+        let mut buf = [0u8; 64];
+        assert_eq!(c.pop_into(&mut buf), None);
+        for len in [1usize, 7, 8, 9] {
+            assert!(p.push(&vec![len as u8; len]));
+        }
+        assert!(!p.push(&[1]), "a full ring refuses");
+        assert!(!c.0.slots.is_empty() && !p.push(&[0; 65]));
+        for len in [1usize, 7, 8, 9] {
+            assert_eq!(c.pop_into(&mut buf), Some(len));
+            assert!(buf[..len].iter().all(|b| usize::from(*b) == len));
+        }
+        assert!(p.push(&[9; 64]), "room again after the reads");
+        assert_eq!(c.pop_into(&mut buf), Some(64));
+    }
+
+    #[test]
+    fn a_ring_carries_frames_between_threads_in_order() {
+        let ring = Arc::new(Ring::new(8, 16));
+        let (p, c) = (Producer(Arc::clone(&ring)), Consumer(ring));
+        let t = std::thread::spawn(move || {
+            let mut n = 0u32;
+            while n < 20_000 {
+                let mut frame = n.to_le_bytes().to_vec();
+                frame.extend_from_slice(&n.to_be_bytes());
+                if p.push(&frame) {
+                    n += 1;
+                } else {
+                    std::hint::spin_loop();
+                }
+            }
+        });
+        let mut buf = [0u8; 16];
+        let mut next = 0u32;
+        while next < 20_000 {
+            if let Some(len) = c.pop_into(&mut buf) {
+                assert_eq!(len, 8);
+                assert_eq!(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]), next);
+                assert_eq!(u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]), next);
+                next += 1;
+            }
+        }
+        assert!(t.join().is_ok());
+    }
+}
