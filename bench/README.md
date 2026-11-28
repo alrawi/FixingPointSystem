@@ -8,6 +8,7 @@ This directory records benchmark baselines as JSON and fails a run that regresse
 | `s1_adapter.py` | Converts a Spike S1 results directory into the format below |
 | `baselines/` | Reviewed baseline files, one per suite and host |
 | `test_compare.py`, `test_s1_adapter.py` | Unit and component tests, which run no benchmark |
+| `qa06/` | The QA-06 suite: benchmark definitions and the runner for one KVM guest, kernel backend against AF_XDP (see below) |
 | `requirements.txt` | pytest, ruff, and mypy for the checks |
 
 ## Commands
@@ -177,3 +178,27 @@ A baseline changes only in a reviewed pull request that names the host and expla
 6. Open the pull request with the host details, the compare report, and the reason for the change, for example a merged optimization, a new host, or an accepted regression with its follow up issue. The reviewer checks that the raw files, the adapter output, and the baseline agree, which `make test-qa-bench` confirms.
 
 A new suite adds its own adapter next to `s1_adapter.py`, with tests, and records its first baseline the same way.
+
+## The QA-06 suite (`qa06/`)
+
+`bench/qa06/run.sh OUTDIR` measures one KVM guest with the kernel backend and then the AF_XDP backend, each forced in the plan of `fps-agent run`, and compares them with each other and with tier T1. It needs a checkout built with `cargo build --release -p fps-agent`, root (it calls `sudo -n` itself), `ip`, `ethtool`, and `ss`.
+
+```bash
+sudo -n bench/qa06/run.sh /tmp/qa06-out                  # about 12 minutes on 8 vCPU
+bench/qa06/run.sh /tmp/qa06-dry --dry-run --smoke        # plans and commands only, no root
+sudo -n bench/qa06/run.sh /tmp/qa06-smoke --smoke --steady 4 --ramp 2 --workers 2   # veth pair in a sandbox, not a result
+python3 bench/compare.py /tmp/qa06-out/af_xdp.json /tmp/qa06-out/kernel.json
+```
+
+| Benchmark | Scenario | Load | Measure | T1 target (16 vCPU) |
+|---|---|---|---|---|
+| `throughput` | 1 MiB each way per TCP session | closed loop: 16, 64, 256 flows | payload Gbit/s, both directions | 10 Gbit/s |
+| `session_rate` | 64 bytes each way, then close | open loop: 25,000, 50,000, 100,000 per second | sessions that complete per second | 100,000 per second |
+| `concurrency` | 16 bytes, hold for the whole run, 16 bytes | closed loop: 20,000, 100,000, 400,000 sessions | peak open sessions | 2,000,000 |
+| `tls` | full TLS 1.3 handshake (chrome-136, server-tls13), 64 bytes | open loop: 2,500, 10,000, 19,000 per second | handshakes per second | 19,000 per second, a proposal of Spike S2 |
+
+The guest has two ports, `eth1` for the client arm and `eth2` for the server arm, joined by an isolated L2 bridge. AF_XDP runs one agent with both sides in the namespace of the ports. A kernel socket to an address of its own host uses the loopback, so the kernel arm moves `eth1` into the namespace `fpsq6c` and `eth2` into `fpsq6s` for the run, runs a server agent in one and a client agent in the other, and moves the ports back afterwards. Nothing else on the host changes. If a run dies hard, move the ports back with `ip -n fpsq6c link set dev eth1 netns 1`, the same for `fpsq6s` and `eth2`, and delete both namespaces. The runner refuses to start while an XDP program sits on a port, unless `--detach-xdp` removes it.
+
+Options: `--steady`, `--ramp`, `--drain` (seconds, default 10, 3, 2), `--levels BENCH=a,b,c`, `--workers N` (default one per vCPU), `--benchmarks`, `--backends`, `--agent PATH`, `--client-if`, `--server-if`.
+
+Output: `kernel.json` and `af_xdp.json` in the format `fps-bench/v1` (suite `qa06-kvm`, metrics `<benchmark>.sustained` and `<benchmark>.peak`, host details, port facts, the XDP mode that the agent reported for each bound port, and every level with the load average, CPU busy and steal percentages), `summary.md` and `summary.json`, and a directory per backend with the plans, logs, and snapshot lines. A level is sustained when at most 0.1% of its sessions failed and it reached 90% of its offered load (throughput: no failures). The T1 targets are the 16 vCPU figures of the specification, and the summary says when the guest has fewer vCPUs, without scaling them. `python3 -m pytest bench/qa06` runs the tests, and `FPS_QA06_AGENT=<binary>` adds the veth smoke test as root.

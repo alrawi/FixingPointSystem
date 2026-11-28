@@ -1,0 +1,18 @@
+scenario: bulk
+description: One TCP connection that sends a block and receives a block of the same size. Throughput benchmark of QA-06.
+vars:
+  server_port: 9101
+  bytes: 1048576
+flows:
+  - id: bulk
+    module: http1
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - send: "{{ fill(vars.bytes) }}"
+      - expect: { bytes: "{{ vars.bytes }}", timeout_ms: 120000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - expect: { bytes: "{{ vars.bytes }}", timeout_ms: 120000 }
+      - send: "{{ fill(vars.bytes) }}"
+      - close: fin

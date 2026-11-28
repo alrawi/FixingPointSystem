@@ -1,0 +1,19 @@
+scenario: tls_full
+description: One TCP connection with a full TLS 1.3 handshake (client profile chrome-136, server profile server-tls13), 64 bytes each way. TLS benchmark of QA-06.
+vars:
+  server_port: 9104
+flows:
+  - id: tls
+    module: http1
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - tls_upgrade: { profile: chrome-136, server_name: www.example.test }
+      - send: "{{ fill(64) }}"
+      - expect: { bytes: 64, timeout_ms: 5000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - tls_upgrade: { profile: server-tls13 }
+      - expect: { bytes: 64, timeout_ms: 5000 }
+      - send: "{{ fill(64) }}"
+      - close: fin

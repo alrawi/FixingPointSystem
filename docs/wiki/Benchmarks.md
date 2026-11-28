@@ -52,3 +52,7 @@ The repository is public, so a self hosted runner must never run a job for a pul
 ## Refreshing a baseline
 
 A baseline changes only in a reviewed pull request that names the host and explains the change. The author commits the raw results with `host.txt`, regenerates the baseline with the adapter instead of editing numbers, attaches the compare report, and adds a new file when the host changes. The README lists the six steps.
+
+## The QA-06 suite
+
+QA-06 added `bench/qa06/`, the benchmark set for one KVM guest. `bench/qa06/run.sh OUTDIR` runs throughput, session rate, concurrency, and TLS through `fps-agent run` with the kernel backend and then the AF_XDP backend, each forced in the plan, on the two data ports `eth1` (client arm) and `eth2` (server arm) that an isolated L2 bridge joins. It records the host (kernel, CPU, vCPUs, NIC driver, queues, offloads, MTU, load average, steal time) and the XDP mode that the agent reports for each bound port, writes one `fps-bench/v1` file per backend, and prints a summary of kernel against AF_XDP and against the tier T1 targets. The T1 targets are defined for 16 vCPU, so a smaller guest shows its measurement next to the unscaled target. The TLS target is the proposal of Spike S2. The coordinator runs the script on the guest, because workers cannot reach it, and publishes the results in a later commit. The [README](https://github.com/alrawi/FixingPointSystem/blob/main/bench/README.md#the-qa-06-suite-qa06) lists the options and the output files.

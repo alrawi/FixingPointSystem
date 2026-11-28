@@ -1,0 +1,17 @@
+scenario: tiny
+description: One TCP connection with a 64 byte request and a 64 byte response. Session rate benchmark of QA-06.
+vars:
+  server_port: 9102
+flows:
+  - id: tiny
+    module: http1
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - send: "{{ fill(64) }}"
+      - expect: { bytes: 64, timeout_ms: 5000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - expect: { bytes: 64, timeout_ms: 5000 }
+      - send: "{{ fill(64) }}"
+      - close: fin
