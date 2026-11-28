@@ -1,0 +1,25 @@
+## [2026-11-28] ingest | bug 732 Diagnostics, classification of 2,000 pairs, and the median of three pairs (R3)
+
+Issue #732, acceptance of the vetting decision of 2026-11-28. Sandbox, tbf rows without netem, kernel pinned to CUBIC, one `interop_kernel` binary at a time.
+
+Diagnostics (item 1, no behaviour change). Every row of `interop_kernel` now prints, after the wire summary: `tbf_drops` in the direction of the data (read from `tc -s qdisc` of the router interface before the namespaces go), and for the own sender the `timeouts`, `fast_retransmits`, `sack_retransmits`, `sack_lost_rexmits` and `tlp_probes`, `ss_end_segments` and `ss_cause` (`train`, `delay` or `loss`, the first end of slow start), `hystart_min_rtt_us`, `broken_trains` (rounds whose ACK train a gap over 2 ms broke), `max_receive_gap_us` (largest gap between two clock readings of `receive` during slow start), and the load average. They sit in `HostCounters::slow_start` and nothing in the stack reads them. `FPS_INTEROP_ONLY` (full row names separated by `;`) runs chosen rows, for a loop.
+
+Classification (item 2): 1,000 pairs of "own client to kernel server, bottleneck with tail drop, loss switches on" and "kernel client to own server, bottleneck with tail drop", about 2.4 s a pair, host idle (load 0.4 to 1.3).
+
+| Sample | median own / kernel | p99 own / kernel | max own / kernel | own > 24 | pairs over the bound | S | O1 | O2 | X |
+|---|---|---|---|---|---|---|---|---|---|
+| own stack unoptimized | 5 / 8 | 6 / 9 | 29 / 56 | 1 | 1 (29 vs 24) | 0 | 0 | 1 | 0 |
+| own stack opt-level 3, debug assertions on | 5 / 8 | 6 / 9 | 25 / 33 | 1 | 2 (25 and 24 vs 22) | 0 | 0 | 2 | 0 |
+
+Every run above 24: unoptimized run 705: own 29, kernel 8, 30 tbf drops, 1 timeout, 4 lost retransmissions, slow start ended by loss at 45 segments (queue 22), 2 broken trains, largest gap 2.6 ms. Optimized run 467: own 25, kernel 7, 25 tbf drops, 11 lost retransmissions, no timeout, exit by ACK train at 34 segments, 2 broken trains, largest gap 3.5 ms. (Rule applied literally: O2 when a timeout or a lost retransmission occurred, so a run with lost retransmissions and no timeout counts as O2, not O1.) Class S never occurs: retransmissions never exceed drops plus probes by more than 2. The three-quantile rule of item 3 holds in both samples (median 5 <= 24, p99 6 <= 26, max 29 <= 120 and 25 <= 74); single pairs still fail in about 1 in 500 to 1,000 in both, with the host idle, so the optimized build does not remove the tail (R1 does not apply).
+
+The 92 to 131 class did not appear in 2,000 idle pairs. It appears under load (two busy loops on two CPUs, unoptimized, 200 pairs: one pair at own 95, kernel 7, 93 tbf drops, 50 lost retransmissions, exit at 43 segments by train, 1 broken train, gap 3.1 ms, load 2.8) and the kernel baseline shows it too (up to 45). Traced run (a local, uncommitted trace of every segment and ACK of the own sender, load as above, own 57): the ACKs of slow start arrive 2 to 6 ms apart (gaps of 6.0, 2.2, 3.5, 4.0 and 3.2 ms in the first 24 ms), because the pump thread and the kernel peer compete for the CPU. Each gap over 2 ms ends the ACK train of the round, and in the bad run HyStart never exited: the window grew to 73,848 bytes (51 segments) by the first loss at 24 ms, 48 segments in flight into a queue of 22, and the burst lost most of its tail: 57 segments sent again, 25 of them lost again in the still full queue (SACK recovery under a full queue). So the large class is O1 or O2 by the gap that breaks HyStart's train, not spurious: the retransmissions equal the drops.
+
+Remedy. R1 does not fit (tail present in the optimized sample), no class S, and item 3 holds by quantiles, so R2 is not required; the stated condition of R3 holds (item 3 holds, single pairs still fail). R3 is applied in `engine/fps-tcp/tests/interop_kernel.rs`: three pairs per binary run, median own <= 2 x median kernel + 8 (bound and `RETRANSMIT_FLOOR` unchanged), median own goodput >= 0.9 x median kernel goodput, all six runs printed. 100 whole-binary runs with R3, unoptimized: 100 of 100 passed (the largest own count in any single pair was 26). The R2 O1 change (restart the HyStart train after a gap over 2 ms) is not applied. It is the stack's real weakness, visible at one run in 500 to 1,000 and 1 in 100 under load, and would need a decision if the vetting agent wants the single pair to hold.
+
+Not done: the opt-level 3 whole-binary run (100 runs) of the R3 build, which CI covers; the profile override used locally was `--config 'profile.dev.package.fps-tcp-own.opt-level=3'` on the command line, with no committed profile change.
+
+### Shared page notes
+
+- Testing: `interop_kernel` prints per run the tbf drops in the data direction and the diagnostics of the own sender (`HostCounters::slow_start`), takes `FPS_INTEROP_ONLY` (full row names, `;` separated) and compares the TRN-34 rows by the median of three pairs per binary run (bug #732, R3).
+- Module Development, "Watch out for": nothing for module authors.
