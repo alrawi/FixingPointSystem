@@ -911,11 +911,17 @@ pub fn run(
         let s = &lane.stats;
         writeln!(
             log,
-            "fps-agent: datapath lane {n} tcp frames {} udp datagrams sent {} delivered {} accepted {}{}",
+            "fps-agent: datapath lane {n} tcp frames {} udp datagrams sent {} delivered {} accepted {} \
+             handoff_out {} handoff_in {} handoff_dropped {} unowned {} rx_only_frames {}{}",
             s.client.tcp + s.server.tcp,
             s.udp_client.tx_datagrams + s.udp_server.tx_datagrams,
             s.udp_client.rx_delivered + s.udp_server.rx_delivered,
             s.udp_client.rx_accepted + s.udp_server.rx_accepted,
+            s.handoff_client.handoff_out + s.handoff_server.handoff_out,
+            s.handoff_client.handoff_in + s.handoff_server.handoff_in,
+            s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped,
+            s.handoff_client.unowned + s.handoff_server.unowned,
+            s.handoff_client.rx_only_frames + s.handoff_server.rx_only_frames,
             if lane.panicked { " panicked" } else { "" }
         )?;
     }
