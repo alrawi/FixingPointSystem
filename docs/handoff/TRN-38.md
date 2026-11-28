@@ -8,9 +8,9 @@
 |---|---|
 | Issue | #748 |
 | Branch | `wp/TRN-38` |
-| Pull request | #0 |
-| Status | in progress |
-| Progress | 90% (5 of 6 plan steps) |
+| Pull request | #751 |
+| Status | ready for review |
+| Progress | 100% (6 of 6 plan steps) |
 | Current holder | claude-dbeec0, lease until 2026-11-28T21:51:18Z |
 | Last verified commit | none |
 
@@ -29,7 +29,7 @@ Each step takes at most 30 minutes of work and ends in a state that tests can ch
 - [x] 3. spreading in memory port and tests
 - [x] 4. veth tests
 - [x] 5. host test, docs, log entry
-- [ ] 6. PR and green CI
+- [x] 6. PR and green CI
 
 ## Done and verified
 
@@ -37,7 +37,7 @@ Each step takes at most 30 minutes of work and ends in a state that tests can ch
 
 ## Remaining
 
-CI result. The host test below, which only the coordinator can run.
+CI is green on 3467a8b6. The host test below, which only the coordinator can run.
 
 ## Next action
 
