@@ -40,6 +40,16 @@
 //! checksum offload of the veth pair does not matter (a kernel peer needs it
 //! off, see TRN-26).
 //!
+//! AGT-31 (bug 746): the third test joins the two ends through a bridge in a
+//! second namespace, whose ports set the receive queue of each TCP frame from
+//! the client port (`tc` `skbedit queue_mapping`, when the kernel has it, else
+//! the bridge spreads the frames as it likes). Each end has eight receive
+//! queues and the plan four workers, so the agent starts four lanes, binds the
+//! other four receive queues of each port for receive only, and the frames
+//! that arrive on a queue of another lane or on a receive only queue reach
+//! their lane through the handoff rings. The run completes every session, and
+//! the lane summary reports handoff counters above zero.
+//!
 //! AF_XDP needs root. As a normal user the test runs itself again through
 //! `sudo -n` and skips with a message when neither works. `CI=true` or
 //! `FPS_REQUIRE_AFXDP=1` turns every skip into a failure.
@@ -67,12 +77,20 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const MARK: &str = "fps-agent-afxdp ";
 const TEST: &str = "a_forced_af_xdp_run_starts_the_datapath_on_a_veth_pair";
 const TEST_V6: &str = "a_forced_af_xdp_run_over_ipv6_pools_starts_the_datapath_on_a_veth_pair";
+const TEST_SPREAD: &str =
+    "four_workers_on_ports_with_eight_receive_queues_and_foreign_frames_run_on_four_lanes";
+/// The receive queues of each end in the spreading layout.
+const SPREAD_RX: u32 = 8;
 const TEST_Q4: &str = "four_workers_on_a_veth_pair_with_four_queues_run_on_four_lanes";
 const PORT: u16 = 8080;
 
 /// The number of queues of each end of the veth pair, which is also the
 /// number of plan workers of the run (AGT-30). The parent test names it for
 /// the helper.
+fn spread_from_env() -> bool {
+    std::env::var("FPS_AGENT_AFXDP_SPREAD").is_ok_and(|v| v == "1")
+}
+
 fn queues_from_env() -> u32 {
     std::env::var("FPS_AGENT_AFXDP_QUEUES")
         .ok()
@@ -134,13 +152,20 @@ fn skip(why: &str) {
     eprintln!("skipping the AF_XDP backend test: {why}");
 }
 
-/// A network namespace with a veth pair, which `Drop` removes again.
-struct Namespace(String);
+/// Network namespaces with a veth pair in the first, which `Drop` removes
+/// again.
+struct Namespace(Vec<String>);
 
 impl Namespace {
-    fn up(name: &str, queues: u32) -> Result<Self, String> {
+    /// `dpa` and `dpb` in `name`, each end paired with the other, or (with
+    /// `bridged`) each paired with a port of a bridge in a second namespace
+    /// that picks the receive queue of the frames.
+    fn up(name: &str, queues: u32, bridged: bool) -> Result<Self, String> {
         run_cmd("ip", &["netns", "add", name])?;
-        let ns = Self(name.to_owned());
+        let ns = Self(vec![name.to_owned()]);
+        if bridged {
+            return ns.bridged(name, queues);
+        }
         let q = queues.to_string();
         run_cmd(
             "ip",
@@ -170,11 +195,111 @@ impl Namespace {
         }
         Ok(ns)
     }
+
+    fn bridged(mut self, name: &str, queues: u32) -> Result<Self, String> {
+        let bridge = format!("{name}b");
+        run_cmd("ip", &["netns", "add", &bridge])?;
+        self.0.push(bridge.clone());
+        let q = queues.to_string();
+        for (inner, outer) in [("dpa", "bra"), ("dpb", "brb")] {
+            run_cmd(
+                "ip",
+                &[
+                    "-n",
+                    name,
+                    "link",
+                    "add",
+                    "name",
+                    inner,
+                    "numtxqueues",
+                    &q,
+                    "numrxqueues",
+                    &q,
+                    "type",
+                    "veth",
+                    "peer",
+                    "name",
+                    outer,
+                    "numtxqueues",
+                    &q,
+                    "numrxqueues",
+                    &q,
+                    "netns",
+                    &bridge,
+                ],
+            )?;
+        }
+        let br = |args: &[&str]| {
+            let mut a = vec!["-n", bridge.as_str()];
+            a.extend_from_slice(args);
+            run_cmd("ip", &a)
+        };
+        br(&["link", "add", "br0", "type", "bridge"])?;
+        for p in ["bra", "brb"] {
+            br(&["link", "set", p, "master", "br0"])?;
+        }
+        for d in ["br0", "bra", "brb"] {
+            br(&["link", "set", d, "up"])?;
+        }
+        // The queue of a TCP frame is the low three bits of the client port:
+        // the source port toward the server, the destination port toward the
+        // client. Without act_skbedit the bridge chooses the queues, which the
+        // helper still sees in the handoff counters.
+        let mut mapped = true;
+        'tc: for (dev, field) in [("brb", "sport"), ("bra", "dport")] {
+            let add = [
+                "netns", "exec", &bridge, "tc", "qdisc", "add", "dev", dev, "clsact",
+            ];
+            if run_cmd("ip", &add).is_err() {
+                mapped = false;
+                break;
+            }
+            for r in 0..queues {
+                let r = r.to_string();
+                let filter = [
+                    "netns",
+                    "exec",
+                    &bridge,
+                    "tc",
+                    "filter",
+                    "add",
+                    "dev",
+                    dev,
+                    "egress",
+                    "protocol",
+                    "ip",
+                    "prio",
+                    "1",
+                    "u32",
+                    "match",
+                    "ip",
+                    field,
+                    &r,
+                    "0x7",
+                    "action",
+                    "skbedit",
+                    "queue_mapping",
+                    &r,
+                ];
+                if run_cmd("ip", &filter).is_err() {
+                    mapped = false;
+                    break 'tc;
+                }
+            }
+        }
+        eprintln!("{MARK}queue mapping by tc skbedit: {mapped}");
+        for dev in ["dpa", "dpb"] {
+            run_cmd("ip", &["-n", name, "link", "set", dev, "up"])?;
+        }
+        Ok(self)
+    }
 }
 
 impl Drop for Namespace {
     fn drop(&mut self) {
-        let _ = run_cmd("ip", &["netns", "del", &self.0]);
+        for n in &self.0 {
+            let _ = run_cmd("ip", &["netns", "del", n]);
+        }
     }
 }
 
@@ -184,12 +309,12 @@ fn contracts() -> PathBuf {
 
 #[test]
 fn a_forced_af_xdp_run_starts_the_datapath_on_a_veth_pair() {
-    drive(TEST, Family::V4, 1);
+    drive(TEST, Family::V4, 1, false);
 }
 
 #[test]
 fn a_forced_af_xdp_run_over_ipv6_pools_starts_the_datapath_on_a_veth_pair() {
-    drive(TEST_V6, Family::V6, 1);
+    drive(TEST_V6, Family::V6, 1, false);
 }
 
 /// AGT-30: the veth pair has four queues on each end and the plan four
@@ -197,13 +322,20 @@ fn a_forced_af_xdp_run_over_ipv6_pools_starts_the_datapath_on_a_veth_pair() {
 /// sessions, and the totals of the lanes match the sessions of the run.
 #[test]
 fn four_workers_on_a_veth_pair_with_four_queues_run_on_four_lanes() {
-    drive(TEST_Q4, Family::V4, 4);
+    drive(TEST_Q4, Family::V4, 4, false);
+}
+
+/// AGT-31: eight receive queues on each end, four workers, and frames that
+/// arrive on queues that the lanes do not own.
+#[test]
+fn four_workers_on_ports_with_eight_receive_queues_and_foreign_frames_run_on_four_lanes() {
+    drive(TEST_SPREAD, Family::V4, 4, true);
 }
 
 /// Runs the helper of `family` in a namespace and checks what it reports.
 /// `test` is the name of the calling test, which a run as a normal user
 /// starts again under `sudo -n`.
-fn drive(test: &str, family: Family, queues: u32) {
+fn drive(test: &str, family: Family, queues: u32, spread: bool) {
     let root = run_cmd("id", &["-u"]).is_ok_and(|s| s.trim() == "0");
     if !root {
         if run_cmd("sudo", &["-n", "true"]).is_err() {
@@ -235,23 +367,26 @@ fn drive(test: &str, family: Family, queues: u32) {
     }
     // Both tests run in one process, so the family is part of the name.
     let name = format!(
-        "ag{}{}q{queues}",
+        "ag{}{}q{queues}{}",
         std::process::id() % 100_000,
-        &family.name()[3..]
+        &family.name()[3..],
+        if spread { "s" } else { "" }
     );
-    let ns = match Namespace::up(&name, queues) {
+    let device_queues = if spread { SPREAD_RX } else { queues };
+    let ns = match Namespace::up(&name, device_queues, spread) {
         Ok(ns) => ns,
         Err(e) => return skip(&format!("the namespace did not come up: {e}")),
     };
 
     let exe = std::env::current_exe().expect("the test binary");
     let mut child = Command::new("ip")
-        .args(["netns", "exec", &ns.0])
+        .args(["netns", "exec", &ns.0[0]])
         .arg(exe)
         .args(["--ignored", "--exact", "helper_afxdp", "--nocapture"])
         .env("FPS_AGENT_AFXDP_ROLE", "run")
         .env("FPS_AGENT_AFXDP_FAMILY", family.name())
         .env("FPS_AGENT_AFXDP_QUEUES", queues.to_string())
+        .env("FPS_AGENT_AFXDP_SPREAD", if spread { "1" } else { "0" })
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
@@ -269,7 +404,7 @@ fn drive(test: &str, family: Family, queues: u32) {
     assert!(status.success(), "the helper failed: {lines:?}");
     let pools = format!("pools family={}", family.name());
     let lanes = format!("lanes started={queues} carrying={queues}");
-    for want in [
+    let mut wanted = vec![
         pools.as_str(),
         lanes.as_str(),
         "selected backend=af_xdp",
@@ -277,7 +412,11 @@ fn drive(test: &str, family: Family, queues: u32) {
         "port server0 interface dpb",
         "session bytes=4096 ok=true",
         "run outcome=pass sessions http1=",
-    ] {
+    ];
+    if spread {
+        wanted.push("handoff foreign=");
+    }
+    for want in wanted {
         assert!(
             lines.iter().any(|l| l.contains(want)),
             "no line with {want:?} in {lines:?}"
@@ -419,9 +558,13 @@ fn helper_afxdp() {
     }
     let family = Family::from_env();
     let queues = queues_from_env();
+    let spread = spread_from_env();
     // The tests run in parallel, so each shape has a plan file of its own.
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("fps-agent-afxdp-{}-q{queues}", family.name()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "fps-agent-afxdp-{}-q{queues}{}",
+        family.name(),
+        if spread { "s" } else { "" }
+    ));
     std::fs::create_dir_all(&dir).expect("plan dir");
     let path = dir.join("af_xdp_plan.json");
     std::fs::write(
@@ -488,6 +631,17 @@ fn helper_afxdp() {
         say(&format!("{port}"));
         assert_ne!(port.xdp_mode(), XdpMode::Unspecified, "{port}");
         assert_eq!(port.queues.len(), queues as usize, "{port}");
+        // The ports of the spreading layout have eight receive queues, so the
+        // four that no lane serves are bound for receive only (AGT-31). The
+        // line names them with their modes.
+        let extra = if spread {
+            (SPREAD_RX - queues) as usize
+        } else {
+            0
+        };
+        assert_eq!(port.rx_only.len(), extra, "{port}");
+        assert_eq!(port.lane_queues, (0..queues).collect::<Vec<_>>(), "{port}");
+        assert!(port.to_string().contains("rx_only "), "{port}");
     }
     // One lane per worker, each with the hosts of its worker (AGT-30).
     let layout = backend.lane_layout();
@@ -592,6 +746,19 @@ fn helper_afxdp() {
     {
         say(line);
     }
+    if spread {
+        assert!(
+            log.lines()
+                .any(|l| l.contains("bound port client0") && l.contains("rx_only 4:")),
+            "the port line names the receive only queues\n{log}"
+        );
+        assert!(
+            log.lines().any(|l| l.contains("datapath lane 0")
+                && l.contains("handoff_in ")
+                && l.contains("handoff_dropped 0")),
+            "the lane summary prints the handoff counters\n{log}"
+        );
+    }
     assert!(
         log.contains("backend af_xdp bound port client0 interface dpa"),
         "{log}"
@@ -663,6 +830,23 @@ fn helper_afxdp() {
         sent, dns_ok,
         "the lanes sent {sent} queries for {dns_ok} dns sessions"
     );
+    if spread {
+        // Frames arrived on queues of other lanes and on the receive only
+        // queues, and the lanes handed them over: nothing was dropped.
+        let sum = |f: &dyn Fn(&fps_datapath::LaneStats) -> u64| {
+            summary.lanes.iter().map(|l| f(&l.stats)).sum::<u64>()
+        };
+        let handed_in = sum(&|s| s.handoff_client.handoff_in + s.handoff_server.handoff_in);
+        let handed_out = sum(&|s| s.handoff_client.handoff_out + s.handoff_server.handoff_out);
+        let rx_only = sum(&|s| s.handoff_client.rx_only_frames + s.handoff_server.rx_only_frames);
+        let dropped = sum(&|s| s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped);
+        assert!(handed_in > 0 && handed_out > 0, "{:?}", summary.lanes);
+        assert!(rx_only > 0, "{:?}", summary.lanes);
+        assert_eq!(dropped, 0, "{:?}", summary.lanes);
+        say(&format!(
+            "handoff foreign={handed_in} rx_only={rx_only} dropped={dropped}"
+        ));
+    }
     let carrying = summary
         .lanes
         .iter()

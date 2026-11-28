@@ -71,7 +71,7 @@ use fps_backend_afxdp::{
     XdpMode as Attach,
 };
 use fps_datapath::{
-    Datapath, DatapathConfig, DatapathError, DhcpSettings, Lane, LaneReport, NeighborConfig,
+    Datapath, DatapathConfig, DatapathError, DhcpSettings, Lane, LaneReport, NeighborConfig, RxOnly,
 };
 use fps_hosts::{DhcpConfig, HostRange};
 use fps_tcp_own::{HostSlice, LeaseBoard, OsProfile, OwnConfig, Pools};
@@ -182,8 +182,15 @@ pub struct BoundPort {
     pub role: HostRole,
     /// How the XDP program is attached.
     pub attach: Attach,
-    /// The mode of each queue, in the order of the lanes.
+    /// The mode of each lane queue, in the order of the lanes.
     pub queues: Vec<BoundMode>,
+    /// The queue numbers of the lane queues, in the order of the lanes.
+    pub lane_queues: Vec<u32>,
+    /// The receive only queues (AGT-31, bug 746): every other receive queue
+    /// that the port had after the XDP program attached, as `(queue number,
+    /// bound mode)`. They take frames that the device spreads to queues that
+    /// no lane serves, and the datapath hands those to the owning lane.
+    pub rx_only: Vec<(u32, BoundMode)>,
 }
 
 impl BoundPort {
@@ -211,27 +218,37 @@ pub fn mode_of(attach: Attach, queues: &[BoundMode]) -> XdpMode {
     }
 }
 
+fn mode_name(mode: BoundMode) -> &'static str {
+    match mode {
+        BoundMode::ZeroCopy => "zerocopy",
+        BoundMode::Copy => "copy",
+    }
+}
+
 impl fmt::Display for BoundPort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let attach = match self.attach {
             Attach::Native => "native",
             Attach::Generic => "generic",
         };
-        let queues: Vec<&str> = self
-            .queues
+        let queues: Vec<&str> = self.queues.iter().map(|q| mode_name(*q)).collect();
+        let numbers: Vec<String> = self.lane_queues.iter().map(u32::to_string).collect();
+        let rx_only: Vec<String> = self
+            .rx_only
             .iter()
-            .map(|q| match q {
-                BoundMode::ZeroCopy => "zerocopy",
-                BoundMode::Copy => "copy",
-            })
+            .map(|(q, m)| format!("{q}:{}", mode_name(*m)))
             .collect();
+        // The first part keeps the form that bench/qa06 parses. The queue
+        // numbers and the receive only queues follow `xdp_driver_mode`.
         write!(
             f,
-            "port {} interface {} attach {attach} queues {} xdp_driver_mode {}",
+            "port {} interface {} attach {attach} queues {} xdp_driver_mode {} lane_queues {} rx_only {}",
             self.name,
             self.interface,
             queues.join(","),
-            self.xdp_mode().proto_name()
+            self.xdp_mode().proto_name(),
+            if numbers.is_empty() { "none".to_owned() } else { numbers.join(",") },
+            if rx_only.is_empty() { "none".to_owned() } else { rx_only.join(",") }
         )
     }
 }
@@ -661,6 +678,13 @@ fn bound(name: &str, role: HostRole, p: &OpenedPort) -> BoundPort {
         role,
         attach: p.info.xdp_mode,
         queues: p.info.queues.iter().map(|q| q.bound).collect(),
+        lane_queues: p.info.queues.iter().map(|q| q.queue_id).collect(),
+        rx_only: p
+            .info
+            .rx_only
+            .iter()
+            .map(|q| (q.queue_id, q.bound))
+            .collect(),
     }
 }
 
@@ -696,7 +720,7 @@ pub fn start_af_xdp(
             limit = limit.min(n);
         }
     }
-    let (layout_of_lanes, client, server) = loop {
+    let (layout_of_lanes, mut client, mut server) = loop {
         let layout_of_lanes = lanes::plan_lanes(plan, l.client, l.server, limit);
         let n = layout_of_lanes.lanes.len();
         let port_config = |interface: &str| PortConfig {
@@ -728,6 +752,18 @@ pub fn start_af_xdp(
         bound(&l.client.port, HostRole::Client, &client),
         bound(&l.server.port, HostRole::Server, &server),
     ];
+    // Every other receive queue of each port is bound for receive only, so a
+    // device that picks the receive queue by flow hash loses no frame (AGT-31,
+    // bug 746). The datapath hands those frames to the lane that owns them.
+    let boxed = |v: Vec<fps_backend_afxdp::AfXdpQueue>| -> Vec<Box<dyn FrameIo>> {
+        v.into_iter()
+            .map(|q| Box::new(q) as Box<dyn FrameIo>)
+            .collect()
+    };
+    let rx_only = RxOnly {
+        client: boxed(std::mem::take(&mut client.rx_only)),
+        server: boxed(std::mem::take(&mut server.rx_only)),
+    };
     let queues = client
         .queues
         .into_iter()
@@ -739,7 +775,7 @@ pub fn start_af_xdp(
             )
         })
         .collect();
-    launch(&l, layout_of_lanes, queues, ports, plan.seed)
+    launch(&l, layout_of_lanes, queues, rx_only, ports, plan.seed)
 }
 
 /// Starts the datapath of a plan on queues that the caller opened, one pair
@@ -760,12 +796,29 @@ pub fn start_on_queues(
     sides: Sides,
     queues: Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)>,
 ) -> Result<AfXdpBackend, BackendError> {
+    start_on_queues_with(plan, sides, queues, RxOnly::default())
+}
+
+/// As [`start_on_queues`], with the receive only queues of each port (AGT-31):
+/// the queues that a device spreads frames to and that no lane serves.
+/// `fps_backend_afxdp::memory::spread_pair` makes such ports in memory. The
+/// datapath hands the frames of these queues to the lane that owns them.
+///
+/// # Errors
+///
+/// As [`start_on_queues`].
+pub fn start_on_queues_with(
+    plan: &Plan,
+    sides: Sides,
+    queues: Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)>,
+    rx_only: RxOnly,
+) -> Result<AfXdpBackend, BackendError> {
     let l = layout(plan, sides)?;
     let mut queues = queues;
     let layout_of_lanes = lanes::plan_lanes(plan, l.client, l.server, queues.len().max(1));
     // A plan with fewer lanes than queue pairs leaves the last pairs unused.
     queues.truncate(layout_of_lanes.lanes.len());
-    launch(&l, layout_of_lanes, queues, Vec::new(), plan.seed)
+    launch(&l, layout_of_lanes, queues, rx_only, Vec::new(), plan.seed)
 }
 
 /// Gives each lane of `layout_of_lanes` its slices, pairs each with its queues, and
@@ -774,6 +827,7 @@ fn launch(
     l: &Layout<'_>,
     layout_of_lanes: LaneLayout,
     queues: Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)>,
+    rx_only: RxOnly,
     ports: Vec<BoundPort>,
     plan_seed: u64,
 ) -> Result<AfXdpBackend, BackendError> {
@@ -814,7 +868,7 @@ fn launch(
         })
         .collect();
     let config = datapath_config(&pools, own, plan_seed);
-    let datapath = Arc::new(Datapath::start(built, config)?);
+    let datapath = Arc::new(Datapath::start_on_queues(built, rx_only, config)?);
     // The lease phase ends before any traffic starts. It returns at once when
     // no pool leases. On a timeout the datapath stops with the error.
     datapath.wait_leases().map_err(BackendError::Leases)?;
@@ -1495,6 +1549,129 @@ mod tests {
         assert!(e.to_string().contains("at least one lane"), "{e}");
     }
 
+    /// AGT-31 (bug 746): four lanes on ports with eight receive queues, where
+    /// the device picks the receive queue by a hash and not by the lane. The
+    /// frames that reach a foreign or a receive only queue go to the owning
+    /// lane, so every session completes, and the handoff counters show it.
+    #[test]
+    fn four_lanes_on_ports_with_more_receive_queues_complete_every_session() {
+        use crate::plan::{HostRangePlan, WorkerPlan, WorkerRate};
+        use fps_backend_afxdp::memory::{spread_pair, SpreadConfig};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut p = plan();
+        p.workers = (0..4u32)
+            .map(|w| WorkerPlan {
+                worker_id: w,
+                hosts: vec![
+                    HostRangePlan {
+                        pool: "clients".into(),
+                        offset: 2 * w,
+                        count: 2,
+                    },
+                    HostRangePlan {
+                        pool: "servers".into(),
+                        offset: 2 * w,
+                        count: 2,
+                    },
+                ],
+                rates: vec![WorkerRate::default()],
+                ..WorkerPlan::default()
+            })
+            .collect();
+        let l = layout(&p, Sides::Both).unwrap();
+        let (cpool, spool) = (slice_of(l.client).unwrap(), slice_of(l.server).unwrap());
+        let (mut a, mut b) = spread_pair(SpreadConfig {
+            rx_queues: 8,
+            tx_queues: 4,
+            depth: 4096,
+            max_frame_len: 1600,
+            seed: 0x746,
+        });
+        let boxed = |v: Vec<fps_backend_afxdp::memory::SpreadQueue>| -> Vec<Box<dyn FrameIo>> {
+            v.into_iter()
+                .map(|q| Box::new(q) as Box<dyn FrameIo>)
+                .collect()
+        };
+        let rx_only = RxOnly {
+            client: boxed(std::mem::take(&mut a.rx_only)),
+            server: boxed(std::mem::take(&mut b.rx_only)),
+        };
+        let queues = a
+            .queues
+            .into_iter()
+            .zip(b.queues)
+            .map(|(c, s)| {
+                (
+                    Box::new(c) as Box<dyn FrameIo>,
+                    Box::new(s) as Box<dyn FrameIo>,
+                )
+            })
+            .collect();
+        let backend = start_on_queues_with(&p, Sides::Both, queues, rx_only).unwrap();
+        assert_eq!(backend.datapath().lanes(), 4);
+        assert_eq!(backend.lane_layout().lanes.len(), 4);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let ok = {
+            let _guard = runtime.enter();
+            let mut listener = backend.datapath().listen(8080).unwrap();
+            let connector = backend.datapath().connector();
+            runtime.block_on(async move {
+                tokio::spawn(async move {
+                    while let Ok((mut session, _)) = listener.accept().await {
+                        tokio::spawn(async move {
+                            let mut buf = [0u8; 600];
+                            if session.read_exact(&mut buf).await.is_ok() {
+                                let _ = session.write_all(&buf).await;
+                            }
+                            let mut rest = Vec::new();
+                            let _ = session.read_to_end(&mut rest).await;
+                        });
+                    }
+                });
+                let mut ok = 0u32;
+                for n in 0..64u32 {
+                    // A client host and a server host of its own lane.
+                    let (c, s) = (n % 8, 2 * ((n % 8) / 2) + (n / 8) % 2);
+                    let src = cpool.ip(c).unwrap();
+                    let dst = SocketAddr::new(spool.ip(s).unwrap(), 8080);
+                    let Ok(Ok(mut session)) =
+                        tokio::time::timeout(Duration::from_secs(5), connector.connect(src, dst))
+                            .await
+                    else {
+                        continue;
+                    };
+                    let sent = [u8::try_from(n).unwrap(); 600];
+                    let mut got = [0u8; 600];
+                    if session.write_all(&sent).await.is_ok()
+                        && session.read_exact(&mut got).await.is_ok()
+                        && got == sent
+                    {
+                        ok += 1;
+                    }
+                }
+                ok
+            })
+        };
+        let stats = backend.datapath().stats();
+        let reports = backend.stop();
+        assert!(reports.iter().all(|r| !r.panicked), "{reports:?}");
+        assert_eq!(ok, 64, "every session completes: {stats:?}");
+        let sum = |f: &dyn Fn(&fps_datapath::LaneStats) -> u64| stats.iter().map(f).sum::<u64>();
+        let handed_in = sum(&|s| s.handoff_client.handoff_in + s.handoff_server.handoff_in);
+        let rx_only_frames =
+            sum(&|s| s.handoff_client.rx_only_frames + s.handoff_server.rx_only_frames);
+        let dropped = sum(&|s| s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped);
+        assert!(handed_in > 0, "frames went to the owning lane: {stats:?}");
+        assert!(
+            rx_only_frames > 0,
+            "receive only queues took frames: {stats:?}"
+        );
+        assert_eq!(dropped, 0, "{stats:?}");
+    }
+
     #[test]
     fn a_gateway_on_a_host_pool_turns_the_next_hop_resolution_on() {
         let cases = [
@@ -1601,11 +1778,14 @@ mod tests {
             role: HostRole::Client,
             attach: Attach::Native,
             queues: vec![BoundMode::Copy],
+            lane_queues: vec![0],
+            rx_only: vec![(1, BoundMode::Copy), (2, BoundMode::ZeroCopy)],
         };
         assert_eq!(b.xdp_mode(), XdpMode::Native);
         assert_eq!(
             b.to_string(),
-            "port c interface dpa attach native queues copy xdp_driver_mode XDP_MODE_NATIVE"
+            "port c interface dpa attach native queues copy xdp_driver_mode XDP_MODE_NATIVE \
+             lane_queues 0 rx_only 1:copy,2:zerocopy"
         );
     }
 
@@ -1874,6 +2054,8 @@ mod tests {
                 role: HostRole::Server,
                 attach: Attach::Native,
                 queues: vec![BoundMode::ZeroCopy],
+                lane_queues: vec![0],
+                rx_only: Vec::new(),
             },
             BoundPort {
                 name: "c".into(),
@@ -1881,6 +2063,8 @@ mod tests {
                 role: HostRole::Client,
                 attach: Attach::Generic,
                 queues: vec![BoundMode::Copy],
+                lane_queues: vec![0],
+                rx_only: Vec::new(),
             },
         ];
         let mut with_spare = plan();
