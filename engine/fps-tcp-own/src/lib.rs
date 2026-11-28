@@ -304,6 +304,7 @@ impl Endpoint {
     /// Takes every waiting frame from the link and processes it.
     fn receive(&mut self, now: i64) -> usize {
         let Self { host, link } = self;
+        host.counters.slow_start.note_receive(now);
         let mut total = 0;
         loop {
             let taken = link

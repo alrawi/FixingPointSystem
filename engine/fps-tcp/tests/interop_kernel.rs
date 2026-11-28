@@ -295,7 +295,10 @@ fn run_scenario(index: usize, scenario: &Scenario) -> Result<Option<Row>, String
         Err(error) => return Err(format!("{}: {error}", scenario.name)),
     };
     let (run, wire) = (&result.run, &result.wire);
-    let line = wire.to_line();
+    // Bug #732: every run prints what the router dropped in the direction of
+    // the data, what the own sender's recovery and slow start did, and the
+    // load of the host, so a failure of the TRN-34 bound can be classified.
+    let line = format!("{} | {}", wire.to_line(), diagnostics(&result));
     if !run.completed {
         return Err(format!(
             "{}: the transfer did not complete: {:?}\nwire: {line}",
@@ -363,30 +366,84 @@ fn run_scenario(index: usize, scenario: &Scenario) -> Result<Option<Row>, String
     Ok(Some((text, run.goodput_mbit_per_s(), sent_again)))
 }
 
+/// The load average of the host (the three numbers of `/proc/loadavg`).
+fn load_average() -> String {
+    std::fs::read_to_string("/proc/loadavg").map_or_else(
+        |_| "unknown".into(),
+        |t| t.split_whitespace().take(3).collect::<Vec<_>>().join(" "),
+    )
+}
+
+/// What a run prints beyond the checks (bug #732): the tbf drops in the
+/// direction of the data, the diagnostics of the own sender where it sends,
+/// and the load average.
+fn diagnostics(result: &KernelInterop) -> String {
+    let drops = result
+        .tbf_drops
+        .map_or_else(|| "unknown".to_string(), |d| d.to_string());
+    let own = result
+        .own_diag
+        .map_or_else(String::new, |d| format!(" | own {}", d.to_line()));
+    format!("tbf_drops={drops}{own} | loadavg {}", load_average())
+}
+
+/// The pairs of runs of the TRN-34 rows that one run of this binary makes
+/// (bug #732, remedy R3 of the vetting decision of 2026-11-28).
+const COMPARISON_PAIRS: usize = 3;
+
+fn median_f64(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+fn median_u64(values: &mut [u64]) -> u64 {
+    values.sort_unstable();
+    values[values.len() / 2]
+}
+
 /// TRN-34: on the short tail-drop queue, the own sender with the switches on
 /// sends at most twice as many segments again as the kernel sender does (with
 /// a floor for the probing of the queue that a single run cannot avoid) and
-/// reaches at least 90 percent of its goodput.
-fn compare_with_the_kernel(measures: &[(String, f64, u64)]) -> Result<(), String> {
-    let find = |name: &str| measures.iter().find(|(n, _, _)| n == name);
-    let own = find(&format!("own client to kernel server, {SWITCHED_ROW}"));
-    let kernel = find("kernel client to own server, bottleneck with tail drop");
-    let (Some((_, own_goodput, own_sent)), Some((_, kernel_goodput, kernel_sent))) = (own, kernel)
-    else {
+/// reaches at least 90 percent of its goodput. A single pair of runs has a
+/// heavy tail on both sides (the kernel baseline too, 24 to 56 segments in
+/// about 1 run in 300, and the own sender 25 to 95 when a gap of more than 2
+/// ms breaks the ACK train of HyStart), so the statistic is the median of
+/// three pairs, and all six runs are printed. The bound is the same.
+/// The goodput in Mbit/s and the segments sent again of one run.
+type Measure = (f64, u64);
+
+fn compare_with_the_kernel(pairs: &[(Measure, Measure)]) -> Result<(), String> {
+    if pairs.is_empty() {
         return Ok(());
-    };
+    }
+    for (i, ((og, os), (kg, ks))) in pairs.iter().enumerate() {
+        println!(
+            "pair {}: the own sender with the switches on: {og:.2} Mbit/s and {os} segments sent again; the kernel sender: {kg:.2} Mbit/s and {ks}",
+            i + 1
+        );
+    }
+    let mut own_sent: Vec<u64> = pairs.iter().map(|p| p.0 .1).collect();
+    let mut kernel_sent: Vec<u64> = pairs.iter().map(|p| p.1 .1).collect();
+    let mut own_goodput: Vec<f64> = pairs.iter().map(|p| p.0 .0).collect();
+    let mut kernel_goodput: Vec<f64> = pairs.iter().map(|p| p.1 .0).collect();
+    let (own_sent, kernel_sent) = (median_u64(&mut own_sent), median_u64(&mut kernel_sent));
+    let (own_goodput, kernel_goodput) = (
+        median_f64(&mut own_goodput),
+        median_f64(&mut kernel_goodput),
+    );
     println!(
-        "the own sender with the switches on: {own_goodput:.2} Mbit/s and {own_sent} segments sent again; the kernel sender: {kernel_goodput:.2} Mbit/s and {kernel_sent}"
+        "medians of {} pairs: the own sender {own_goodput:.2} Mbit/s and {own_sent} segments sent again; the kernel sender {kernel_goodput:.2} Mbit/s and {kernel_sent}",
+        pairs.len()
     );
     let bound = 2 * kernel_sent + RETRANSMIT_FLOOR;
-    if *own_sent > bound {
+    if own_sent > bound {
         return Err(format!(
-            "the own sender sent {own_sent} segments again on the short queue, the bound is {bound} (the kernel sent {kernel_sent})"
+            "the median own sender sent {own_sent} segments again on the short queue, the bound is {bound} (the median kernel sender sent {kernel_sent})"
         ));
     }
-    if *own_goodput < 0.9 * kernel_goodput {
+    if own_goodput < 0.9 * kernel_goodput {
         return Err(format!(
-            "the own sender reached {own_goodput:.2} Mbit/s, below 90% of the {kernel_goodput:.2} Mbit/s of the kernel sender"
+            "the median own sender reached {own_goodput:.2} Mbit/s, below 90% of the {kernel_goodput:.2} Mbit/s of the median kernel sender"
         ));
     }
     Ok(())
@@ -443,13 +500,41 @@ fn run_all() -> Result<(), String> {
     remove_stale_namespaces();
     let mut rows = Vec::new();
     let mut measures: Vec<(String, f64, u64)> = Vec::new();
+    // `FPS_INTEROP_ONLY` runs only the rows whose full names it lists,
+    // separated by semicolons, for a loop of one pair of rows (bug #732).
+    let only = std::env::var("FPS_INTEROP_ONLY").unwrap_or_default();
+    let only: Vec<&str> = only.split(';').filter(|p| !p.is_empty()).collect();
     for (index, scenario) in scenarios().iter().enumerate() {
+        if !only.is_empty() && !only.contains(&scenario.name.as_str()) {
+            continue;
+        }
         if let Some((text, goodput, retransmits)) = run_scenario(index, scenario)? {
             rows.push(text);
             measures.push((scenario.name.clone(), goodput, retransmits));
         }
     }
-    compare_with_the_kernel(&measures)?;
+    // Bug #732 (R3): two more pairs of the TRN-34 rows, then the medians.
+    let own_name = format!("own client to kernel server, {SWITCHED_ROW}");
+    let kernel_name = "kernel client to own server, bottleneck with tail drop";
+    let mut pairs = Vec::new();
+    let find = |name: &str| measures.iter().find(|(n, _, _)| n == name).cloned();
+    if let (Some(o), Some(k)) = (find(&own_name), find(kernel_name)) {
+        pairs.push(((o.1, o.2), (k.1, k.2)));
+        let all = scenarios();
+        for _ in 1..COMPARISON_PAIRS {
+            let mut pair = [(0.0, 0); 2];
+            for (slot, name) in pair.iter_mut().zip([own_name.as_str(), kernel_name]) {
+                let Some(index) = all.iter().position(|s| s.name == name) else {
+                    continue;
+                };
+                if let Some((_, goodput, sent)) = run_scenario(index, &all[index])? {
+                    *slot = (goodput, sent);
+                }
+            }
+            pairs.push((pair[0], pair[1]));
+        }
+    }
+    compare_with_the_kernel(&pairs)?;
     if leftover_namespaces() {
         return Err("the namespaces were not removed".into());
     }
@@ -479,6 +564,7 @@ fn run_again_as_root() -> Result<(), String> {
         "FPS_REQUIRE_AFXDP",
         "FPS_REQUIRE_NETEM",
         "FPS_INTEROP_RESULTS",
+        "FPS_INTEROP_ONLY",
     ] {
         if let Ok(value) = std::env::var(key) {
             command.arg(format!("{key}={value}"));

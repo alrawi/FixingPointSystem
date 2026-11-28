@@ -90,6 +90,23 @@ pub struct HyStart {
     samples: u8,
     started: bool,
     found: bool,
+    /// Diagnostics only (bug #732), no effect on a decision: the sign that
+    /// ended the slow start.
+    exit: Option<HyExit>,
+    /// Diagnostics only: whether a gap over two milliseconds has already
+    /// broken the ACK train of this round.
+    round_broken: bool,
+    /// Diagnostics only: the rounds whose ACK train such a gap broke.
+    broken_rounds: u32,
+}
+
+/// The sign on which HyStart ended the slow start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HyExit {
+    /// The ACK train was longer than half the smallest round trip.
+    AckTrain,
+    /// The round trip rose above the smallest ever seen.
+    Delay,
 }
 
 /// The window below which HyStart does not decide, in segments.
@@ -118,6 +135,17 @@ impl HyStart {
         (self.delay_min != 0).then_some(self.delay_min)
     }
 
+    /// The sign that ended the slow start, once it is over (a diagnostic).
+    pub fn exit(&self) -> Option<HyExit> {
+        self.exit
+    }
+
+    /// The rounds whose ACK train a gap over two milliseconds broke (a
+    /// diagnostic).
+    pub fn broken_rounds(&self) -> u32 {
+        self.broken_rounds
+    }
+
     /// Starts over, as the kernel does when a timeout puts the connection
     /// back in slow start.
     pub fn reset(&mut self) {
@@ -133,6 +161,7 @@ impl HyStart {
         self.end_seq = snd_nxt;
         self.curr_rtt = u32::MAX;
         self.samples = 0;
+        self.round_broken = false;
     }
 
     /// An acknowledgment arrived in slow start with the window `cwnd`.
@@ -158,8 +187,12 @@ impl HyStart {
             self.last_ack = now;
             if crate::rack::since(now, self.round_start) > (delay_min >> 1) as i32 {
                 self.found = true;
+                self.exit = Some(HyExit::AckTrain);
                 return true;
             }
+        } else if !self.round_broken {
+            self.round_broken = true;
+            self.broken_rounds += 1;
         }
         // The delay: the smallest round trip of this round, once there are
         // enough samples, against the smallest ever seen.
@@ -171,6 +204,7 @@ impl HyStart {
                 let thresh = (delay_min >> 3).clamp(HYSTART_DELAY_MIN_US, HYSTART_DELAY_MAX_US);
                 if self.curr_rtt > delay_min.saturating_add(thresh) {
                     self.found = true;
+                    self.exit = Some(HyExit::Delay);
                     return true;
                 }
             }
@@ -677,6 +711,33 @@ mod tests {
             }
         }
         assert_eq!(found_at, Some(8), "{h:?}");
+    }
+
+    #[test]
+    fn a_gap_over_two_milliseconds_counts_one_broken_round_and_the_exit_names_its_sign() {
+        // Diagnostics only (bug #732).
+        let mut h = HyStart::new();
+        assert_eq!(h.exit(), None);
+        assert!(!h.on_ack(20 * MSS, MSS, &hs_ctx(0, 10_000, 0, 500_000)));
+        // Three ACKs of one round, each three milliseconds after the one
+        // before: the train is broken once, not three times.
+        for i in 1..4 {
+            let ctx = hs_ctx(i * 3_000, 10_000, 1000 * i as u32, 500_000);
+            assert!(!h.on_ack(20 * MSS, MSS, &ctx));
+        }
+        assert_eq!(h.broken_rounds(), 1);
+        assert_eq!(h.exit(), None);
+        // A new round (`snd_una` passes `end_seq`) with a gap breaks again.
+        assert!(!h.on_ack(20 * MSS, MSS, &hs_ctx(20_000, 10_000, 600_000, 900_000)));
+        assert!(!h.on_ack(20 * MSS, MSS, &hs_ctx(25_000, 10_000, 601_000, 900_000)));
+        assert_eq!(h.broken_rounds(), 2);
+        // A train ends the slow start and says so.
+        let mut t = HyStart::new();
+        t.on_ack(20 * MSS, MSS, &hs_ctx(0, 1000, 0, 50_000));
+        t.on_ack(20 * MSS, MSS, &hs_ctx(400, 1000, 1000, 50_000));
+        assert!(t.on_ack(20 * MSS, MSS, &hs_ctx(900, 1000, 2000, 50_000)));
+        assert_eq!(t.exit(), Some(HyExit::AckTrain));
+        assert_eq!(t.broken_rounds(), 0);
     }
 
     #[test]
