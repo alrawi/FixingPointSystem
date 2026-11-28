@@ -128,6 +128,7 @@ flowchart LR
   QA_06 --> TRN_31
   TRN_38 --> TRN_31
   AGT_31 --> TRN_31
+  TRN_39 --> TRN_31
   TRN_30 --> TRN_33
   TRN_33 --> TRN_34
   TRN_30 --> TRN_35
@@ -217,7 +218,7 @@ flowchart LR
 | [TRN-28](#trn-28-os-profile-options-for-the-own-stack) | OS profile options for the own stack | S | TRN-24 |  |
 | [TRN-29](#trn-29-udp-over-frameio) | UDP over FrameIo | M | TRN-21, TRN-32, TRN-27 |  |
 | [TRN-30](#trn-30-ipv6-in-the-own-stack) | IPv6 in the own stack | M | TRN-26, TRN-29 |  |
-| [TRN-31](#trn-31-the-af_xdp-transport-becomes-available) | The AF_XDP transport becomes available | S | TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31 |  |
+| [TRN-31](#trn-31-the-af_xdp-transport-becomes-available) | The AF_XDP transport becomes available | S | TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31, TRN-39 |  |
 | [TRN-33](#trn-33-the-own-stack-api-that-the-datapath-needs) | The own stack API that the datapath needs | S | TRN-30 |  |
 | [TRN-34](#trn-34-pacing-and-faster-loss-detection-in-the-own-stack) | Pacing and faster loss detection in the own stack | M | TRN-33 |  |
 | [TRN-35](#trn-35-the-own-stacks-resolve-their-next-hop) | The own stacks resolve their next hop | S | TRN-30 |  |
@@ -658,9 +659,9 @@ Acceptance.
 
 Phase 3 · size S · workstream TRN
 
-- **Depends on.** TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31
+- **Depends on.** TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31, TRN-39
 - **Paths.** `engine/fps-backend-afxdp/`
-- **Owner action.** Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and a mixed result goes to the owner. On 2026-11-28 the vetting agent read the first full run as mixed and deferred the flip to the owner, and the package is not dispatched before the owner answers.
+- **Owner action.** Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and a mixed result goes to the owner. On 2026-11-28 the vetting agent read the first full run as mixed and deferred the flip to the owner. On 2026-11-28 the owner chose option C (hold, fix, measure again, then switch under a restated rule). The flip proceeds when a new QA-06 run with the kernel arm repaired shows all of the following. AF_XDP is within 10% of the kernel backend or better on session rate and on concurrency. AF_XDP throughput is at or above 10 Gbit/s on fps-qa06, both directions added as the benchmark counts it, with no frame dropped between lanes. No AF_XDP level ends with a killed agent. The throughput gap to the kernel backend is then accepted and documented, with the kernel backend recommended for bulk throughput tests on virtio. The vetting agent decides the new run under this rule and returns to the owner only if it is mixed again.
 
 Set fps_backend_afxdp::TRANSPORT_AVAILABLE last, because the flip makes AF_XDP automatic on every host with native XDP. The vetting agent decided on 2026-11-18 that the flip waits for the kernel fallback of AGT-29, the backend report of CON-35 and CTL-55, the loss detection of TRN-34, an AF_XDP realism job for every first party module (TRN-36), lanes that follow the workers (AGT-30), and a KVM measurement of both backends (QA-06), because without them the default would refuse most plans that run today and would never have run most modules. The vetting agent decided on 2026-11-28 (bug #708) that the flip also waits for the DHCP pool of AGT-23, because dhcp_clients.yaml runs on no backend until then, and that a file which an unforced agent runs on the kernel fallback with the cause reported counts as run. The vetting agent decided on 2026-11-28 (bug #746) that the flip also waits for TRN-38 and AGT-31, because a default agent on a multi queue virtio_net port would lose most of its sessions, with one worker too. The vetting agent read the first full QA-06 run on 2026-11-28 as mixed and deferred the flip to the owner. On fps-qa06 with eight workers the forced AF_XDP backend moved 21.4 Gbit/s against 71.3 for the kernel backend, sustained the same session rate rung of 50,000 per second, and held 100,000 sessions where the kernel arm failed for a reason of its own setup. The specification names AF_XDP with copy mode fallback as the KVM default and also says that the agent selects the fastest working backend, and on this guest the two disagree for bulk transfer, which is the owner's to settle.
 

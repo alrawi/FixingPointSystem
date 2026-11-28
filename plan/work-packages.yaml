@@ -2350,9 +2350,9 @@ work_packages:
     phase: 3
     workstream: TRN
     size: S
-    depends_on: [TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31]
+    depends_on: [TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31, TRN-39]
     paths: [engine/fps-backend-afxdp/]
-    owner_action: Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and a mixed result goes to the owner. On 2026-11-28 the vetting agent read the first full run as mixed and deferred the flip to the owner, and the package is not dispatched before the owner answers.
+    owner_action: Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and a mixed result goes to the owner. On 2026-11-28 the vetting agent read the first full run as mixed and deferred the flip to the owner. On 2026-11-28 the owner chose option C (hold, fix, measure again, then switch under a restated rule). The flip proceeds when a new QA-06 run with the kernel arm repaired shows all of the following. AF_XDP is within 10% of the kernel backend or better on session rate and on concurrency. AF_XDP throughput is at or above 10 Gbit/s on fps-qa06, both directions added as the benchmark counts it, with no frame dropped between lanes. No AF_XDP level ends with a killed agent. The throughput gap to the kernel backend is then accepted and documented, with the kernel backend recommended for bulk throughput tests on virtio. The vetting agent decides the new run under this rule and returns to the owner only if it is mixed again.
     summary: >-
       Set fps_backend_afxdp::TRANSPORT_AVAILABLE last, because the flip makes AF_XDP automatic on every host with
       native XDP. The vetting agent decided on 2026-11-18 that the flip waits for the kernel fallback of AGT-29, the

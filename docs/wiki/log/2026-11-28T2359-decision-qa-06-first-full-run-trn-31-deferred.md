@@ -26,3 +26,10 @@ Under TRN-31's owner action, the flip goes to the owner and is not dispatched. T
 - **TRN-40:** AF_XDP bulk throughput on a virtio guest, after TRN-19 and TRN-39. It is not on TRN-31's path unless the owner picks A.
 
 A bug was filed for the agents killed at overload.
+
+**Owner answer (2026-11-28): option C.** TRN-31 now depends on TRN-39. Its owner action states the restated rule. The flip proceeds when a new QA-06 run, with the kernel arm repaired, shows all of:
+- AF_XDP within 10% of the kernel or better on session rate and on concurrency;
+- AF_XDP throughput of at least 10 Gbit/s on fps-qa06 (both directions added), with no frames dropped between lanes;
+- no AF_XDP level ending with a killed agent (bug #754).
+
+The throughput gap is then accepted and documented, and the kernel backend is recommended for bulk throughput on virtio. The vetting agent decides the new run under this rule.
