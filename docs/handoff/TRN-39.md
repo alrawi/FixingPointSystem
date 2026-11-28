@@ -4,9 +4,9 @@
 |---|---|
 | Issue | #755 |
 | Branch | `wp/TRN-39` |
-| Pull request | not opened yet |
-| Status | in progress (CI, then the guest runs) |
-| Progress | 85% (3 of 4 plan steps) |
+| Pull request | #757 |
+| Status | ready for review |
+| Progress | 100% (guest runs are the coordinator's) |
 | Current holder | see the status card on #755 |
 | Last verified commit | see the session log |
 
