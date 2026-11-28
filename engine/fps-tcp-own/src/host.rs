@@ -21,7 +21,7 @@ use super::net::{
 };
 use super::profile::OsProfile;
 use super::rack;
-use super::recovery::{self, AckView, Action, Recovery, TimerKind};
+use super::recovery::{self, AckView, Action, NewReno, Recovery, SlowStartEnd, TimerKind};
 use super::wire::{self, flags, Header, Options, Style};
 use super::OwnConfig;
 
@@ -502,7 +502,9 @@ fn enter_sack_recovery(conn: &mut Conn, counters: &mut HostCounters, ack: u32, l
         return false;
     };
     let flight = snd_max.wrapping_sub(snd_una);
-    if rec.cc.on_dupack_sack(ack, flight, snd_max, lost) != Action::Retransmit {
+    let action = rec.cc.on_dupack_sack(ack, flight, snd_max, lost);
+    note_slow_start(counters, &rec.cc);
+    if action != Action::Retransmit {
         return false;
     }
     // The scoreboard picks the segments. Without SACK information the first
@@ -583,6 +585,58 @@ pub struct HostCounters {
     pub hystart_exits: u64,
     /// Times that pacing held a segment back until its time.
     pub paced_waits: u64,
+    /// What the first slow start of this host looked like (bug #732).
+    pub slow_start: SlowStartDiag,
+}
+
+/// A diagnostic of the first slow start of a host, for the TRN-34 row of
+/// `interop_kernel` (bug #732). Nothing in the stack reads it: it is written
+/// where the events happen and read by the harness. A host that runs many
+/// connections keeps the first one whose slow start ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlowStartDiag {
+    /// A connection has taken an acknowledgment in slow start and the slow
+    /// start has not ended yet.
+    pub active: bool,
+    /// The window in segments at the end of the slow start and what ended it.
+    pub ended: Option<(u32, SlowStartEnd)>,
+    /// The smallest round trip of HyStart when the slow start ended, in
+    /// microseconds (0: none).
+    pub delay_min_us: u32,
+    /// The rounds whose ACK train a gap over 2 ms broke, up to the end.
+    pub broken_rounds: u32,
+    /// The largest gap between two clock readings of `receive` while the
+    /// slow start ran, in microseconds.
+    pub max_receive_gap_us: u64,
+    last_receive_us: Option<i64>,
+}
+
+impl SlowStartDiag {
+    /// Notes a clock reading of a `receive` call.
+    pub fn note_receive(&mut self, now: i64) {
+        if let Some(prev) = self.last_receive_us {
+            if self.active && self.ended.is_none() {
+                let gap = u64::try_from(now.saturating_sub(prev)).unwrap_or(0);
+                self.max_receive_gap_us = self.max_receive_gap_us.max(gap);
+            }
+        }
+        self.last_receive_us = Some(now);
+    }
+}
+
+/// Copies what the window rules of a connection know of its slow start into
+/// the diagnostic, until the slow start has ended.
+fn note_slow_start(counters: &mut HostCounters, cc: &NewReno) {
+    let d = &mut counters.slow_start;
+    if d.ended.is_some() {
+        return;
+    }
+    d.active = true;
+    if let Some(h) = cc.hystart() {
+        d.delay_min_us = h.delay_min_us().unwrap_or(0);
+        d.broken_rounds = h.broken_rounds();
+    }
+    d.ended = cc.slow_start_end();
 }
 
 /// The frames that wait for the link.
@@ -1798,6 +1852,7 @@ impl Host {
                     rec.rtx = true;
                     rec.retransmitted();
                 }
+                note_slow_start(&mut self.counters, &rec.cc);
                 if !hystart_before && rec.cc.hystart().is_some_and(|h| h.found()) {
                     self.counters.hystart_exits += 1;
                 }
@@ -1858,6 +1913,7 @@ impl Host {
                     rec.rtx = true;
                     rec.retransmitted();
                 }
+                note_slow_start(&mut self.counters, &rec.cc);
             }
         }
         // The timer follows what the scoreboard says now: the reordering
@@ -2142,12 +2198,14 @@ impl Host {
                 }
                 conn.set_rto(recovery::backoff_us(conn.rto_us(), max_rto));
                 let snd_max = conn.snd_max();
+                let mut cc_after: Option<NewReno> = None;
                 if let Some(rec) = conn.rec.as_deref_mut() {
                     // The window falls to one segment and slow start sends
                     // the flight again (RFC 5681 section 3.1, RFC 6298 rule
                     // 5.4); a segment that is sent again gives no sample.
                     rec.cc
                         .on_timeout(snd_max.wrapping_sub(conn.snd_una), snd_max);
+                    cc_after = Some(rec.cc);
                     rec.snd_max = snd_max;
                     rec.rtx = false;
                     // The receiver may have dropped what it reported
@@ -2176,6 +2234,9 @@ impl Host {
                 }
                 self.counters.retransmits += 1;
                 self.counters.timeouts += 1;
+                if let Some(cc) = &cc_after {
+                    note_slow_start(&mut self.counters, cc);
+                }
                 let deadline = now + self.conn(id).map_or(0, |c| c.rto_us());
                 self.arm(id, gen, deadline);
                 self.mark_dirty(id);
@@ -2764,6 +2825,24 @@ mod tests {
         assert_eq!(std::mem::size_of::<IpAddr>(), 17);
         assert_eq!(std::mem::size_of::<Tuple>(), 38);
         assert_eq!(std::mem::size_of::<(Tuple, u32)>(), 44);
+    }
+
+    #[test]
+    fn the_largest_gap_between_receive_readings_counts_only_during_slow_start() {
+        // Diagnostics only (bug #732).
+        let mut d = SlowStartDiag::default();
+        d.note_receive(0);
+        d.note_receive(9_000);
+        assert_eq!(d.max_receive_gap_us, 0, "no slow start yet");
+        d.active = true;
+        d.note_receive(10_000);
+        d.note_receive(10_500);
+        d.note_receive(13_500);
+        d.note_receive(14_000);
+        assert_eq!(d.max_receive_gap_us, 3_000);
+        d.ended = Some((30, SlowStartEnd::AckTrain));
+        d.note_receive(90_000);
+        assert_eq!(d.max_receive_gap_us, 3_000, "the slow start is over");
     }
 
     #[test]

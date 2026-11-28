@@ -43,9 +43,11 @@ use crate::interop::{PairAddresses, Pairing};
 use crate::netns::{
     flag, lines_of, parse_result, run_command, say, spawn_peer, NetnsError, NetnsLink,
 };
+use crate::own::host::HostCounters;
 use crate::own::{OwnConfig, OwnStack, PoolError, Pools};
 use crate::wiretap::{SharedTap, TappedFrames, WireSummary};
 use crate::workload::{drain, drain_checked, send_bulk, send_pattern, LossConfig, LossRun};
+use fps_tcp_own::recovery::SlowStartEnd;
 
 /// The pools of the own stack on the namespace link: the client host at
 /// 10.77.1.1 and the server host at 10.77.2.1, the addresses of
@@ -136,6 +138,114 @@ pub struct KernelInterop {
     pub wire: WireSummary,
     /// The segments that the own stack sent again.
     pub own_retransmits: u64,
+    /// The packets that the router's token bucket dropped in the direction of
+    /// the data, where the qdisc can be read (bug #732).
+    pub tbf_drops: Option<u64>,
+    /// What the own sender knows of its loss recovery and its first slow
+    /// start (bug #732), for a pairing in which the own stack sends.
+    pub own_diag: Option<OwnDiag>,
+}
+
+/// The diagnostics of the own sender that the TRN-34 comparison prints for
+/// every run (bug #732): the recovery counters and what the first slow start
+/// did. Nothing here changes what the stack does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnDiag {
+    /// Retransmission timeouts that fired with data in flight.
+    pub timeouts: u64,
+    /// Fast retransmits.
+    pub fast_retransmits: u64,
+    /// Segments that the scoreboard picked to send again.
+    pub sack_retransmits: u64,
+    /// Retransmissions that the scoreboard found lost again.
+    pub sack_lost_rexmits: u64,
+    /// Tail loss probes that were sent.
+    pub tlp_probes: u64,
+    /// The window in segments at the end of the first slow start.
+    pub ss_end_segments: Option<u32>,
+    /// What ended it: `train`, `delay`, or `loss`.
+    pub ss_cause: Option<&'static str>,
+    /// The smallest round trip of HyStart, in microseconds.
+    pub hystart_min_rtt_us: u32,
+    /// The rounds whose ACK train a gap over 2 ms broke.
+    pub broken_trains: u32,
+    /// The largest gap between two clock readings of `receive` during the
+    /// slow start, in microseconds.
+    pub max_receive_gap_us: u64,
+}
+
+impl OwnDiag {
+    /// The diagnostics of a host's counters.
+    pub fn of(c: &HostCounters) -> Self {
+        let s = &c.slow_start;
+        let (ss_end_segments, ss_cause) = match s.ended {
+            Some((segments, cause)) => (
+                Some(segments),
+                Some(match cause {
+                    SlowStartEnd::AckTrain => "train",
+                    SlowStartEnd::Delay => "delay",
+                    SlowStartEnd::Loss => "loss",
+                }),
+            ),
+            None => (None, None),
+        };
+        Self {
+            timeouts: c.timeouts,
+            fast_retransmits: c.fast_retransmits,
+            sack_retransmits: c.sack_retransmits,
+            sack_lost_rexmits: c.sack_lost_rexmits,
+            tlp_probes: c.tlp_probes,
+            ss_end_segments,
+            ss_cause,
+            hystart_min_rtt_us: s.delay_min_us,
+            broken_trains: s.broken_rounds,
+            max_receive_gap_us: s.max_receive_gap_us,
+        }
+    }
+
+    /// One line of `key=value` words, which [`OwnDiag::from_line`] reads.
+    pub fn to_line(&self) -> String {
+        format!(
+            "timeouts={} fast_retransmits={} sack_retransmits={} sack_lost_rexmits={} tlp_probes={} ss_end_segments={} ss_cause={} hystart_min_rtt_us={} broken_trains={} max_receive_gap_us={}",
+            self.timeouts,
+            self.fast_retransmits,
+            self.sack_retransmits,
+            self.sack_lost_rexmits,
+            self.tlp_probes,
+            self.ss_end_segments.map_or(-1, i64::from),
+            self.ss_cause.unwrap_or("none"),
+            self.hystart_min_rtt_us,
+            self.broken_trains,
+            self.max_receive_gap_us,
+        )
+    }
+
+    /// Reads the output of [`OwnDiag::to_line`].
+    pub fn from_line(line: &str) -> Option<Self> {
+        let word = |key: &str| {
+            line.split_whitespace()
+                .find_map(|w| w.strip_prefix(key)?.strip_prefix('='))
+        };
+        let number = |key: &str| word(key)?.parse::<u64>().ok();
+        let end = word("ss_end_segments")?.parse::<i64>().ok()?;
+        Some(Self {
+            timeouts: number("timeouts")?,
+            fast_retransmits: number("fast_retransmits")?,
+            sack_retransmits: number("sack_retransmits")?,
+            sack_lost_rexmits: number("sack_lost_rexmits")?,
+            tlp_probes: number("tlp_probes")?,
+            ss_end_segments: u32::try_from(end).ok(),
+            ss_cause: match word("ss_cause")? {
+                "train" => Some("train"),
+                "delay" => Some("delay"),
+                "loss" => Some("loss"),
+                _ => None,
+            },
+            hystart_min_rtt_us: u32::try_from(number("hystart_min_rtt_us")?).ok()?,
+            broken_trains: u32::try_from(number("broken_trains")?).ok()?,
+            max_receive_gap_us: number("max_receive_gap_us")?,
+        })
+    }
 }
 
 fn peer_error(what: impl Into<String>) -> NetnsError {
@@ -297,14 +407,22 @@ pub fn own_kernel_transfer(
                     l.starts_with("result ").then(|| l.to_string())
                 });
                 let wire = wire_of(&client_lines, Duration::from_secs(2));
+                let own_diag = wait_for(&client_lines, Duration::from_secs(2), |l| {
+                    OwnDiag::from_line(l.strip_prefix("diag ")?)
+                })
+                .ok();
                 let _ = client.kill();
                 let _ = client.wait();
                 let line = outcome?;
                 let run = parse_result(&line, started.elapsed())?;
+                // Data leaves the router towards the server on `rs`.
+                let tbf_drops = ns.qdisc_drops("rs");
                 Ok(KernelInterop {
                     own_retransmits: run.retransmits,
                     run,
                     wire: wire?,
+                    tbf_drops,
+                    own_diag,
                 })
             })();
             let _ = server.kill();
@@ -336,10 +454,14 @@ pub fn own_kernel_transfer(
                     l.strip_prefix("own_retransmits=")?.parse().ok()
                 })
                 .unwrap_or(0);
+                // Data leaves the router towards the client on `rc`.
+                let tbf_drops = ns.qdisc_drops("rc");
                 Ok(KernelInterop {
                     run,
                     wire,
                     own_retransmits,
+                    tbf_drops,
+                    own_diag: None,
                 })
             })();
             let _ = own.kill();
@@ -485,7 +607,8 @@ async fn own_send(
         Ok::<_, io::Error>((u64::from_be_bytes(answer), first_write.elapsed()))
     };
     let outcome = tokio::time::timeout(timeout, transfer).await;
-    let retransmits = stack.counters().client.retransmits;
+    let counters = stack.counters().client;
+    let retransmits = counters.retransmits;
     match outcome {
         Ok(Ok((confirmed, elapsed))) => say(&format!(
             "result completed={} confirmed={confirmed} elapsed_us={} retransmits={retransmits}",
@@ -506,6 +629,7 @@ async fn own_send(
     }
     // The parent reads the result first and the tap after it.
     say(&format!("wire {}", tap.summary().to_line()));
+    say(&format!("diag {}", OwnDiag::of(&counters).to_line()));
     Ok(())
 }
 
@@ -546,4 +670,31 @@ async fn own_serve(
         Err(_) => eprintln!("peer own-server: no connection before the timeout"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_diagnostics_of_the_own_sender_survive_a_line() {
+        let mut counters = HostCounters {
+            timeouts: 1,
+            fast_retransmits: 2,
+            sack_retransmits: 3,
+            sack_lost_rexmits: 4,
+            tlp_probes: 5,
+            ..HostCounters::default()
+        };
+        let none = OwnDiag::of(&counters);
+        assert_eq!(none.ss_end_segments, None);
+        assert_eq!(OwnDiag::from_line(&none.to_line()), Some(none));
+        counters.slow_start.ended = Some((31, SlowStartEnd::Delay));
+        counters.slow_start.delay_min_us = 180;
+        counters.slow_start.broken_rounds = 2;
+        counters.slow_start.max_receive_gap_us = 2_600;
+        let some = OwnDiag::of(&counters);
+        assert_eq!(some.ss_cause, Some("delay"));
+        assert_eq!(OwnDiag::from_line(&some.to_line()), Some(some));
+    }
 }

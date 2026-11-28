@@ -295,7 +295,10 @@ fn run_scenario(index: usize, scenario: &Scenario) -> Result<Option<Row>, String
         Err(error) => return Err(format!("{}: {error}", scenario.name)),
     };
     let (run, wire) = (&result.run, &result.wire);
-    let line = wire.to_line();
+    // Bug #732: every run prints what the router dropped in the direction of
+    // the data, what the own sender's recovery and slow start did, and the
+    // load of the host, so a failure of the TRN-34 bound can be classified.
+    let line = format!("{} | {}", wire.to_line(), diagnostics(&result));
     if !run.completed {
         return Err(format!(
             "{}: the transfer did not complete: {:?}\nwire: {line}",
@@ -361,6 +364,27 @@ fn run_scenario(index: usize, scenario: &Scenario) -> Result<Option<Row>, String
     );
     println!("ok {text}");
     Ok(Some((text, run.goodput_mbit_per_s(), sent_again)))
+}
+
+/// The load average of the host (the three numbers of `/proc/loadavg`).
+fn load_average() -> String {
+    std::fs::read_to_string("/proc/loadavg").map_or_else(
+        |_| "unknown".into(),
+        |t| t.split_whitespace().take(3).collect::<Vec<_>>().join(" "),
+    )
+}
+
+/// What a run prints beyond the checks (bug #732): the tbf drops in the
+/// direction of the data, the diagnostics of the own sender where it sends,
+/// and the load average.
+fn diagnostics(result: &KernelInterop) -> String {
+    let drops = result
+        .tbf_drops
+        .map_or_else(|| "unknown".to_string(), |d| d.to_string());
+    let own = result
+        .own_diag
+        .map_or_else(String::new, |d| format!(" | own {}", d.to_line()));
+    format!("tbf_drops={drops}{own} | loadavg {}", load_average())
 }
 
 /// TRN-34: on the short tail-drop queue, the own sender with the switches on
@@ -443,7 +467,14 @@ fn run_all() -> Result<(), String> {
     remove_stale_namespaces();
     let mut rows = Vec::new();
     let mut measures: Vec<(String, f64, u64)> = Vec::new();
+    // `FPS_INTEROP_ONLY` runs only the rows whose full names it lists,
+    // separated by semicolons, for a loop of one pair of rows (bug #732).
+    let only = std::env::var("FPS_INTEROP_ONLY").unwrap_or_default();
+    let only: Vec<&str> = only.split(';').filter(|p| !p.is_empty()).collect();
     for (index, scenario) in scenarios().iter().enumerate() {
+        if !only.is_empty() && !only.contains(&scenario.name.as_str()) {
+            continue;
+        }
         if let Some((text, goodput, retransmits)) = run_scenario(index, scenario)? {
             rows.push(text);
             measures.push((scenario.name.clone(), goodput, retransmits));
@@ -479,6 +510,7 @@ fn run_again_as_root() -> Result<(), String> {
         "FPS_REQUIRE_AFXDP",
         "FPS_REQUIRE_NETEM",
         "FPS_INTEROP_RESULTS",
+        "FPS_INTEROP_ONLY",
     ] {
         if let Ok(value) = std::env::var(key) {
             command.arg(format!("{key}={value}"));

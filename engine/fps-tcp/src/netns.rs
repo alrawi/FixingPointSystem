@@ -239,6 +239,26 @@ impl NetnsLink {
         Ok(())
     }
 
+    /// The packets that the root qdisc of the router interface `dev` (`rc` or
+    /// `rs`) has dropped so far, as `tc -s qdisc` reports them, or `None`
+    /// when the qdisc cannot be read (bug #732).
+    pub fn qdisc_drops(&self, dev: &str) -> Option<u64> {
+        let text = run_command(Command::new("ip").args([
+            "netns",
+            "exec",
+            &self.router,
+            "tc",
+            "-s",
+            "qdisc",
+            "show",
+            "dev",
+            dev,
+        ]))
+        .ok()?;
+        let after = text.split("(dropped ").nth(1)?;
+        after.split(',').next()?.trim().parse().ok()
+    }
+
     /// Gives the router interface `dev` (`rc` or `rs`) the MAC address `mac`,
     /// which the own stack uses as the next hop of its frames: it has no ARP
     /// requests of its own and takes the MAC address of a neighbor from its

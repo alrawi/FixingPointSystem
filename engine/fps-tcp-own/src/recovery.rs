@@ -143,6 +143,20 @@ pub struct NewReno {
     /// HyStart (TRN-34), which ends the slow start of CUBIC early, when the
     /// stack is configured for it.
     hystart: Option<HyStart>,
+    /// Diagnostics only (bug #732): the window in segments and the cause at
+    /// the first end of a slow start of this connection.
+    ss_end: Option<(u32, SlowStartEnd)>,
+}
+
+/// What ended the first slow start of a connection (a diagnostic).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlowStartEnd {
+    /// HyStart: the ACK train was long.
+    AckTrain,
+    /// HyStart: the round trip rose.
+    Delay,
+    /// A loss: a fast retransmit, a SACK recovery, or a timeout.
+    Loss,
 }
 
 /// The choice of congestion control in the stack configuration.
@@ -193,6 +207,20 @@ impl NewReno {
             sack: false,
             cubic: None,
             hystart: None,
+            ss_end: None,
+        }
+    }
+
+    /// The window in segments and the cause at the first end of a slow start
+    /// of this connection, once it ended (a diagnostic, bug #732).
+    pub fn slow_start_end(&self) -> Option<(u32, SlowStartEnd)> {
+        self.ss_end
+    }
+
+    /// Notes the first end of a slow start, at the current window.
+    fn note_slow_start_end(&mut self, cause: SlowStartEnd) {
+        if self.ss_end.is_none() {
+            self.ss_end = Some((self.cwnd / self.mss, cause));
         }
     }
 
@@ -301,6 +329,7 @@ impl NewReno {
         } else if self.dupacks != DUPACK_THRESHOLD {
             return Action::None;
         }
+        self.note_slow_start_end(SlowStartEnd::Loss);
         self.ssthresh = self.event_ssthresh(flight);
         self.recover = snd_max;
         self.has_recover = true;
@@ -323,6 +352,7 @@ impl NewReno {
         if self.has_recover && seq_lt(ack, self.recover) {
             return Action::None;
         }
+        self.note_slow_start_end(SlowStartEnd::Loss);
         self.ssthresh = self.event_ssthresh(flight);
         self.cwnd = self.ssthresh;
         self.recover = snd_max;
@@ -415,6 +445,11 @@ impl NewReno {
                 // acknowledgment is congestion avoidance.
                 if h.on_ack(self.cwnd, self.mss, ctx) {
                     self.ssthresh = self.cwnd;
+                    let cause = match h.exit() {
+                        Some(crate::cubic::HyExit::Delay) => SlowStartEnd::Delay,
+                        _ => SlowStartEnd::AckTrain,
+                    };
+                    self.note_slow_start_end(cause);
                 }
             }
             let room = self.ssthresh - self.cwnd;
@@ -446,6 +481,7 @@ impl NewReno {
     /// highest sequence number so that duplicate acknowledgments of the old
     /// flight do not start another recovery.
     pub fn on_timeout(&mut self, flight: u32, snd_max: u32) {
+        self.note_slow_start_end(SlowStartEnd::Loss);
         let (cwnd, was_recovery) = (self.cwnd, self.in_recovery);
         self.ssthresh = match self.cubic.as_mut() {
             // A timeout in a recovery never raises the threshold that the
@@ -1749,6 +1785,67 @@ mod tests {
         let before = cc.cwnd();
         cc.on_new_ack_at(3 * M, M, &ctx(1_000, 3 * M));
         assert!(cc.cwnd() < before + M / 2, "{} {before}", cc.cwnd());
+    }
+
+    #[test]
+    fn the_first_end_of_slow_start_is_noted_with_its_window_and_its_cause() {
+        // Diagnostics only (bug #732): a train of HyStart, a delay, a loss by
+        // duplicate acknowledgments, and a timeout, each the first end only.
+        let ack = |now_us: i64, una: u32, rtt_us: u32| AckContext {
+            now_us,
+            srtt_us: Some(1000),
+            flight: 10 * M,
+            rtt_us,
+            snd_una: una,
+            snd_nxt: 500 * M,
+        };
+        let mut train = cubic(20);
+        train.enable_hystart();
+        assert_eq!(train.slow_start_end(), None);
+        train.on_new_ack_at(M, M, &ack(0, M, 1000));
+        train.on_new_ack_at(2 * M, M, &ack(900, 2 * M, 1000));
+        let (segments, cause) = train.slow_start_end().expect("ended");
+        assert_eq!(cause, SlowStartEnd::AckTrain);
+        assert!((20..24).contains(&segments), "{segments}");
+        // A timeout after it does not replace it.
+        train.on_timeout(30 * M, 40 * M);
+        assert_eq!(train.slow_start_end(), Some((segments, cause)));
+
+        let mut delay = cubic(20);
+        delay.enable_hystart();
+        let round = |now_us: i64, una: u32, snd_nxt: u32, rtt_us: u32| AckContext {
+            now_us,
+            srtt_us: Some(1000),
+            flight: 10 * M,
+            rtt_us,
+            snd_una: una,
+            snd_nxt,
+        };
+        // Round one gives the smallest round trip of 10 ms. Round two begins
+        // when `snd_una` passes 10,000. Its acknowledgments are 3 ms apart, so
+        // there is no train, and each reads 20 ms.
+        delay.on_new_ack_at(M, M, &round(0, M, 10_000, 10_000));
+        let mut t = 0;
+        for i in 0..12u32 {
+            t += 3_000;
+            let una = 10_001 + i * 100;
+            delay.on_new_ack_at(una, 100, &round(t, una, 90_000, 20_000));
+        }
+        assert_eq!(
+            delay.slow_start_end().map(|e| e.1),
+            Some(SlowStartEnd::Delay)
+        );
+
+        let mut dup = cubic(20);
+        dup.on_dupack(5000, 8 * M, 13_000);
+        dup.on_dupack(5000, 8 * M, 13_000);
+        assert_eq!(dup.slow_start_end(), None);
+        dup.on_dupack(5000, 8 * M, 13_000);
+        assert_eq!(dup.slow_start_end(), Some((20, SlowStartEnd::Loss)));
+
+        let mut rto = cubic(12);
+        rto.on_timeout(12 * M, 20_000);
+        assert_eq!(rto.slow_start_end(), Some((12, SlowStartEnd::Loss)));
     }
 
     #[test]
