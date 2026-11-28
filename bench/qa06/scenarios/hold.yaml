@@ -1,0 +1,23 @@
+scenario: hold
+description: One TCP connection that exchanges 16 bytes, stays open for hold_ms, and closes. Concurrency benchmark of QA-06.
+vars:
+  server_port: 9103
+  hold_ms: 13000
+flows:
+  - id: hold
+    module: http1
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - send: "{{ fill(16) }}"
+      - expect: { bytes: 16, timeout_ms: 30000 }
+      - delay: { ms: "{{ vars.hold_ms }}" }
+      - send: "{{ fill(16) }}"
+      - expect: { bytes: 16, timeout_ms: 30000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - expect: { bytes: 16, timeout_ms: 30000 }
+      - send: "{{ fill(16) }}"
+      - expect: { bytes: 16, timeout_ms: 300000 }
+      - send: "{{ fill(16) }}"
+      - close: fin
