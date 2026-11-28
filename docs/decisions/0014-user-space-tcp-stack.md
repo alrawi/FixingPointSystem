@@ -1,6 +1,6 @@
 # D14. User space TCP stack for the AF_XDP backend
 
-- Status: Accepted (vetting agent under D13, 2026-11-17). Proposed by TRN-10.
+- Status: Accepted (vetting agent under D13, 2026-11-17). Proposed by TRN-10. Updated after SPK-05 (vetting agent under D13, 2026-11-28).
 - Date: 2026-11-17
 - Deciders: vetting agent under decision D13 (technical decision record), unless the open questions at the end are answered "defer to owner"
 
@@ -108,7 +108,7 @@ We propose the following, in this order of preference.
 
 1. **The AF_XDP backend (TRN-12) runs the own stack of TRN-18, extended with loss recovery and congestion control.** The own stack keeps one flat cost per event: a slab connection of about 230 B, a timer heap with one entry per active connection, and an idle poll that does not walk the sockets. It holds 1,000,629 sockets at 229 B each and still gives 56,000 probe sessions per second with all of them open. The tier T1 target of 2,000,000 concurrent sessions per agent is 125,000 sockets per core at 16 vCPU, which costs about 29 MB per core on the own stack and 200 MB per core on smoltcp with 512 B buffers. The T1 rate of 100,000 new sessions per second is about 6,250 per core, which the own stack passes by a factor of five with all million sockets open, while one smoltcp set with 1,000 sockets gives 4,600 probe sessions per second. The numbers are for a lossless in memory link, so they do not prove the target, and TRN-12 measures it.
 2. **smoltcp stays in the harness as a reference and a test oracle, not in the engine.** It is the fastest stack with few sockets, it already has the features that the own stack lacks (window scaling, selective acknowledgment, an out of order queue, delayed acknowledgment, a round trip estimator, fast retransmit, and optional Reno and CUBIC through the Cargo features `socket-tcp-reno` and `socket-tcp-cubic`, which the harness does not enable), and the interop tests of the own stack can run against it over a lossy link. Because 0BSD allows copying, the follow-up packages may port its self contained parts (the congestion control modules and the segment assembler) into the own stack, after a read of each file, instead of writing them again.
-3. **The hybrid in the other direction is the fallback.** If the loss recovery package for the own stack does not pass its interop and loss tests within its size, TRN-12 switches to smoltcp behind a flow table and a timer wheel of our own, with sets of at most a few hundred sockets and a scheduler that polls only the sets that have work. This record does not choose it, because the measurements show that smoltcp needs that machinery around it to reach the T1 socket count. The fallback is unverified: we have not checked that smoltcp's socket can run outside its interface loop. A one day spike under `spikes/` answers that question early, in parallel with the loss recovery work, so the fallback is known to work before it is needed.
+3. **The hybrid in the other direction is the fallback.** If the loss recovery package for the own stack does not pass its interop and loss tests within its size, TRN-12 switches to smoltcp behind a flow table and a timer wheel of our own, with sets of at most a few hundred sockets and a scheduler that polls only the sets that have work. This record does not choose it, because the measurements show that smoltcp needs that machinery around it to reach the T1 socket count. The fallback is unverified: we have not checked that smoltcp's socket can run outside its interface loop. A one day spike under `spikes/` answers that question early, in parallel with the loss recovery work, so the fallback is known to work before it is needed. SPK-05 ran that spike on 2026-11-28. The mechanism works, with one socket per set instead of sets of a few hundred sockets, and memory per socket is its open risk. See the update after SPK-05 below.
 4. **F-Stack is not a candidate for the AF_XDP backend** and stays with TRN-13 for tier T2, when a host exists.
 
 ### Why the own stack and not smoltcp
@@ -136,7 +136,7 @@ The own stack wins on the property that the tier targets depend on and loses on 
   6. **Own stack on AF_XDP queues** through `OwnStack::with_links` (TRN-12 proper, after TRN-11), with one stack per worker and the engine's flow steering to the right queue.
   7. **OS profile options** for the own stack (initial window, MSS, options order, timestamps, window scale), against the capture checks that the TLS and profile tests already use.
   8. **Agent wiring** (`engine/fps-agent/`, `controller/internal/wiring/`), as TRN-12 already lists.
-  9. **Fallback spike**, a one day spike under `spikes/` that runs early: can a smoltcp socket run behind our flow table and timer wheel, outside its interface loop?
+  9. **Fallback spike**, a one day spike under `spikes/` that runs early: can a smoltcp socket run behind our flow table and timer wheel, outside its interface loop? Done by SPK-05, see the update below.
 - The first item of the list needs no decision beyond this record and unlocks the others, and items 2 to 4 are independent of each other once the loss link exists.
 - The decision does not touch the kernel backend, which stays first and which is the reference of every comparison.
 - smoltcp stays a dependency of `fps-tcp` (the harness), so `cargo deny check` keeps passing and the license note above holds.
@@ -151,6 +151,22 @@ The numbers of this record are from the sandbox. The relay account of fat-nuc ha
 - the kernel reaches 1,000,000 sockets with a rate and a memory cost that make the user space stack hard to justify outside the AF_XDP case (a question for the owner, see below).
 
 Otherwise the decision stands, and the loss measurements of the follow-up package 1 are the next evidence.
+
+## Update after SPK-05 (2026-11-28)
+
+Vetting agent under D13, issue #742. This update records evidence about the fallback of item 3. It does not change the order of the decision, decision D1, or a tier target, and it answers neither open question for the owner.
+
+SPK-05 (`spikes/s5-smoltcp-flow-table/RESULTS.md`) answered the question that item 3 left open. Its numbers are from the 2 vCPU sandbox under load from other workers, on one thread, in virtual time, with both ends of each connection in one process. smoltcp ran with 1 KiB receive and 1 KiB transmit buffers, no window scaling, and Reno and CUBIC off.
+
+- **The mechanism works.** smoltcp 0.14 keeps the socket methods that process and build a segment `pub(crate)`, so a socket cannot be driven directly. The public way in is `Interface::poll_ingress_single`, `poll_egress`, and `poll_at`, each on a `SocketSet`. The prototype shares one `Interface` per worker and gives every flow a `SocketSet` of one socket, behind a hash map on the 4-tuple and a hashed timer wheel of our own, and never calls `Interface::poll`. Handshake, echo, a retransmission that the wheel drives, and close with TIME-WAIT passed from 1 to 64,000 connections with every byte checked.
+- **One socket per set replaces the "sets of at most a few hundred sockets" of item 3.** At about 22 ns per socket per poll, a set of 300 sockets costs about 6.6 us per event, about ten times the set of one.
+- **Cost of an event.** With 16,000 connections (16,000 sockets in each of the two tables), a frame given to a flow costs 0.67 to 0.85 us in the mean and 0.37 to 0.44 us at the median. One turn of the interface loop over a set of 16,000 sockets costs 927 to 935 us.
+- **The cost is not flat.** It grows from 0.13 us at 100 connections to 0.69 us at 16,000 and 1.22 us at 64,000 (one run), and the spike did not isolate the cause. The criterion "cost of one event as sockets grow" in the table above still favors the own stack, and the fallback has no number above 64,000 connections.
+- **Memory is the open risk of the fallback.** The resident set grew by about 4.0 KB per socket, of which the spike explains about 2.6 KB, against 229 B for the own stack. smoltcp fixes the buffers of a socket when it creates the socket, so the figure is for 1 KiB buffers, and larger buffers add to every socket. For the count of open question 2 (4,000,000 sockets for 2,000,000 sessions with both ends on one agent) this is 10 to 16 GB at these buffer sizes, against about 0.9 GB for the own stack.
+- **What an implementation of the fallback needs.** A limit on the timer entries that one tick runs, or jitter in the deadlines: 16,000 timers that fell due in one tick took 3.0 to 3.6 ms. A flow table sized in advance: the slowest event of each run, 3.5 ms, was the growth of the hash map. A backlog limit or SYN cookies: a SYN allocates a socket and its buffers before any check. A choice about lazy cancellation: 64,000 of 80,000 timer fires found no work, at 0.1 to 0.2 us each.
+- **Not tested.** Loss beyond one dropped request per flow, delay, reordering, congestion control, window scaling, selective acknowledgment, a real link, several workers, and OS profile options.
+
+What this changes. The sentence of item 3 that the fallback is unverified no longer holds: the mechanism is verified, and its memory and its cost at the socket count of tier T1 are not. The condition of item 3 for taking the fallback is unchanged. Before TRN-12 could switch to it, a package measures the memory per socket with the buffers that the throughput of tier T1 needs and returns to the vetting agent. If that memory bears on whether the target of 2,000,000 concurrent sessions holds, the switch goes to the owner together with open question 2.
 
 ## Open questions for the owner
 
