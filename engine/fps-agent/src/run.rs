@@ -912,7 +912,9 @@ pub fn run(
         writeln!(
             log,
             "fps-agent: datapath lane {n} tcp frames {} udp datagrams sent {} delivered {} accepted {} \
-             handoff_out {} handoff_in {} handoff_dropped {} unowned {} rx_only_frames {}{}",
+             handoff_out {} handoff_in {} handoff_dropped {} unowned {} rx_only_frames {} \
+             ring_high_water {} dropped_owner_idle {} drop_owner_age_max_us {} \
+             kernel_rx_dropped {} kernel_rx_ring_full {} kernel_rx_fill_empty {}{}",
             s.client.tcp + s.server.tcp,
             s.udp_client.tx_datagrams + s.udp_server.tx_datagrams,
             s.udp_client.rx_delivered + s.udp_server.rx_delivered,
@@ -922,6 +924,18 @@ pub fn run(
             s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped,
             s.handoff_client.unowned + s.handoff_server.unowned,
             s.handoff_client.rx_only_frames + s.handoff_server.rx_only_frames,
+            [&s.handoff_client, &s.handoff_server]
+                .iter()
+                .flat_map(|h| h.ring_high_water.iter().map(|(_, n)| *n))
+                .max()
+                .unwrap_or(0),
+            s.handoff_client.dropped_owner_idle + s.handoff_server.dropped_owner_idle,
+            s.handoff_client
+                .drop_owner_age_max_us
+                .max(s.handoff_server.drop_owner_age_max_us),
+            kernel_sum(s, |k| k.rx_dropped),
+            kernel_sum(s, |k| k.rx_ring_full),
+            kernel_sum(s, |k| k.rx_fill_ring_empty_descs),
             if lane.panicked { " panicked" } else { "" }
         )?;
     }
@@ -961,4 +975,17 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     Ok(file)
+}
+
+/// The sum of one kernel socket counter over every queue of both arms of a
+/// lane (TRN-39).
+fn kernel_sum(
+    s: &fps_datapath::LaneStats,
+    field: impl Fn(&fps_backend_afxdp::KernelCounters) -> u64,
+) -> u64 {
+    [&s.handoff_client, &s.handoff_server]
+        .iter()
+        .flat_map(|h| h.kernel.iter())
+        .map(|(_, k)| field(k))
+        .sum()
 }
