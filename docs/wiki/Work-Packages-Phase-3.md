@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 52 work packages. Packages marked critical path gate the phase.
+This page lists 54 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -54,7 +54,9 @@ flowchart LR
   TRN_17["TRN-17<br/>TCP stack bench harness with a kernel reference stack"]
   TRN_20["TRN-20<br/>smoltcp on the TCP stack bench harness"]
   TRN_18["TRN-18<br/>A minimal own TCP stack on the bench harness"]
-  TRN_19["TRN-19<br/>AF_XDP rate between two KVM guests"]
+  TRN_19["TRN-19<br/>AF_XDP frame rate on a KVM guest"]
+  TRN_38["TRN-38<br/>Lanes take the frames of every receive queue"]
+  AGT_31["AGT-31<br/>The agent opens every receive queue of its ports"]
   HST_04["HST-04<br/>DHCP for user space backends"]
   AGT_22["AGT-22<br/>The agent selects and reports its backend"]
   AGT_23["AGT-23<br/>The agent leases the addresses of a DHCP pool"]
@@ -122,6 +124,8 @@ flowchart LR
   CTL_55 --> TRN_31
   CON_35 --> TRN_31
   QA_06 --> TRN_31
+  TRN_38 --> TRN_31
+  AGT_31 --> TRN_31
   TRN_30 --> TRN_33
   TRN_33 --> TRN_34
   TRN_30 --> TRN_35
@@ -158,6 +162,7 @@ flowchart LR
   TRN_12 --> QA_06
   TRN_34 --> QA_06
   AGT_30 --> QA_06
+  AGT_31 --> QA_06
   QA_06 --> QA_07
   CTL_16 --> QA_07
   UI_07 --> QA_07
@@ -166,6 +171,11 @@ flowchart LR
   TRN_17 --> TRN_20
   TRN_17 --> TRN_18
   TRN_11 --> TRN_19
+  TRN_38 --> TRN_19
+  TRN_27 --> TRN_38
+  TRN_37 --> TRN_38
+  AGT_30 --> AGT_31
+  TRN_38 --> AGT_31
   HST_03 --> HST_04
   CON_34 --> HST_04
   TRN_14 --> AGT_22
@@ -201,7 +211,7 @@ flowchart LR
 | [TRN-28](#trn-28-os-profile-options-for-the-own-stack) | OS profile options for the own stack | S | TRN-24 |  |
 | [TRN-29](#trn-29-udp-over-frameio) | UDP over FrameIo | M | TRN-21, TRN-32, TRN-27 |  |
 | [TRN-30](#trn-30-ipv6-in-the-own-stack) | IPv6 in the own stack | M | TRN-26, TRN-29 |  |
-| [TRN-31](#trn-31-the-af_xdp-transport-becomes-available) | The AF_XDP transport becomes available | S | TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06 |  |
+| [TRN-31](#trn-31-the-af_xdp-transport-becomes-available) | The AF_XDP transport becomes available | S | TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31 |  |
 | [TRN-33](#trn-33-the-own-stack-api-that-the-datapath-needs) | The own stack API that the datapath needs | S | TRN-30 |  |
 | [TRN-34](#trn-34-pacing-and-faster-loss-detection-in-the-own-stack) | Pacing and faster loss detection in the own stack | M | TRN-33 |  |
 | [TRN-35](#trn-35-the-own-stacks-resolve-their-next-hop) | The own stacks resolve their next hop | S | TRN-30 |  |
@@ -224,12 +234,14 @@ flowchart LR
 | [TRN-14](#trn-14-backend-selection-at-boot) | Backend selection at boot | S | TRN-11, AGT-03 |  |
 | [CTL-16](#ctl-16-multi-agent-runs) | Multi agent runs | M | CTL-07, CTL-08, CTL-12 |  |
 | [UI-07](#ui-07-web-ui-end-to-end-suite) | Web UI end to end suite | M | UI-03, UI-04, UI-05, UI-06, CTL-08 |  |
-| [QA-06](#qa-06-benchmark-suite-per-hypervisor) | Benchmark suite per hypervisor | M | TRN-14, QA-03, AGT-22, TRN-12, TRN-34, AGT-30 |  |
+| [QA-06](#qa-06-benchmark-suite-per-hypervisor) | Benchmark suite per hypervisor | M | TRN-14, QA-03, AGT-22, TRN-12, TRN-34, AGT-30, AGT-31 |  |
 | [QA-07](#qa-07-gate-3-acceptance-suite) | Gate 3 acceptance suite | M | QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03 | yes |
 | [TRN-17](#trn-17-tcp-stack-bench-harness-with-a-kernel-reference-stack) | TCP stack bench harness with a kernel reference stack | M | TRN-01 |  |
 | [TRN-20](#trn-20-smoltcp-on-the-tcp-stack-bench-harness) | smoltcp on the TCP stack bench harness | S | TRN-17 |  |
 | [TRN-18](#trn-18-a-minimal-own-tcp-stack-on-the-bench-harness) | A minimal own TCP stack on the bench harness | M | TRN-17 |  |
-| [TRN-19](#trn-19-af_xdp-rate-between-two-kvm-guests) | AF_XDP rate between two KVM guests | S | TRN-11 |  |
+| [TRN-19](#trn-19-af_xdp-frame-rate-on-a-kvm-guest) | AF_XDP frame rate on a KVM guest | S | TRN-11, TRN-38 |  |
+| [TRN-38](#trn-38-lanes-take-the-frames-of-every-receive-queue) | Lanes take the frames of every receive queue | M | TRN-27, TRN-37 |  |
+| [AGT-31](#agt-31-the-agent-opens-every-receive-queue-of-its-ports) | The agent opens every receive queue of its ports | S | AGT-30, TRN-38 |  |
 | [HST-04](#hst-04-dhcp-for-user-space-backends) | DHCP for user space backends | S | HST-03, CON-34 |  |
 | [AGT-22](#agt-22-the-agent-selects-and-reports-its-backend) | The agent selects and reports its backend | S | TRN-14, CON-32 |  |
 | [AGT-23](#agt-23-the-agent-leases-the-addresses-of-a-dhcp-pool) | The agent leases the addresses of a DHCP pool | M | HST-04, AGT-26, TRN-37, CON-36 |  |
@@ -338,11 +350,11 @@ Acceptance.
 
 Phase 3 · size M · workstream QA
 
-- **Depends on.** TRN-14, QA-03, AGT-22, TRN-12, TRN-34, AGT-30
+- **Depends on.** TRN-14, QA-03, AGT-22, TRN-12, TRN-34, AGT-30, AGT-31
 - **Paths.** `bench/`
-- **Owner action.** A KVM guest with a virtio_net port that supports native XDP, for example on fat-nuc, which the relay can reach. The default switch of TRN-31 waits for this measurement.
+- **Owner action.** Done on 2026-11-28. The owner gave the KVM host rtx4k-01, and the guest fps-qa06 on it has two virtio_net ports with native XDP, which the coordinator reaches. The default switch of TRN-31 waits for this measurement.
 
-Run the standard benchmark set on KVM and publish the results, with the kernel backend and the AF_XDP backend each forced, so that TRN-31 can show that AF_XDP is the fastest working backend before it becomes the default. Other hypervisors follow v1.
+Run the standard benchmark set on KVM and publish the results, with the kernel backend and the AF_XDP backend each forced, so that TRN-31 can show that AF_XDP is the fastest working backend before it becomes the default. Other hypervisors follow v1. The vetting agent decided on 2026-11-28 (bug #746) that no AF_XDP number of the guest is published before AGT-31, a run with one worker included, because the lanes lost 89% to 94% of the sessions there. Until then the coordinator may publish the kernel rows as an interim result that says so, and the package stays open.
 
 Deliverables.
 
@@ -351,6 +363,7 @@ Deliverables.
 Acceptance.
 
 - [ ] Results for KVM with both backends forced are published with host details and the bound XDP mode of each port, and compared with tier T1 targets.
+- [ ] The AF_XDP results are measured after AGT-31 and carry a row with one worker and a row with one worker per vCPU, the receive queue count of each port while the agent runs, and the handoff counters of each lane.
 
 ### QA-07 Gate 3 acceptance suite
 
@@ -635,11 +648,11 @@ Acceptance.
 
 Phase 3 · size S · workstream TRN
 
-- **Depends on.** TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06
+- **Depends on.** TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31
 - **Paths.** `engine/fps-backend-afxdp/`
 - **Owner action.** Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and a mixed result goes to the owner.
 
-Set fps_backend_afxdp::TRANSPORT_AVAILABLE last, because the flip makes AF_XDP automatic on every host with native XDP. The vetting agent decided on 2026-11-18 that the flip waits for the kernel fallback of AGT-29, the backend report of CON-35 and CTL-55, the loss detection of TRN-34, an AF_XDP realism job for every first party module (TRN-36), lanes that follow the workers (AGT-30), and a KVM measurement of both backends (QA-06), because without them the default would refuse most plans that run today and would never have run most modules. The vetting agent decided on 2026-11-28 (bug #708) that the flip also waits for the DHCP pool of AGT-23, because dhcp_clients.yaml runs on no backend until then, and that a file which an unforced agent runs on the kernel fallback with the cause reported counts as run.
+Set fps_backend_afxdp::TRANSPORT_AVAILABLE last, because the flip makes AF_XDP automatic on every host with native XDP. The vetting agent decided on 2026-11-18 that the flip waits for the kernel fallback of AGT-29, the backend report of CON-35 and CTL-55, the loss detection of TRN-34, an AF_XDP realism job for every first party module (TRN-36), lanes that follow the workers (AGT-30), and a KVM measurement of both backends (QA-06), because without them the default would refuse most plans that run today and would never have run most modules. The vetting agent decided on 2026-11-28 (bug #708) that the flip also waits for the DHCP pool of AGT-23, because dhcp_clients.yaml runs on no backend until then, and that a file which an unforced agent runs on the kernel fallback with the cause reported counts as run. The vetting agent decided on 2026-11-28 (bug #746) that the flip also waits for TRN-38 and AGT-31, because a default agent on a multi queue virtio_net port would lose most of its sessions, with one worker too.
 
 Deliverables.
 
@@ -829,22 +842,49 @@ Acceptance.
 
 - [ ] The harness reports the three measures for the own stack on the same hosts as smoltcp.
 
-### TRN-19 AF_XDP rate between two KVM guests
+### TRN-19 AF_XDP frame rate on a KVM guest
 
 Phase 3 · size S · workstream TRN
 
-- **Depends on.** TRN-11
+- **Depends on.** TRN-11, TRN-38
 - **Paths.** `engine/fps-backend-afxdp/`
 
-The rate test that TRN-11 left out. Two guests at the S3 small size on fat-nuc, run as a host test under decision D13.
+The rate test that TRN-11 left out. The vetting agent rescoped it on 2026-11-28. It was blocked because the relay account of fat-nuc had no Rust toolchain and no sudo, and the owner has since given the KVM guest fps-qa06 on rtx4k-01, which the coordinator reaches. The test runs in that one guest, from eth1 to eth2 across the isolated bridge, and boots nothing, because starting guests is a change to the host and stays with the owner. It measures the frame layer alone, with no TCP stack, so that the results of QA-06 can be split into the cost of the queues and the cost of the stack. It waits for TRN-38, because the host spreads the frames over every receive queue of the port. S3 ran on another host, so its rates are shown for comparison and are not the acceptance. The package also answers the two questions that the Transport page left to it, the ring size and busy polling against the idle sleep.
 
 Deliverables.
 
-- A test that boots two guests, runs AF_XDP between them, and compares the packet rate with S3.
+- A host test that sends frames of 64 and 1,500 bytes from eth1 and receives them on eth2 through fps-backend-afxdp, with one transmit queue and with four, a socket on every receive queue, and ring sizes of 2,048 and 4,096. The coordinator runs it on the guest.
+- Results committed with host details, the bound mode of every queue, the receive queue count after the attach, the CPU steal, and the rates of S3 next to them.
 
 Acceptance.
 
-- [ ] The packet rate is within 20% of the rate that S3 measured, since S3 records 20% noise.
+- [ ] Every frame that was sent is received or appears in a named drop counter, and none is lost to a receive queue without a socket.
+- [ ] The results state the frames per second of each row against the 813,000 frames per second that 10 Gbps of 1,500 byte frames needs, and name the ring size and the idle behavior that the defaults of QueueConfig and the datapath should keep or change.
+
+### TRN-38 Lanes take the frames of every receive queue
+
+Phase 3 · size M · workstream TRN
+
+- **Depends on.** TRN-27, TRN-37
+- **Paths.** `engine/fps-datapath/`, `engine/fps-backend-afxdp/`
+
+Bug #746. A lane takes only the frames that arrive on its own queue, and open_port binds only the queues of the lanes. That holds on a veth pair, which delivers a frame on the queue that sent it, and on no port whose device chooses the receive queue. On the KVM guest of QA-06 (virtio_net with vhost) a forced AF_XDP run lost 94% of its sessions with eight lanes and 89% with one. The vetting agent decided on 2026-11-28 that the remedy is in user space. The port binds a socket on every receive queue that the device has after the XDP program attaches, because virtio_net adds one receive queue per CPU at that moment. Every frame has one owning lane, and a lane that receives a frame of another lane hands it over on a ring. Steering in the XDP program is rejected, because the kernel gives a frame only to a socket bound to the queue it arrived on, and a cpumap feeds the kernel stack. One lane per port alone is rejected, because it caps the backend at one core and still loses the frames of the other queues. Source ports chosen from a known RSS hash are not part of this package, because vhost does not expose its hash and the handoff must exist anyway. The API stays additive, so engine/fps-agent builds unchanged, and AGT-31 moves the agent onto it.
+
+Deliverables.
+
+- open_port leaves no receive queue without a socket. It reads the receive queue count after the program is attached, binds the queues of PortConfig::queues for receive and transmit and every other receive queue for receive only, and PortInfo reports the queue counts before and after the attach and the receive only queues. A device with more receive queues than a documented limit is refused with an error that names ethtool -L.
+- A steering layer in fps-datapath under the Splitter of each arm. The owner of a frame is the lane that serves the host of its destination MAC address, and for a broadcast or multicast frame the lane of the target of the ARP request or neighbor solicitation or of the client of the DHCP message. A lane thread polls its own queue and the receive only queues assigned to it, keeps the frames it owns, and copies every other frame into a bounded ring of the owning lane, with one producer per ring. Frames leave on the queue of the owning lane. A frame that no lane owns is counted and dropped as today. No unsafe code and no lock on the frame path.
+- LaneStats carries handoff_out, handoff_in, handoff_dropped (the ring was full), and unowned for each arm, and Monitor reads them. DatapathConfig has a handoff switch that is on by default.
+- An in memory port in fps_backend_afxdp::memory with several queues per side, which delivers each frame to a receive queue chosen from a hash of its addresses and ports and a seed, and can have more receive queues than transmit queues. It reproduces bug 746 without KVM.
+- Tests without root on that port, a root test on veth ports in the afxdp job of trn.yml, and a host test for the guest fps-qa06 in the handoff file, which the coordinator runs. The host test prints the receive and transmit queue counts of each port before and after the attach, the frames of each receive queue, and the LaneStats of each lane.
+- The lanes section and the limits table of the Transport page say how a frame reaches its lane, and no longer name TRN-19 for the steering.
+
+Acceptance.
+
+- [ ] With the handoff switch off, a run of 400 sessions on four lanes over the in memory port with eight receive queues per side loses more than half of its sessions to ConnectTimeout. With the switch on, the same run completes every session with every byte checked, handoff_in is above zero on every lane, and handoff_dropped is 0. One lane over nine receive queues per side completes every session too.
+- [ ] In the afxdp job, on veth ports where the kernel delivers frames to another receive queue than the one that sent them and which have more receive queues than lanes, the test first shows from the counters that frames arrived on foreign queues and on receive only queues. Then four lanes complete 2,000 sessions with none failed, and one lane does the same.
+- [ ] After open_port on a veth end with eight receive queues and four lane queues, a frame that arrives on any of the eight queues reaches a socket, and none reaches the kernel stack.
+- [ ] On the guest fps-qa06, 10,000 sessions between eth1 and eth2 complete with none failed on eight lanes, and on one lane after ethtool -L combined 1 on both ports. The published output shows the receive queue counts before and after the attach and the handoff counters. It either confirms that the attach added the receive queues that explain the 94% and the 89% of bug 746, or the package returns to the vetting agent with the trace.
 
 ## HST Host emulation
 
@@ -1004,6 +1044,26 @@ Deliverables.
 Acceptance.
 
 - [ ] On a veth pair in the namespace harness, a forced AF_XDP run starts the AF_XDP backend through the datapath and reports the bound mode of a real socket.
+
+### AGT-31 The agent opens every receive queue of its ports
+
+Phase 3 · size S · workstream AGT
+
+- **Depends on.** AGT-30, TRN-38
+- **Paths.** `engine/fps-agent/`
+
+start_af_xdp binds queues 0 to n-1 of each port, counted before the XDP program attaches, and gives the datapath one pair of queues per lane. On a port whose device spreads flows over its receive queues, the lanes never see most frames (bug #746). Move the agent onto the ports and the steering of TRN-38. The lanes keep following the workers and the transmit queues, and every other receive queue of a port is bound for receive only and handed to the datapath.
+
+Deliverables.
+
+- start_af_xdp opens each port so that every receive queue has a socket, and starts the datapath with the receive only queues. The lane limit stays the smaller transmit queue count of the two ports.
+- The port line of the agent log names the lane queues and the receive only queues with their bound modes, and the lane summary prints the handoff counters of each lane. No contract field changes.
+- Tests on the in memory spreading port of TRN-38 through start_on_queues, and a veth test with the layout of TRN-38.
+
+Acceptance.
+
+- [ ] In the afxdp job, a forced AF_XDP run with four workers on veth ports that deliver frames to foreign receive queues and have more receive queues than lanes starts four lanes, completes every session, and reports handoff counters above zero.
+- [ ] On the guest fps-qa06 the coordinator runs bench/qa06/run.sh for session_rate at 1,000 sessions per second with the AF_XDP backend forced, once with one worker per vCPU and once with one worker, and at most 0.1% of the sessions fail in each run. Bug 746 closes with this package.
 
 ### AGT-22 The agent selects and reports its backend
 
