@@ -23,7 +23,7 @@ An `https://` controller needs mutual TLS, and the agent enrolls with a one time
 
 ## Memory guard
 
-`fps-agent run` and `fps-agent connect` refuse new TCP session sides at a ceiling that the available memory sets, count the refusals, and end with the verdict fail instead of an OOM kill. The wiki page [Agent](../../docs/wiki/Agent.md#memory-guard) has the measurements. `--memory-limit auto` is the default, `off` removes the guard, and SIZE (for example `12GiB`) sets the budget of the process. SIZE is the budget of this process. The ceiling is SIZE divided by the cost of a side (74 KiB kernel, 76 KiB AF_XDP), so for a scenario whose sessions cost less, SIZE may exceed the memory of the host, and the pressure brake still holds. A process that runs one side takes half of the automatic budget.
+`fps-agent run` and `fps-agent connect` refuse new TCP session sides at a ceiling that the available memory sets, count the refusals, and end with the verdict fail instead of an OOM kill. The wiki page [Agent](../../docs/wiki/Agent.md#memory-guard) has the measurements. `--memory-limit auto` is the default, `off` removes the guard, and SIZE (for example `12GiB`) sets the budget of the process. SIZE is the budget of this process. The ceiling is SIZE divided by the cost of a side (20 KiB kernel, 18 KiB AF_XDP since bug #759), so for a scenario whose sessions cost less, SIZE may exceed the memory of the host, and the pressure brake still holds. A process that runs one side takes half of the automatic budget.
 
 ## Redialing the controller
 
