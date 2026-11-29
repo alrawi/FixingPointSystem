@@ -1,0 +1,704 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The memory guard of a run (bug 754).
+//!
+//! An open loop schedule starts sessions at its rate whether or not the
+//! earlier ones finished, and a closed loop schedule asks for as many held
+//! sessions as the plan says. Every live session side costs memory, so a load
+//! that the host cannot carry used to grow the agent until the kernel's OOM
+//! killer ended it without a verdict (QA-06, 16 GiB guest).
+//!
+//! The guard sits between the workers and their transport. It counts the live
+//! TCP session sides of the process, from the start of `connect` or the return
+//! of `accept` until the session value drops, and it refuses a new side in two
+//! cases:
+//!
+//! - **ceiling:** the live sides would pass the ceiling, which is the memory
+//!   budget divided by the cost of one session side;
+//! - **pressure:** the host's available memory is under a floor, which a
+//!   monitor thread checks every [`PROBE_INTERVAL`]. The ceiling rests on a
+//!   measured cost, and the pressure brake covers a cost that grew since.
+//!
+//! A refused `connect` fails with [`io::ErrorKind::OutOfMemory`] after a short
+//! pause, so the schedule counts a failed session with the catalog reason
+//! `internal`, and a closed loop schedule does not spin. A refused `accept`
+//! resets the peer, which then counts a failed session of its own. Every
+//! refusal is also counted here, and the run reports the counts and ends with
+//! the verdict `fail`, so a refusal is never silent.
+//!
+//! # Cost of a session side
+//!
+//! Measured on the local veth pair with the release build (`heaptrack` is not
+//! installed, so `valgrind --tool=massif` gave the allocation sites and
+//! `/proc/PID/status` the resident size):
+//!
+//! | backend | held session | one side |
+//! |---|---|---|
+//! | kernel | 72 KiB RSS per process, about 2 KiB of kernel socket memory | 74 KiB |
+//! | AF_XDP | 150 KiB for both sides in one process | 75 KiB |
+//!
+//! 64 KiB of every side is the discard buffer that `expect bytes` of
+//! `fps-interp` zero fills before it waits for the bytes (`DISCARD_CHUNK`,
+//! `engine/fps-interp/src/session.rs`). That crate is another workstream's, so
+//! this guard states the cost as it is and the handoff proposes the change.
+
+use std::fs;
+use std::io;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use fps_backend_afxdp::BackendKind;
+use fps_backend_kernel::{ConnectConfig, ListenConfig};
+use fps_io::SessionIo;
+use fps_runtime::transport::{
+    BoxFuture, DatagramListener, DatagramSession, StreamListener, StreamSession, Transport,
+};
+use fps_runtime::{KernelTransport, Role, WorkerConfig};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use crate::assemble::Sides;
+
+/// Bytes of one live session side on the kernel backend, measured.
+pub const KERNEL_SIDE_BYTES: u64 = 74 * 1024;
+
+/// Bytes of one live session side on the AF_XDP backend, measured.
+pub const AF_XDP_SIDE_BYTES: u64 = 76 * 1024;
+
+/// How long a refused `connect` waits before it fails, so that a closed loop
+/// schedule that is over the ceiling does not retry without a pause.
+pub const REFUSE_PAUSE: Duration = Duration::from_millis(20);
+
+/// How often the monitor thread reads the available memory.
+pub const PROBE_INTERVAL: Duration = Duration::from_millis(10);
+
+const MIB: u64 = 1024 * 1024;
+
+/// What the operator asked for with `--memory-limit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemorySetting {
+    /// Derive the budget from the available memory of the host or cgroup.
+    #[default]
+    Auto,
+    /// Use this many bytes of budget for this process.
+    Limit(u64),
+    /// Run without a guard.
+    Off,
+}
+
+impl MemorySetting {
+    /// Parses `auto`, `off`, or a size such as `512MiB`, `12GiB`, `3g`, or a
+    /// plain number of bytes.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "auto" => Some(Self::Auto),
+            "off" => Some(Self::Off),
+            _ => parse_size(text).map(Self::Limit),
+        }
+    }
+
+    /// Builds the guard of a run, or `None` for [`MemorySetting::Off`] and
+    /// when the available memory cannot be read in [`MemorySetting::Auto`].
+    ///
+    /// A process that runs one side only shares its host with the process of
+    /// the other side in the QA-06 kernel arm, so it takes half of the budget.
+    pub fn build(self, backend: BackendKind, sides: Sides) -> Option<Arc<Guard>> {
+        let side_bytes = match backend {
+            BackendKind::AfXdp => AF_XDP_SIDE_BYTES,
+            _ => KERNEL_SIDE_BYTES,
+        };
+        let (available, budget) = match self {
+            Self::Off => return None,
+            Self::Limit(bytes) => (available_bytes().unwrap_or(bytes), bytes),
+            Self::Auto => {
+                let available = available_bytes()?;
+                let share = if sides == Sides::Both { 1 } else { 2 };
+                (available, budget_of(available) / share)
+            }
+        };
+        let guard = Arc::new(Guard::new(Limits::derive(available, budget, side_bytes)));
+        guard.start_monitor(available_bytes);
+        Some(guard)
+    }
+}
+
+/// The budget for sessions out of the available memory: all of it but a
+/// reserve of 1/16, and at least 256 MiB, for the rest of the process and the
+/// kernel.
+pub fn budget_of(available: u64) -> u64 {
+    available.saturating_sub((available / 16).max(256 * MIB))
+}
+
+/// Parses a size with an optional binary suffix (`k`, `m`, `g` with or
+/// without `iB`, any case).
+pub fn parse_size(text: &str) -> Option<u64> {
+    let t = text.trim().to_ascii_lowercase();
+    let t = t.strip_suffix("ib").unwrap_or(&t);
+    let t = t.strip_suffix('b').unwrap_or(t);
+    let (digits, unit) = match t.chars().last()? {
+        'k' => (&t[..t.len() - 1], 1024),
+        'm' => (&t[..t.len() - 1], MIB),
+        'g' => (&t[..t.len() - 1], 1024 * MIB),
+        _ => (t, 1),
+    };
+    digits
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .filter(|n| *n > 0)
+}
+
+/// The numbers a guard works from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Available memory when the run started.
+    pub available: u64,
+    /// Memory that live sessions may take.
+    pub budget: u64,
+    /// Bytes of one live session side.
+    pub side_bytes: u64,
+    /// Live session sides that the budget carries, at least one.
+    pub ceiling: u64,
+    /// Available memory under which the pressure brake refuses.
+    pub floor: u64,
+}
+
+impl Limits {
+    /// Derives the ceiling and the brake floor from a budget.
+    pub fn derive(available: u64, budget: u64, side_bytes: u64) -> Self {
+        Self {
+            available,
+            budget,
+            side_bytes,
+            ceiling: (budget / side_bytes.max(1)).max(1),
+            floor: (available / 32).max(256 * MIB).min(available / 4),
+        }
+    }
+}
+
+/// Why a session side was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The live sides would pass the ceiling.
+    Ceiling,
+    /// The available memory is under the floor.
+    Pressure,
+}
+
+/// The live session sides of one process and the refusals so far.
+#[derive(Debug)]
+pub struct Guard {
+    limits: Limits,
+    live: AtomicU64,
+    peak: AtomicU64,
+    refused_ceiling: AtomicU64,
+    refused_pressure: AtomicU64,
+    refused_accepts: AtomicU64,
+    low_memory: AtomicBool,
+}
+
+/// One admitted session side. It frees its place when it drops.
+#[derive(Debug)]
+pub struct Slot {
+    guard: Arc<Guard>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.guard.live.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl Guard {
+    /// Returns a guard with the given limits and no monitor thread.
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            live: AtomicU64::new(0),
+            peak: AtomicU64::new(0),
+            refused_ceiling: AtomicU64::new(0),
+            refused_pressure: AtomicU64::new(0),
+            refused_accepts: AtomicU64::new(0),
+            low_memory: AtomicBool::new(false),
+        }
+    }
+
+    /// Starts the thread that sets the pressure brake from `probe`, the
+    /// available memory in bytes. The thread ends when the guard drops.
+    pub fn start_monitor(self: &Arc<Self>, probe: fn() -> Option<u64>) {
+        let weak: Weak<Guard> = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("fps-memory-guard".into())
+            .spawn(move || loop {
+                std::thread::sleep(PROBE_INTERVAL);
+                let Some(guard) = weak.upgrade() else { return };
+                if let Some(available) = probe() {
+                    guard.set_available(available);
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("the memory guard has no monitor thread, so no pressure brake: {e}");
+        }
+    }
+
+    /// Sets the pressure brake from the available memory.
+    pub fn set_available(&self, available: u64) {
+        self.low_memory
+            .store(available < self.limits.floor, Ordering::Relaxed);
+    }
+
+    /// Returns the limits.
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// Admits one session side, or says why not. `accept` marks a side that
+    /// a listener hands out, which the report counts apart.
+    pub fn admit(self: &Arc<Self>, accept: bool) -> Result<Slot, Refusal> {
+        let live = self.live.fetch_add(1, Ordering::Relaxed) + 1;
+        // With nothing else live the brake lets one side through, so that a
+        // process whose freed memory the allocator keeps cannot wedge.
+        let refusal = if live > self.limits.ceiling {
+            Some((Refusal::Ceiling, &self.refused_ceiling))
+        } else if live > 1 && self.low_memory.load(Ordering::Relaxed) {
+            Some((Refusal::Pressure, &self.refused_pressure))
+        } else {
+            None
+        };
+        if let Some((why, counter)) = refusal {
+            self.live.fetch_sub(1, Ordering::Relaxed);
+            counter.fetch_add(1, Ordering::Relaxed);
+            if accept {
+                self.refused_accepts.fetch_add(1, Ordering::Relaxed);
+            }
+            return Err(why);
+        }
+        self.peak.fetch_max(live, Ordering::Relaxed);
+        Ok(Slot {
+            guard: Arc::clone(self),
+        })
+    }
+
+    /// Returns the live session sides now.
+    pub fn live(&self) -> u64 {
+        self.live.load(Ordering::Relaxed)
+    }
+
+    /// Returns what the guard did.
+    pub fn report(&self) -> MemoryReport {
+        MemoryReport {
+            limits: self.limits,
+            peak_live: self.peak.load(Ordering::Relaxed),
+            refused_ceiling: self.refused_ceiling.load(Ordering::Relaxed),
+            refused_pressure: self.refused_pressure.load(Ordering::Relaxed),
+            refused_accepts: self.refused_accepts.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// What a guard did during a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryReport {
+    /// The limits of the run.
+    pub limits: Limits,
+    /// The most live session sides at once.
+    pub peak_live: u64,
+    /// Sides refused at the ceiling.
+    pub refused_ceiling: u64,
+    /// Sides refused by the pressure brake.
+    pub refused_pressure: u64,
+    /// Of the refused sides, those that a listener handed out.
+    pub refused_accepts: u64,
+}
+
+impl MemoryReport {
+    /// Returns every refused side.
+    pub fn refused(&self) -> u64 {
+        self.refused_ceiling + self.refused_pressure
+    }
+
+    /// Returns the operator line of the run.
+    pub fn line(&self) -> String {
+        let l = &self.limits;
+        format!(
+            "memory guard: ceiling {} session sides of {} KiB (budget {} MiB of {} MiB available), \
+             peak live {}, refused {} (ceiling {}, memory pressure {}, of them accepts {})",
+            l.ceiling,
+            l.side_bytes / 1024,
+            l.budget / MIB,
+            l.available / MIB,
+            self.peak_live,
+            self.refused(),
+            self.refused_ceiling,
+            self.refused_pressure,
+            self.refused_accepts
+        )
+    }
+}
+
+fn refusal_error(why: Refusal) -> io::Error {
+    let text = match why {
+        Refusal::Ceiling => "memory guard: the live sessions reached the ceiling of the budget",
+        Refusal::Pressure => "memory guard: the host is out of available memory",
+    };
+    io::Error::new(io::ErrorKind::OutOfMemory, text)
+}
+
+/// A transport that admits every TCP session side through a [`Guard`].
+/// Datagram sessions pass through unchanged.
+#[derive(Debug)]
+pub struct GuardedTransport {
+    inner: Arc<dyn Transport>,
+    guard: Arc<Guard>,
+}
+
+impl GuardedTransport {
+    /// Wraps `inner`.
+    pub fn new(inner: Arc<dyn Transport>, guard: Arc<Guard>) -> Self {
+        Self { inner, guard }
+    }
+}
+
+impl Transport for GuardedTransport {
+    fn connect(
+        &self,
+        source: std::net::IpAddr,
+        destination: std::net::SocketAddr,
+    ) -> BoxFuture<'_, io::Result<StreamSession>> {
+        Box::pin(async move {
+            match self.guard.admit(false) {
+                Ok(slot) => {
+                    let session = self.inner.connect(source, destination).await?;
+                    Ok(wrap(session, slot))
+                }
+                Err(why) => {
+                    tokio::time::sleep(REFUSE_PAUSE).await;
+                    Err(refusal_error(why))
+                }
+            }
+        })
+    }
+
+    fn listen(&self, addresses: &[std::net::SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
+        Ok(Box::new(GuardedListener {
+            inner: self.inner.listen(addresses)?,
+            guard: Arc::clone(&self.guard),
+        }))
+    }
+
+    fn connect_datagram(
+        &self,
+        source: std::net::IpAddr,
+        destination: std::net::SocketAddr,
+    ) -> io::Result<DatagramSession> {
+        self.inner.connect_datagram(source, destination)
+    }
+
+    fn listen_datagram(
+        &self,
+        addresses: &[std::net::SocketAddr],
+    ) -> io::Result<Box<dyn DatagramListener>> {
+        self.inner.listen_datagram(addresses)
+    }
+}
+
+struct GuardedListener {
+    inner: Box<dyn StreamListener>,
+    guard: Arc<Guard>,
+}
+
+impl StreamListener for GuardedListener {
+    fn local_addrs(&self) -> Vec<std::net::SocketAddr> {
+        self.inner.local_addrs()
+    }
+
+    fn accept(&mut self) -> BoxFuture<'_, io::Result<StreamSession>> {
+        Box::pin(async move {
+            loop {
+                let mut session = self.inner.accept().await?;
+                match self.guard.admit(true) {
+                    Ok(slot) => return Ok(wrap(session, slot)),
+                    // The peer sees a reset and counts a failed session. The
+                    // refusal is in the report of this process.
+                    Err(_) => session.abort(),
+                }
+            }
+        })
+    }
+}
+
+fn wrap(session: StreamSession, slot: Slot) -> StreamSession {
+    let (local, peer) = (session.local_addr(), session.peer_addr());
+    StreamSession::new(
+        Counted {
+            inner: session,
+            _slot: slot,
+        },
+        local,
+        peer,
+    )
+}
+
+/// A session that holds its place in the guard until it drops.
+struct Counted {
+    inner: StreamSession,
+    _slot: Slot,
+}
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+impl SessionIo for Counted {
+    fn abort(&mut self) {
+        self.inner.abort();
+    }
+}
+
+/// Puts a guard in front of the stream transport of every TCP worker. A worker
+/// without a transport gets the kernel transport that its role names, which is
+/// what the runtime would build for it.
+pub fn guard_workers<'a>(workers: impl Iterator<Item = &'a mut WorkerConfig>, guard: &Arc<Guard>) {
+    for worker in workers {
+        let inner = worker.transport.take().unwrap_or_else(|| {
+            Arc::new(match &worker.role {
+                Role::Client(c) => KernelTransport::new(c.connect.clone(), ListenConfig::default()),
+                Role::Server(s) => KernelTransport::new(ConnectConfig::default(), s.config.clone()),
+            })
+        });
+        worker.transport = Some(Arc::new(GuardedTransport::new(inner, Arc::clone(guard))));
+    }
+}
+
+/// Returns the memory that a new allocation can still take: the available
+/// memory of the host, less than that when a cgroup limit is closer.
+pub fn available_bytes() -> Option<u64> {
+    let host = parse_meminfo_available(&fs::read_to_string("/proc/meminfo").ok()?)?;
+    Some(cgroup_headroom().map_or(host, |h| h.min(host)))
+}
+
+/// Reads `MemAvailable` of `/proc/meminfo` in bytes.
+pub fn parse_meminfo_available(text: &str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
+/// The limit less the usage, or `None` when the limit is `max` or so large
+/// that it is no limit.
+pub fn headroom(limit: &str, usage: &str) -> Option<u64> {
+    let limit: u64 = limit.trim().parse().ok()?;
+    let usage: u64 = usage.trim().parse().ok()?;
+    (limit < 1 << 60).then(|| limit.saturating_sub(usage))
+}
+
+/// The smallest headroom over the cgroup of this process and its parents, for
+/// cgroup v2 (`memory.max`) and v1 (`memory.limit_in_bytes`).
+fn cgroup_headroom() -> Option<u64> {
+    let own = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let mut best: Option<u64> = None;
+    for line in own.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (_, controllers, path) = (parts.next()?, parts.next()?, parts.next()?);
+        let (root, limit, usage) = if controllers.is_empty() {
+            ("/sys/fs/cgroup", "memory.max", "memory.current")
+        } else if controllers.split(',').any(|c| c == "memory") {
+            (
+                "/sys/fs/cgroup/memory",
+                "memory.limit_in_bytes",
+                "memory.usage_in_bytes",
+            )
+        } else {
+            continue;
+        };
+        let mut dir = path.trim_end_matches('/').to_owned();
+        loop {
+            let base = format!("{root}{dir}");
+            let read = |name: &str| fs::read_to_string(format!("{base}/{name}")).ok();
+            if let Some(h) = read(limit)
+                .zip(read(usage))
+                .and_then(|(l, u)| headroom(&l, &u))
+            {
+                best = Some(best.map_or(h, |b| b.min(h)));
+            }
+            match dir.rfind('/') {
+                Some(i) => dir.truncate(i),
+                None => break,
+            }
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guard(ceiling: u64) -> Arc<Guard> {
+        let mut l = Limits::derive(1024 * MIB, ceiling * 4096, 4096);
+        l.ceiling = ceiling;
+        Arc::new(Guard::new(l))
+    }
+
+    #[test]
+    fn sizes_parse_with_binary_suffixes() {
+        assert_eq!(parse_size("4096"), Some(4096));
+        assert_eq!(parse_size("512MiB"), Some(512 * MIB));
+        assert_eq!(parse_size("12g"), Some(12 * 1024 * MIB));
+        assert_eq!(parse_size("3 GiB"), Some(3 * 1024 * MIB));
+        assert_eq!(parse_size("0"), None);
+        assert_eq!(parse_size("many"), None);
+        assert_eq!(MemorySetting::parse("auto"), Some(MemorySetting::Auto));
+        assert_eq!(MemorySetting::parse("off"), Some(MemorySetting::Off));
+        assert_eq!(
+            MemorySetting::parse("1GiB"),
+            Some(MemorySetting::Limit(1024 * MIB))
+        );
+    }
+
+    #[test]
+    fn the_budget_keeps_a_reserve() {
+        let gib = 1024 * MIB;
+        assert_eq!(budget_of(16 * gib), 15 * gib);
+        assert_eq!(budget_of(2 * gib), 2 * gib - 256 * MIB);
+        assert_eq!(budget_of(100 * MIB), 0);
+    }
+
+    #[test]
+    fn a_sixteen_gib_guest_carries_the_measured_levels() {
+        // MemAvailable of the 16 GiB guest is about 15.5 GiB.
+        let available = 15 * 1024 * MIB + 512 * MIB;
+        let afxdp = Limits::derive(available, budget_of(available), AF_XDP_SIDE_BYTES);
+        let kernel = Limits::derive(available, budget_of(available) / 2, KERNEL_SIDE_BYTES);
+        // AF_XDP holds both sides in one process, so a held session takes two.
+        assert!(
+            (98_000..104_000).contains(&(afxdp.ceiling / 2)),
+            "{afxdp:?}"
+        );
+        // Each kernel arm process holds one side and takes half of the budget.
+        assert!((100_000..106_000).contains(&kernel.ceiling), "{kernel:?}");
+    }
+
+    #[test]
+    fn meminfo_and_cgroup_files_parse() {
+        let meminfo = "MemTotal:       16384000 kB\nMemAvailable:    8192000 kB\n";
+        assert_eq!(parse_meminfo_available(meminfo), Some(8192000 * 1024));
+        assert_eq!(parse_meminfo_available("MemTotal: 1 kB\n"), None);
+        assert_eq!(
+            headroom("6442450944\n", "29089792\n"),
+            Some(6442450944 - 29089792)
+        );
+        assert_eq!(headroom("max\n", "1\n"), None);
+        assert_eq!(headroom("9223372036854771712\n", "1\n"), None);
+    }
+
+    #[test]
+    fn the_ceiling_refuses_and_a_dropped_slot_frees_its_place() {
+        let g = guard(2);
+        let a = g.admit(false).unwrap();
+        let _b = g.admit(true).unwrap();
+        assert_eq!(g.admit(false).unwrap_err(), Refusal::Ceiling);
+        assert_eq!(g.admit(true).unwrap_err(), Refusal::Ceiling);
+        assert_eq!(g.live(), 2);
+        drop(a);
+        let _c = g.admit(false).unwrap();
+        let r = g.report();
+        assert_eq!((r.peak_live, r.refused(), r.refused_accepts), (2, 2, 1));
+        assert!(r.line().contains("refused 2"), "{}", r.line());
+    }
+
+    #[test]
+    fn the_pressure_brake_refuses_but_lets_one_side_through() {
+        let g = guard(100);
+        g.set_available(0);
+        let first = g.admit(false).unwrap();
+        assert_eq!(g.admit(false).unwrap_err(), Refusal::Pressure);
+        drop(first);
+        g.set_available(g.limits().floor);
+        let _a = g.admit(false).unwrap();
+        let _b = g.admit(false).unwrap();
+        assert_eq!(g.report().refused_pressure, 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_connect_fails_with_out_of_memory_after_a_pause() {
+        use fps_runtime::transport::StreamSession as S;
+        use std::net::SocketAddr;
+
+        #[derive(Debug)]
+        struct Fake;
+        impl Transport for Fake {
+            fn connect(&self, _: std::net::IpAddr, _: SocketAddr) -> BoxFuture<'_, io::Result<S>> {
+                Box::pin(async {
+                    let (a, _b) = fps_io::memory::duplex(64);
+                    Ok(S::new(a, None, None))
+                })
+            }
+            fn listen(&self, _: &[SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            fn connect_datagram(
+                &self,
+                _: std::net::IpAddr,
+                _: SocketAddr,
+            ) -> io::Result<DatagramSession> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            fn listen_datagram(&self, _: &[SocketAddr]) -> io::Result<Box<dyn DatagramListener>> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+        }
+
+        let g = guard(1);
+        let t = GuardedTransport::new(Arc::new(Fake), Arc::clone(&g));
+        let (src, dst) = ("10.0.0.1".parse().unwrap(), "10.0.0.2:80".parse().unwrap());
+        let held = t.connect(src, dst).await.unwrap();
+        assert_eq!(g.live(), 1);
+        let started = std::time::Instant::now();
+        let e = t.connect(src, dst).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::OutOfMemory);
+        assert!(started.elapsed() >= REFUSE_PAUSE);
+        assert_eq!(g.report().refused_ceiling, 1);
+        drop(held);
+        assert_eq!(g.live(), 0, "the session value gave its place back");
+        t.connect(src, dst).await.unwrap();
+    }
+}

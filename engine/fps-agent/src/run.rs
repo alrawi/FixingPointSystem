@@ -36,6 +36,7 @@ use crate::assemble::{assemble, load_profile, Sides};
 use crate::backend::{self, AfXdpSettings, BackendError, StartedBackend};
 use crate::control::{CaptureCell, Rates};
 use crate::criteria::{evaluate_for, CriterionResult};
+use crate::memory::{guard_workers, MemoryReport, MemorySetting};
 use crate::modules::{self, ModuleError};
 use crate::plan::{Plan, PlanError};
 use crate::tls::{self, KeyTap};
@@ -71,6 +72,9 @@ pub struct RunOptions {
     /// none, and the secrets then stay in memory. The file is created with
     /// mode 0600.
     pub keylog: Option<PathBuf>,
+    /// The memory guard, see [`crate::memory`]. The default derives the
+    /// budget from the available memory.
+    pub memory: MemorySetting,
 }
 
 impl RunOptions {
@@ -85,6 +89,7 @@ impl RunOptions {
             linger: Duration::from_secs(5),
             policy: ModulePolicy::default(),
             keylog: None,
+            memory: MemorySetting::Auto,
         }
     }
 }
@@ -151,6 +156,8 @@ pub struct RunSummary {
     /// What each lane of the datapath did, for a run on the AF_XDP backend,
     /// and nothing for the kernel backend.
     pub lanes: Vec<fps_datapath::LaneReport>,
+    /// What the memory guard did, or `None` for a run without one.
+    pub memory: Option<MemoryReport>,
 }
 
 /// The TCP and UDP workers of one side.
@@ -270,6 +277,7 @@ pub struct Prepared {
     warnings: Vec<String>,
     summary: String,
     tls: Option<Arc<TlsProfiles>>,
+    memory: MemorySetting,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -386,10 +394,17 @@ pub fn prepare_selected(
         warnings: loaded.warnings,
         summary,
         tls,
+        memory: MemorySetting::default(),
     })
 }
 
 impl Prepared {
+    /// Sets the memory guard of the run, which defaults to the budget that the
+    /// available memory gives (bug 754).
+    pub fn set_memory(&mut self, memory: MemorySetting) {
+        self.memory = memory;
+    }
+
     /// Returns the plan.
     pub fn plan(&self) -> &Plan {
         &self.plan
@@ -506,6 +521,9 @@ impl Prepared {
             profile,
             reports,
             tls,
+            backend: backend_kind,
+            sides,
+            memory,
             ..
         } = self;
         if let StartedBackend::AfXdp(af_xdp) = &started {
@@ -526,6 +544,16 @@ impl Prepared {
             {
                 worker.transport = Some(Arc::clone(&transport));
             }
+        }
+        let guard = memory.build(backend_kind, sides);
+        if let Some(g) = &guard {
+            guard_workers(
+                assembly
+                    .tcp_servers
+                    .iter_mut()
+                    .chain(&mut assembly.tcp_clients),
+                g,
+            );
         }
         // A client session holds both directions of its conversation, so a
         // process that runs clients taps those and not its server sessions.
@@ -585,6 +613,7 @@ impl Prepared {
             start: Instant::now(),
             baseline: None,
             reset: false,
+            guard,
         })
     }
 }
@@ -606,6 +635,7 @@ pub struct Active {
     start: Instant,
     baseline: Option<Snapshot>,
     reset: bool,
+    guard: Option<Arc<crate::memory::Guard>>,
 }
 
 impl std::fmt::Debug for Active {
@@ -637,6 +667,8 @@ pub struct Finished {
     /// What each lane of the datapath did, for a run on the AF_XDP backend,
     /// and nothing for the kernel backend.
     pub lanes: Vec<fps_datapath::LaneReport>,
+    /// What the memory guard did, or `None` for a run without one.
+    pub memory: Option<MemoryReport>,
 }
 
 impl Active {
@@ -741,6 +773,7 @@ impl Active {
             clients,
             start,
             baseline,
+            guard,
             ..
         } = self;
         let has_clients = !clients.is_empty();
@@ -765,6 +798,7 @@ impl Active {
             baseline,
             elapsed: start.elapsed(),
             lanes,
+            memory: guard.map(|g| g.report()),
         })
     }
 
@@ -818,7 +852,8 @@ pub fn run(
     if keylog.is_some() {
         keys.begin();
     }
-    let prepared = prepare_with(plan, &opts.modules, opts.sides, &opts.policy, &keys)?;
+    let mut prepared = prepare_with(plan, &opts.modules, opts.sides, &opts.policy, &keys)?;
+    prepared.set_memory(opts.memory);
     for warning in prepared.warnings() {
         writeln!(log, "fps-agent: warning: {warning}")?;
     }
@@ -939,7 +974,13 @@ pub fn run(
             if lane.panicked { " panicked" } else { "" }
         )?;
     }
-    let outcome = if criteria.iter().all(|c| c.holds) {
+    // A session that the guard refused is a failed session whatever the
+    // criteria say, because the server side does not count it.
+    let refused = finished.memory.as_ref().map_or(0, MemoryReport::refused);
+    if let Some(m) = &finished.memory {
+        writeln!(log, "fps-agent: {}", m.line())?;
+    }
+    let outcome = if refused == 0 && criteria.iter().all(|c| c.holds) {
         Outcome::Pass
     } else {
         Outcome::Fail
@@ -959,6 +1000,7 @@ pub fn run(
         server: finished.server,
         lines,
         lanes: finished.lanes,
+        memory: finished.memory,
     })
 }
 

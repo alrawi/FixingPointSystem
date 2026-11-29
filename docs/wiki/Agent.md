@@ -157,6 +157,16 @@ A scenario upgrades a connection with `tls_upgrade`, which names a profile (ENG-
 
 **Limits.** The runtime records the `tls.*` series since ENG-24, so `tls.resumption_ratio` has its inputs, with the `port` label that `FlowRef::port` carries. A capture through the REST API of the controller works since AGT-12, and `tests/controller_e2e.sh` downloads one with the TLS key log in it. UDP flows with `tls_upgrade` are refused by the flow loader (ENG-22).
 
+## Memory guard
+
+Bug 754: at overload the agent grew until the kernel's OOM killer ended it, with no verdict. A guard now sits between the TCP workers and their transport (`engine/fps-agent/src/memory.rs`, both backends). It counts the live TCP session sides of the process and refuses a new side when the sides would pass the ceiling, which is the budget divided by the cost of a side, or when the host's available memory is under a floor (checked every 10 ms).
+
+- **Budget:** `--memory-limit auto` (the default) takes the available memory, the smaller of `MemAvailable` and the cgroup headroom, less a reserve of 1/16 and at least 256 MiB. A process that runs one side only takes half, because the QA-06 kernel arm runs both sides on one guest. `--memory-limit SIZE` (for example `12GiB`) sets the budget of the process, and `off` removes the guard.
+- **Refusals are failures, and counted.** A refused `connect` waits 20 ms and fails with `OutOfMemory`, so the client counts a failed session with the reason `internal` (the reason list of the metric catalog is closed). A refused `accept` resets the peer, which counts its own failure. The run log carries `memory guard: ceiling ... refused N (ceiling a, memory pressure b, of them accepts c)`, and any refusal makes the verdict `fail` (exit code 1). UDP sessions are not guarded.
+- **Cost of a session side**, measured on a veth pair, release build, `valgrind --tool=massif` for the allocation sites: kernel 72 KiB resident per process plus about 2 KiB of kernel socket memory (74 KiB); AF_XDP 150 KiB for both sides in one process (75 KiB a side). 64 KiB of each side is the zero filled discard buffer of `expect bytes` in `fps-interp` (`DISCARD_CHUNK`), which every held session keeps while it waits. Closed sessions free their memory: 10,000 sessions/s on AF_XDP for 13 s settled at 51 MiB.
+- **Per session in flight at a rate R:** the live sides are R times the session lifetime, each at the cost above, so a session that lasts 100 ms at 100,000/s needs 10,000 sessions, 1.5 GB on AF_XDP. Under overload the lifetime is not bounded by the scenario, which is why the ceiling counts live sides and not the rate. At overload on AF_XDP the measured cost per live side was about 87 KiB.
+- **What 16 GiB carries** (MemAvailable about 15.5 GiB): AF_XDP about 100,000 held sessions (ceiling 200,000 sides), at the edge of what the 100,000 held level that passed on the guest needed; kernel about 100,000 held sessions per side process. The levels of 400,000 held end with the verdict `fail` and a counted refusal. With the discard buffer at a few KiB, a side would cost about 10 KiB, which is an estimate and not a measurement, and the 16 GiB guest would carry several hundred thousand.
+
 ## Tests
 
 | Level | Test | What it shows |

@@ -10,7 +10,8 @@ The agent needs Linux 6.3 or newer, because workers take their source ports from
 
 ```bash
 fps-agent capabilities [--root DIR]
-fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS]
+fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] \
+  [--memory-limit auto|off|SIZE]
 fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] \
   [--side both|client|server] [--label KEY=VALUE]... [--redial-limit SECONDS] \
   [--cert-dir DIR --tls-ca FILE|--tls-ca-sha256 HEX [--enroll-address HOST:PORT] \
