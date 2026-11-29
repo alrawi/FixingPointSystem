@@ -108,6 +108,10 @@ fn an_overload_is_refused_counted_and_ends_with_a_verdict() {
         .expect("the cause line");
     assert!(log[cause..].contains("so the verdict is fail whatever the criteria say"));
     assert!(
+        log[cause..].contains("at the ceiling of 1 live sides"),
+        "the cause line names the reason: {log}"
+    );
+    assert!(
         cause < log.find("fps-agent: verdict fail").expect("verdict"),
         "{log}"
     );

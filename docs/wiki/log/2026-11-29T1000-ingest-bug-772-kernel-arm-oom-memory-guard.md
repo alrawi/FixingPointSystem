@@ -1,0 +1,9 @@
+## [2026-11-29] ingest | #772 the kernel arm was OOM killed at 121k sessions/s and up
+
+The guard counted live sides at 20 KiB and divided a budget of 7/8 less 256 MiB, half for each of the two processes of the kernel arm. At overload the sides cost more (kills at 6.2 to 6.4 GB resident per process, 277,432 live sides on the client of 121k r1) and the kernel's sockets sat outside both budgets, so only the host pressure brake stood, and it stops new sides only. Starts that are not live sides were unbounded too: a refused `connect` slept 20 ms with its task, and an open loop refuses at its rate (the process grew with the rate against a server that never accepts: 30, 53 and 90 MiB at 5,000, 20,000 and 40,000 sessions/s for a budget of 8 MiB). The change in `engine/fps-agent/src/memory.rs`: at most 256 refusals wait; open loop workers get `max_concurrent` of their share of the ceiling plus 2,048; the monitor thread reads `/proc/self/statm` and refuses a side when the process grew by its budget; the budget of a one side process is half of 3/4 less 256 MiB; the cause line names each reason with its figure. Test `engine/fps-agent/tests/memory_overload.rs` (no root). The guest acceptance is the Host test of `docs/handoff/bug-772.md`.
+
+### Shared page notes
+
+- **bench/README.md (round 3 paragraph):** "its budget is 7/8 of the available memory less 256 MiB" holds for AF_XDP and for a process with both sides. A kernel arm process takes half of 3/4 less 256 MiB. The end line of the guard gained `process memory N` inside the parentheses and two figures at its end; `qa06_parse.py` patterns still match.
+- **Testing page:** `engine/fps-agent/tests/memory_overload.rs` runs an open loop client at 40,000 sessions/s against a loopback server that listens and never accepts, and bounds the growth of the process (one test per file, it reads the resident size of the process).
+- **Module-Development:** no entry.
