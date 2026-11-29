@@ -81,6 +81,14 @@ pub fn backoff_us(rto_us: i64, max_us: i64) -> i64 {
     rto_us.saturating_mul(2).min(max_us)
 }
 
+/// The wait of the persist timer after `backoff` probes (RFC 9293 section
+/// 3.8.6.1, and `tcp_probe0_when` of Linux): the retransmission timeout, at
+/// least `min_us`, doubled for every probe sent, at most `max_us`.
+pub fn persist_interval_us(rto_us: i64, backoff: u8, min_us: i64, max_us: i64) -> i64 {
+    let base = rto_us.max(min_us).max(1);
+    base.saturating_mul(1_i64 << backoff.min(20)).min(max_us.max(min_us))
+}
+
 /// Whether an acknowledgment is a duplicate in the sense of RFC 5681 section
 /// 2: it carries the same acknowledgment number as the oldest unacknowledged
 /// byte, no data, no SYN, FIN, or RST, and the same window as the last one,
@@ -722,6 +730,14 @@ pub struct Recovery {
     /// acknowledged, which is what lets the answer to a tail loss probe mark
     /// the segments before it lost (RFC 8985 section 6.2).
     pub last_rtx: Option<(u32, u32, u32)>,
+    /// How many zero window probes went out since the window was last open,
+    /// the exponent of the persist timer (RFC 9293 section 3.8.6.1). It is
+    /// not the exponent of the retransmission timeout: the probes are not
+    /// losses, so they leave the timeout, the window and the log alone.
+    pub persist_backoff: u8,
+    /// The persist timer fired: a zero window probe goes out at the next
+    /// output.
+    pub zwp_due: bool,
 }
 
 /// What the one timer of a connection is armed for.
@@ -734,6 +750,9 @@ pub enum TimerKind {
     Pto,
     /// The reordering timer of RACK.
     Reo,
+    /// The persist timer: the peer closed its window, nothing is in flight,
+    /// and data waits (RFC 9293 section 3.8.6.1).
+    Persist,
 }
 
 impl Recovery {
@@ -759,6 +778,8 @@ impl Recovery {
             pace_next: 0,
             rtx_end: None,
             last_rtx: None,
+            persist_backoff: 0,
+            zwp_due: false,
         }
     }
 

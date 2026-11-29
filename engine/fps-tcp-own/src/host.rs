@@ -435,6 +435,16 @@ impl Conn {
     fn outstanding(&self) -> bool {
         self.in_flight() > 0
     }
+
+    /// Whether the persist timer applies: the peer closed its window, nothing
+    /// is in flight to be acknowledged (a lost window update would never
+    /// come again), and data waits to be sent.
+    fn persist_wanted(&self) -> bool {
+        matches!(self.state, State::Established | State::CloseWait)
+            && self.snd_wnd == 0
+            && !self.outstanding()
+            && self.sndbuf.len() > self.unacked_data()
+    }
 }
 
 /// The timer that a connection with data in flight needs, as a deadline
@@ -576,6 +586,10 @@ pub struct HostCounters {
     /// Tail loss probes that were sent (RFC 8985 section 7); a probe that
     /// repeats a segment is also in `retransmits`.
     pub tlp_probes: u64,
+    /// Zero window probes that the persist timer sent (RFC 9293 section
+    /// 3.8.6.1): an ACK with the sequence number below `snd_una`, which is
+    /// no loss and not in `retransmits`.
+    pub zero_window_probes: u64,
     /// Recoveries that RACK started, where the count of duplicate
     /// acknowledgments would not have.
     pub rack_recoveries: u64,
@@ -1657,7 +1671,26 @@ impl Host {
                 if skip >= seg_len {
                     // A segment that the peer sent again: acknowledge it, and
                     // let the ACK field below still count.
-                    if seg_len > 0 {
+                    if seg_len == 0
+                        && skip == 1
+                        && has_ack
+                        && matches!(
+                            conn.state,
+                            State::Established
+                                | State::FinWait1
+                                | State::FinWait2
+                                | State::CloseWait
+                                | State::Closing
+                                | State::LastAck
+                        )
+                    {
+                        // A zero window probe or a keepalive (`snd_una - 1`,
+                        // no data): an unacceptable segment is answered with
+                        // an ACK that carries the window (RFC 9293 section
+                        // 3.10.7.4).
+                        conn.ack_pending = true;
+                        self.mark_dirty(id);
+                    } else if seg_len > 0 {
                         conn.ack_pending = true;
                         let in_time_wait = conn.state == State::TimeWait;
                         self.mark_dirty(id);
@@ -1942,6 +1975,11 @@ impl Host {
             if wnd != conn.snd_wnd {
                 conn.snd_wnd = wnd;
             }
+            if wnd > 0 {
+                if let Some(rec) = conn.rec.as_deref_mut() {
+                    rec.persist_backoff = 0;
+                }
+            }
             self.mark_dirty(id);
         }
         let Some(conn) = self.conns.get_mut(id as usize).and_then(Option::as_mut) else {
@@ -2174,9 +2212,33 @@ impl Host {
             State::Closed => {}
             _ => {
                 if !conn.outstanding() {
+                    // The persist timer: the window is still closed and data
+                    // waits, so a probe asks for it. Any ACK of the peer
+                    // (also the answer to a probe that says zero again)
+                    // resets `retries`, so only a silent peer ends the
+                    // connection, after `max_retries` probes.
+                    if conn.persist_wanted() {
+                        conn.retries += 1;
+                        if conn.retries > max_retries {
+                            self.send_reset_for(id);
+                            self.close_conn(id, Some(io::ErrorKind::TimedOut));
+                            return;
+                        }
+                        if let Some(rec) = conn.rec.as_deref_mut() {
+                            rec.zwp_due = true;
+                        }
+                        self.mark_dirty(id);
+                    }
                     return;
                 }
                 let kind = conn.rec.as_deref().map_or(TimerKind::Rto, |r| r.timer);
+                // A persist timer that is still armed when data went out is
+                // a retransmission timeout from here on.
+                let kind = if kind == TimerKind::Persist {
+                    TimerKind::Rto
+                } else {
+                    kind
+                };
                 if kind != TimerKind::Rto
                     && matches!(
                         conn.state,
@@ -2282,7 +2344,7 @@ impl Host {
                 }
                 arm_conn(conn, &mut self.timers, id, gen, deadline, kind);
             }
-            TimerKind::Rto => {}
+            TimerKind::Rto | TimerKind::Persist => {}
         }
         self.mark_dirty(id);
     }
@@ -2305,6 +2367,7 @@ impl Host {
         let profile_mss = self.profile.map_or(u16::MAX, |p| p.mss);
         let ts_now = ts_clock(self.ts_base, now);
         let syn_window = self.syn_window();
+        let (min_rto, max_rto) = (self.cfg.min_rto_us, self.cfg.max_rto_us);
         let Some(conn) = self.conns.get_mut(id as usize).and_then(Option::as_mut) else {
             return;
         };
@@ -2704,9 +2767,74 @@ impl Host {
         if self.counters.frames_out != frames_before {
             conn.adv_wnd = rcv_wnd;
         }
-        if sent_anything && conn.outstanding() && (!conn.armed || restart_rto) {
+        // Data went out while the persist timer was armed: the window
+        // opened, and the timer becomes the retransmission timer (or a probe
+        // timeout) of the new flight.
+        let persist_armed = conn.armed
+            && conn
+                .rec
+                .as_deref()
+                .is_some_and(|r| r.timer == TimerKind::Persist);
+        if sent_anything && conn.outstanding() && (!conn.armed || restart_rto || persist_armed) {
             let (deadline, kind) = plan_timer(conn, now);
             arm_conn(conn, &mut self.timers, id, gen, deadline, kind);
+        }
+        // The persist timer (RFC 9293 section 3.8.6.1, `tcp_write_wakeup` of
+        // Linux): with the window closed and nothing in flight, no ACK is
+        // owed to us except the window update, which a lost frame would take
+        // for good. A probe is the ACK that Linux sends, `snd_una - 1` with
+        // no data: it is no loss, so it enters no log, starts no recovery,
+        // and leaves the retransmission timeout and the window as they are.
+        // The peer answers it with its window.
+        if conn.persist_wanted() {
+            // The state of the timer lives in the recovery box, which exists
+            // while data waits.
+            conn.rec_mut(&self.cfg);
+            let due = conn.rec.as_deref().is_some_and(|r| r.zwp_due);
+            if due {
+                let opts = conn.tx_opts(ts_now);
+                self.out.send(
+                    &mut self.counters,
+                    ips,
+                    lp,
+                    rp,
+                    conn.snd_una.wrapping_sub(1),
+                    conn.rcv_nxt,
+                    flags::ACK,
+                    rcv_wnd,
+                    None,
+                    opts,
+                    (&[], &[]),
+                );
+                self.counters.zero_window_probes += 1;
+                // The probe carries the acknowledgment that a delayed ACK
+                // timer waited for.
+                conn.acked();
+                conn.adv_wnd = rcv_wnd;
+                if let Some(rec) = conn.rec.as_deref_mut() {
+                    rec.zwp_due = false;
+                    rec.persist_backoff = rec.persist_backoff.saturating_add(1);
+                }
+            }
+            let waiting = conn.armed
+                && conn
+                    .rec
+                    .as_deref()
+                    .is_some_and(|r| r.timer == TimerKind::Persist);
+            // A delayed ACK timer that is armed runs first, and its output
+            // arms this timer.
+            if due || (!waiting && !conn.has(O_DELACK)) {
+                let backoff = conn.rec.as_deref().map_or(0, |r| r.persist_backoff);
+                let wait = recovery::persist_interval_us(
+                    conn.rto_us(),
+                    backoff,
+                    min_rto,
+                    max_rto,
+                );
+                arm_conn(conn, &mut self.timers, id, gen, now + wait, TimerKind::Persist);
+            }
+        } else if let Some(rec) = conn.rec.as_deref_mut() {
+            rec.zwp_due = false;
         }
         if let Some(at) = pace_wait {
             if !conn.has(O_PACE) {
