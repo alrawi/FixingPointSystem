@@ -3,6 +3,9 @@
 
     qa06.py OUTDIR [--agent PATH] [--steady S] [--levels BENCH=a,b,c] ...
     qa06.py OUTDIR --preset trn31 [--dry-run]     the set that TRN-31 asks for
+    qa06.py OUTDIR2 --preset trn31 --refine OUTDIR [--dry-run]
+                                                  step two: rungs between the best sustained
+                                                  and the first failed level of OUTDIR
 
 Use bench/qa06/run.sh, which gains root through `sudo -n` and calls this file.
 Every run is `fps-agent run` with the backend named in the plan, so a run is
@@ -35,6 +38,7 @@ import qa06_defs as defs
 import qa06_host as hostinfo
 import qa06_net as net
 import qa06_parse as parse
+import qa06_refine as refine
 import qa06_report as report
 
 DEFAULT_AGENT = defs.ROOT / "target" / "release" / "fps-agent"
@@ -159,6 +163,24 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="trn31: both backends, one worker rows, three repeats of session_rate and concurrency, 120 s steady",
     )
     p.add_argument(
+        "--refine",
+        type=Path,
+        default=None,
+        metavar="PREV_OUTDIR",
+        help=(
+            "second step: read the results of PREV_OUTDIR, and for each backend run extra rungs of "
+            "session_rate and concurrency between the best sustained level and the first failed level "
+            "until adjacent rungs are at most 10%% apart. Runs nothing else, except the --sustain run "
+            "at the refined best level. The new OUTDIR holds both passes"
+        ),
+    )
+    p.add_argument(
+        "--refine-benchmarks",
+        default=",".join(refine.REFINE_BENCHMARKS),
+        metavar="BENCH,BENCH",
+        help="the benchmarks that --refine refines",
+    )
+    p.add_argument(
         "--memory-limit",
         default=None,
         metavar="auto|off|SIZE",
@@ -202,6 +224,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         p.error("--repeat must be at least 1")
     if args.sustain < 0:
         p.error("--sustain must be 0 or more")
+    if args.refine is not None:
+        unknown = [
+            b
+            for b in args.refine_benchmarks.split(",")
+            if b and b not in defs.BENCHMARKS
+        ]
+        if unknown:
+            p.error(f"--refine-benchmarks names unknown benchmarks {unknown}")
+        if args.refine.resolve() == args.outdir.resolve():
+            p.error("--refine reads another OUTDIR than the one it writes")
     if args.memory_limit is not None and not MEMORY_LIMIT.fullmatch(args.memory_limit):
         p.error("--memory-limit is auto, off, or a size such as 512M or 4G")
     return args
@@ -269,6 +301,8 @@ class Item:
         text = f"{self.bench}-{self.level:g}"
         if self.series == "one_worker":
             text += f".w{self.workers}"
+        elif self.series == "refine":
+            text += ".refine"
         elif self.series == "steady":
             text += f".steady{self.timing.steady}"
         if self.repeat > 1:
@@ -330,6 +364,40 @@ def steady_item(
         level = float(best)
     long = defs.Timing(timing.ramp, args.sustain, timing.drain)
     return Item("steady", SUSTAIN_BENCH, level, 1, workers, long)
+
+
+@dataclass
+class BackendPlan:
+    """What one backend runs: its levels, and the records of the first pass that it carries."""
+
+    items: list[Item]
+    carried: list[dict[str, Any]]
+    host: dict[str, Any] | None = None
+    refinements: list[dict[str, Any]] | None = None
+
+
+def backend_plan(
+    args: argparse.Namespace,
+    backend: str,
+    names: list[str],
+    ladder: dict[str, tuple[float, ...]],
+    single: dict[str, tuple[float, ...]],
+    timing: defs.Timing,
+    workers: int,
+) -> BackendPlan:
+    """The plan of one backend: the ladders, or with --refine the rungs between two levels."""
+    if args.refine is None:
+        return BackendPlan(plan_items(args, names, ladder, single, timing, workers), [])
+    prev = refine.load_previous(args.refine.resolve(), backend)
+    carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.sustain))
+    benches = [b for b in args.refine_benchmarks.split(",") if b]
+    plans = refine.plan_backend({"runs": carried}, benches)
+    items = [
+        Item("refine", p["bench"], rung, 1, workers, timing)
+        for p in plans
+        for rung in p["rungs"]
+    ]
+    return BackendPlan(items, carried, prev["host"], plans)
 
 
 def linger_of(args: argparse.Namespace) -> int:
@@ -526,6 +594,8 @@ def run_level(
         "lanes": sum(lg.lanes for lg in logs.values()),
         "lane_stats": [st for lg in logs.values() for st in lg.lane_stats],
         "memory_guard": [t for lg in logs.values() for t in lg.memory_guard],
+        "memory_guard_by_side": {s: lg.memory_guard for s, lg in logs.items()},
+        "memory": parse.memory_per_side({s: lg.memory_guard for s, lg in logs.items()}),
         "failed_reasons": parse.failed_reasons(snaps, "client"),
         "lanes_panicked": sum(lg.lanes_panicked for lg in logs.values()),
         "files": {s: [str(f[0].name), str(f[1].name)] for s, f in files.items()},
@@ -534,6 +604,9 @@ def run_level(
         record["server"] = server_record
     if not snaps:
         record["error"] = record["error"] or "the agent wrote no snapshot line"
+    # A level where a guard refused a side, or never started one, measured the
+    # memory of the guest and not the backend: it is not sustained (bug #759).
+    record["memory_bound"] = parse.guard_refused(record["memory_guard"]) > 0
     record["passed"] = report.level_passed(bench.id, level, record) and not errors
     return record
 
@@ -577,15 +650,20 @@ def run_backend(
     workers: int,
     vcpus: int,
     modules: Path,
+    carried: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Runs every level of one backend. Returns the records and the host facts."""
+    """Runs every level of one backend. Returns the records and the host facts.
+
+    `carried` are the records of a first pass (--refine). They come first in the
+    result, and the steady run takes its best level from them and the new rungs.
+    """
     workdir = args.outdir / backend
     workdir.mkdir(parents=True, exist_ok=True)
     client_pool, server_pool = defs.pool_prefixes(
         first_plan(args, backend, items, workers, vcpus)
     )
     layout: net.Layout | None = None
-    runs: list[dict[str, Any]] = []
+    runs: list[dict[str, Any]] = list(carried or [])
     host: dict[str, Any] = {}
     try:
         if not args.no_net:
@@ -669,17 +747,32 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
     for backend in backends_of(args):
         workdir = args.outdir / backend
         workdir.mkdir(parents=True, exist_ok=True)
-        items = plan_items(args, names, ladder, single, timing, workers)
+        bp = backend_plan(args, backend, names, ladder, single, timing, workers)
+        items = bp.items
+        for p in bp.refinements or []:
+            print(f"qa06: {backend} refine {refine.describe(p)}")
+        if args.refine is not None and not items:
+            print(
+                f"qa06: {backend}: no rung to run, the backend keeps its first pass as it is"
+            )
+            continue
+        top = ladder[SUSTAIN_BENCH][-1]
+        if args.refine is not None:
+            rate = next(
+                (p for p in bp.refinements or [] if p["bench"] == SUSTAIN_BENCH), None
+            )
+            top = rate["rungs"][-1] if rate and rate["rungs"] else top
         if args.sustain:
             level = args.sustain_level
             if level is None and any(
-                i.bench == SUSTAIN_BENCH and i.series == "vcpu" for i in items
+                i.bench == SUSTAIN_BENCH and i.series in ("vcpu", "refine")
+                for i in items
             ):
                 level = (
                     -1.0
                 )  # the best sustained level of this backend, known at run time
             if level is not None:
-                shown = level if level > 0 else ladder[SUSTAIN_BENCH][-1]
+                shown = level if level > 0 else top
                 items.append(
                     Item(
                         "steady",
@@ -790,10 +883,16 @@ def main(argv: list[str]) -> int:
         modules = defs.stage_modules(args.outdir)
         docs: dict[str, dict[str, Any]] = {}
         for backend in backends:
-            items = plan_items(args, names, ladder, single, timing, workers)
-            runs, host = run_backend(
-                args, backend, items, timing, workers, vcpus, modules
-            )
+            bp = backend_plan(args, backend, names, ladder, single, timing, workers)
+            for p in bp.refinements or []:
+                print(f"qa06: {backend} refine {refine.describe(p)}", flush=True)
+            if args.refine is not None and not bp.items:
+                # Nothing between the two levels: the first pass stands as it is.
+                runs, host = bp.carried, bp.host or {}
+            else:
+                runs, host = run_backend(
+                    args, backend, bp.items, timing, workers, vcpus, modules, bp.carried
+                )
             bound = [b for r in runs for b in r["bound"]]
             unique = {
                 (
@@ -815,7 +914,9 @@ def main(argv: list[str]) -> int:
                  "options": {"repeat": args.repeat, "repeat_only": args.repeat_only,
                              "one_worker": args.one_worker, "sustain": args.sustain,
                              "preset": args.preset, "memory_limit": args.memory_limit,
+                             "refine": str(args.refine) if args.refine else None,
                              "server_linger": linger_of(args)},
+                 "refinements": bp.refinements,
                  "provenance": {"argv": ["qa06.py", *argv], "commit": commit_of()}},
             )  # fmt: skip
             docs[backend] = doc

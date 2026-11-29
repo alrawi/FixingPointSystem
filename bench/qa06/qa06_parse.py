@@ -16,6 +16,20 @@ BOUND = re.compile(
     r"(?: lane_queues (?P<lane_queues>\S+) rx_only (?P<rx_only>\S+))?"
 )
 GUARD = re.compile(r"memory guard: (?P<text>.*)")
+# The end of run line of the guard (`MemoryReport::line` in engine/fps-agent/src/memory.rs):
+#   ceiling C session sides of K KiB (budget B MiB of A MiB available), peak live P,
+#   refused R (ceiling .., memory pressure .., of them accepts .., never started ..), N probes,
+#   least available L MiB
+# `refused R (` follows `peak live P,` only there. The start line has no `refused`, the
+# cause line reads `refused R session sides,`, and the plan warning says `never start`.
+# R counts every side that the guard refused or never started.
+GUARD_REFUSED = re.compile(r"peak live \d+, refused (?P<n>\d+) \(")
+GUARD_END = re.compile(
+    r"\(budget (?P<budget>\d+) MiB of (?P<available>\d+) MiB available\), "
+    r"peak live (?P<peak>\d+), refused (?P<refused>\d+) \("
+)
+GUARD_LEAST = re.compile(r"least available (?P<least>\d+) MiB")
+GUARD_SIDE = re.compile(r"session sides of (?P<kib>\d+) KiB")
 NSTAT_KEYS = ("TcpExtListenOverflows", "TcpExtListenDrops")
 LANE = re.compile(r"datapath lane (?P<n>\d+) (?P<rest>.*)")
 LANE_PAIR = re.compile(r"([a-z][a-z_ ]*?) (\d+)")
@@ -136,6 +150,71 @@ def parse_log(text: str) -> AgentLog:
         elif "warning:" in line:
             log.warnings.append(line.strip())
     return log
+
+
+def guard_refused(lines: list[str]) -> int:
+    """Session sides that the memory guards of a level refused or never started."""
+    return sum(int(m["n"]) for t in lines if (m := GUARD_REFUSED.search(t)))
+
+
+def guard_figures(line: str) -> dict[str, int] | None:
+    """The numbers of one end of run guard line, or None for any other guard line.
+
+    `least_available_mib` is absent from a line of an agent that does not print it.
+    """
+    m = GUARD_END.search(line)
+    if m is None:
+        return None
+    out = {k: int(v) for k, v in m.groupdict().items()}
+    if (least := GUARD_LEAST.search(line)) is not None:
+        out["least_available_mib"] = int(least["least"])
+    if (side := GUARD_SIDE.search(line)) is not None:
+        out["side_kib"] = int(side["kib"])
+    out["available_mib"] = out.pop("available")
+    out["budget_mib"] = out.pop("budget")
+    out["peak_live"] = out.pop("peak")
+    return out
+
+
+def memory_per_side(by_side: dict[str, list[str]]) -> dict[str, Any] | None:
+    """The memory that a held session side cost in one level, from the guard lines.
+
+    Per process: the memory available at its start, less the least available,
+    over its peak live sides. The processes share one host, so the level takes
+    the largest start, the smallest least and the sum of the peaks (the kernel
+    arm holds one side in each process, the AF_XDP agent both in one). Memory is
+    read in MiB, so a level with few sides has a coarse figure. None when no
+    process printed an end line with a least available figure.
+    """
+    procs: dict[str, dict[str, Any]] = {}
+    for side, lines in by_side.items():
+        for line in lines:
+            f = guard_figures(line)
+            if f is None or "least_available_mib" not in f:
+                continue
+            drop = f["available_mib"] - f["least_available_mib"]
+            procs[side] = {
+                **f,
+                "drop_mib": drop,
+                "kib_per_side": (drop * 1024 / f["peak_live"])
+                if f["peak_live"]
+                else None,
+            }
+    if not procs:
+        return None
+    start = max(p["available_mib"] for p in procs.values())
+    least = min(p["least_available_mib"] for p in procs.values())
+    peak = sum(p["peak_live"] for p in procs.values())
+    drop = start - least
+    return {
+        "available_mib": start,
+        "least_available_mib": least,
+        "peak_live": peak,
+        "drop_mib": drop,
+        "kib_per_side": (drop * 1024 / peak) if peak else None,
+        "refused": sum(p["refused"] for p in procs.values()),
+        "processes": procs,
+    }
 
 
 @dataclass
