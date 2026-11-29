@@ -9,6 +9,7 @@ import shutil
 import stat
 import sys
 import time
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ import qa06_defs as defs
 import qa06_host as host
 import qa06_net as net
 import qa06_parse as parse
+import qa06_refine as refine
 import qa06_report as report
 
 EXAMPLE_PLAN = defs.ROOT / "contracts" / "examples" / "plans" / "http_dns_smoke.json"
@@ -1171,6 +1173,330 @@ def test_runner_passes_the_limit_to_the_agent_and_records_the_guard(
         doc["provenance"]["argv"][0] == "qa06.py"
         and doc["options"]["memory_limit"] == "2G"
     )
+
+
+# ---- memory bound, memory per side, refined rungs (round 3) -----------------
+
+# Real lines of engine/fps-agent/src/memory.rs, as the agent prints them with its
+# `fps-agent: ` prefix: `start_line`, `unstarted_line`, `cause_line`, `line`.
+GUARD_START = (
+    "fps-agent: memory guard: ceiling 715597 session sides of 18 KiB (budget 12583 MiB of 14999 MiB "
+    "available); --memory-limit SIZE or off changes it"
+)
+GUARD_START_HALVED = (
+    "fps-agent: memory guard: ceiling 70000 session sides of 76 KiB (budget 5300 MiB of 12100 MiB "
+    "available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it"
+)
+GUARD_UNSTARTED = "fps-agent: memory guard: 400000 held sessions of the plan never start, so the verdict will be fail"
+GUARD_CAUSE = "fps-agent: memory guard: refused 317762 session sides, so the verdict is fail whatever the criteria say"
+GUARD_END_REFUSED = (
+    "fps-agent: memory guard: ceiling 715597 session sides of 18 KiB (budget 12583 MiB of 14999 MiB available), "
+    "peak live 715584, refused 317762 (ceiling 226, memory pressure 0, of them accepts 216, never started 317320), "
+    "9 probes, least available 1900 MiB"
+)
+GUARD_END_CLEAN = (
+    "fps-agent: memory guard: ceiling 70000 session sides of 76 KiB (budget 5300 MiB of 12100 MiB available), "
+    "peak live 20000, refused 0 (ceiling 0, memory pressure 0, of them accepts 0, never started 0), "
+    "5 probes, least available 10600 MiB"
+)
+
+
+def test_guard_refused_reads_only_the_end_of_run_figure() -> None:
+    texts = [
+        parse.parse_log(line + "\n").memory_guard[0]
+        for line in (GUARD_START, GUARD_START_HALVED, GUARD_UNSTARTED, GUARD_CAUSE)
+    ]
+    assert parse.guard_refused(texts) == 0
+    refused = parse.parse_log(GUARD_END_REFUSED + "\n").memory_guard
+    assert parse.guard_refused(refused) == 317762
+    assert parse.guard_refused(refused + texts) == 317762
+    clean = parse.parse_log(GUARD_END_CLEAN + "\n").memory_guard
+    assert parse.guard_refused(clean) == 0
+    # The text of an older note, cut short, still counts.
+    assert (
+        parse.guard_refused(
+            [
+                "ceiling 5 session sides of 18 KiB (budget ... MiB), peak live 4, refused 3 ("
+            ]
+        )
+        == 3
+    )
+    # Two processes add.
+    assert parse.guard_refused(refused + refused) == 2 * 317762
+
+
+def test_guard_figures_and_memory_per_side() -> None:
+    f = parse.guard_figures(GUARD_END_CLEAN)
+    assert f == {
+        "refused": 0, "side_kib": 76, "least_available_mib": 10600, "available_mib": 12100,
+        "budget_mib": 5300, "peak_live": 20000,
+    }  # fmt: skip
+    assert (
+        parse.guard_figures(GUARD_START) is None
+        and parse.guard_figures(GUARD_CAUSE) is None
+    )
+    one = parse.memory_per_side({"both": [GUARD_END_CLEAN]})
+    assert one is not None and one["drop_mib"] == 1500 and one["peak_live"] == 20000
+    assert one["kib_per_side"] == pytest.approx(1500 * 1024 / 20000)
+    # The kernel arm: two processes on one host. Largest start, smallest least, summed peaks.
+    server = GUARD_END_CLEAN.replace("least available 10600", "least available 10700")
+    client = GUARD_END_CLEAN.replace("available), ", "available), ").replace(
+        "12100 MiB", "12000 MiB"
+    )
+    two = parse.memory_per_side({"server": [server], "client": [client]})
+    assert two is not None
+    assert (two["available_mib"], two["least_available_mib"], two["peak_live"]) == (
+        12100,
+        10600,
+        40000,
+    )
+    assert set(two["processes"]) == {"server", "client"}
+    # No end line, or one without the least available figure: no figure.
+    assert parse.memory_per_side({"both": [GUARD_START]}) is None
+    assert parse.memory_per_side({}) is None
+    no_least = "ceiling 5 session sides of 18 KiB (budget 9 MiB of 10 MiB available), peak live 4, refused 0 ("
+    assert parse.memory_per_side({"both": [no_least]}) is None
+
+
+def test_a_memory_bound_level_never_passes() -> None:
+    ok = make_run("session_rate", 1000, "kernel", 1000)
+    assert ok["passed"] is True
+    bound = dict(ok, memory_bound=True)
+    assert report.level_passed("session_rate", 1000, bound) is False
+    free = dict(ok, memory_bound=False)
+    assert report.level_passed("session_rate", 1000, free) is True
+
+
+def guard_agent(tmp_path: Path, guard_line: str) -> Path:
+    script = (
+        "#!/usr/bin/env python3\nimport sys\n"
+        f"sys.stdout.write({run_text()!r})\n"
+        f"sys.stderr.write({guard_line + chr(10)!r})\n"
+        "sys.stderr.write('fps-agent: verdict pass\\n')\n"
+    )
+    agent = tmp_path / "guard-agent"
+    agent.write_text(script, encoding="utf-8")
+    agent.chmod(0o755)
+    return agent
+
+
+@pytest.mark.parametrize(
+    ("line", "bound"), [(GUARD_END_REFUSED, True), (GUARD_END_CLEAN, False)]
+)
+def test_runner_marks_a_level_memory_bound_and_records_each_process(
+    tmp_path: Path, line: str, bound: bool
+) -> None:
+    out = tmp_path / "out"
+    qa06.main([str(out), "--agent", str(guard_agent(tmp_path, line)), "--no-net", "--workers", "2",
+               "--backends", "af_xdp", "--benchmarks", "concurrency", "--levels", "concurrency=1000"])  # fmt: skip
+    doc = json.loads((out / "af_xdp.json").read_text(encoding="utf-8"))
+    run = doc["runs"][0]
+    assert run["memory_bound"] is bound
+    assert run["memory_guard_by_side"] == {"both": run["memory_guard"]}
+    assert run["memory"]["peak_live"] in (715584, 20000)
+    if bound:
+        assert run["passed"] is False
+    summ = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summ["memory"][0]["memory_bound"] is bound
+    text = (out / "summary.md").read_text(encoding="utf-8")
+    assert "## Memory per held session side" in text and "KiB per side" in text
+
+
+def test_rungs_between_leave_no_gap_above_ten_percent() -> None:
+    assert qa06_refine_rungs(100, 110) == [] and qa06_refine_rungs(100, 105) == []
+    for low, high in [
+        (80_000, 100_000),
+        (50_000, 400_000),
+        (20_000, 50_000),
+        (90_000, 100_000),
+    ]:
+        rungs = qa06_refine_rungs(low, high)
+        pts = [low, *rungs, high]
+        assert rungs == sorted(set(rungs)) and all(low < r < high for r in rungs)
+        assert all(b / a <= 1.10 for a, b in pairwise(pts)), (low, high, pts)
+    assert (
+        len(qa06_refine_rungs(80_000, 100_000)) == 2
+    )  # 80,000 -> 100,000 is 25%: three steps
+
+
+def qa06_refine_rungs(low: float, high: float) -> list[float]:
+    return refine.rungs_between(low, high)
+
+
+def first_pass(
+    tmp_path: Path, rate: dict[float, float], conc: dict[float, tuple[float, bool]]
+) -> Path:
+    """A first pass OUTDIR for both backends. `rate` maps level to achieved, `conc` to (achieved, memory bound)."""
+    out = tmp_path / "pass1"
+    out.mkdir(exist_ok=True)
+    for backend in ("kernel", "af_xdp"):
+        runs = [make_run("session_rate", lv, backend, v) for lv, v in rate.items()]
+        for lv, (v, bound) in conc.items():
+            r = make_run("concurrency", lv, backend, v)
+            r["memory_bound"] = bound
+            r["passed"] = report.level_passed("concurrency", lv, r)
+            r["memory"] = parse.memory_per_side({"both": [GUARD_END_CLEAN]})
+            runs.append(r)
+        doc = report.result_document(backend, fake_host(), runs, "t", "t", {})
+        (out / f"{backend}.json").write_text(json.dumps(doc), encoding="utf-8")
+    return out
+
+
+def test_refine_plans_rungs_between_the_sustained_and_the_first_failed_level(
+    tmp_path: Path,
+) -> None:
+    prev = first_pass(
+        tmp_path,
+        {
+            50_000: 50_000,
+            60_000: 60_000,
+            70_000: 70_000,
+            80_000: 40_000,
+            90_000: 30_000,
+        },
+        {20_000: (20_000, False), 50_000: (50_000, False), 100_000: (100_000, True)},
+    )
+    args = qa06.parse_args(
+        [str(tmp_path / "pass2"), "--preset", "trn31", "--refine", str(prev)]
+    )
+    assert args.refine == prev and args.repeat == 3
+    names = qa06.selected(args)
+    bp = qa06.backend_plan(
+        args,
+        "kernel",
+        names,
+        qa06.ladders(args),
+        qa06.one_worker_ladders(args),
+        defs.Timing(3, 10, 2),
+        8,
+    )
+    by_bench: dict[str, list[float]] = {}
+    for it in bp.items:
+        assert it.series == "refine" and it.repeat == 1 and it.workers == 8
+        by_bench.setdefault(it.bench, []).append(it.level)
+    assert set(by_bench) == {"session_rate", "concurrency"}
+    for bench, low, high in (
+        ("session_rate", 70_000, 80_000),
+        ("concurrency", 50_000, 100_000),
+    ):
+        pts = [low, *by_bench[bench], high]
+        assert all(b / a <= 1.10 for a, b in pairwise(pts))
+    assert len({i.stem for i in bp.items}) == len(bp.items) and all(
+        ".refine" in i.stem for i in bp.items
+    )
+    # 70k sustained and 80k failed: 14% apart, so rungs between; the memory bound 100k fails.
+    assert len(bp.carried) == 8 and all(
+        r["carried_from"] == str(prev) for r in bp.carried
+    )
+    plans = {p["bench"]: p for p in bp.refinements or []}
+    assert (
+        plans["concurrency"]["failed_level"] == 100_000
+        and plans["session_rate"]["sustained_level"] == 70_000
+    )
+    # Nothing to refine when the levels are within 10%, or when there is no failed level.
+    tight = refine.plan_bench(
+        "session_rate",
+        [
+            make_run("session_rate", 100, "kernel", 100),
+            make_run("session_rate", 105, "kernel", 10),
+        ],
+    )
+    assert tight["rungs"] == [] and "within 10%" in tight["note"]
+    open_top = refine.plan_bench(
+        "session_rate", [make_run("session_rate", 100, "kernel", 100)]
+    )
+    assert open_top["rungs"] == [] and "no failed level" in open_top["note"]
+    none = refine.plan_bench(
+        "session_rate", [make_run("session_rate", 100, "kernel", 1)]
+    )
+    assert none["rungs"] == [] and "nothing to refine" in none["note"]
+
+
+def test_refined_rungs_decide_the_levels_but_not_the_repeat_range() -> None:
+    runs = [
+        make_run("session_rate", 70_000, "kernel", 70_000),
+        make_run("session_rate", 80_000, "kernel", 10_000),
+    ]
+    rung = dict(make_run("session_rate", 75_000, "kernel", 75_000), series="refine")
+    rung_fail = dict(make_run("session_rate", 77_500, "kernel", 1_000), series="refine")
+    best = report.best_levels("session_rate", [*runs, rung, rung_fail])
+    assert best["sustained_level"] == 75_000 and best["failed_above"] == 77_500
+    assert best["range"] == [70_000, 70_000] and best["repeat_sustained"] == [70_000]
+    assert best["gap_above"] == pytest.approx(77_500 / 75_000 - 1)
+
+
+def test_memory_bound_cell_and_t1_memory_line_in_the_summary() -> None:
+    def doc_of(backend: str) -> dict[str, Any]:
+        runs = [make_run("concurrency", 50_000, backend, 50_000)]
+        high = make_run("concurrency", 100_000, backend, 82_000)
+        high["memory_bound"] = True
+        high["passed"] = report.level_passed("concurrency", 100_000, high)
+        for r in (*runs, high):
+            r["memory"] = parse.memory_per_side({"both": [GUARD_END_CLEAN]})
+        return report.result_document(backend, fake_host(), [*runs, high], "t", "t", {})
+
+    docs = {"kernel": doc_of("kernel"), "af_xdp": doc_of("af_xdp")}
+    summ = report.summary(docs)
+    assert summ["rows"][0]["kernel"]["memory_bound"] is True
+    t = summ["t1_memory"]["af_xdp"]
+    kib = 1500 * 1024 / 20000  # 76.8 KiB a side
+    assert t["sides"] == 4_000_000 and t["kib_per_side"] == pytest.approx(kib)
+    assert t["held_gib"] == pytest.approx(4_000_000 * kib / 1024 / 1024)
+    assert t["available_gib"] == pytest.approx(
+        (t["held_gib"] * 1024 + 256) * 8 / 7 / 1024
+    )
+    text = report.render_markdown(docs, summ)
+    assert (
+        "(memory bound)" in text
+        and "Memory for tier T1 (2,000,000 held sessions)" in text
+    )
+    assert "4,000,000 session sides" in text and "76.8 KiB per side" in text
+    assert (
+        "| kernel | concurrency 100000 | 20,000 |" in text and "memory bound |" in text
+    )
+
+
+def test_refine_dry_run_lists_rungs_and_second_pass_keeps_both(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prev = first_pass(
+        tmp_path,
+        {50_000: 50_000, 60_000: 60_000, 70_000: 70_000, 80_000: 40_000},
+        {20_000: (20_000, False), 100_000: (100_000, True)},
+    )
+    out = tmp_path / "pass2"
+    code = qa06.main(
+        [
+            str(out),
+            "--preset",
+            "trn31",
+            "--refine",
+            str(prev),
+            "--dry-run",
+            "--workers",
+            "8",
+        ]
+    )
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert (
+        "refine session_rate: sustained 70,000, first failed 80,000, rungs" in printed
+    )
+    assert (
+        "refine concurrency: sustained 20,000, first failed 100,000, rungs" in printed
+    )
+    assert "steady 120 s" in printed and "expected total" in printed
+    assert "one_worker" not in printed and "repeat 2" not in printed
+    # The first pass is not touched, and the plans of the rungs are written.
+    assert (out / "kernel").is_dir() and any(
+        f.name.endswith(".refine.plan.json") for f in (out / "kernel").iterdir()
+    )
+    for bad in (
+        [str(prev), "--refine", str(prev)],
+        [str(tmp_path / "x"), "--refine", str(tmp_path / "missing"), "--dry-run"],
+    ):
+        with pytest.raises(SystemExit):
+            qa06.main(bad)
 
 
 # ---- publish ---------------------------------------------------------------

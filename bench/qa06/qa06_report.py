@@ -50,6 +50,8 @@ def level_passed(bench: str, offered: float, run: dict[str, Any]) -> bool:
     """A level passes when the agent ended, nothing failed, and the offered load was reached."""
     if bad_exits(run):
         return False
+    if run.get("memory_bound"):
+        return False
     metrics = run["metrics"]
     ratio = metrics.get("failed_ratio")
     value = achieved(bench, metrics)
@@ -83,18 +85,26 @@ def best_levels(
     per_repeat: dict[int, float] = {}
     passed_levels: set[float] = set()
     levels: set[float] = set()
+    memory_bound_levels: set[float] = set()
     for run in runs:
-        if run["bench"] != bench or series_of(run) != series:
+        # The refined rungs sit between two levels of the full series. They decide
+        # the sustained and the failed level, and stay out of the repeat range.
+        refined = series == "vcpu" and series_of(run) == "refine"
+        if run["bench"] != bench or not (series_of(run) == series or refined):
             continue
         value = achieved(bench, run["metrics"]) or 0.0
         levels.add(run["level"])
         rep = int(run.get("repeat", 1))
-        per_repeat.setdefault(rep, 0.0)
+        if not refined:
+            per_repeat.setdefault(rep, 0.0)
+        if run.get("memory_bound"):
+            memory_bound_levels.add(run["level"])
         if value > peak:
             peak, peak_level = value, run["level"]
         if run["passed"]:
             passed_levels.add(run["level"])
-            per_repeat[rep] = max(per_repeat[rep], value)
+            if not refined:
+                per_repeat[rep] = max(per_repeat[rep], value)
             if value > sustained:
                 sustained, sustained_level = value, run["level"]
     above = sorted(
@@ -115,7 +125,17 @@ def best_levels(
         )
     )
     repeats = [per_repeat[k] for k in sorted(per_repeat)]
+    gap = (
+        (failed_above / sustained_level - 1.0)
+        if sustained_level and failed_above
+        else None
+    )
     return {
+        # The first failed level held back by the guard of a process: the limit
+        # that this backend reached is the memory of the guest (bug #759).
+        "memory_bound": failed_above in memory_bound_levels,
+        "memory_bound_levels": sorted(memory_bound_levels),
+        "gap_above": gap,
         "sustained": sustained,
         "sustained_level": sustained_level,
         "peak": peak,
@@ -200,8 +220,24 @@ def _level(v: float | None) -> str:
     return "none" if v is None else f"{v:,.0f}"
 
 
+def _gap(v: float | None) -> str:
+    return "n/a" if v is None else f"{100 * v:.1f}%"
+
+
+def _n(v: float | None) -> str:
+    return "n/a" if v is None else f"{v:,.0f}"
+
+
 def _bracket(v: bool | None) -> str:
     return "n/a" if v is None else ("yes" if v else "NO")
+
+
+def _cell(best: dict[str, Any] | None, unit: str) -> str:
+    """The best sustained level of a backend, marked when its limit was the memory of the guest."""
+    if not best:
+        return "not run"
+    text = _fmt(best["sustained"], unit)
+    return text + (" (memory bound)" if best.get("memory_bound") else "")
 
 
 def _range(best: dict[str, Any] | None, unit: str) -> str:
@@ -316,13 +352,101 @@ def lane_totals(stats: list[dict[str, Any]]) -> dict[str, int]:
     return out
 
 
+# The guard's budget is 7/8 of the available memory less 256 MiB
+# (`budget_of` in engine/fps-agent/src/memory.rs).
+GUARD_RESERVE_MIB = 256
+MEMORY_BENCHES = ("session_rate", "concurrency")
+
+
+def memory_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The memory per held session side of every session_rate and concurrency level."""
+    rows = []
+    for backend, doc in docs.items():
+        for r in doc["runs"]:
+            if r["bench"] not in MEMORY_BENCHES:
+                continue
+            mem = r.get("memory")
+            rows.append(
+                {
+                    "backend": backend,
+                    "bench": r["bench"],
+                    "level": r["level"],
+                    "series": series_of(r),
+                    "repeat": int(r.get("repeat", 1)),
+                    "memory_bound": bool(r.get("memory_bound")),
+                    "refused": mem["refused"] if mem else None,
+                    "peak_live": mem["peak_live"] if mem else None,
+                    "available_mib": mem["available_mib"] if mem else None,
+                    "least_available_mib": mem["least_available_mib"] if mem else None,
+                    "kib_per_side": mem["kib_per_side"] if mem else None,
+                    "processes": {
+                        side: {
+                            k: p.get(k)
+                            for k in (
+                                "peak_live",
+                                "available_mib",
+                                "least_available_mib",
+                                "kib_per_side",
+                            )
+                        }
+                        for side, p in (mem or {}).get("processes", {}).items()
+                    },
+                }
+            )
+    return rows
+
+
+def t1_memory(
+    docs: dict[str, dict[str, Any]], rows: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """The memory that the T1 concurrency target needs, per backend, at the measured cost per side.
+
+    The cost is the one of the concurrency level with the most live sides
+    (the finest MiB resolution). Every session has two sides, so 2,000,000 held
+    sessions are 4,000,000 sides. `available_gib` is what the guard needs to
+    admit them: the inverse of its budget rule.
+    """
+    target = defs.T1_TARGETS["concurrency"]["value"]
+    sides = 2 * target
+    out: dict[str, dict[str, Any]] = {}
+    for backend in docs:
+        best = max(
+            (
+                r
+                for r in rows
+                if r["backend"] == backend
+                and r["bench"] == "concurrency"
+                and r["kib_per_side"]
+            ),
+            key=lambda r: r["peak_live"],
+            default=None,
+        )
+        if best is None:
+            continue
+        held_mib = sides * best["kib_per_side"] / 1024
+        out[backend] = {
+            "sessions": target,
+            "sides": sides,
+            "kib_per_side": best["kib_per_side"],
+            "measured_at_level": best["level"],
+            "measured_peak_live": best["peak_live"],
+            "held_gib": held_mib / 1024,
+            "available_gib": (held_mib + GUARD_RESERVE_MIB) * 8 / 7 / 1024,
+        }
+    return out
+
+
 def pair_row(
     bench: str, series: str, docs: dict[str, dict[str, Any]]
 ) -> dict[str, Any] | None:
     """One row of the table: the best levels of each backend for a benchmark and a series."""
     present = {
         b: d for b, d in docs.items()
-        if any(r["bench"] == bench and series_of(r) == series for r in d["runs"])
+        if any(
+            r["bench"] == bench
+            and (series_of(r) == series or (series == "vcpu" and series_of(r) == "refine"))
+            for r in d["runs"]
+        )
     }  # fmt: skip
     if not present:
         return None
@@ -385,8 +509,11 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
                         "passed": r["passed"],
                     }
                 )  # fmt: skip
+    mem = memory_rows(docs)
     return {
         "format": "fps-qa06-summary/v1",
+        "memory": mem,
+        "t1_memory": t1_memory(docs, mem),
         "measured_vcpus": vcpus,
         "t1_vcpus": defs.T1_VCPUS,
         "rows": rows,
@@ -436,8 +563,8 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             "| {b} | {u} | {k} | {a} | {r} | {t} | {kp} | {ap} |".format(
                 b=row["benchmark"],
                 u=unit,
-                k=_fmt(k["sustained"], unit) if k else "not run",
-                a=_fmt(a["sustained"], unit) if a else "not run",
+                k=_cell(k, unit),
+                a=_cell(a, unit),
                 r=ratio_text,
                 t=_fmt(row["t1_target"], unit),
                 kp=f"{row['kernel_pct_of_t1']:.1f}%" if k else "n/a",
@@ -450,8 +577,8 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
         "",
     ]
     lines += [
-        "| Benchmark | Backend | Repeats | Range | Sustained level | Lowest failed level above it | Bracketed |",
-        "|---|---|---|---|---|---|---|",
+        "| Benchmark | Backend | Repeats | Range | Sustained level | Lowest failed level above it | Gap | Bracketed |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for row in summ["rows"]:
         for backend in docs:
@@ -462,7 +589,8 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             lines.append(
                 f"| {row['benchmark']} | {backend} | {len(best['repeat_sustained'])} | "
                 f"{_fmt(rng[0], row['unit'])} to {_fmt(rng[1], row['unit'])} | {_level(best['sustained_level'])} | "
-                f"{_level(best['failed_above'])} | {_bracket(best['bracketed'])} |"
+                f"{_level(best['failed_above'])} | {_gap(best.get('gap_above'))} | "
+                f"{_bracket(best['bracketed'])} |"
             )
     if summ.get("one_worker_rows"):
         lines += [
@@ -482,8 +610,8 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             a = row.get("af_xdp")
             ratio = row.get("af_xdp_over_kernel")
             lines.append(
-                f"| {row['benchmark']} | {unit} | {_fmt(k['sustained'], unit) if k else 'not run'} | "
-                f"{_fmt(a['sustained'], unit) if a else 'not run'} | "
+                f"| {row['benchmark']} | {unit} | {_cell(k, unit)} | "
+                f"{_cell(a, unit)} | "
                 f"{'n/a' if ratio is None else format(ratio, '.2f') + ' (' + row['verdict'] + ')'} | "
                 f"{_range(k, unit)} | {_range(a, unit)} |"
             )
@@ -635,11 +763,64 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
     lines += ["", "## Memory guard", ""]
     if guards:
         for backend, r in guards:
-            lines.append(
-                f"- {backend} {level_tag(r)}: " + " | ".join(r["memory_guard"])
-            )
+            by_side = r.get("memory_guard_by_side") or {"all": r["memory_guard"]}
+            parts = [
+                f"{side}: " + " | ".join(texts)
+                for side, texts in by_side.items()
+                if texts
+            ]
+            lines.append(f"- {backend} {level_tag(r)}: " + "; ".join(parts))
     else:
         lines.append("- No `memory guard:` line in the agent logs.")
+    lines += [
+        "",
+        "## Memory per held session side",
+        "",
+        (
+            "Per level: the memory available at the start, less the least available, over the peak "
+            "live sides, all from the guard lines (the guard reads whole MiB, and the figure includes "
+            "whatever else grew in the guest during the level; bug 765). A level with `memory bound` "
+            "had a guard refuse a session or never start one: it measured the memory of the guest, is "
+            "never sustained, and is no result for TRN-31 (bug 759). The guard lines of each process "
+            "are in the result documents under `memory_guard_by_side`."
+        ),
+        "",
+    ]
+    mrows = summ.get("memory", [])
+    if mrows:
+        lines += [
+            "| Backend | Level | Peak live sides | Available at start (MiB) | Least available (MiB) | KiB per side | Refused | Memory bound |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for m in mrows:
+            tag = f"{m['bench']} {m['level']:g}"
+            if m["series"] != "vcpu":
+                tag += f" {m['series']}"
+            if m["repeat"] > 1:
+                tag += f" repeat {m['repeat']}"
+            kib = "n/a" if m["kib_per_side"] is None else f"{m['kib_per_side']:.1f}"
+            lines.append(
+                f"| {m['backend']} | {tag} | {_n(m['peak_live'])} | {_n(m['available_mib'])} | "
+                f"{_n(m['least_available_mib'])} | {kib} | {_n(m['refused'])} | "
+                f"{'memory bound' if m['memory_bound'] else 'no'} |"
+            )
+    else:
+        lines.append("- No session_rate or concurrency level in this run.")
+    lines += ["", "## Memory for tier T1 (2,000,000 held sessions)", ""]
+    tm = summ.get("t1_memory", {})
+    if tm:
+        for backend, t in tm.items():
+            lines.append(
+                f"- {backend}: {t['sessions']:,.0f} held sessions are {t['sides']:,.0f} session sides. "
+                f"At the measured {t['kib_per_side']:.1f} KiB per side (concurrency {t['measured_at_level']:g}, "
+                f"{t['measured_peak_live']:,} live sides) they hold {t['held_gib']:,.0f} GiB, and the guard "
+                f"at its default needs about {t['available_gib']:,.0f} GiB available to admit them "
+                f"(budget 7/8 of available less {GUARD_RESERVE_MIB} MiB)."
+            )
+    else:
+        lines.append(
+            "- No concurrency level with a guard figure, so no cost per side is measured."
+        )
     lines += ["", "## Sysctls of the client and the server namespace", ""]
     for backend, doc in docs.items():
         h = doc["host"]
