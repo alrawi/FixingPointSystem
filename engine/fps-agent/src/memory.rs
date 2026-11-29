@@ -56,6 +56,7 @@ use fps_runtime::transport::{
     BoxFuture, DatagramListener, DatagramSession, StreamListener, StreamSession, Transport,
 };
 use fps_runtime::{KernelTransport, Role, WorkerConfig};
+use fps_sched::Objective;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::assemble::Sides;
@@ -123,11 +124,12 @@ impl MemorySetting {
     }
 }
 
-/// The budget for sessions out of the available memory: all of it but a
-/// reserve of 1/16, and at least 256 MiB, for the rest of the process and the
-/// kernel.
+/// The budget for sessions out of the available memory: 7/8 of it less 256
+/// MiB. The guest kills of bug 754 came at an anonymous size of 15.67 GB on a
+/// 16 GiB guest, 1 GB under the memory, and the measured cost per side is
+/// 2 to 20% under what a loaded run took, so a reserve of 1/16 was too thin.
 pub fn budget_of(available: u64) -> u64 {
-    available.saturating_sub((available / 16).max(256 * MIB))
+    (available / 8 * 7).saturating_sub(256 * MIB)
 }
 
 /// Parses a size with an optional binary suffix (`k`, `m`, `g` with or
@@ -173,7 +175,7 @@ impl Limits {
             budget,
             side_bytes,
             ceiling: (budget / side_bytes.max(1)).max(1),
-            floor: (available / 32).max(256 * MIB).min(available / 4),
+            floor: (available / 16).max(256 * MIB).min(available / 4),
         }
     }
 }
@@ -197,6 +199,9 @@ pub struct Guard {
     refused_pressure: AtomicU64,
     refused_accepts: AtomicU64,
     low_memory: AtomicBool,
+    probes: AtomicU64,
+    min_available: AtomicU64,
+    unstarted: AtomicU64,
 }
 
 /// One admitted session side. It frees its place when it drops.
@@ -222,6 +227,9 @@ impl Guard {
             refused_pressure: AtomicU64::new(0),
             refused_accepts: AtomicU64::new(0),
             low_memory: AtomicBool::new(false),
+            probes: AtomicU64::new(0),
+            min_available: AtomicU64::new(u64::MAX),
+            unstarted: AtomicU64::new(0),
         }
     }
 
@@ -245,6 +253,8 @@ impl Guard {
 
     /// Sets the pressure brake from the available memory.
     pub fn set_available(&self, available: u64) {
+        self.probes.fetch_add(1, Ordering::Relaxed);
+        self.min_available.fetch_min(available, Ordering::Relaxed);
         self.low_memory
             .store(available < self.limits.floor, Ordering::Relaxed);
     }
@@ -294,6 +304,9 @@ impl Guard {
             refused_ceiling: self.refused_ceiling.load(Ordering::Relaxed),
             refused_pressure: self.refused_pressure.load(Ordering::Relaxed),
             refused_accepts: self.refused_accepts.load(Ordering::Relaxed),
+            probes: self.probes.load(Ordering::Relaxed),
+            min_available: self.min_available.load(Ordering::Relaxed),
+            unstarted: self.unstarted.load(Ordering::Relaxed),
         }
     }
 }
@@ -311,12 +324,18 @@ pub struct MemoryReport {
     pub refused_pressure: u64,
     /// Of the refused sides, those that a listener handed out.
     pub refused_accepts: u64,
+    /// Reads of the available memory by the monitor thread.
+    pub probes: u64,
+    /// The least available memory that a probe saw, or `u64::MAX` for none.
+    pub min_available: u64,
+    /// Held sessions of a closed loop plan that the cap never started.
+    pub unstarted: u64,
 }
 
 impl MemoryReport {
     /// Returns every refused side.
     pub fn refused(&self) -> u64 {
-        self.refused_ceiling + self.refused_pressure
+        self.refused_ceiling + self.refused_pressure + self.unstarted
     }
 
     /// Returns the operator line of the run.
@@ -324,7 +343,7 @@ impl MemoryReport {
         let l = &self.limits;
         format!(
             "memory guard: ceiling {} session sides of {} KiB (budget {} MiB of {} MiB available), \
-             peak live {}, refused {} (ceiling {}, memory pressure {}, of them accepts {})",
+             peak live {}, refused {} (ceiling {}, memory pressure {}, of them accepts {}, never started {}), {} probes, least available {} MiB",
             l.ceiling,
             l.side_bytes / 1024,
             l.budget / MIB,
@@ -333,7 +352,10 @@ impl MemoryReport {
             self.refused(),
             self.refused_ceiling,
             self.refused_pressure,
-            self.refused_accepts
+            self.refused_accepts,
+            self.unstarted,
+            self.probes,
+            self.min_available.min(u64::MAX / 2) / MIB
         )
     }
 }
@@ -496,8 +518,43 @@ impl SessionIo for Counted {
 /// Puts a guard in front of the stream transport of every TCP worker. A worker
 /// without a transport gets the kernel transport that its role names, which is
 /// what the runtime would build for it.
-pub fn guard_workers<'a>(workers: impl Iterator<Item = &'a mut WorkerConfig>, guard: &Arc<Guard>) {
+///
+/// A closed loop client worker also gets a cap on its open sessions. The
+/// schedule starts every missing session at once, and a started session that
+/// the guard refuses still holds its task and buffers while it waits to retry,
+/// so 400,000 asked sessions cost memory before the first connect. The cap is
+/// the client share of the ceiling, split over the workers by their asks. The
+/// sessions that the cap keeps back are counted as refused and make the
+/// verdict `fail`.
+pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides: Sides) {
+    let ask = |w: &WorkerConfig| match &w.role {
+        Role::Client(c) => match c.schedule.objective {
+            Objective::ConcurrentSessions(n) => u64::from(n),
+            Objective::SessionsPerSecond(_) => 0,
+        },
+        Role::Server(_) => 0,
+    };
+    let demand: u64 = workers.iter().map(|w| ask(w)).sum();
+    let ceiling = guard.limits().ceiling;
+    let room = if sides == Sides::Both {
+        ceiling / 2
+    } else {
+        ceiling
+    }
+    .max(1);
     for worker in workers {
+        let n = ask(worker);
+        if demand > room && n > 0 {
+            let cap = (room * n / demand).max(1);
+            if let Role::Client(c) = &mut worker.role {
+                let cap32 = u32::try_from(cap).unwrap_or(u32::MAX);
+                c.schedule.max_concurrent =
+                    Some(c.schedule.max_concurrent.map_or(cap32, |m| m.min(cap32)));
+            }
+            guard
+                .unstarted
+                .fetch_add(n.saturating_sub(cap), Ordering::Relaxed);
+        }
         let inner = worker.transport.take().unwrap_or_else(|| {
             Arc::new(match &worker.role {
                 Role::Client(c) => KernelTransport::new(c.connect.clone(), ListenConfig::default()),
@@ -597,8 +654,8 @@ mod tests {
     #[test]
     fn the_budget_keeps_a_reserve() {
         let gib = 1024 * MIB;
-        assert_eq!(budget_of(16 * gib), 15 * gib);
-        assert_eq!(budget_of(2 * gib), 2 * gib - 256 * MIB);
+        assert_eq!(budget_of(16 * gib), 14 * gib - 256 * MIB);
+        assert_eq!(budget_of(2 * gib), 2 * gib / 8 * 7 - 256 * MIB);
         assert_eq!(budget_of(100 * MIB), 0);
     }
 
@@ -609,12 +666,9 @@ mod tests {
         let afxdp = Limits::derive(available, budget_of(available), AF_XDP_SIDE_BYTES);
         let kernel = Limits::derive(available, budget_of(available) / 2, KERNEL_SIDE_BYTES);
         // AF_XDP holds both sides in one process, so a held session takes two.
-        assert!(
-            (98_000..104_000).contains(&(afxdp.ceiling / 2)),
-            "{afxdp:?}"
-        );
+        assert!((85_000..95_000).contains(&(afxdp.ceiling / 2)), "{afxdp:?}");
         // Each kernel arm process holds one side and takes half of the budget.
-        assert!((100_000..106_000).contains(&kernel.ceiling), "{kernel:?}");
+        assert!((90_000..98_000).contains(&kernel.ceiling), "{kernel:?}");
     }
 
     #[test]

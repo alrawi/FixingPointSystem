@@ -551,8 +551,10 @@ impl Prepared {
                 assembly
                     .tcp_servers
                     .iter_mut()
-                    .chain(&mut assembly.tcp_clients),
+                    .chain(&mut assembly.tcp_clients)
+                    .collect(),
                 g,
+                sides,
             );
         }
         // A client session holds both directions of its conversation, so a

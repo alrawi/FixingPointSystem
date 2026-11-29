@@ -132,3 +132,29 @@ fn memory_limit_off_has_no_guard() {
     let summary = run(&opts, &mut out, &mut log).expect("run");
     assert!(summary.memory.is_none());
 }
+
+/// A closed loop plan that asks for more held sessions than the ceiling
+/// carries is capped before it starts them, because a session that waits to
+/// retry still holds its task and buffers. The sessions that were never
+/// started are counted, and the verdict is `fail`.
+#[test]
+fn a_closed_loop_ask_over_the_ceiling_is_capped_and_counted() {
+    let mut plan = loopback_plan(79, 80, 18_084, 15_357);
+    for w in plan["workers"].as_array_mut().expect("workers") {
+        let entry = w["rates"][0]["mixEntry"].clone();
+        w["rates"][0] = serde_json::json!({ "mixEntry": entry, "concurrentSessions": 400 });
+        w["rates"][1]["sessionsPerSecond"] = 1.into();
+    }
+    let path = write_plan("closed.json", &plan);
+    let mut opts = options(&path);
+    // 1 MiB of budget carries 13 sides, so about 6 client sessions.
+    opts.memory = MemorySetting::Limit(1 << 20);
+    let (mut out, mut log) = (Vec::new(), Vec::new());
+    let summary = run(&opts, &mut out, &mut log).expect("the run ends with a summary");
+    let log = String::from_utf8(log).unwrap();
+    assert_eq!(summary.outcome, Outcome::Fail, "{log}");
+    let memory = summary.memory.expect("report");
+    assert!(memory.unstarted > 0, "{memory:?}\n{log}");
+    assert!(memory.peak_live <= memory.limits.ceiling, "{memory:?}");
+    assert!(log.contains("never started"), "{log}");
+}
