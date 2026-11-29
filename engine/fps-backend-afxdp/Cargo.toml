@@ -20,3 +20,9 @@ thiserror = "2"
 fps-datapath = { path = "../fps-datapath" }
 fps-tcp-own = { path = "../fps-tcp-own" }
 tokio = { version = "1.54", features = ["io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
+
+# The host test of TRN-19. Its logic is generic over FrameIo and has unit tests
+# on the in memory port, which `cargo test` runs without root.
+[[example]]
+name = "frame_rate"
+test = true
