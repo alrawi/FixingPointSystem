@@ -36,6 +36,7 @@ pub mod criteria;
 pub mod error;
 pub mod identity;
 pub mod lanes;
+pub mod memory;
 pub mod modules;
 pub mod pb;
 pub mod plan;

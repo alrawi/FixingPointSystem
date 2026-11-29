@@ -35,8 +35,17 @@ pub const READ_CHUNK: usize = 16 * 1024;
 
 /// Size of the scratch buffer through which `expect bytes` discards payload.
 /// Spike S1 measured that 64 KiB reads keep bulk bodies near line rate, and
-/// the payload never grows the read buffer.
+/// the payload never grows the read buffer. A side reaches this size only
+/// when a read fills a smaller scratch buffer (see [`SMALL_SCRATCH`]).
 pub const DISCARD_CHUNK: usize = 64 * 1024;
+
+/// Size of the scratch buffer with which `expect bytes` and the drain of
+/// `close: fin` start. A side that waits for a few bytes holds only this
+/// much, so that a held session costs a few KiB instead of
+/// [`DISCARD_CHUNK`] (bug 759). A read that fills the buffer widens it to
+/// [`DISCARD_CHUNK`], so a bulk body is read in 64 KiB pieces after its
+/// first 4 KiB.
+pub const SMALL_SCRATCH: usize = 4 * 1024;
 
 /// Smallest `fill()` body that `send` writes straight from the shared
 /// filler. Shorter bodies are copied into the write buffer, which costs
@@ -678,8 +687,8 @@ impl<'a> Session<'a> {
                 let buffered = want.min(self.rbuf.len());
                 self.consume_into_last(buffered)?;
                 let mut remaining = want - buffered;
-                if remaining > 0 && self.scratch.len() < DISCARD_CHUNK {
-                    self.scratch.resize(DISCARD_CHUNK, 0);
+                if remaining > 0 {
+                    self.ensure_scratch(SMALL_SCRATCH);
                 }
                 while remaining > 0 {
                     let n = match timeout_at(deadline, io.read(&mut self.scratch)).await {
@@ -707,9 +716,25 @@ impl<'a> Session<'a> {
                         self.rbuf.extend_from_slice(&self.scratch[used..n]);
                     }
                     remaining -= used;
+                    self.widen_scratch(n);
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// Makes the scratch buffer at least `len` bytes long.
+    fn ensure_scratch(&mut self, len: usize) {
+        if self.scratch.len() < len {
+            self.scratch.resize(len, 0);
+        }
+    }
+
+    /// Widens the scratch buffer to [`DISCARD_CHUNK`] after a read of `n`
+    /// bytes that filled it: more payload is waiting, so larger reads pay.
+    fn widen_scratch(&mut self, n: usize) {
+        if n == self.scratch.len() && n < DISCARD_CHUNK {
+            self.scratch.resize(DISCARD_CHUNK, 0);
         }
     }
 
@@ -858,9 +883,7 @@ impl<'a> Session<'a> {
                 io.shutdown().await.map_err(FailureKind::from_io)?;
                 // Drain until the peer closes, so neither side leaves data unread.
                 self.rbuf.clear();
-                if self.scratch.len() < DISCARD_CHUNK {
-                    self.scratch.resize(DISCARD_CHUNK, 0);
-                }
+                self.ensure_scratch(SMALL_SCRATCH);
                 let deadline = Instant::now() + self.limits.drain_timeout;
                 loop {
                     match timeout_at(deadline, io.read(&mut self.scratch)).await {
@@ -870,7 +893,10 @@ impl<'a> Session<'a> {
                             })
                         }
                         Ok(Ok(0)) => return Ok(()),
-                        Ok(Ok(n)) => self.stats.bytes_rx += n as u64,
+                        Ok(Ok(n)) => {
+                            self.stats.bytes_rx += n as u64;
+                            self.widen_scratch(n);
+                        }
                         Ok(Err(e)) => match FailureKind::from_io(e) {
                             // A reset after our FIN still ends the session cleanly.
                             FailureKind::Reset { .. } => return Ok(()),

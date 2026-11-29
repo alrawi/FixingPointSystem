@@ -10,14 +10,20 @@ The agent needs Linux 6.3 or newer, because workers take their source ports from
 
 ```bash
 fps-agent capabilities [--root DIR]
-fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS]
+fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] \
+  [--memory-limit auto|off|SIZE]
 fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] \
   [--side both|client|server] [--label KEY=VALUE]... [--redial-limit SECONDS] \
+  [--memory-limit auto|off|SIZE] \
   [--cert-dir DIR --tls-ca FILE|--tls-ca-sha256 HEX [--enroll-address HOST:PORT] \
    [--enroll-token-file FILE|--enroll-token-env NAME]]   # https:// controllers only
 ```
 
 An `https://` controller needs mutual TLS, and the agent enrolls with a one time token when `--cert-dir` holds no certificate. The wiki page [Agent](../../docs/wiki/Agent.md#mutual-tls-and-enrollment) describes the flags, the files, enrollment, renewal, and the permanent failures. An `http://` controller needs `insecure_plain_grpc`.
+
+## Memory guard
+
+`fps-agent run` and `fps-agent connect` refuse new TCP session sides at a ceiling that the available memory sets, count the refusals, and end with the verdict fail instead of an OOM kill. The wiki page [Agent](../../docs/wiki/Agent.md#memory-guard) has the measurements. `--memory-limit auto` is the default, `off` removes the guard, and SIZE (for example `12GiB`) sets the budget of the process. SIZE is the budget of this process. The ceiling is SIZE divided by the cost of a side (20 KiB kernel, 18 KiB AF_XDP since bug #759), so for a scenario whose sessions cost less, SIZE may exceed the memory of the host, and the pressure brake still holds. A process that runs one side takes half of the automatic budget.
 
 ## Redialing the controller
 

@@ -279,7 +279,7 @@ The Rust loader does not run the JSON Schema step of the Python validator. Its c
 
 ## The flow program interpreter
 
-ENG-04 filled the crate [`fps-interp`](https://github.com/alrawi/FixingPointSystem/tree/main/engine/fps-interp), which runs one side of one TCP session from a compiled `fps_flow::program::Program`. A `Session` holds the read, write, and scratch buffers of the side, its generator, its `set` overlay, and its `last` buffer, and it reuses them for every action. Spike S1 was the prototype, and we kept its two buffer lessons. Reads grow the read buffer in 16 KiB steps, and `expect bytes` discards payload through a 64 KiB scratch buffer, so a bulk body never grows the read buffer.
+ENG-04 filled the crate [`fps-interp`](https://github.com/alrawi/FixingPointSystem/tree/main/engine/fps-interp), which runs one side of one TCP session from a compiled `fps_flow::program::Program`. A `Session` holds the read, write, and scratch buffers of the side, its generator, its `set` overlay, and its `last` buffer, and it reuses them for every action. Spike S1 was the prototype, and we kept its two buffer lessons. Reads grow the read buffer in 16 KiB steps, and `expect bytes` discards payload through a scratch buffer, so a bulk body never grows the read buffer. The scratch buffer starts at 4 KiB (`SMALL_SCRATCH`) and widens to 64 KiB (`DISCARD_CHUNK`, Spike S1) only when a read fills it, so a side that waits for a few bytes, or for the peer's FIN in `close: fin`, holds a few KiB and not 64 KiB (bug #759; the test `engine/fps-interp/tests/held_side.rs` bounds the heap of a held side at 40 KiB with its two 16 KiB I/O buffers).
 
 ### Running a side
 
