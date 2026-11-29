@@ -1153,6 +1153,8 @@ A sender with a closed window and nothing in flight has no acknowledgment to wai
 | Receiver | A zero length segment at `rcv_nxt - 1` is answered with an ACK that carries the window (RFC 9293 section 3.10.7.4; it also answers keepalives). Before, only segments with data were |
 | Counter | `HostCounters::zero_window_probes` |
 
+The row "own client to kernel server, kernel receiver stops reading" of `interop_kernel` has the kernel server wait 1.5 s after `accept` with a receive buffer of 64 KiB (`LossConfig::read_pause`): the own client must send at least one zero window probe, finish with every byte checked, and count no retransmission timeout (3 probes and 0 timeouts in the sandbox).
+
 The unit tests are in `recovery_tests.rs` (`a_lost_window_update_is_recovered_by_the_first_probe` and the others after "The persist timer (bug 764)"). They fail without the timer: the transfer stops at 4,380 of 14,600 bytes.
 
 ### Pacing, HyStart, RACK and tail loss probes in the own stack (TRN-34)

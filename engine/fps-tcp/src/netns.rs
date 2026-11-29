@@ -586,6 +586,7 @@ pub fn peer_main(args: &[String]) -> i32 {
             buffer,
             congestion.as_deref(),
             number("--verify", 0) == 1,
+            Duration::from_millis(number("--pause-ms", 0)),
         )),
         "client" => runtime.block_on(send(
             port,
@@ -634,6 +635,7 @@ async fn serve(
     buffer: Option<u32>,
     congestion: Option<&str>,
     verify: bool,
+    pause: Duration,
 ) -> std::io::Result<()> {
     let socket = socket(buffer, congestion)?;
     socket.set_reuseaddr(true)?;
@@ -642,6 +644,10 @@ async fn serve(
     say("ready");
     let (mut stream, _) = listener.accept().await?;
     stream.set_nodelay(true)?;
+    // A server that stops reading: the window closes, then it resumes.
+    if !pause.is_zero() {
+        tokio::time::sleep(pause).await;
+    }
     let mut buf = vec![0u8; chunk.max(1)];
     let mut total = 0u64;
     let mut wrong = false;

@@ -97,6 +97,8 @@ struct Scenario {
     kernel_cc: Option<&'static str>,
     /// The switches of TRN-34 of the own stack.
     loss: LossSwitches,
+    /// How long the kernel server waits before it reads (bug 764).
+    read_pause: Duration,
 }
 
 impl Scenario {
@@ -170,6 +172,7 @@ fn scenarios() -> Vec<Scenario> {
                 kernel_options,
                 kernel_cc: (no_sack || baseline).then_some("cubic"),
                 loss: LossSwitches::default(),
+                read_pause: Duration::ZERO,
             });
         };
         add("clean link", clean(), 1024, ALL, true);
@@ -201,6 +204,7 @@ fn scenarios() -> Vec<Scenario> {
             kernel_options: true,
             kernel_cc: None,
             loss: LossSwitches::ALL,
+            read_pause: Duration::ZERO,
         });
         all.push(Scenario {
             name: format!("{from} to {to}, {SWITCHED_LOSS_ROW}"),
@@ -211,10 +215,28 @@ fn scenarios() -> Vec<Scenario> {
             kernel_options: true,
             kernel_cc: None,
             loss: LossSwitches::ALL,
+            read_pause: Duration::ZERO,
         });
     }
+    // Bug 764: the kernel server stops reading with a receive buffer of 64
+    // KiB, so its window closes, and reads again after 1.5 s. The own client
+    // has to probe the closed window.
+    all.push(Scenario {
+        name: STALL_ROW.to_string(),
+        pairing: Pairing::OwnClient,
+        link: clean(),
+        kib: 1024,
+        own: ALL,
+        kernel_options: true,
+        kernel_cc: None,
+        loss: LossSwitches::default(),
+        read_pause: Duration::from_millis(1500),
+    });
     all
 }
+
+/// The name of the row of the zero window (bug 764).
+const STALL_ROW: &str = "own client to kernel server, kernel receiver stops reading";
 
 /// The name of the TRN-34 row on the bottleneck.
 const SWITCHED_ROW: &str = "bottleneck with tail drop, loss switches on";
@@ -233,6 +255,7 @@ fn config_of(scenario: &Scenario) -> KernelInteropConfig {
             timeout: Duration::from_secs(90),
             port: 9500,
             verify: true,
+            read_pause: scenario.read_pause,
             ..LossConfig::default()
         },
         link: scenario.link,
@@ -337,6 +360,23 @@ fn run_scenario(index: usize, scenario: &Scenario) -> Result<Option<Row>, String
             "the goodput is {:.2} Mbit/s, below the floor of {NO_SACK_FLOOR_MBIT} Mbit/s of a link of 20 (bugs #699 and #731)",
             run.goodput_mbit_per_s()
         ));
+    }
+    if !scenario.read_pause.is_zero() {
+        // The window closed for longer than a persist interval: the own
+        // sender probed it, and the stall cost no retransmission timeout.
+        let diag = result.own_diag.unwrap_or_default();
+        if diag.zero_window_probes == 0 {
+            found.push("the own sender sent no zero window probe".into());
+        }
+        if diag.timeouts != 0 {
+            found.push(format!(
+                "{} retransmission timeouts for a stall of the receiver",
+                diag.timeouts
+            ));
+        }
+        if run.elapsed < scenario.read_pause {
+            found.push("the transfer ended before the receiver read".into());
+        }
     }
     if !found.is_empty() {
         return Err(format!("{}: {found:?}\nwire: {line}", scenario.name));

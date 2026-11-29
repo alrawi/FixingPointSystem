@@ -161,6 +161,8 @@ pub struct OwnDiag {
     pub sack_lost_rexmits: u64,
     /// Tail loss probes that were sent.
     pub tlp_probes: u64,
+    /// Zero window probes of the persist timer (bug 764).
+    pub zero_window_probes: u64,
     /// The window in segments at the end of the first slow start.
     pub ss_end_segments: Option<u32>,
     /// What ended it: `train`, `delay`, or `loss`.
@@ -195,6 +197,7 @@ impl OwnDiag {
             sack_retransmits: c.sack_retransmits,
             sack_lost_rexmits: c.sack_lost_rexmits,
             tlp_probes: c.tlp_probes,
+            zero_window_probes: c.zero_window_probes,
             ss_end_segments,
             ss_cause,
             hystart_min_rtt_us: s.delay_min_us,
@@ -206,12 +209,13 @@ impl OwnDiag {
     /// One line of `key=value` words, which [`OwnDiag::from_line`] reads.
     pub fn to_line(&self) -> String {
         format!(
-            "timeouts={} fast_retransmits={} sack_retransmits={} sack_lost_rexmits={} tlp_probes={} ss_end_segments={} ss_cause={} hystart_min_rtt_us={} broken_trains={} max_receive_gap_us={}",
+            "timeouts={} fast_retransmits={} sack_retransmits={} sack_lost_rexmits={} tlp_probes={} zero_window_probes={} ss_end_segments={} ss_cause={} hystart_min_rtt_us={} broken_trains={} max_receive_gap_us={}",
             self.timeouts,
             self.fast_retransmits,
             self.sack_retransmits,
             self.sack_lost_rexmits,
             self.tlp_probes,
+            self.zero_window_probes,
             self.ss_end_segments.map_or(-1, i64::from),
             self.ss_cause.unwrap_or("none"),
             self.hystart_min_rtt_us,
@@ -234,6 +238,7 @@ impl OwnDiag {
             sack_retransmits: number("sack_retransmits")?,
             sack_lost_rexmits: number("sack_lost_rexmits")?,
             tlp_probes: number("tlp_probes")?,
+            zero_window_probes: number("zero_window_probes")?,
             ss_end_segments: u32::try_from(end).ok(),
             ss_cause: match word("ss_cause")? {
                 "train" => Some("train"),
@@ -321,6 +326,15 @@ fn kernel_args(role: &str, config: &KernelInteropConfig) -> Vec<String> {
     ];
     if let Some(name) = config.kernel_cc {
         args.extend(["--cc".into(), name.into()]);
+    }
+    if role == "server" && !t.read_pause.is_zero() {
+        // The server reads late with a small buffer, so its window closes.
+        args.extend([
+            "--pause-ms".into(),
+            t.read_pause.as_millis().to_string(),
+            "--buffer-bytes".into(),
+            "65536".into(),
+        ]);
     }
     if role == "client" {
         args.extend([
@@ -684,6 +698,7 @@ mod tests {
             sack_retransmits: 3,
             sack_lost_rexmits: 4,
             tlp_probes: 5,
+            zero_window_probes: 6,
             ..HostCounters::default()
         };
         let none = OwnDiag::of(&counters);

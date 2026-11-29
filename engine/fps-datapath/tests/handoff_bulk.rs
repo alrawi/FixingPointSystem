@@ -321,10 +321,10 @@ fn a_stall_beyond_the_burst_still_completes() {
 
 /// A stall beyond the burst (a ring of 16 frames) is counted and not silent.
 ///
-/// The case does not wait for every transfer to finish. With a ring of 16 the
-/// handoff drops a window update now and then, and a sender that sees a zero
-/// window with nothing in flight has no persist timer to probe it (bug 764,
-/// `fps-tcp-own`), so about one run in ten leaves a session open for good.
+/// The case does not wait for every transfer to finish: it was written when
+/// a window update that the ring dropped could leave a session open for good,
+/// because `fps-tcp-own` had no persist timer (bug 764, fixed). The full
+/// completion claim now belongs to `a_stall_beyond_the_burst_still_completes`.
 /// The case runs the transfers for a fixed time and asserts on the counters
 /// and on the bytes that arrived: every session that finished is right, none
 /// failed, and every drop is counted and charged to an owner lane.
