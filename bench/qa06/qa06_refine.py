@@ -22,6 +22,18 @@ import qa06_report as report
 
 MAX_GAP = 0.10
 REFINE_BENCHMARKS = ("session_rate", "concurrency")
+# The ladders that a run extends upward while a backend passes their top rung.
+EXTEND_BENCHMARKS = REFINE_BENCHMARKS
+EXTEND_STEP = 0.10
+
+
+def next_rung(top: float, step: float = EXTEND_STEP) -> float:
+    """The whole number level above `top` that is at most `step` higher (at least one more).
+
+    Rounded down, so the step never goes over `step`. Levels below ten have no whole
+    number that is at most 10% higher, and take one more.
+    """
+    return float(max(math.floor(top * (1.0 + step)), math.floor(top) + 1))
 
 
 def rungs_between(low: float, high: float, max_gap: float = MAX_GAP) -> list[float]:
