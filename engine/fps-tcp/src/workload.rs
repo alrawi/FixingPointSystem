@@ -606,6 +606,10 @@ pub struct LossConfig {
     /// checks byte by byte (TRN-26), and not the constant fill of the plain
     /// workload. The server answers with `u64::MAX` after a wrong byte.
     pub verify: bool,
+    /// The time that a kernel server peer waits after `accept` before it
+    /// reads, with a receive buffer of 64 KiB, so its window closes and the
+    /// own sender has to probe it (bug 764). Zero is no pause.
+    pub read_pause: Duration,
 }
 
 impl Default for LossConfig {
@@ -619,6 +623,7 @@ impl Default for LossConfig {
             warmup: Duration::from_secs(5),
             window: Duration::from_secs(10),
             verify: false,
+            read_pause: Duration::ZERO,
         }
     }
 }

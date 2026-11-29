@@ -45,6 +45,9 @@ struct Pair {
     eof: bool,
     /// Run the timers of both hosts at every step of the clock.
     timers: bool,
+    /// The application of the server reads in `run_until` (the persist
+    /// tests).
+    app_reads: bool,
 }
 
 fn payload_len(frame: &[u8]) -> usize {
@@ -101,6 +104,7 @@ impl Pair {
             received: Vec::new(),
             eof: false,
             timers: false,
+            app_reads: false,
         }
     }
 
@@ -1536,4 +1540,314 @@ fn every_switch_on_still_repairs_a_transfer_with_losses() {
     run_for(&mut p, 6_000_000, 1_000, &mut |i| i % 23 == 5);
     assert_eq!(p.received, data);
     assert!(p.client.counters.sack_recoveries >= 3);
+}
+
+// ---- The persist timer (bug 764) ----
+//
+// The receiver closes its window, the application reads later, and the one
+// window update that follows is lost. Nothing is in flight, so no
+// retransmission timer runs: before the persist timer the sender waited for
+// ever.
+
+/// A pair whose server holds three segments and whose application does not
+/// read, so the window closes. The client has written ten segments.
+fn closed_window() -> Pair {
+    let server = OwnConfig {
+        rcv_buffer: 3 * MSS,
+        ..plain()
+    };
+    let mut p = Pair::with(plain(), server);
+    p.write(&pattern(10 * MSS));
+    let mut probes = Vec::new();
+    exchange(&mut p, &mut |_| false, &mut probes);
+    assert!(probes.is_empty(), "{probes:?}");
+    p
+}
+
+/// Moves frames both ways by hand and never reads on the server. The frames
+/// of the server for which `drop` says so are lost. The times of the zero
+/// window probes (an ACK below `snd_una` without data) go into `probes`.
+fn exchange(p: &mut Pair, drop: &mut dyn FnMut(&[u8]) -> bool, probes: &mut Vec<i64>) {
+    for _ in 0..100 {
+        p.client.flush_dirty(p.now);
+        p.server.flush_dirty(p.now);
+        let una = p.conn().snd_una;
+        let to_server: Vec<Vec<u8>> = p.client.out.queue.drain(..).collect();
+        let mut moved = !to_server.is_empty();
+        for frame in to_server {
+            let h = header_of(&frame);
+            if payload_len(&frame) == 0 && h.seq == una.wrapping_sub(1) {
+                probes.push(p.now);
+            }
+            p.server.input(&frame, p.now);
+        }
+        p.server.flush_dirty(p.now);
+        let to_client: Vec<Vec<u8>> = p.server.out.queue.drain(..).collect();
+        moved |= !to_client.is_empty();
+        for frame in to_client {
+            if !drop(&frame) {
+                p.client.input(&frame, p.now);
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
+/// Runs the clock for `micros` in steps of 5 ms, with the timers of both
+/// hosts, until `done` holds. Returns the time that passed.
+fn run_until(
+    p: &mut Pair,
+    micros: i64,
+    drop: &mut dyn FnMut(&[u8]) -> bool,
+    probes: &mut Vec<i64>,
+    done: &dyn Fn(&Pair) -> bool,
+) -> i64 {
+    let start = p.now;
+    while p.now - start < micros && !done(p) {
+        p.now += 5_000;
+        p.client.expire(p.now);
+        p.server.expire(p.now);
+        exchange(p, drop, probes);
+        p.read_server_if_open();
+    }
+    p.now - start
+}
+
+impl Pair {
+    /// The application of the server reads when the test lets it, which it
+    /// does after `app_reads` was set.
+    fn read_server_if_open(&mut self) {
+        if self.app_reads {
+            self.read_server();
+        }
+    }
+}
+
+#[test]
+fn a_closed_window_stops_the_client_and_arms_the_persist_timer() {
+    let mut p = closed_window();
+    assert_eq!(p.conn().snd_wnd, 0);
+    assert!(!p.conn().outstanding());
+    assert!(!p.conn().sndbuf.is_empty());
+    assert!(p.conn().armed);
+    let rec = p.conn().rec.as_ref().expect("state while data waits");
+    assert_eq!(rec.timer, TimerKind::Persist);
+    // The first probe comes one retransmission timeout after the window
+    // closed.
+    let wait = p.conn().deadline - p.now;
+    assert!(wait <= 200_000 && wait > 0, "{wait}");
+    assert_eq!(p.client.counters.zero_window_probes, 0);
+}
+
+#[test]
+fn a_lost_window_update_is_recovered_by_the_first_probe() {
+    let mut p = closed_window();
+    let total = 10 * MSS;
+    assert_eq!(p.received.len(), 0);
+    // The application reads everything; the window update that the read
+    // sends is lost.
+    p.read_server();
+    p.server.flush_dirty(p.now);
+    let lost: Vec<Vec<u8>> = p.server.out.queue.drain(..).collect();
+    assert_eq!(lost.len(), 1, "one window update");
+    assert!(header_of(&lost[0]).window > 0);
+    p.app_reads = true;
+    let mut probes = Vec::new();
+    let took = run_until(&mut p, 2_000_000, &mut |_| false, &mut probes, &|p| {
+        p.received.len() == total
+    });
+    assert_eq!(p.received, pattern(10 * MSS).as_slice()[..p.received.len()]);
+    assert_eq!(p.received.len(), total, "the transfer completes");
+    // Within the bound of the first interval: one retransmission timeout.
+    assert!(took <= 200_000 + 10_000, "{took}");
+    assert_eq!(probes.len(), 1, "{probes:?}");
+    // The probe is no loss: no timeout, no retransmission, no tail loss
+    // probe, and nothing in the recovery state says otherwise.
+    let c = p.client.counters;
+    assert_eq!(c.zero_window_probes, 1);
+    assert_eq!(
+        (c.timeouts, c.retransmits, c.tlp_probes),
+        (0, 0, 0),
+        "{c:?}"
+    );
+    // The window opened, so probing ends.
+    p.now += 5_000_000;
+    p.client.expire(p.now);
+    p.client.flush_dirty(p.now);
+    assert_eq!(p.client.counters.zero_window_probes, 1);
+}
+
+#[test]
+fn probes_back_off_by_doubling_up_to_the_maximum_and_a_live_peer_keeps_the_connection() {
+    let mut p = closed_window();
+    let mut probes = Vec::new();
+    // The peer answers every probe with a zero window, so the connection
+    // stays up while the probes slow down.
+    run_until(&mut p, 12_000_000, &mut |_| false, &mut probes, &|_| false);
+    assert!(probes.len() >= 8, "{probes:?}");
+    let gaps: Vec<i64> = probes.windows(2).map(|w| w[1] - w[0]).collect();
+    let near = |got: i64, want: i64| (got - want).abs() <= 10_000;
+    // 200, 400, 800, 1,600 ms, then the maximum of 2 s each.
+    for (got, want) in gaps
+        .iter()
+        .zip([400_000, 800_000, 1_600_000, 2_000_000, 2_000_000])
+    {
+        assert!(near(*got, want), "{gaps:?}");
+    }
+    assert!(gaps.iter().all(|g| *g <= 2_010_000), "{gaps:?}");
+    assert!(p
+        .client
+        .conn(p.c.0)
+        .is_some_and(|c| c.state == State::Established));
+    let c = p.client.counters;
+    assert_eq!((c.timeouts, c.retransmits), (0, 0), "{c:?}");
+}
+
+#[test]
+fn a_silent_peer_ends_the_connection_after_max_retries_probes() {
+    let mut p = closed_window();
+    let mut probes = Vec::new();
+    // Every frame of the server is lost from now on.
+    run_until(&mut p, 60_000_000, &mut |_| true, &mut probes, &|_| false);
+    assert_eq!(
+        probes.len(),
+        usize::from(OwnConfig::default().max_retries),
+        "{probes:?}"
+    );
+    assert!(p
+        .client
+        .conn(p.c.0)
+        .is_none_or(|c| c.state == State::Closed));
+}
+
+#[test]
+fn the_persist_interval_follows_the_timeout_and_its_bounds() {
+    use crate::recovery::persist_interval_us;
+    let (min, max) = (200_000, 2_000_000);
+    assert_eq!(persist_interval_us(200_000, 0, min, max), 200_000);
+    assert_eq!(persist_interval_us(200_000, 3, min, max), 1_600_000);
+    assert_eq!(persist_interval_us(200_000, 4, min, max), 2_000_000);
+    assert_eq!(persist_interval_us(200_000, 200, min, max), 2_000_000);
+    // A timeout below the minimum is raised to it; one above is kept.
+    assert_eq!(persist_interval_us(50_000, 1, min, max), 400_000);
+    assert_eq!(persist_interval_us(600_000, 1, min, max), 1_200_000);
+}
+
+#[test]
+fn a_probe_below_snd_una_is_answered_with_the_window() {
+    let mut p = closed_window();
+    p.read_server();
+    p.server.flush_dirty(p.now);
+    p.server.out.queue.clear();
+    let before = p.server.counters.frames_out;
+    // The probe by hand.
+    p.now += 250_000;
+    p.client.expire(p.now);
+    p.client.flush_dirty(p.now);
+    let probe = p.client.out.queue.pop_front().expect("a probe");
+    assert_eq!(payload_len(&probe), 0);
+    p.server.input(&probe, p.now);
+    p.server.flush_dirty(p.now);
+    assert_eq!(p.server.counters.frames_out, before + 1);
+    let answer = p.server.out.queue.pop_front().expect("an ACK");
+    assert!(header_of(&answer).window > 0);
+}
+
+#[test]
+fn the_persist_timer_becomes_the_retransmission_timer_when_the_window_opens() {
+    let mut p = closed_window();
+    p.read_server();
+    p.server.flush_dirty(p.now);
+    // This time the window update arrives.
+    let update: Vec<Vec<u8>> = p.server.out.queue.drain(..).collect();
+    for frame in &update {
+        p.client.input(frame, p.now);
+    }
+    p.client.flush_dirty(p.now);
+    assert!(p.conn().outstanding(), "data went out");
+    let (armed, deadline, now) = (p.conn().armed, p.conn().deadline, p.now);
+    let rec = p.conn().rec.as_ref().expect("state");
+    assert_ne!(rec.timer, TimerKind::Persist);
+    assert_eq!(rec.persist_backoff, 0);
+    assert!(armed && deadline > now);
+    // No probe follows, though the persist deadline would have passed.
+    p.now += 150_000;
+    p.client.expire(p.now);
+    assert_eq!(p.client.counters.zero_window_probes, 0);
+    assert_eq!(p.client.counters.timeouts, 0);
+}
+
+/// The application of the server reads everything and the window update that
+/// follows is lost.
+fn lose_the_window_update(p: &mut Pair) {
+    p.read_server();
+    p.server.flush_dirty(p.now);
+    let lost: Vec<Vec<u8>> = p.server.out.queue.drain(..).collect();
+    assert!(lost.iter().any(|f| header_of(f).window > 0), "an update");
+    p.app_reads = true;
+}
+
+#[test]
+fn a_fin_that_waits_behind_data_for_a_closed_window_is_not_stuck() {
+    let mut p = closed_window();
+    // The application closed its side after writing: the FIN waits behind the
+    // data that the window holds back.
+    let (id, gen) = p.c;
+    p.client.shutdown(id, gen).expect("shutdown");
+    let mut probes = Vec::new();
+    exchange(&mut p, &mut |_| false, &mut probes);
+    assert_eq!(p.conn().state, State::Established);
+    assert!(p.conn().fin_wanted && !p.conn().sent_fin);
+    assert_eq!(
+        p.conn().rec.as_ref().map(|r| r.timer),
+        Some(TimerKind::Persist)
+    );
+    lose_the_window_update(&mut p);
+    let took = run_until(&mut p, 2_000_000, &mut |_| false, &mut probes, &|p| p.eof);
+    assert_eq!(p.received, pattern(10 * MSS));
+    assert!(p.eof, "the FIN follows the data");
+    assert!(took <= 210_000, "{took}");
+}
+
+#[test]
+fn a_client_in_close_wait_with_data_behind_a_closed_window_probes() {
+    let mut p = closed_window();
+    // The server application closes its side while the client's data waits:
+    // the client takes the FIN and is in CLOSE-WAIT.
+    let (id, gen) = p.s;
+    p.server.shutdown(id, gen).expect("shutdown");
+    let mut probes = Vec::new();
+    exchange(&mut p, &mut |_| false, &mut probes);
+    assert_eq!(p.conn().state, State::CloseWait);
+    assert_eq!(
+        p.conn().rec.as_ref().map(|r| r.timer),
+        Some(TimerKind::Persist)
+    );
+    lose_the_window_update(&mut p);
+    let total = 10 * MSS;
+    let took = run_until(&mut p, 2_000_000, &mut |_| false, &mut probes, &|p| {
+        p.received.len() == total
+    });
+    assert_eq!(p.received, pattern(total));
+    assert!(took <= 210_000, "{took}");
+    assert_eq!(probes.len(), 1, "{probes:?}");
+}
+
+#[test]
+fn probes_leave_the_retransmission_timeout_alone() {
+    let mut p = closed_window();
+    let rto = p.conn().rto_us();
+    let mut probes = Vec::new();
+    run_until(&mut p, 6_000_000, &mut |_| false, &mut probes, &|_| false);
+    assert!(probes.len() >= 5, "{probes:?}");
+    // Five probes later the timeout is where it was, so the next flight that
+    // is lost waits one timeout and not 32 of them (or the maximum).
+    assert_eq!(p.conn().rto_us(), rto);
+    assert!(p
+        .conn()
+        .rec
+        .as_ref()
+        .is_some_and(|r| r.persist_backoff >= 5));
 }

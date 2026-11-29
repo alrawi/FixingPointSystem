@@ -310,12 +310,9 @@ fn a_stall_within_the_burst_loses_no_frame() {
 }
 
 /// What TRN-39 first claimed for a stall beyond the burst: every transfer
-/// still completes, because the stack retransmits. It hangs in about one run
-/// in ten until `fps-tcp-own` has a persist timer (bug 764), so it is
-/// quarantined by the rule of the Testing page. The pull request of bug 764
-/// removes the attribute.
+/// still completes, because the stack retransmits and, since bug 764, probes
+/// a closed window with its persist timer.
 #[test]
-#[ignore = "bug 764: fps-tcp-own has no persist timer, so a lost window update leaves a session open for ever"]
 fn a_stall_beyond_the_burst_still_completes() {
     let o = run(Some(16), Duration::from_millis(5), 24, 1 << 20, 24, None);
     report(&o);
@@ -324,10 +321,10 @@ fn a_stall_beyond_the_burst_still_completes() {
 
 /// A stall beyond the burst (a ring of 16 frames) is counted and not silent.
 ///
-/// The case does not wait for every transfer to finish. With a ring of 16 the
-/// handoff drops a window update now and then, and a sender that sees a zero
-/// window with nothing in flight has no persist timer to probe it (bug 764,
-/// `fps-tcp-own`), so about one run in ten leaves a session open for good.
+/// The case does not wait for every transfer to finish: it was written when
+/// a window update that the ring dropped could leave a session open for good,
+/// because `fps-tcp-own` had no persist timer (bug 764, fixed). The full
+/// completion claim now belongs to `a_stall_beyond_the_burst_still_completes`.
 /// The case runs the transfers for a fixed time and asserts on the counters
 /// and on the bytes that arrived: every session that finished is right, none
 /// failed, and every drop is counted and charged to an owner lane.
