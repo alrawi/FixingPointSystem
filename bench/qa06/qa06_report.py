@@ -32,9 +32,23 @@ def achieved(bench: str, metrics: dict[str, float | None]) -> float | None:
     return value
 
 
+def bad_exits(run: dict[str, Any]) -> dict[str, int]:
+    """The processes of a level that ended with a code outside 0 and 1, by side.
+
+    Code 1 is a verdict of fail and is a result. Anything else is a crash: a
+    negative code is a signal (-9 is SIGKILL, from the OOM killer too), 137 and
+    139 are the same seen through a shell, 2 is a usage error. A level with such
+    a process never counts as passed, whatever its snapshots say.
+    """
+    codes = run.get("exit_codes") or {}
+    if not codes and "exit_code" in run:
+        codes = {"agent": run["exit_code"]}
+    return {side: code for side, code in codes.items() if code not in (0, 1)}
+
+
 def level_passed(bench: str, offered: float, run: dict[str, Any]) -> bool:
     """A level passes when the agent ended, nothing failed, and the offered load was reached."""
-    if run.get("exit_code") not in (0, 1):
+    if bad_exits(run):
         return False
     metrics = run["metrics"]
     ratio = metrics.get("failed_ratio")
@@ -46,25 +60,70 @@ def level_passed(bench: str, offered: float, run: dict[str, Any]) -> bool:
     return True
 
 
-def best_levels(bench: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """The sustained and the peak measure of one benchmark over its levels."""
+def series_of(run: dict[str, Any]) -> str:
+    """The series of a record. Records from before the series existed are `vcpu`."""
+    return str(run.get("series", "vcpu"))
+
+
+def best_levels(
+    bench: str, runs: list[dict[str, Any]], series: str = "vcpu"
+) -> dict[str, Any]:
+    """The sustained and the peak measure of one benchmark over its levels.
+
+    `sustained` is the best passed level over all repeats. With repeats,
+    `repeat_sustained` has the best passed level of each repeat and `range` the
+    smallest and the largest of them. `failed_above` is the lowest level above
+    the sustained one that no run passed, and `bracketed` says whether it sits
+    within the distance that the benchmark names (QA-06 acceptance).
+    """
     sustained = 0.0
     sustained_level: float | None = None
     peak = 0.0
     peak_level: float | None = None
+    per_repeat: dict[int, float] = {}
+    passed_levels: set[float] = set()
+    levels: set[float] = set()
     for run in runs:
-        if run["bench"] != bench:
+        if run["bench"] != bench or series_of(run) != series:
             continue
         value = achieved(bench, run["metrics"]) or 0.0
+        levels.add(run["level"])
+        rep = int(run.get("repeat", 1))
+        per_repeat.setdefault(rep, 0.0)
         if value > peak:
             peak, peak_level = value, run["level"]
-        if run["passed"] and value > sustained:
-            sustained, sustained_level = value, run["level"]
+        if run["passed"]:
+            passed_levels.add(run["level"])
+            per_repeat[rep] = max(per_repeat[rep], value)
+            if value > sustained:
+                sustained, sustained_level = value, run["level"]
+    above = sorted(
+        v
+        for v in levels
+        if sustained_level is not None
+        and v > sustained_level
+        and v not in passed_levels
+    )
+    failed_above = above[0] if above else None
+    spec = defs.BENCHMARKS.get(bench)
+    limit = spec.bracket if spec else 0.0
+    bracketed = (
+        None
+        if not limit
+        else bool(
+            sustained_level and failed_above and failed_above <= limit * sustained_level
+        )
+    )
+    repeats = [per_repeat[k] for k in sorted(per_repeat)]
     return {
         "sustained": sustained,
         "sustained_level": sustained_level,
         "peak": peak,
         "peak_level": peak_level,
+        "repeat_sustained": repeats,
+        "range": [min(repeats), max(repeats)] if repeats else [0.0, 0.0],
+        "failed_above": failed_above,
+        "bracketed": bracketed,
     }
 
 
@@ -79,7 +138,7 @@ def result_document(
     """The fps-bench/v1 document of one backend, which bench/compare.py reads."""
     metrics: dict[str, Any] = {}
     for bench in defs.BENCHMARKS:
-        if not any(r["bench"] == bench for r in runs):
+        if not any(r["bench"] == bench and series_of(r) == "vcpu" for r in runs):
             continue
         _, unit = MEASURES[bench]
         best = best_levels(bench, runs)
@@ -104,6 +163,7 @@ def result_document(
             "hostname": host["hostname"],
             "ports": host["ports"],
             "sysctl": host["sysctl"],
+            "sysctl_server": host.get("sysctl_server", host["sysctl"]),
             **(
                 {"neigh_gc_thresh": host["neigh_gc_thresh"]}
                 if "neigh_gc_thresh" in host
@@ -124,6 +184,31 @@ def _fmt(value: float | None, unit: str) -> str:
     if unit == "Gbit/s":
         return f"{value:,.2f}"
     return f"{value:,.0f}"
+
+
+def level_tag(r: dict[str, Any]) -> str:
+    """`bench level` with the series and the repeat when they are not the plain first run."""
+    text = f"{r['bench']} {r['level']:g}"
+    if series_of(r) != "vcpu":
+        text += f" {series_of(r)}"
+    if int(r.get("repeat", 1)) > 1:
+        text += f" repeat {r['repeat']}"
+    return text
+
+
+def _level(v: float | None) -> str:
+    return "none" if v is None else f"{v:,.0f}"
+
+
+def _bracket(v: bool | None) -> str:
+    return "n/a" if v is None else ("yes" if v else "NO")
+
+
+def _range(best: dict[str, Any] | None, unit: str) -> str:
+    if not best:
+        return "not run"
+    lo, hi = best["range"]
+    return f"{_fmt(lo, unit)} to {_fmt(hi, unit)}"
 
 
 def verdict(kernel: float, afxdp: float) -> str:
@@ -157,40 +242,159 @@ def timeout_failures(doc: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+SETUP_REASONS = ("connect_refused",)
+
+
+def suspects(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """The levels that failed in a way that may come from the setup, not from the speed.
+
+    That is a level with a process outside the exit codes 0 and 1, a level that
+    failed sessions with connect_refused (no listener answered), and a level
+    with a runner error. Each entry carries what a reader needs to explain it
+    from the logs: the exit codes of both sides, the listen queue counters of
+    the server namespace, the failed reasons, and the log files.
+    """
+    out = []
+    for r in doc["runs"]:
+        reasons = r.get("failed_reasons", {})
+        bad = bad_exits(r)
+        refused = {k: v for k, v in reasons.items() if k in SETUP_REASONS}
+        if not (bad or refused or r.get("error")):
+            continue
+        out.append(
+            {
+                "bench": r["bench"],
+                "level": r["level"],
+                "series": series_of(r),
+                "repeat": int(r.get("repeat", 1)),
+                "bad_exits": bad,
+                "exit_codes": r.get("exit_codes", {}),
+                "failed_reasons": reasons,
+                "error": r.get("error", ""),
+                "server_nstat": (r.get("server") or {}).get("nstat"),
+                "files": r.get("files", {}),
+            }
+        )
+    return out
+
+
+def queue_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The receive queues of each bound port while the agent ran, from the agent's own line."""
+    rows = []
+    for backend, doc in docs.items():
+        for b in doc.get("bound_modes", []):
+            rows.append(
+                {
+                    "backend": backend,
+                    "port": b["port"],
+                    "interface": b["interface"],
+                    "rx_queues": b.get("rx_queues", b.get("queues")),
+                    "lane_queues": b.get("lane_queues", []),
+                    "rx_only": b.get("rx_only", []),
+                    "reports_queue_numbers": b.get("reports_queue_numbers", False),
+                }
+            )
+    return rows
+
+
+LANE_SUMS = (
+    "handoff_out", "handoff_in", "handoff_dropped", "unowned", "rx_only_frames",
+    "dropped_owner_idle", "kernel_rx_dropped", "kernel_rx_ring_full", "kernel_rx_fill_empty",
+)  # fmt: skip
+LANE_MAXES = ("ring_high_water", "drop_owner_age_max_us")
+
+
+def lane_totals(stats: list[dict[str, Any]]) -> dict[str, int]:
+    """The lane counters of one level over its lanes: sums, and maxima for the high water marks."""
+    out: dict[str, int] = {}
+    for key in LANE_SUMS:
+        if any(key in st for st in stats):
+            out[key] = sum(int(st.get(key, 0)) for st in stats)
+    for key in LANE_MAXES:
+        if any(key in st for st in stats):
+            out[key] = max(int(st.get(key, 0)) for st in stats)
+    return out
+
+
+def pair_row(
+    bench: str, series: str, docs: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
+    """One row of the table: the best levels of each backend for a benchmark and a series."""
+    present = {
+        b: d for b, d in docs.items()
+        if any(r["bench"] == bench and series_of(r) == series for r in d["runs"])
+    }  # fmt: skip
+    if not present:
+        return None
+    row: dict[str, Any] = {
+        "benchmark": bench,
+        "series": series,
+        "unit": MEASURES[bench][1],
+    }
+    for backend, doc in present.items():
+        row[backend] = best_levels(bench, doc["runs"], series)
+        workers = sorted(
+            {
+                r.get("workers")
+                for r in doc["runs"]
+                if r["bench"] == bench and series_of(r) == series
+            }
+        )
+        row[f"{backend}_workers"] = workers
+    if "kernel" in present and "af_xdp" in present:
+        k = row["kernel"]["sustained"]
+        a = row["af_xdp"]["sustained"]
+        row["af_xdp_over_kernel"] = (a / k) if k else None
+        row["verdict"] = verdict(k, a)
+    return row
+
+
 def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Compares the backends with each other and with the T1 targets."""
     some = next(iter(docs.values()))
     vcpus = some["host"]["vcpus"]
     rows = []
-    for bench, (_, unit) in MEASURES.items():
-        if not any(r["bench"] == bench for d in docs.values() for r in d["runs"]):
-            continue
-        target = defs.T1_TARGETS[bench]
-        row: dict[str, Any] = {
-            "benchmark": bench,
-            "unit": unit,
-            "t1_target": target["value"],
-            "t1_vcpus": defs.T1_VCPUS,
-            "t1_source": target["source"],
-            "t1_note": target["note"],
-            "measured_vcpus": vcpus,
-        }
-        for backend, doc in docs.items():
-            best = best_levels(bench, doc["runs"])
-            row[backend] = best
-            row[f"{backend}_pct_of_t1"] = 100.0 * best["sustained"] / target["value"]
-        if "kernel" in docs and "af_xdp" in docs:
-            k = row["kernel"]["sustained"]
-            a = row["af_xdp"]["sustained"]
-            row["af_xdp_over_kernel"] = (a / k) if k else None
-            row["verdict"] = verdict(k, a)
-        rows.append(row)
+    one_worker = []
+    for bench in MEASURES:
+        full = pair_row(bench, "vcpu", docs)
+        if full is not None:
+            target = defs.T1_TARGETS[bench]
+            full.update(
+                t1_target=target["value"], t1_vcpus=defs.T1_VCPUS, t1_source=target["source"],
+                t1_note=target["note"], measured_vcpus=vcpus,
+            )  # fmt: skip
+            for backend in docs:
+                if backend in full:
+                    full[f"{backend}_pct_of_t1"] = (
+                        100.0 * full[backend]["sustained"] / target["value"]
+                    )
+            rows.append(full)
+        single = pair_row(bench, "one_worker", docs)
+        if single is not None:
+            one_worker.append(single)
+    steady = []
+    for backend, doc in docs.items():
+        for r in doc["runs"]:
+            if series_of(r) == "steady":
+                steady.append(
+                    {
+                        "backend": backend, "bench": r["bench"], "level": r["level"],
+                        "seconds_of_steady": r["metrics"].get("steady_seconds"),
+                        "achieved": achieved(r["bench"], r["metrics"]),
+                        "failed_ratio": r["metrics"].get("failed_ratio"),
+                        "passed": r["passed"],
+                    }
+                )  # fmt: skip
     return {
         "format": "fps-qa06-summary/v1",
         "measured_vcpus": vcpus,
         "t1_vcpus": defs.T1_VCPUS,
         "rows": rows,
+        "one_worker_rows": one_worker,
+        "steady": steady,
         "connect_timeouts": {b: timeout_failures(d) for b, d in docs.items()},
+        "suspects": {b: suspects(d) for b, d in docs.items()},
+        "queues": queue_rows(docs),
     }
 
 
@@ -240,6 +444,57 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 ap=f"{row['af_xdp_pct_of_t1']:.1f}%" if a else "n/a",
             )
         )
+    lines += [
+        "",
+        "Range over the repeats of the ladder (best sustained level of each repeat) and the level that bounds it:",
+        "",
+    ]
+    lines += [
+        "| Benchmark | Backend | Repeats | Range | Sustained level | Lowest failed level above it | Bracketed |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for row in summ["rows"]:
+        for backend in docs:
+            best = row.get(backend)
+            if not best:
+                continue
+            rng = best["range"]
+            lines.append(
+                f"| {row['benchmark']} | {backend} | {len(best['repeat_sustained'])} | "
+                f"{_fmt(rng[0], row['unit'])} to {_fmt(rng[1], row['unit'])} | {_level(best['sustained_level'])} | "
+                f"{_level(best['failed_above'])} | {_bracket(best['bracketed'])} |"
+            )
+    if summ.get("one_worker_rows"):
+        lines += [
+            "",
+            "## Rows with one worker",
+            "",
+            "Each runs on a ladder of its own.",
+            "",
+        ]
+        lines += [
+            "| Benchmark | Unit | Kernel | AF_XDP | AF_XDP / kernel | Kernel range | AF_XDP range |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for row in summ["one_worker_rows"]:
+            unit = row["unit"]
+            k = row.get("kernel")
+            a = row.get("af_xdp")
+            ratio = row.get("af_xdp_over_kernel")
+            lines.append(
+                f"| {row['benchmark']} | {unit} | {_fmt(k['sustained'], unit) if k else 'not run'} | "
+                f"{_fmt(a['sustained'], unit) if a else 'not run'} | "
+                f"{'n/a' if ratio is None else format(ratio, '.2f') + ' (' + row['verdict'] + ')'} | "
+                f"{_range(k, unit)} | {_range(a, unit)} |"
+            )
+    if summ.get("steady"):
+        lines += ["", "## Steady load, one level for the whole run", ""]
+        for st in summ["steady"]:
+            lines.append(
+                f"- {st['backend']} {st['bench']} {st['level']:g}: achieved {_fmt(st['achieved'], 'x')} "
+                f"over {_fmt(st['seconds_of_steady'], 'x')} s of steady phase, failed ratio "
+                f"{st['failed_ratio']}, passed {st['passed']}"
+            )
     lines += ["", "Targets quoted from:", ""]
     seen: set[str] = set()
     for row in summ["rows"]:
@@ -290,16 +545,50 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             }
             if other:
                 any_failed = True
-                lines.append(f"- {backend} {r['bench']} {r['level']:g}: {other}")
+                lines.append(f"- {backend} {level_tag(r)}: {other}")
     if not any_failed:
         lines.append("- No level failed a session.")
+    lines += ["", "## Levels that may have failed for a reason of the setup", ""]
+    shown_s = False
+    for backend, items in summ.get("suspects", {}).items():
+        for it in items:
+            shown_s = True
+            nstat = it["server_nstat"]
+            lines.append(
+                f"- {backend} {it['bench']} {it['level']:g} ({it['series']}, repeat {it['repeat']}): "
+                f"exit codes {it['exit_codes']}"
+                + (f", NOT 0 or 1: {it['bad_exits']}" if it["bad_exits"] else "")
+                + f", failed {it['failed_reasons']}"
+                + (
+                    f", server ListenOverflows {nstat.get('ListenOverflows')} ListenDrops {nstat.get('ListenDrops')}"
+                    if nstat
+                    else ""
+                )
+                + (f", runner error: {it['error']}" if it["error"] else "")
+                + f", logs {it['files']}"
+            )
+    if not shown_s:
+        lines.append(
+            "- None: every level ended with exit code 0 or 1 and no level refused a connect."
+        )
     lines += ["", "## Datapath lanes (AF_XDP)", ""]
     shown = False
+    counters_seen = False
     for r in docs.get("af_xdp", {}).get("runs", []):
         stats = r.get("lane_stats", [])
         if not stats:
             continue
         shown = True
+        tag = f"{r['bench']} {r['level']:g}" + (
+            "" if series_of(r) == "vcpu" else f" ({series_of(r)})"
+        )
+        total = lane_totals(stats)
+        counters_seen = counters_seen or bool(total)
+        if total:
+            lines.append(
+                f"- {tag}, all lanes: "
+                + ", ".join(f"{k} {v}" for k, v in total.items())
+            )
         parts = []
         for st in stats:
             body = ", ".join(
@@ -308,15 +597,61 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             parts.append(
                 f"lane {st['lane']}: {body}{' PANICKED' if st['panicked'] else ''}"
             )
-        lines.append(f"- {r['bench']} {r['level']:g}: " + "; ".join(parts))
-    if shown:
+        lines.append(f"  - {tag} by lane: " + "; ".join(parts))
+    if shown and not counters_seen:
         lines.append(
-            "- The agent prints only the TCP frames and the UDP counters of a lane. It does "
-            "not print the splitter counters (other_dropped, vlan_dropped, nd_unsupported, "
-            "malformed), so frames that a lane drops are not visible here."
+            "- This agent prints no handoff or kernel_rx counters of a lane (an agent from before TRN-39), "
+            "so frames that a lane drops are not visible here."
         )
-    else:
+    elif not shown:
         lines.append("- No lane line in the agent log.")
+    lines += ["", "## Receive queues of each port while the agent runs", ""]
+    if summ.get("queues"):
+        for q in summ["queues"]:
+            if q["reports_queue_numbers"]:
+                rxo = (
+                    ",".join(f"{x['queue']}:{x['mode']}" for x in q["rx_only"])
+                    or "none"
+                )
+                lines.append(
+                    f"- {q['backend']}, port {q['port']} on `{q['interface']}`: {q['rx_queues']} receive queues "
+                    f"(lane queues {','.join(map(str, q['lane_queues'])) or 'none'}, receive only {rxo})"
+                )
+            else:
+                lines.append(
+                    f"- {q['backend']}, port {q['port']} on `{q['interface']}`: {q['rx_queues']} queues "
+                    "(the agent does not print queue numbers)"
+                )
+    else:
+        lines.append(
+            "- No port was bound by the agent (the kernel backend binds none)."
+        )
+    guards = [
+        (backend, r)
+        for backend, d in docs.items()
+        for r in d["runs"]
+        if r.get("memory_guard")
+    ]
+    lines += ["", "## Memory guard", ""]
+    if guards:
+        for backend, r in guards:
+            lines.append(
+                f"- {backend} {level_tag(r)}: " + " | ".join(r["memory_guard"])
+            )
+    else:
+        lines.append("- No `memory guard:` line in the agent logs.")
+    lines += ["", "## Sysctls of the client and the server namespace", ""]
+    for backend, doc in docs.items():
+        h = doc["host"]
+        client = h["sysctl"]
+        server = h.get("sysctl_server", client)
+        for key in sorted(set(client) | set(server)):
+            c, v = client.get(key, "unset"), server.get(key, "unset")
+            lines.append(
+                f"- {backend} {key}: client {c}"
+                + ("" if c == v else f", server {v}")
+                + (" (same)" if c == v else "")
+            )
     lines += ["", "## Ports and bound XDP mode", ""]
     for backend, doc in docs.items():
         ports = doc["host"]["ports"]
@@ -350,7 +685,7 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             load = r.get("loadavg_after") or [None]
             cpu = r.get("cpu", {})
             lines.append(
-                f"- {backend} {r['bench']} {r['level']:g}: load {load[0]}, guest CPU "
+                f"- {backend} {level_tag(r)}: load {load[0]}, guest CPU "
                 f"busy {cpu.get('busy_pct')}%, steal {cpu.get('steal_pct')}%, "
                 f"passed {r['passed']}"
             )
