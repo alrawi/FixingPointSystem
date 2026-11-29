@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #573 |
 | Branch | `wp/TRN-19` |
-| Pull request | not yet |
-| Status | in progress |
-| Progress | 90% (guest run is the coordinator's) |
+| Pull request | #771 |
+| Status | ready for review |
+| Progress | 100% (guest run is the coordinator's) |
 | Current holder | claude-t19a7c, see the status card on #573 |
-| Last verified commit | none |
+| Last verified commit | b66e2800 |
 
 ## Goal
 
