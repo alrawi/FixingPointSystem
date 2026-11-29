@@ -484,6 +484,12 @@ cargo test -p fps-backend-afxdp                          # unit tests and the ve
 FPS_AFXDP_FRAMES=100000 cargo test -p fps-backend-afxdp --test veth -- --nocapture
 ```
 
+### Frame rate host test (TRN-19)
+
+`engine/fps-backend-afxdp/examples/frame_rate.rs` measures the frame layer alone, with no TCP stack, between two real ports (`eth1` to `eth2` of the guest fps-qa06). A row sends IPv4/UDP frames of one length from 1 or 4 transmit queues of `eth1` (256 flows, so a device that hashes the four tuple spreads them) and receives them on a thread for every receive queue of `eth2`, with a socket on each one after the attach as TRN-38 does. The grid is frame length (64 and 1,500 bytes), transmit queues (1 and 4), `ring_size` (2,048 and 4,096), and idle behavior: `busy` polls again at once, and `sleep` is what a datapath lane does (`spin_passes` empty passes, then `idle_sleep`).
+
+Every frame that a sender queued must be received or sit in a named drop counter: the kernel counters of every receive socket (TRN-39), the frames of a failed send, and the device counters of the two ports. The kernel and device views of the same receive drops overlap, so the row counts the largest view and not their sum. A row with frames that no counter explains, or with a receive queue without a socket, fails and the exit status is 1. `--window W` (1,024 by default) keeps W frames in flight so the rate is what the receivers sustain, and `--window 0` sends flat out, which puts the loss into the counters. Each row prints the bound mode of every queue, the receive queue count before and after the attach, the CPU steal from `/proc/stat`, the frames per second against the 813,000 that 10 Gbps of 1,500 byte frames needs, and the rates of spike S3 (read from `RESULTS.md` at build time) next to it, and the run ends with a recommendation for the ring size and the idle behavior (a change needs 10% more frames per second). It restores the channel counts and the link state of both ports and touches no other port. The logic is generic over `FrameIo`, and its unit tests run on `memory::spread_pair` without root. The exact argv, runtime, and expected output are in `docs/handoff/TRN-19.md` under Host test.
+
 ### Limits
 
 | Limit | Reason |

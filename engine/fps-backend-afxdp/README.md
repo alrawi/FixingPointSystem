@@ -14,6 +14,7 @@ AF_XDP packet input and output for the engine. The crate gives a user space tran
 | `src/sys.rs` | The system calls of AF_XDP and BPF, the only module besides `ring.rs` with `unsafe` code |
 | `src/worker.rs` | `Workers`, one thread per queue |
 | `src/memory.rs` | `frame_pair`, an in memory fake of `FrameIo` for tests |
+| `examples/frame_rate.rs` | The host test of TRN-19: frame rate between two real ports, with accounting of every frame (see the Transport page) |
 | `tests/veth.rs` | The acceptance test on veth pairs in the namespace harness |
 
 ## Commands
