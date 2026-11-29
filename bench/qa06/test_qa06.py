@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -872,7 +873,18 @@ def level_args(tmp_path: Path, agent: Path, *extra: str) -> Any:
 def drive_level(
     tmp_path: Path, agent: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
 ) -> dict[str, Any]:
-    monkeypatch.setattr(qa06, "wait_listening", lambda layout, proc, port: 0.1)
+    calls = tmp_path / "calls.jsonl"
+
+    def server_is_up(layout: Any, proc: Any, port: int) -> float:
+        """Stands in for `ss`: returns once the fake server has logged its start."""
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if calls.is_file() and '"server"' in calls.read_text(encoding="utf-8"):
+                return 0.1
+            time.sleep(0.02)
+        raise RuntimeError("the fake server never started")
+
+    monkeypatch.setattr(qa06, "wait_listening", server_is_up)
     counts = iter(
         [
             {"ListenOverflows": 4, "ListenDrops": 4},
