@@ -115,6 +115,7 @@ use tokio::sync::Notify;
 use crate::clock::{Clock, MonotonicClock};
 
 use host::{Host, HostCounters};
+pub use host::{HostSizes, HostState};
 pub use leases::{BoardError, Follower, LeaseBoard, Leases, Snapshot};
 use net::{ETH_LEN, VLAN_TAG_LEN};
 pub use pools::{Blocks, HostSlice, PoolError, Pools, Tables};
@@ -292,6 +293,27 @@ pub struct OwnStats {
     pub pump_passes: u64,
     /// Frames that both hosts transmitted since the pair was created.
     pub frames: u64,
+    /// What the client host holds, apart from the count by state (TRN-41):
+    /// the sizes of its table, timer heap, and slots. The reads are cheap.
+    pub client_sizes: HostSizes,
+    /// What the server host holds, as above.
+    pub server_sizes: HostSizes,
+    /// Locks of the stack that found it taken (TRN-41).
+    pub lock_contended: u64,
+    /// The time that those calls waited, in nanoseconds.
+    pub lock_wait_ns: u64,
+    /// The longest wait of one call, in nanoseconds.
+    pub lock_wait_max_ns: u64,
+}
+
+/// The two states of the hosts of an [`OwnStack`], by connection state
+/// (TRN-41). Counting them takes one pass over the connection slots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnState {
+    /// The client host.
+    pub client: HostState,
+    /// The server host.
+    pub server: HostState,
 }
 
 /// A host and its end of the link.
@@ -481,11 +503,30 @@ struct Shared {
     work: Notify,
     clock: Arc<dyn Clock>,
     pumped: AtomicU64,
+    /// Calls of `lock` that found the lock taken, and the time they waited
+    /// for it, in nanoseconds of the wall clock (TRN-41). The lane thread, the
+    /// session tasks of the workers, and the accept tasks of the hub all take
+    /// this one lock, and a `std` mutex is not fair.
+    lock_contended: AtomicU64,
+    lock_wait_ns: AtomicU64,
+    lock_wait_max_ns: AtomicU64,
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        match self.inner.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let began = std::time::Instant::now();
+                let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                let waited = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                self.lock_contended.fetch_add(1, Ordering::Relaxed);
+                self.lock_wait_ns.fetch_add(waited, Ordering::Relaxed);
+                self.lock_wait_max_ns.fetch_max(waited, Ordering::Relaxed);
+                guard
+            }
+        }
     }
 
     fn now(&self) -> i64 {
@@ -610,6 +651,9 @@ impl OwnStack {
                 work: Notify::new(),
                 clock,
                 pumped: AtomicU64::new(0),
+                lock_contended: AtomicU64::new(0),
+                lock_wait_ns: AtomicU64::new(0),
+                lock_wait_max_ns: AtomicU64::new(0),
             }),
         })
     }
@@ -837,6 +881,22 @@ impl OwnStack {
             server_hosts: u64::from(inner.server_hosts.hosts()),
             pump_passes: inner.passes,
             frames: inner.client.host.counters.frames_out + inner.server.host.counters.frames_out,
+            client_sizes: inner.client.host.sizes(),
+            server_sizes: inner.server.host.sizes(),
+            lock_contended: self.shared.lock_contended.load(Ordering::Relaxed),
+            lock_wait_ns: self.shared.lock_wait_ns.load(Ordering::Relaxed),
+            lock_wait_max_ns: self.shared.lock_wait_max_ns.load(Ordering::Relaxed),
+        }
+    }
+
+    /// What both hosts hold now, with the connections counted by state. This
+    /// takes the lock of the stack for one pass over the connection slots, so
+    /// read it once a second at most.
+    pub fn state(&self) -> OwnState {
+        let inner = self.shared.lock();
+        OwnState {
+            client: inner.client.host.state(),
+            server: inner.server.host.state(),
         }
     }
 }

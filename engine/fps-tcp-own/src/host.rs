@@ -138,6 +138,42 @@ pub enum State {
     Closed,
 }
 
+impl State {
+    /// Every state, in the order of the counts of [`HostState::by_state`].
+    pub const ALL: [State; 10] = [
+        State::SynSent,
+        State::SynReceived,
+        State::Established,
+        State::FinWait1,
+        State::FinWait2,
+        State::CloseWait,
+        State::Closing,
+        State::LastAck,
+        State::TimeWait,
+        State::Closed,
+    ];
+
+    /// The name of the state as RFC 9293 writes it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            State::SynSent => "syn_sent",
+            State::SynReceived => "syn_received",
+            State::Established => "established",
+            State::FinWait1 => "fin_wait_1",
+            State::FinWait2 => "fin_wait_2",
+            State::CloseWait => "close_wait",
+            State::Closing => "closing",
+            State::LastAck => "last_ack",
+            State::TimeWait => "time_wait",
+            State::Closed => "closed",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
 /// A hasher for keys that are small integers, which the table of a host uses
 /// in place of SipHash, because the keys are not chosen by an attacker.
 #[derive(Default)]
@@ -601,6 +637,32 @@ pub struct HostCounters {
     pub paced_waits: u64,
     /// What the first slow start of this host looked like (bug #732).
     pub slow_start: SlowStartDiag,
+    /// SYNs sent again after a retransmission timeout, also in
+    /// `retransmits` (TRN-41).
+    pub syn_retransmits: u64,
+    /// SYN-ACKs sent again after a retransmission timeout, also in
+    /// `retransmits` (TRN-41).
+    pub synack_retransmits: u64,
+    /// SYNs that a full backlog dropped without an answer (TRN-41). The
+    /// client sends the SYN again after its timeout, which adds load.
+    pub syn_dropped_backlog: u64,
+    /// Times that the counter of ephemeral ports of an active open wrapped
+    /// from the top of the range to its first port (TRN-41).
+    pub port_wraps: u64,
+    /// Ports of the counter that an active open skipped because the tuple
+    /// was in use, which is the length of the scans of `open` (TRN-41).
+    pub port_conflicts: u64,
+    /// Active opens that failed because no port was free (TRN-41).
+    pub port_exhausted: u64,
+    /// SYNs that replaced a connection in TIME-WAIT (RFC 9293) (TRN-41).
+    pub time_wait_reused: u64,
+    /// Entries that the timer heaps popped without a timer to fire: the
+    /// connection was gone, its generation had changed, or its timer was
+    /// off or later (TRN-41).
+    pub timers_stale: u64,
+    /// Timers that fired for TIME-WAIT or an orphan in FIN-WAIT-2, which
+    /// closed the connection (TRN-41).
+    pub holds_expired: u64,
 }
 
 /// A diagnostic of the first slow start of a host, for the TRN-34 row of
@@ -636,6 +698,47 @@ impl SlowStartDiag {
         }
         self.last_receive_us = Some(now);
     }
+}
+
+/// What a host holds now, apart from the count by state (TRN-41). Every
+/// field is a size that the host keeps, so a read costs a few loads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostSizes {
+    /// Connections that the host holds (the slots in use).
+    pub live: u64,
+    /// The entries of the connection table, which maps a tuple to a slot.
+    pub table: u64,
+    /// The slots that the connection store has grown to, used or free.
+    pub slots: u64,
+    /// The free slots among them.
+    pub free: u64,
+    /// The entries of the timer heap, stale ones included.
+    pub timer_heap: u64,
+    /// The entries of the pacing heap.
+    pub pace_heap: u64,
+    /// The connections of listeners that handshake or wait for an accept.
+    pub backlog_pending: u64,
+    /// The connections that wait in the accept queues, handshake done.
+    pub accept_queued: u64,
+    /// The tasks that wait in an accept.
+    pub accept_waiters: u64,
+    /// The connections that await work for `flush_dirty`.
+    pub dirty: u64,
+    /// The frames that wait for the link.
+    pub out_queue: u64,
+    /// The next port of an active open.
+    pub next_port: u16,
+}
+
+/// What a host holds now, with the connections counted by state (TRN-41).
+/// [`Host::state`] takes one pass over the slots, so a caller reads it once
+/// a second and not per frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostState {
+    /// Connections by state, in the order of [`State::ALL`].
+    pub by_state: [u64; State::ALL.len()],
+    /// The sizes.
+    pub sizes: HostSizes,
 }
 
 /// Copies what the window rules of a connection know of its slow start into
@@ -825,6 +928,42 @@ impl Host {
     /// The sockets of the host, connections plus listeners.
     pub fn sockets(&self) -> u64 {
         self.live + self.listeners.len() as u64
+    }
+
+    /// The sizes of what the host holds (TRN-41), which cost a few loads. The
+    /// listeners are few, so summing their queues is cheap too.
+    pub fn sizes(&self) -> HostSizes {
+        HostSizes {
+            live: self.live,
+            table: self.table.len() as u64,
+            slots: self.conns.len() as u64,
+            free: self.free.len() as u64,
+            timer_heap: self.timers.len() as u64,
+            pace_heap: self.pace_timers.len() as u64,
+            backlog_pending: self.listeners.values().map(|l| l.pending as u64).sum(),
+            accept_queued: self.listeners.values().map(|l| l.queue.len() as u64).sum(),
+            accept_waiters: self
+                .listeners
+                .values()
+                .map(|l| l.waiters.len() as u64)
+                .sum(),
+            dirty: self.dirty.len() as u64,
+            out_queue: self.out.queue.len() as u64,
+            next_port: self.next_port,
+        }
+    }
+
+    /// What the host holds now, with the connections counted by state
+    /// (TRN-41). One pass over the connection slots.
+    pub fn state(&self) -> HostState {
+        let mut by_state = [0u64; State::ALL.len()];
+        for conn in self.conns.iter().flatten() {
+            by_state[conn.state.index()] += 1;
+        }
+        HostState {
+            by_state,
+            sizes: self.sizes(),
+        }
     }
 
     /// The deadline of the earliest timer, which may be stale.
@@ -1032,6 +1171,7 @@ impl Host {
         for _ in 0..range {
             let candidate = self.next_port;
             self.next_port = if candidate == u16::MAX {
+                self.counters.port_wraps += 1;
                 EPHEMERAL_FIRST
             } else {
                 candidate + 1
@@ -1046,8 +1186,10 @@ impl Host {
                 local_port = Some(candidate);
                 break;
             }
+            self.counters.port_conflicts += 1;
         }
         let Some(local_port) = local_port else {
+            self.counters.port_exhausted += 1;
             return Err(io::Error::new(
                 io::ErrorKind::AddrNotAvailable,
                 "every local port is in use for this destination",
@@ -1436,6 +1578,7 @@ impl Host {
             if reusable {
                 // RFC 9293 allows a new SYN to replace a TIME-WAIT connection
                 // when its sequence number is above the old one.
+                self.counters.time_wait_reused += 1;
                 self.table.remove(&key);
                 if let Some(conn) = self.conn(id) {
                     conn.app_alive = false;
@@ -1471,7 +1614,10 @@ impl Host {
                 self.reply_reset(h, 1);
                 return;
             }
-            Some(listener) if listener.pending >= backlog => return,
+            Some(listener) if listener.pending >= backlog => {
+                self.counters.syn_dropped_backlog += 1;
+                return;
+            }
             Some(_) => {}
         }
         let tuple = Tuple {
@@ -2150,6 +2296,7 @@ impl Host {
             }
             self.pace_timers.pop();
             if self.gens.get(id as usize) != Some(&gen) {
+                self.counters.timers_stale += 1;
                 continue;
             }
             if let Some(conn) = self.conn(id) {
@@ -2163,17 +2310,23 @@ impl Host {
             }
             self.timers.pop();
             if self.gens.get(id as usize) != Some(&gen) {
+                self.counters.timers_stale += 1;
                 continue;
             }
-            let Some(conn) = self.conn(id) else { continue };
+            let Some(conn) = self.conn(id) else {
+                self.counters.timers_stale += 1;
+                continue;
+            };
             conn.in_heap = false;
             conn.opts &= !O_DQ;
             if !conn.armed {
+                self.counters.timers_stale += 1;
                 continue;
             }
             if conn.deadline > now {
                 let later = conn.deadline;
                 conn.in_heap = true;
+                self.counters.timers_stale += 1;
                 self.timers.push(Reverse((later, id, gen)));
                 continue;
             }
@@ -2203,6 +2356,7 @@ impl Host {
                 if conn.state == State::FinWait2 && conn.app_alive {
                     return;
                 }
+                self.counters.holds_expired += 1;
                 self.close_conn(id, None);
                 if let Some(conn) = self.conn(id) {
                     conn.app_alive = false;
@@ -2293,6 +2447,11 @@ impl Host {
                 if matches!(conn.state, State::SynSent | State::SynReceived) {
                     conn.syn_pending = true;
                     conn.snd_nxt = conn.snd_una;
+                    if conn.state == State::SynSent {
+                        self.counters.syn_retransmits += 1;
+                    } else {
+                        self.counters.synack_retransmits += 1;
+                    }
                 }
                 self.counters.retransmits += 1;
                 self.counters.timeouts += 1;

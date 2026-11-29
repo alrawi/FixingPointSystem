@@ -107,6 +107,7 @@
 
 mod classify;
 mod dhcp;
+mod loopstat;
 mod neighbor;
 mod split;
 mod steer;
@@ -122,18 +123,21 @@ use std::time::Duration;
 use fps_backend_afxdp::FrameIo;
 use fps_hosts::{DhcpError, DhcpHosts, Responder, SliceError};
 use fps_tcp_own::clock::{Clock, MonotonicClock};
+use fps_tcp_own::host::HostCounters;
 use fps_tcp_own::net::Station;
 use fps_tcp_own::{
-    Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnStats, PoolError,
-    Pools,
+    Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnState, OwnStats,
+    PoolError, Pools,
 };
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
+use loopstat::LoopCounters;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle as TaskHandle;
 
 pub use classify::{classify, Class, Frame, Tagging};
 pub use dhcp::DhcpSettings;
+pub use loopstat::{parse_schedstat, thread_times, LoopStats, ThreadTimes};
 pub use neighbor::{NeighborConfig, Route};
 pub use split::{
     FrameCounters, FrameHook, HookOutcome, Hooks, Replies, SharedCounters, Splitter, Unsupported,
@@ -407,6 +411,15 @@ pub struct LaneStats {
     pub handoff_client: HandoffCounters,
     /// What the steering layer of the server arm did.
     pub handoff_server: HandoffCounters,
+    /// What the lane thread did with its time: busy passes, sleeps, the
+    /// longest pass, and its CPU time and run queue wait (TRN-41).
+    pub lane_loop: LoopStats,
+    /// The counters of the client host of the stack (TRN-41): frames, SYN
+    /// retransmissions, SYNs dropped at a full backlog, resets, port counter
+    /// wraps, and stale timers.
+    pub client_host: HostCounters,
+    /// The counters of the server host of the stack (TRN-41).
+    pub server_host: HostCounters,
 }
 
 /// What a lane reports when it stopped.
@@ -429,6 +442,7 @@ struct Running {
     udp_client: Option<UdpArm>,
     udp_server: Option<UdpArm>,
     passes: Arc<AtomicU64>,
+    loop_counters: Arc<LoopCounters>,
     stop: Arc<AtomicBool>,
     client_handoff: Option<Arc<steer::HandoffShared>>,
     server_handoff: Option<Arc<steer::HandoffShared>>,
@@ -436,6 +450,7 @@ struct Running {
 
 impl Running {
     fn stats(&self) -> LaneStats {
+        let hosts = self.stack.counters();
         LaneStats {
             stack: self.stack.stats(),
             client: self.client_counters.snapshot(),
@@ -451,6 +466,11 @@ impl Running {
                 .map(UdpArm::stats)
                 .unwrap_or_default(),
             loop_passes: self.passes.load(Ordering::Relaxed),
+            lane_loop: self
+                .loop_counters
+                .snapshot(self.passes.load(Ordering::Relaxed)),
+            client_host: hosts.client,
+            server_host: hosts.server,
             handoff_client: self
                 .client_handoff
                 .as_ref()
@@ -535,19 +555,33 @@ fn udp_settings(settings: &UdpConfig, queue: &dyn FrameIo, vlan: Option<u16>) ->
 }
 
 /// The loop of one lane: poll the stack until told to stop.
-fn run_lane(stack: &OwnStack, stop: &AtomicBool, passes: &AtomicU64, spin: u32, sleep: Duration) {
+fn run_lane(
+    stack: &OwnStack,
+    stop: &AtomicBool,
+    passes: &AtomicU64,
+    counters: &LoopCounters,
+    spin: u32,
+    sleep: Duration,
+) {
     let mut empty = 0u32;
     while !stop.load(Ordering::Acquire) {
-        passes.fetch_add(1, Ordering::Relaxed);
+        let n = passes.fetch_add(1, Ordering::Relaxed);
+        if n & (loopstat::SCHEDSTAT_EVERY - 1) == 0 {
+            counters.read_thread();
+        }
+        let began = std::time::Instant::now();
         if stack.pump() {
+            counters.busy_pass(began);
             empty = 0;
         } else if empty < spin {
             empty += 1;
             std::hint::spin_loop();
         } else {
+            counters.sleeps.fetch_add(1, Ordering::Relaxed);
             std::thread::sleep(sleep);
         }
     }
+    counters.read_thread();
 }
 
 /// Receive only queues of the two ports, which [`Datapath::start_on_queues`]
@@ -797,6 +831,7 @@ impl Datapath {
                 udp_client,
                 udp_server,
                 passes: Arc::new(AtomicU64::new(0)),
+                loop_counters: Arc::new(LoopCounters::default()),
                 stop: Arc::new(AtomicBool::new(false)),
                 client_handoff: client_handoff.get_mut(n).and_then(Option::take),
                 server_handoff: server_handoff.get_mut(n).and_then(Option::take),
@@ -815,7 +850,14 @@ impl Datapath {
                 .name(format!("{}{n}", datapath.config.name))
                 .spawn(move || {
                     if let Some(lane) = shared.get(n) {
-                        run_lane(&lane.stack, &lane.stop, &lane.passes, spin, sleep);
+                        run_lane(
+                            &lane.stack,
+                            &lane.stop,
+                            &lane.passes,
+                            &lane.loop_counters,
+                            spin,
+                            sleep,
+                        );
                     }
                 });
             match spawned {
@@ -965,6 +1007,13 @@ impl Datapath {
     #[must_use]
     pub fn sockets_open(&self) -> u64 {
         self.monitor().sockets_open()
+    }
+
+    /// What each lane holds now, with the connections counted by state
+    /// (TRN-41). See [`Monitor::states`] for the cost.
+    #[must_use]
+    pub fn states(&self) -> Vec<OwnState> {
+        self.monitor().states()
     }
 
     /// Stops the lane threads and returns what each lane saw.
@@ -1192,6 +1241,15 @@ impl Monitor {
             .iter()
             .map(|l| l.stack.stats().sockets_open)
             .sum()
+    }
+
+    /// What each lane holds now, with the connections of both hosts counted
+    /// by state (TRN-41). This takes the lock of each stack for one pass over
+    /// its connection slots, so read it once a second at most, and not from
+    /// the memory guard probe.
+    #[must_use]
+    pub fn states(&self) -> Vec<OwnState> {
+        self.lanes.iter().map(|l| l.stack.state()).collect()
     }
 }
 
