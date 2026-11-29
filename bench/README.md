@@ -184,7 +184,10 @@ A new suite adds its own adapter next to `s1_adapter.py`, with tests, and record
 `bench/qa06/run.sh OUTDIR` measures one KVM guest with the kernel backend and then the AF_XDP backend, each forced in the plan of `fps-agent run`, and compares them with each other and with tier T1. It needs a checkout built with `cargo build --release -p fps-agent`, root (it calls `sudo -n` itself), `ip`, `ethtool`, and `ss`.
 
 ```bash
-sudo -n bench/qa06/run.sh /tmp/qa06-out                  # about 12 minutes on 8 vCPU
+sudo -n bench/qa06/run.sh /tmp/qa06-out                  # one ladder per benchmark, about 25 minutes on 8 vCPU
+bench/qa06/run.sh /tmp/qa06-plan --preset trn31 --dry-run  # the plan list and the expected runtime, no root
+sudo -n bench/qa06/run.sh /tmp/qa06-out --preset trn31   # the QA-06 acceptance set, about 1 h 20 min on 8 vCPU
+python3 bench/qa06/publish.py /tmp/qa06-out bench/qa06/results/<label>   # interim result, MACs removed
 bench/qa06/run.sh /tmp/qa06-dry --dry-run --smoke        # plans and commands only, no root
 sudo -n bench/qa06/run.sh /tmp/qa06-smoke --smoke --steady 4 --ramp 2 --workers 2   # veth pair in a sandbox, not a result
 python3 bench/compare.py /tmp/qa06-out/af_xdp.json /tmp/qa06-out/kernel.json
@@ -192,10 +195,12 @@ python3 bench/compare.py /tmp/qa06-out/af_xdp.json /tmp/qa06-out/kernel.json
 
 | Benchmark | Scenario | Load | Measure | T1 target (16 vCPU) |
 |---|---|---|---|---|
-| `throughput` | 1 MiB each way per TCP session | closed loop: 16, 64, 256 flows | payload Gbit/s, both directions | 10 Gbit/s |
-| `session_rate` | 64 bytes each way, then close | open loop: 25,000, 50,000, 100,000 per second | sessions that complete per second | 100,000 per second |
-| `concurrency` | 16 bytes, hold for the whole run, 16 bytes | closed loop: 20,000, 100,000, 400,000 sessions | peak open sessions | 2,000,000 |
-| `tls` | full TLS 1.3 handshake (chrome-136, server-tls13), 64 bytes | open loop: 2,500, 10,000, 19,000 per second | handshakes per second | 19,000 per second, a proposal of Spike S2 |
+| `throughput` | 1 MiB each way per TCP session | closed loop: 16, 64, 256 flows (one worker: 4, 16, 64) | payload Gbit/s, both directions | 10 Gbit/s |
+| `session_rate` | 64 bytes each way, then close | open loop: 50,000 to 100,000 per second in steps of 10,000 (one worker: 5,000 to 25,000) | sessions that complete per second | 100,000 per second |
+| `concurrency` | 16 bytes, hold for the whole run, 16 bytes | closed loop: 20,000, 50,000, 100,000, 200,000, 400,000 sessions (one worker: 2,500 to 40,000) | peak open sessions | 2,000,000 |
+| `tls` | full TLS 1.3 handshake (chrome-136, server-tls13), 64 bytes | open loop: 2,500, 10,000, 19,000 per second (one worker: 1,000 to 3,000) | handshakes per second | 19,000 per second, a proposal of Spike S2 |
+
+Options added in round 2: `--one-worker` runs the ladders with one worker on levels of their own (`--one-worker-levels BENCH=a,b,c` replaces them); `--repeat N` runs each ladder of the full worker series N times and the summary shows the range (`--repeat-only BENCH,BENCH` limits it); `--sustain 120` runs `session_rate` once per backend at its best sustained level with 120 s of steady load (`--sustain-level` names the level when the run has no session rate ladder; `--steady` keeps its meaning, the steady seconds of every level); `--memory-limit auto|off|SIZE` is passed to the agent and the `memory guard:` line of each level is recorded; `--server-linger` defaults to 0, which derives 40 s from the client's longest run. `--preset trn31` sets both backends, `--one-worker`, `--repeat 3 --repeat-only session_rate,concurrency` and `--sustain 120`, and `--dry-run` prints the plan list and the expected runtime of any option set. The kernel arm starts the server first, gives it a linger that outlives the client (the client ends at most 30 s after its phases), reads `ListenOverflows` and `ListenDrops` of the server namespace before and after each level, and records the server's exit code and log. Any exit code outside 0 and 1 from either side (a signal death) fails the level and both codes are kept. Both namespaces' sysctls are recorded. The summary prints the receive queue count of each port from the agent's `bound port` line, the handoff and kernel receive counters of the lanes, the memory guard lines, and lists every level that may have failed for a reason of the setup. `publish.py OUTDIR... DEST` copies the result files and the agent logs, removes every MAC address, and writes a README that says INTERIM. It commits nothing.
 
 The guest has two ports, `eth1` for the client arm and `eth2` for the server arm, joined by an isolated L2 bridge. AF_XDP runs one agent with both sides in the namespace of the ports. A kernel socket to an address of its own host uses the loopback, so the kernel arm moves `eth1` into the namespace `fpsq6c` and `eth2` into `fpsq6s` for the run, runs a server agent in one and a client agent in the other, and moves the ports back afterwards. The kernel arm also raises `net.ipv4.neigh.default.gc_thresh1..3` in the guest's initial namespace (a namespace has no such sysctl) and restores them. Nothing else on the host changes. If a run dies hard, move the ports back with `ip -n fpsq6c link set dev eth1 netns 1`, the same for `fpsq6s` and `eth2`, and delete both namespaces. The runner refuses to start while an XDP program sits on a port, unless `--detach-xdp` removes it.
 

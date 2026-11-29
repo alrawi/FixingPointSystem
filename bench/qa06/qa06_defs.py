@@ -95,6 +95,12 @@ class Benchmark:
     # The smoke ladder runs on a veth pair in a sandbox.
     smoke_levels: tuple[float, ...]
     unit: str
+    # The ladder of the rows with one worker. One worker carries a fraction of
+    # what one worker per vCPU carries, so it needs levels of its own.
+    one_worker_levels: tuple[float, ...] = ()
+    # How far above the best sustained level the next failed level may sit for
+    # the ladder to bracket the limit (QA-06 acceptance), or 0 for no rule.
+    bracket: float = 0.0
     # Template variables of the scenario, with the server port.
     params: dict[str, Any] = field(default_factory=dict)
     # Seconds that a held session sleeps is the run length, see `hold_ms`.
@@ -108,6 +114,7 @@ BENCHMARKS: dict[str, Benchmark] = {
         scenario="bulk",
         kind="concurrent",
         levels=(16, 64, 256),
+        one_worker_levels=(4, 16, 64),
         smoke_levels=(4,),
         unit="flows",
         params={"server_port": 9101, "bytes": 1_048_576},
@@ -117,7 +124,9 @@ BENCHMARKS: dict[str, Benchmark] = {
         title="Session rate: connect, 64 bytes each way, close",
         scenario="tiny",
         kind="rate",
-        levels=(25_000, 50_000, 100_000),
+        levels=(50_000, 60_000, 70_000, 80_000, 90_000, 100_000),
+        one_worker_levels=(5_000, 10_000, 15_000, 20_000, 25_000),
+        bracket=1.2,
         smoke_levels=(100,),
         unit="sessions/s",
         params={"server_port": 9102},
@@ -127,7 +136,9 @@ BENCHMARKS: dict[str, Benchmark] = {
         title="Concurrency: sessions held open for the whole run",
         scenario="hold",
         kind="concurrent",
-        levels=(20_000, 100_000, 400_000),
+        levels=(20_000, 50_000, 100_000, 200_000, 400_000),
+        one_worker_levels=(2_500, 5_000, 10_000, 20_000, 40_000),
+        bracket=2.0,
         smoke_levels=(200,),
         unit="sessions",
         params={"server_port": 9103},
@@ -139,6 +150,7 @@ BENCHMARKS: dict[str, Benchmark] = {
         scenario="tls_full",
         kind="rate",
         levels=(2_500, 10_000, 19_000),
+        one_worker_levels=(1_000, 1_500, 2_000, 2_500, 3_000),
         smoke_levels=(50,),
         unit="handshakes/s",
         params={"server_port": 9104},
@@ -221,6 +233,7 @@ def build_plan(
     timing: Timing,
     seed: int = 4206,
     client_hosts: int = 2048,
+    tag: str = "",
 ) -> dict[str, Any]:
     """Builds the plan of one level, in the proto3 JSON mapping the agent reads."""
     if backend not in BACKENDS:
@@ -284,7 +297,7 @@ def build_plan(
         if concurrent
         else "LOAD_OBJECTIVE_SESSIONS_PER_SECOND"
     )
-    run_id = f"qa06-{backend}-{bench.id}-{int(level)}"
+    run_id = f"qa06-{backend}-{bench.id}-{int(level)}{tag}"
     return {
         "planId": f"{run_id}/agent-a",
         "runId": run_id,
@@ -381,3 +394,27 @@ def stage_modules(out: Path) -> Path:
         shutil.rmtree(target)
     shutil.copytree(MODULE_TREE, target)
     return out / "modules"
+
+
+# The kinds of row a run produces. "vcpu" is one worker per vCPU (or --workers),
+# "one_worker" the ladders of their own, "steady" the long run of the best level.
+SERIES = ("vcpu", "one_worker", "steady")
+
+# `fps-agent run` ends a client CLIENT_GRACE after its load phases (run.rs), and a
+# client side lingers 2 s. A server that must still listen for the last late
+# connect has to outlive both, plus the time the client needed to start.
+CLIENT_GRACE = 30
+CLIENT_LINGER = 2
+CLIENT_START_MARGIN = 8
+
+
+def server_linger() -> int:
+    """The `--linger` of the kernel arm server: it outlives the longest client.
+
+    The server and the client run the same plan, so the server ends `linger` s
+    after the client's phases would end if both started together. The client
+    starts after the server listens (at most CLIENT_START_MARGIN s later, the
+    runner checks) and ends at most `total + CLIENT_GRACE + CLIENT_LINGER` s
+    after its start, so the server always answers the last connect.
+    """
+    return CLIENT_GRACE + CLIENT_LINGER + CLIENT_START_MARGIN

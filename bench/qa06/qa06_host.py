@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import qa06_parse
+
 # The offload features that matter for a packet path, by the name that
 # `ethtool -k` prints.
 OFFLOADS = (
@@ -179,6 +181,17 @@ def sysctl_values(prefix: list[str]) -> dict[str, str]:
     return out
 
 
+def read_nstat(prefix: list[str]) -> dict[str, int]:
+    """The listen queue counters of the namespace that `prefix` runs in, absolute values.
+
+    ListenOverflows counts SYNs that found a full accept queue, ListenDrops all
+    SYNs that a listener dropped. `nstat -az` prints zeros too and keeps no history.
+    """
+    return qa06_parse.parse_nstat(
+        run([*prefix, "nstat", "-az", *qa06_parse.NSTAT_KEYS])
+    )
+
+
 def port_info(interface: str, prefix: list[str]) -> dict[str, Any]:
     """The facts about one data port. `prefix` runs the command in its namespace."""
     info: dict[str, Any] = {"interface": interface}
@@ -207,6 +220,8 @@ def host_info(
         "hostname": uname.node,
         "loadavg": loadavg(),
         "sysctl": sysctl_values(prefix),
+        # One namespace holds both ports unless the runner splits them.
+        "sysctl_server": sysctl_values(prefix),
         "ports": {
             "client": port_info(client_if, prefix),
             "server": port_info(server_if, prefix),

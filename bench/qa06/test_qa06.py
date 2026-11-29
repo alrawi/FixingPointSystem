@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import compare
+import publish
 import qa06
 import qa06_defs as defs
 import qa06_host as host
@@ -294,7 +295,7 @@ def test_summary_says_plainly_when_a_level_failed_by_connect_timeout() -> None:
     assert "failed by connect_timeout**: 94 of 100 sessions (94.0%)" in text
     assert (
         "lane 0: tcp_frames 5" in text
-        and "does not print the splitter counters" in text
+        and "prints no handoff or kernel_rx counters" in text
     )
 
 
@@ -745,3 +746,514 @@ def test_smoke_on_a_veth_pair(tmp_path: Path) -> None:
     assert code in (0, 1)  # 1: a level missed its offered load, which a sandbox may do
     doc = json.loads((tmp_path / "o" / "af_xdp.json").read_text(encoding="utf-8"))
     assert doc["bound_modes"] and doc["metrics"]["session_rate.peak"]["value"] > 0
+
+
+# ---- round 2: runner fixes, ladders, publish --------------------------------
+
+NEW_BOUND = (
+    "fps-agent: backend af_xdp bound port client0 interface eth1 attach native queues copy,copy,copy,copy "
+    "xdp_driver_mode XDP_MODE_NATIVE lane_queues 0,1,2,3 rx_only 4:copy,5:copy\n"
+    "fps-agent: backend af_xdp bound port server0 interface eth2 attach native queues copy "
+    "xdp_driver_mode XDP_MODE_NATIVE lane_queues 0 rx_only none\n"
+)
+NEW_LANE = (
+    "fps-agent: datapath lane 0 tcp frames 10 udp datagrams sent 0 delivered 0 accepted 0 "
+    "handoff_out 5 handoff_in 4 handoff_dropped 1 unowned 0 rx_only_frames 7 ring_high_water 33 "
+    "dropped_owner_idle 2 drop_owner_age_max_us 9 kernel_rx_dropped 3 kernel_rx_ring_full 4 "
+    "kernel_rx_fill_empty 5\n"
+    "fps-agent: datapath lane 1 tcp frames 10 udp datagrams sent 0 delivered 0 accepted 0 "
+    "handoff_out 1 handoff_in 1 handoff_dropped 0 unowned 0 rx_only_frames 1 ring_high_water 50 "
+    "dropped_owner_idle 0 drop_owner_age_max_us 4 kernel_rx_dropped 0 kernel_rx_ring_full 0 "
+    "kernel_rx_fill_empty 1\n"
+)
+
+
+def test_bound_line_gives_lane_queues_and_rx_only_and_old_lines_still_parse() -> None:
+    log = parse.parse_log(
+        NEW_BOUND + "fps-agent: memory guard: ceiling 1 GiB, refused 0\n"
+    )
+    b = log.bound[0]
+    assert b["lane_queues"] == [0, 1, 2, 3]
+    assert b["rx_only"] == [{"queue": 4, "mode": "copy"}, {"queue": 5, "mode": "copy"}]
+    assert b["rx_queues"] == 6 and b["reports_queue_numbers"] is True
+    assert log.bound[1]["rx_queues"] == 1 and log.bound[1]["rx_only"] == []
+    assert log.memory_guard == ["ceiling 1 GiB, refused 0"]
+    old = parse.parse_log(LOG).bound[0]
+    assert old["rx_queues"] == 2 and old["reports_queue_numbers"] is False
+
+
+def test_new_lane_counters_parse_and_the_summary_prints_them_and_the_queues() -> None:
+    log = parse.parse_log(NEW_BOUND + NEW_LANE)
+    assert log.lane_stats[0]["ring_high_water"] == 33
+    assert log.lane_stats[0]["kernel_rx_fill_empty"] == 5
+    assert log.lane_stats[0]["drop_owner_age_max_us"] == 9
+    run = make_run("session_rate", 1000, "af_xdp", 1000)
+    run["lane_stats"] = log.lane_stats
+    run["memory_guard"] = ["ceiling 1 GiB"]
+    doc = report.result_document(
+        "af_xdp", fake_host(), [run], "t", "t", {"bound_modes": log.bound}
+    )
+    summ = report.summary({"af_xdp": doc})
+    text = report.render_markdown({"af_xdp": doc}, summ)
+    assert "all lanes: handoff_out 6, handoff_in 5, handoff_dropped 1" in text
+    assert "ring_high_water 50" in text and "dropped_owner_idle 2" in text
+    assert "kernel_rx_dropped 3, kernel_rx_ring_full 4, kernel_rx_fill_empty 6" in text
+    assert (
+        "port client0 on `eth1`: 6 receive queues (lane queues 0,1,2,3, receive only 4:copy,5:copy)"
+        in text
+    )
+    assert (
+        "memory guard" not in text.lower().replace("## memory guard", "")
+        or "ceiling 1 GiB" in text
+    )
+    assert "prints no handoff" not in text
+
+
+def test_nstat_parse_and_delta() -> None:
+    text = "#kernel\nTcpExtListenOverflows 7 0.0\nTcpExtListenDrops 9 0.0\nTcpExtOther 3 0.0\n"
+    after = parse.parse_nstat(text)
+    assert after == {"ListenOverflows": 7, "ListenDrops": 9}
+    assert parse.nstat_delta({"ListenOverflows": 2}, after) == {
+        "ListenDrops": 9,
+        "ListenOverflows": 5,
+    }
+
+
+def test_exit_codes_outside_0_and_1_fail_the_level_and_both_codes_stay() -> None:
+    base = make_run("session_rate", 1000, "kernel", 1000)
+    assert base["passed"] is True
+    for codes in (
+        {"server": -9, "client": 0},
+        {"server": 0, "client": 137},
+        {"server": 2, "client": 1},
+    ):
+        run = dict(base, exit_codes=codes, exit_code=max(codes.values()))
+        assert report.bad_exits(run)
+        assert report.level_passed("session_rate", 1000, run) is False
+    ok = dict(base, exit_codes={"server": 1, "client": 0})
+    assert (
+        report.bad_exits(ok) == {}
+        and report.level_passed("session_rate", 1000, ok) is True
+    )
+
+
+class StubLayout:
+    use_namespaces = True
+
+    def prefix(self, side: str) -> list[str]:
+        return []
+
+
+def fake_level_agent(tmp_path: Path, server_body: str, client_body: str = "") -> Path:
+    script = f"""#!/usr/bin/env python3
+import os, signal, sys, time, json
+args = sys.argv[1:]
+side = args[args.index("--side") + 1]
+log = open({str(tmp_path / "calls.jsonl")!r}, "a")
+log.write(json.dumps({{"side": side, "t": time.time(), "argv": args}}) + "\\n")
+log.close()
+if side == "server":
+{server_body or "    pass"}
+else:
+{client_body or "    pass"}
+sys.stdout.write({run_text()!r})
+sys.stderr.write("fps-agent: verdict pass\\n")
+"""
+    path = tmp_path / "level-agent"
+    path.write_text(script, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def level_args(tmp_path: Path, agent: Path, *extra: str) -> Any:
+    return qa06.parse_args([str(tmp_path / "o"), "--agent", str(agent), *extra])
+
+
+def drive_level(
+    tmp_path: Path, agent: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> dict[str, Any]:
+    monkeypatch.setattr(qa06, "wait_listening", lambda layout, proc, port: 0.1)
+    counts = iter(
+        [
+            {"ListenOverflows": 4, "ListenDrops": 4},
+            {"ListenOverflows": 10, "ListenDrops": 12},
+        ]
+    )
+    monkeypatch.setattr(host, "read_nstat", lambda prefix: next(counts))
+    args = level_args(tmp_path, agent, *extra)
+    work = tmp_path / "w"
+    work.mkdir()
+    timing = defs.Timing(1, 2, 1)
+    bench = defs.BENCHMARKS["session_rate"]
+    item = qa06.Item("vcpu", "session_rate", 1000, 1, 2, timing)
+    plan = defs.build_plan(bench, 1000, "kernel", "eth1", "eth2", 2, 2, timing)
+    layout: Any = StubLayout()
+    return qa06.run_level(args, layout, "kernel", bench, item, plan, work, work)
+
+
+def test_kernel_server_starts_first_outlives_the_client_and_records_its_counters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = fake_level_agent(tmp_path, "    time.sleep(1.5)")
+    rec = drive_level(tmp_path, agent, monkeypatch)
+    calls = [
+        json.loads(x)
+        for x in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert [c["side"] for c in calls] == ["server", "client"]
+    server_linger = int(calls[0]["argv"][calls[0]["argv"].index("--linger") + 1])
+    assert (
+        server_linger
+        >= defs.CLIENT_GRACE + defs.CLIENT_LINGER + defs.CLIENT_START_MARGIN
+    )
+    assert rec["server"]["outlived_client"] is True
+    assert rec["server"]["nstat"] == {"ListenDrops": 8, "ListenOverflows": 6}
+    assert rec["server"]["exit_code"] == 0 and rec["server"]["log"].endswith(
+        ".server.log"
+    )
+    assert rec["passed"] is True and rec["exit_codes"] == {"client": 0, "server": 0}
+
+
+def test_a_server_that_ends_before_the_client_fails_the_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = fake_level_agent(tmp_path, "    pass", "    time.sleep(1.0)")
+    rec = drive_level(tmp_path, agent, monkeypatch)
+    assert rec["server"]["outlived_client"] is False
+    assert "server ended before the client" in rec["error"] and rec["passed"] is False
+
+
+def test_a_signal_death_of_one_kernel_side_fails_the_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = fake_level_agent(
+        tmp_path, "    time.sleep(0.5)\n    os.kill(os.getpid(), signal.SIGKILL)"
+    )
+    rec = drive_level(tmp_path, agent, monkeypatch)
+    assert rec["exit_codes"]["server"] == -9 and rec["exit_codes"]["client"] == 0
+    assert rec["exit_code"] == -9 and rec["passed"] is False
+    assert "died from signal 9" in rec["error"]
+
+
+def test_server_linger_is_derived_and_explicit_values_win(tmp_path: Path) -> None:
+    agent = fake_level_agent(tmp_path, "")
+    assert qa06.linger_of(level_args(tmp_path, agent)) == defs.server_linger() == 40
+    assert qa06.linger_of(level_args(tmp_path, agent, "--server-linger", "90")) == 90
+
+
+def test_both_namespaces_sysctls_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, ...]] = []
+
+    def fake_sysctl(prefix: list[str]) -> dict[str, str]:
+        seen.append(tuple(prefix))
+        return {"net.core.somaxconn": "4096" if prefix[-1] == "fpsq6c" else "128"}
+
+    monkeypatch.setattr(host, "sysctl_values", fake_sysctl)
+    monkeypatch.setattr(host, "port_info", lambda i, p: {"interface": i})
+    layout = net.Layout(
+        "eth1", "eth2", "16.0.0.0/20", "48.0.0.0/24", use_namespaces=True
+    )
+    facts = qa06.namespace_facts(layout)
+    assert facts["sysctl"] == {"net.core.somaxconn": "4096"}
+    assert facts["sysctl_server"] == {"net.core.somaxconn": "128"}
+    assert len(set(seen)) == 2
+    doc = report.result_document("kernel", dict(fake_host(), **facts), [], "t", "t")
+    assert doc["host"]["sysctl_server"]["net.core.somaxconn"] == "128"
+    run = make_run("session_rate", 1000, "kernel", 1000)
+    text = report.render_markdown(
+        {"kernel": doc}, report.summary({"kernel": dict(doc, runs=[run])})
+    )
+    assert "net.core.somaxconn: client 4096, server 128" in text
+
+
+def test_ladders_are_the_fine_ones_and_one_worker_ladders_start_low() -> None:
+    b = defs.BENCHMARKS
+    assert b["session_rate"].levels == (50_000, 60_000, 70_000, 80_000, 90_000, 100_000)
+    assert b["concurrency"].levels == (20_000, 50_000, 100_000, 200_000, 400_000)
+    assert b["session_rate"].one_worker_levels == (
+        5_000,
+        10_000,
+        15_000,
+        20_000,
+        25_000,
+    )
+    assert b["tls"].one_worker_levels == (1_000, 1_500, 2_000, 2_500, 3_000)
+    for bench in b.values():
+        assert bench.one_worker_levels and min(bench.one_worker_levels) < min(
+            bench.levels
+        )
+
+
+def plan_for(tmp_path: Path, *extra: str) -> tuple[Any, list[qa06.Item]]:
+    args = qa06.parse_args([str(tmp_path), *extra])
+    names = qa06.selected(args)
+    items = qa06.plan_items(
+        args,
+        names,
+        qa06.ladders(args),
+        qa06.one_worker_ladders(args),
+        defs.Timing(3, 10, 2),
+        8,
+    )
+    return args, items
+
+
+def test_repeat_runs_each_ladder_n_times_and_one_worker_rows_run_once(
+    tmp_path: Path,
+) -> None:
+    _, items = plan_for(
+        tmp_path, "--repeat", "3", "--one-worker", "--benchmarks", "session_rate"
+    )
+    full = [i for i in items if i.series == "vcpu"]
+    assert len(full) == 18 and [i.repeat for i in full[:12:6]] == [1, 2]
+    assert len({i.stem for i in items}) == len(items)
+    single = [i for i in items if i.series == "one_worker"]
+    assert [i.level for i in single] == [5000, 10000, 15000, 20000, 25000] and {
+        i.workers for i in single
+    } == {1}
+    _, only = plan_for(tmp_path, "--repeat", "2", "--repeat-only", "tls")
+    assert (
+        sum(1 for i in only if i.bench == "tls") == 6
+        and sum(1 for i in only if i.bench == "concurrency") == 5
+    )
+
+
+def test_range_and_bracket_over_repeats() -> None:
+    runs = []
+    for rep, top in ((1, 70_000), (2, 80_000), (3, 70_000)):
+        for level in (50_000, 60_000, 70_000, 80_000, 90_000):
+            run = make_run(
+                "session_rate", level, "kernel", level if level <= top else level * 0.5
+            )
+            run.update(repeat=rep, series="vcpu")
+            runs.append(run)
+    best = report.best_levels("session_rate", runs)
+    assert best["repeat_sustained"] == [70_000, 80_000, 70_000] and best["range"] == [
+        70_000,
+        80_000,
+    ]
+    assert (
+        best["sustained_level"] == 80_000
+        and best["failed_above"] == 90_000
+        and best["bracketed"] is True
+    )
+    far = [dict(r, passed=r["level"] < 60_000) for r in runs]
+    assert (
+        report.best_levels("session_rate", far)["bracketed"] is True
+    )  # 60k fails, within 20% of 50k? 1.2 yes
+    wide = [dict(r, passed=r["level"] <= 50_000) for r in runs if r["level"] != 60_000]
+    assert (
+        report.best_levels("session_rate", wide)["bracketed"] is False
+    )  # 70k is 40% above 50k
+    text = report.render_markdown(
+        {"kernel": report.result_document("kernel", fake_host(), runs, "t", "t")},
+        report.summary(
+            {"kernel": report.result_document("kernel", fake_host(), runs, "t", "t")}
+        ),
+    )
+    assert "70,000 to 80,000" in text
+
+
+def test_steady_mode_takes_the_best_sustained_level(tmp_path: Path) -> None:
+    args = qa06.parse_args([str(tmp_path), "--sustain", "120"])
+    runs = [
+        make_run("session_rate", lv, "kernel", lv if lv <= 70_000 else 1)
+        for lv in (60_000, 70_000, 80_000)
+    ]
+    item = qa06.steady_item(args, runs, defs.Timing(3, 10, 2), 8)
+    assert item is not None and item.series == "steady" and item.level == 70_000
+    assert item.timing.steady == 120 and item.stem == "session_rate-70000.steady120"
+    assert (
+        qa06.steady_item(
+            args,
+            [make_run("session_rate", 60_000, "kernel", 1)],
+            defs.Timing(3, 10, 2),
+            8,
+        )
+        is None
+    )
+    pinned = qa06.parse_args(
+        [str(tmp_path), "--sustain", "120", "--sustain-level", "55000"]
+    )
+    assert qa06.steady_item(pinned, [], defs.Timing(3, 10, 2), 8) is not None
+
+
+def test_preset_trn31_plan_and_dry_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args, items = plan_for(tmp_path, "--preset", "trn31")
+    assert (
+        args.backends == "kernel,af_xdp"
+        and args.repeat == 3
+        and args.sustain == 120
+        and args.one_worker
+    )
+    assert len(items) == 3 + 3 + 18 + 5 + 15 + 5 + 3 + 5
+    assert sum(1 for i in items if i.series == "vcpu" and i.bench == "throughput") == 3
+    explicit = qa06.parse_args([str(tmp_path), "--preset", "trn31", "--repeat", "1"])
+    assert explicit.repeat == 1
+    out = tmp_path / "dry"
+    assert (
+        qa06.main(
+            [
+                str(out),
+                "--preset",
+                "trn31",
+                "--dry-run",
+                "--workers",
+                "8",
+                "--memory-limit",
+                "auto",
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert "kernel: 58 levels" in printed and "af_xdp: 58 levels" in printed
+    assert "expected total" in printed and "worst case" in printed
+    assert "--memory-limit auto" in printed and "steady 120 s" in printed
+    assert "--linger 40" in printed
+
+
+def test_runtime_estimate_matches_the_phases() -> None:
+    args = qa06.parse_args(["x"])
+    item = qa06.Item("vcpu", "tls", 2500, 1, 8, defs.Timing(3, 10, 2))
+    assert qa06.estimate(args, "kernel", item)[0] == 2 + 15 + 40
+    assert qa06.estimate(args, "af_xdp", item)[0] == 4 + 15 + 2
+
+
+def test_memory_limit_is_passed_through_only_when_given(tmp_path: Path) -> None:
+    a = qa06.agent_argv(Path("a"), Path("p"), Path("m"), "both", 2)
+    assert "--memory-limit" not in a
+    b = qa06.agent_argv(Path("a"), Path("p"), Path("m"), "both", 2, "4G")
+    assert b[-2:] == ["--memory-limit", "4G"]
+    for good in ("auto", "off", "512M", "4G", "1024"):
+        assert (
+            qa06.parse_args([str(tmp_path), "--memory-limit", good]).memory_limit
+            == good
+        )
+    for bad in ("--x", "lots", ""):
+        with pytest.raises(SystemExit):
+            qa06.parse_args([str(tmp_path), "--memory-limit", bad])
+
+
+def test_runner_passes_the_limit_to_the_agent_and_records_the_guard(
+    tmp_path: Path,
+) -> None:
+    script = (
+        "#!/usr/bin/env python3\nimport sys\nargs = sys.argv[1:]\n"
+        f"sys.stdout.write({run_text()!r})\n"
+        "sys.stderr.write('fps-agent: memory guard: ceiling ' + args[args.index('--memory-limit') + 1] + '\\n')\n"
+        "sys.stderr.write('fps-agent: verdict pass\\n')\n"
+    )
+    agent = tmp_path / "agent"
+    agent.write_text(script, encoding="utf-8")
+    agent.chmod(0o755)
+    out = tmp_path / "out"
+    code = qa06.main([str(out), "--agent", str(agent), "--no-net", "--workers", "2", "--backends", "af_xdp",
+                      "--benchmarks", "session_rate", "--levels", "session_rate=1000", "--memory-limit", "2G"])  # fmt: skip
+    assert code == 0
+    doc = json.loads((out / "af_xdp.json").read_text(encoding="utf-8"))
+    assert doc["runs"][0]["memory_guard"] == ["ceiling 2G"]
+    assert (
+        doc["provenance"]["argv"][0] == "qa06.py"
+        and doc["options"]["memory_limit"] == "2G"
+    )
+
+
+# ---- publish ---------------------------------------------------------------
+
+MAC_A = "52:54:00:12:34:56"
+
+
+def make_outdir(tmp_path: Path, name: str, backends: tuple[str, ...]) -> Path:
+    out = tmp_path / name
+    for backend in backends:
+        (out / backend).mkdir(parents=True)
+        (out / backend / "x.both.log").write_text(
+            f"link {MAC_A} up, peer 02-00-10-00-00-01\n", encoding="utf-8"
+        )
+        host = fake_host()
+        host["ports"]["client"]["address"] = MAC_A
+        host["ports"]["server"]["address"] = "52:54:00:12:34:57"
+        host["sysctl_server"] = {}
+        run = make_run("session_rate", 1000, backend, 1000)
+        run["server"] = {"nstat": {"ListenOverflows": 1, "ListenDrops": 1}}
+        run["bound"] = [{"note": f"mac {MAC_A}"}]
+        doc = report.result_document(
+            backend,
+            host,
+            [run],
+            "t",
+            "t",
+            {"provenance": {"argv": ["qa06.py", "--x"], "commit": "abc123"}},
+        )
+        (out / f"{backend}.json").write_text(json.dumps(doc), encoding="utf-8")
+    return out
+
+
+def test_publish_strips_macs_and_summary_equals_the_recomputed_one(
+    tmp_path: Path,
+) -> None:
+    one = make_outdir(tmp_path, "k", ("kernel",))
+    two = make_outdir(tmp_path, "a", ("af_xdp",))
+    dest = tmp_path / "results" / "2026-11-30-test"
+    assert publish.main([str(one), str(two), str(dest)]) == 0
+    for name in (
+        "kernel.json",
+        "af_xdp.json",
+        "summary.md",
+        "summary.json",
+        "README.md",
+    ):
+        assert (dest / name).is_file(), name
+    assert (
+        (dest / "logs" / "kernel" / "x.both.log")
+        .read_text(encoding="utf-8")
+        .startswith("link xx:xx:xx:xx:xx:xx up")
+    )
+    for path in dest.rglob("*"):
+        if path.is_file():
+            assert publish.MAC.search(path.read_text(encoding="utf-8")) is None, path
+    docs = {
+        b: json.loads((dest / f"{b}.json").read_text(encoding="utf-8"))
+        for b in ("kernel", "af_xdp")
+    }
+    assert all(
+        "address" not in p for d in docs.values() for p in d["host"]["ports"].values()
+    )
+    assert json.loads(
+        (dest / "summary.json").read_text(encoding="utf-8")
+    ) == report.summary(docs)
+    text = (dest / "README.md").read_text(encoding="utf-8")
+    assert (
+        "INTERIM" in text
+        and "abc123" in text
+        and "qa06.py --x" in text
+        and "Caveats" in text
+    )
+    assert publish.main([str(one), str(two), str(dest)]) == 1  # not empty, no --force
+    assert publish.main([str(one), str(one), str(tmp_path / "d2")]) == 1  # kernel twice
+
+
+def test_publish_with_one_outdir_copies_the_summary_and_refuses_a_smoke_run(
+    tmp_path: Path,
+) -> None:
+    out = make_outdir(tmp_path, "both", ("kernel", "af_xdp"))
+    docs = {
+        b: json.loads((out / f"{b}.json").read_text(encoding="utf-8"))
+        for b in ("kernel", "af_xdp")
+    }
+    summ = report.summary(docs)
+    (out / "summary.json").write_text(json.dumps(summ), encoding="utf-8")
+    (out / "summary.md").write_text("COPIED " + MAC_A + "\n", encoding="utf-8")
+    dest = tmp_path / "r"
+    assert publish.main([str(out), str(dest)]) == 0
+    assert (dest / "summary.md").read_text(
+        encoding="utf-8"
+    ) == "COPIED xx:xx:xx:xx:xx:xx\n"
+    smoke = make_outdir(tmp_path, "smoke", ("kernel",))
+    doc = json.loads((smoke / "kernel.json").read_text(encoding="utf-8"))
+    doc["smoke"] = True
+    (smoke / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert publish.main([str(smoke), str(tmp_path / "s")]) == 1

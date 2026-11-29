@@ -13,7 +13,10 @@ from typing import Any
 BOUND = re.compile(
     r"backend af_xdp bound port (?P<port>\S+) interface (?P<interface>\S+) "
     r"attach (?P<attach>\S+) queues (?P<queues>\S*) xdp_driver_mode (?P<mode>\S+)"
+    r"(?: lane_queues (?P<lane_queues>\S+) rx_only (?P<rx_only>\S+))?"
 )
+GUARD = re.compile(r"memory guard: (?P<text>.*)")
+NSTAT_KEYS = ("TcpExtListenOverflows", "TcpExtListenDrops")
 LANE = re.compile(r"datapath lane (?P<n>\d+) (?P<rest>.*)")
 LANE_PAIR = re.compile(r"([a-z][a-z_ ]*?) (\d+)")
 SUMMARY = re.compile(
@@ -37,10 +40,48 @@ class AgentLog:
     totals: dict[str, dict[str, int]] = field(default_factory=dict)
     verdict: str = ""
     warnings: list[str] = field(default_factory=list)
+    # The `memory guard: ...` lines of the agent (bug #754), verbatim.
+    memory_guard: list[str] = field(default_factory=list)
 
     def xdp_modes(self) -> dict[str, str]:
         """The reported `xdp_driver_mode` of each port, by port name."""
         return {b["port"]: b["xdp_driver_mode"] for b in self.bound}
+
+
+def _numbers(text: str | None) -> list[int]:
+    """`0,1,2` or `none` as a list of queue numbers."""
+    if not text or text == "none":
+        return []
+    return [int(part) for part in text.split(",") if part.isdigit()]
+
+
+def _rx_only(text: str | None) -> list[dict[str, Any]]:
+    """`8:copy,9:zerocopy` or `none` as queue and mode pairs."""
+    out: list[dict[str, Any]] = []
+    if not text or text == "none":
+        return out
+    for part in text.split(","):
+        number, _, mode = part.partition(":")
+        if number.isdigit():
+            out.append({"queue": int(number), "mode": mode})
+    return out
+
+
+def parse_nstat(text: str) -> dict[str, int]:
+    """`nstat -az` lines `Name value rate` of the keys in NSTAT_KEYS."""
+    out: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in NSTAT_KEYS and parts[1].isdigit():
+            out[parts[0].removeprefix("TcpExt")] = int(parts[1])
+    return out
+
+
+def nstat_delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
+    """What the counters gained during a level. A missing key counts as 0."""
+    return {
+        k: after.get(k, 0) - before.get(k, 0) for k in sorted(set(before) | set(after))
+    }
 
 
 def parse_log(text: str) -> AgentLog:
@@ -49,6 +90,8 @@ def parse_log(text: str) -> AgentLog:
     for line in text.splitlines():
         if (m := BOUND.search(line)) is not None:
             queues = [q for q in m["queues"].split(",") if q]
+            lane_queues = _numbers(m["lane_queues"])
+            rx_only = _rx_only(m["rx_only"])
             log.bound.append(
                 {
                     "port": m["port"],
@@ -58,6 +101,17 @@ def parse_log(text: str) -> AgentLog:
                     "queues": len(queues),
                     "zero_copy_queues": sum(1 for q in queues if q == "zerocopy"),
                     "xdp_driver_mode": m["mode"],
+                    # The queues that the lanes use, and the receive only queues
+                    # that the agent opens beside them (AGT-31). An agent from
+                    # before reports neither, and then every queue is a lane queue.
+                    "lane_queues": lane_queues,
+                    "rx_only": rx_only,
+                    "rx_queues": (
+                        len(lane_queues) + len(rx_only)
+                        if m["lane_queues"] is not None
+                        else len(queues)
+                    ),
+                    "reports_queue_numbers": m["lane_queues"] is not None,
                 }
             )
         elif (m := LANE.search(line)) is not None:
@@ -77,6 +131,8 @@ def parse_log(text: str) -> AgentLog:
             }
         elif (m := VERDICT.search(line)) is not None:
             log.verdict = m["verdict"]
+        elif (m := GUARD.search(line)) is not None:
+            log.memory_guard.append(m["text"].strip())
         elif "warning:" in line:
             log.warnings.append(line.strip())
     return log

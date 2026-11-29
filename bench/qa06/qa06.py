@@ -2,6 +2,7 @@
 """QA-06 runner: the benchmark set on one KVM guest, kernel backend then AF_XDP.
 
     qa06.py OUTDIR [--agent PATH] [--steady S] [--levels BENCH=a,b,c] ...
+    qa06.py OUTDIR --preset trn31 [--dry-run]     the set that TRN-31 asks for
 
 Use bench/qa06/run.sh, which gains root through `sudo -n` and calls this file.
 Every run is `fps-agent run` with the backend named in the plan, so a run is
@@ -17,11 +18,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import resource
 import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -40,6 +43,32 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 READY_TIMEOUT = 30.0
 NOFILE = 1_048_576
+# Options that a preset fills when the command line leaves them out.
+PLAIN_DEFAULTS: dict[str, Any] = {
+    "backends": "kernel,af_xdp",
+    "one_worker": False,
+    "repeat": 1,
+    "repeat_only": "",
+    "sustain": 0,
+}
+PRESETS: dict[str, dict[str, Any]] = {
+    # What the QA-06 acceptance asks for on fps-qa06: the two ladders of session
+    # rate and concurrency three times with one worker per vCPU, the rows with
+    # one worker, and 120 s of steady load at the best sustained session rate.
+    "trn31": {
+        "backends": "kernel,af_xdp",
+        "one_worker": True,
+        "repeat": 3,
+        "repeat_only": "session_rate,concurrency",
+        "sustain": 120,
+    }
+}
+MEMORY_LIMIT = re.compile(r"auto|off|\d+(\.\d+)?\s*([KMGT]i?B?)?", re.IGNORECASE)
+SUSTAIN_BENCH = "session_rate"
+# Seconds that a kernel level costs beyond its phases, and an AF_XDP level, for the estimate.
+START_KERNEL = 2
+START_AFXDP = 4
+BACKEND_SETUP = 10
 
 
 def raise_nofile() -> None:
@@ -66,7 +95,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="fps-agent binary (cargo build --release)",
     )
     p.add_argument(
-        "--backends", default="kernel,af_xdp", help="comma list, run in this order"
+        "--backends",
+        default=None,
+        help="comma list, run in this order (default kernel,af_xdp)",
     )
     p.add_argument("--benchmarks", default=",".join(defs.BENCHMARKS))
     p.add_argument("--client-if", default="eth1")
@@ -75,21 +106,69 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--ramp", type=int, default=defs.Timing.ramp, help="seconds of ramp up"
     )
     p.add_argument(
-        "--steady", type=int, default=defs.Timing.steady, help="seconds of steady load"
+        "--steady",
+        type=int,
+        default=defs.Timing.steady,
+        help="seconds of steady load of every level",
     )
     p.add_argument(
         "--drain", type=int, default=defs.Timing.drain, help="seconds of ramp down"
     )
     p.add_argument("--levels", action="append", default=[], metavar="BENCH=a,b,c",
                    help="replace the ladder of a benchmark (repeatable)")  # fmt: skip
+    p.add_argument("--one-worker-levels", action="append", default=[], metavar="BENCH=a,b,c",
+                   help="replace the one worker ladder of a benchmark (repeatable)")  # fmt: skip
     p.add_argument(
         "--workers", type=int, default=0, help="plan workers, default one per vCPU"
     )
     p.add_argument(
+        "--one-worker",
+        action="store_true",
+        default=None,
+        help="also run the ladders with one worker, on levels of their own",
+    )
+    p.add_argument(
+        "--repeat",
+        type=int,
+        default=None,
+        help="run each ladder of the full worker series N times and show the range (default 1)",
+    )
+    p.add_argument(
+        "--repeat-only",
+        default=None,
+        metavar="BENCH,BENCH",
+        help="repeat only these benchmarks (default: all selected)",
+    )
+    p.add_argument(
+        "--sustain",
+        type=int,
+        default=None,
+        metavar="SECONDS",
+        help="per backend, run session_rate once at its best sustained level with SECONDS of steady load",
+    )
+    p.add_argument(
+        "--sustain-level",
+        type=float,
+        default=None,
+        help="the level of --sustain when this run has no session_rate ladder to take it from",
+    )
+    p.add_argument(
+        "--preset",
+        choices=sorted(PRESETS),
+        default=None,
+        help="trn31: both backends, one worker rows, three repeats of session_rate and concurrency, 120 s steady",
+    )
+    p.add_argument(
+        "--memory-limit",
+        default=None,
+        metavar="auto|off|SIZE",
+        help="passed to the agent as --memory-limit (default: the agent's own default)",
+    )
+    p.add_argument(
         "--server-linger",
         type=int,
-        default=12,
-        help="seconds the kernel arm server outlives its load",
+        default=0,
+        help="seconds the kernel arm server outlives its load; 0 derives it from the client's longest run",
     )
     p.add_argument(
         "--smoke",
@@ -115,6 +194,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     for name in ("ramp", "steady", "drain"):
         if getattr(args, name) < 1:
             p.error(f"--{name} must be at least 1")
+    preset = PRESETS.get(args.preset or "", {})
+    for key, default in {**PLAIN_DEFAULTS, **preset}.items():
+        if getattr(args, key) is None:
+            setattr(args, key, default)
+    if args.repeat < 1:
+        p.error("--repeat must be at least 1")
+    if args.sustain < 0:
+        p.error("--sustain must be 0 or more")
+    if args.memory_limit is not None and not MEMORY_LIMIT.fullmatch(args.memory_limit):
+        p.error("--memory-limit is auto, off, or a size such as 512M or 4G")
     return args
 
 
@@ -133,10 +222,24 @@ def ladders(args: argparse.Namespace) -> dict[str, tuple[float, ...]]:
         n: (b.smoke_levels if args.smoke else b.levels)
         for n, b in defs.BENCHMARKS.items()
     }
-    for spec in args.levels:
+    return _override(out, args.levels, "--levels")
+
+
+def one_worker_ladders(args: argparse.Namespace) -> dict[str, tuple[float, ...]]:
+    out = {
+        n: (b.smoke_levels if args.smoke else b.one_worker_levels)
+        for n, b in defs.BENCHMARKS.items()
+    }
+    return _override(out, args.one_worker_levels, "--one-worker-levels")
+
+
+def _override(
+    out: dict[str, tuple[float, ...]], specs: list[str], option: str
+) -> dict[str, tuple[float, ...]]:
+    for spec in specs:
         name, sep, text = spec.partition("=")
         if not sep or name not in defs.BENCHMARKS:
-            raise SystemExit(f"qa06: --levels {spec!r} is not BENCH=a,b,c")
+            raise SystemExit(f"qa06: {option} {spec!r} is not BENCH=a,b,c")
         out[name] = defs.parse_levels(text)
     return out
 
@@ -149,28 +252,131 @@ def backends_of(args: argparse.Namespace) -> list[str]:
     return names
 
 
+@dataclass(frozen=True)
+class Item:
+    """One level of the run: a row series, a benchmark, an offered load, a repeat."""
+
+    series: str
+    bench: str
+    level: float
+    repeat: int
+    workers: int
+    timing: defs.Timing
+
+    @property
+    def stem(self) -> str:
+        """The file stem. The plain first run of the full series keeps the plain name."""
+        text = f"{self.bench}-{self.level:g}"
+        if self.series == "one_worker":
+            text += f".w{self.workers}"
+        elif self.series == "steady":
+            text += f".steady{self.timing.steady}"
+        if self.repeat > 1:
+            text += f".r{self.repeat}"
+        return text
+
+    @property
+    def tag(self) -> str:
+        """Appended to the run id of the plan, so no two levels share one."""
+        return self.stem.removeprefix(f"{self.bench}-{self.level:g}").replace(".", "-")
+
+
+def plan_items(
+    args: argparse.Namespace,
+    names: list[str],
+    ladder: dict[str, tuple[float, ...]],
+    single: dict[str, tuple[float, ...]],
+    timing: defs.Timing,
+    workers: int,
+) -> list[Item]:
+    """The levels of one backend in the order they run, without the steady run.
+
+    The full series comes first. A repeat runs the whole ladder again, so the
+    repeats of one benchmark are spread over time and a noisy minute of the host
+    does not fall on one repeat only. The steady run needs the best level of
+    the ladder, so `steady_item` makes it when the ladder is done.
+    """
+    only = {n for n in args.repeat_only.split(",") if n}
+    unknown = only - set(defs.BENCHMARKS)
+    if unknown:
+        raise SystemExit(
+            f"qa06: --repeat-only names unknown benchmarks {sorted(unknown)}"
+        )
+    items: list[Item] = []
+    for name in names:
+        times = args.repeat if (not only or name in only) else 1
+        for rep in range(1, times + 1):
+            items += [Item("vcpu", name, v, rep, workers, timing) for v in ladder[name]]
+    if args.one_worker:
+        for name in names:
+            items += [Item("one_worker", name, v, 1, 1, timing) for v in single[name]]
+    return items
+
+
+def steady_item(
+    args: argparse.Namespace,
+    runs: list[dict[str, Any]],
+    timing: defs.Timing,
+    workers: int,
+) -> Item | None:
+    """The 120 s run at the best sustained session rate of this backend, or None."""
+    if not args.sustain:
+        return None
+    level = args.sustain_level
+    if level is None:
+        best = report.best_levels(SUSTAIN_BENCH, runs, "vcpu")["sustained_level"]
+        if best is None:
+            return None
+        level = float(best)
+    long = defs.Timing(timing.ramp, args.sustain, timing.drain)
+    return Item("steady", SUSTAIN_BENCH, level, 1, workers, long)
+
+
+def linger_of(args: argparse.Namespace) -> int:
+    """The `--linger` of the kernel arm server."""
+    return args.server_linger or defs.server_linger()
+
+
 def agent_argv(
-    agent: Path, plan: Path, modules: Path, side: str, linger: int
+    agent: Path,
+    plan: Path,
+    modules: Path,
+    side: str,
+    linger: int,
+    memory_limit: str | None = None,
 ) -> list[str]:
-    return [str(agent), "run", "--plan", str(plan), "--modules", str(modules),
+    argv = [str(agent), "run", "--plan", str(plan), "--modules", str(modules),
             "--side", side, "--linger", str(linger)]  # fmt: skip
+    if memory_limit is not None:
+        argv += ["--memory-limit", memory_limit]
+    return argv
 
 
 def wait_listening(
     layout: net.Layout, proc: subprocess.Popen[bytes], port: int
-) -> None:
-    """Waits until the server process listens on the server port."""
-    deadline = time.monotonic() + READY_TIMEOUT
+) -> float:
+    """Waits until the server process listens on the server port. Returns the seconds it took."""
+    started = time.monotonic()
+    deadline = started + READY_TIMEOUT
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError("the server side ended before it listened")
         argv = [*layout.prefix("server"), "ss", "-Hltn", f"sport = :{port}"]
         if net.sh(argv, check=False).strip():
-            return
+            return time.monotonic() - started
         time.sleep(0.2)
     raise RuntimeError(
         f"the server side did not listen on port {port} in {READY_TIMEOUT:.0f} s"
     )
+
+
+def signal_text(side: str, code: int) -> str:
+    """Says what a code outside 0 and 1 means."""
+    if code < 0:
+        return f"the {side} process died from signal {-code}"
+    if code > 128:
+        return f"the {side} process ended with code {code} (signal {code - 128} seen through a shell)"
+    return f"the {side} process ended with code {code}"
 
 
 def run_level(
@@ -178,14 +384,21 @@ def run_level(
     layout: net.Layout | None,
     backend: str,
     bench: defs.Benchmark,
-    level: float,
+    item: Item,
     plan: dict[str, Any],
     workdir: Path,
-    timing: defs.Timing,
     modules: Path,
 ) -> dict[str, Any]:
-    """Runs one level and returns its record."""
-    stem = f"{bench.id}-{level:g}"
+    """Runs one level and returns its record.
+
+    The kernel arm starts the server first and waits until it listens. The
+    server ends `linger` s after its own phases, and `linger` outlives the
+    longest client (CLIENT_GRACE after its phases), so a late connect still finds
+    a listener. The runner waits for the client first and then checks that the
+    server was still up when the client ended.
+    """
+    level, timing = item.level, item.timing
+    stem = item.stem
     plan_path = workdir / f"{stem}.plan.json"
     defs.write_plan(plan, plan_path)
     sides = ["both"] if backend == "af_xdp" else ["server", "client"]
@@ -193,17 +406,26 @@ def run_level(
     files: dict[str, tuple[Path, Path]] = {}
     before_cpu = hostinfo.cpu_times()
     load_before = hostinfo.loadavg()
+    namespaced = layout is not None and layout.use_namespaces
+    nstat_before = (
+        hostinfo.read_nstat(layout.prefix("server")) if layout and namespaced else {}
+    )
     started = time.monotonic()
-    timeout = timing.total() + args.server_linger + 60
-    error = ""
+    linger = linger_of(args)
+    timeout = timing.total() + linger + 60
+    errors: list[str] = []
     codes: dict[str, int] = {}
+    ready = 0.0
+    server_up_at_client_exit: bool | None = None
     try:
         for side in sides:
             out = workdir / f"{stem}.{side}.jsonl"
             log = workdir / f"{stem}.{side}.log"
             files[side] = (out, log)
-            linger = args.server_linger if side == "server" else 2
-            argv = agent_argv(args.agent, plan_path, modules, side, linger)
+            side_linger = linger if side == "server" else defs.CLIENT_LINGER
+            argv = agent_argv(
+                args.agent, plan_path, modules, side, side_linger, args.memory_limit
+            )
             prefix = (
                 layout.prefix("server" if side == "server" else "client")
                 if layout
@@ -215,12 +437,29 @@ def run_level(
                 stderr=log.open("wb"),
             )
             if side == "server" and layout is not None and layout.use_namespaces:
-                wait_listening(layout, procs[side], int(bench.params["server_port"]))
-        for side, proc in procs.items():
+                ready = wait_listening(
+                    layout, procs[side], int(bench.params["server_port"])
+                )
+                if ready > defs.CLIENT_START_MARGIN:
+                    errors.append(
+                        f"the server needed {ready:.1f} s to listen, more than the "
+                        f"{defs.CLIENT_START_MARGIN} s that its linger allows for"
+                    )
+        # The client first: the server must outlive it.
+        order = [s for s in sides if s != "server"] + [
+            s for s in sides if s == "server"
+        ]
+        for side in order:
             left = max(1.0, timeout - (time.monotonic() - started))
-            codes[side] = proc.wait(timeout=left)
+            codes[side] = procs[side].wait(timeout=left)
+            if side == "client" and "server" in procs and namespaced:
+                server_up_at_client_exit = procs["server"].poll() is None
+                if not server_up_at_client_exit:
+                    errors.append(
+                        "the server ended before the client did, so late connects had no listener"
+                    )
     except (subprocess.TimeoutExpired, RuntimeError) as e:
-        error = str(e)
+        errors.append(str(e))
         for proc in procs.values():
             if proc.poll() is None:
                 proc.send_signal(signal.SIGKILL)
@@ -230,6 +469,9 @@ def run_level(
                 side, proc.returncode if proc.returncode is not None else -9
             )
     seconds = time.monotonic() - started
+    nstat_after = (
+        hostinfo.read_nstat(layout.prefix("server")) if layout and namespaced else {}
+    )
     cpu = hostinfo.cpu_usage(before_cpu, hostinfo.cpu_times())
     client_side = "both" if backend == "af_xdp" else "client"
     try:
@@ -241,17 +483,39 @@ def run_level(
         s: parse.parse_log(files[s][1].read_text(encoding="utf-8", errors="replace"))
         for s in files
     }
-    exit_code = max(codes.values()) if codes else EXIT_USAGE
+    # A signal death or any other code outside 0 and 1 fails the level. Both
+    # codes stay in `exit_codes`, and `exit_code` is the offending one.
+    bad = report.bad_exits({"exit_codes": codes})
+    for side, code in bad.items():
+        errors.append(signal_text(side, code))
+    exit_code = (
+        next(iter(bad.values()))
+        if bad
+        else (max(codes.values()) if codes else EXIT_USAGE)
+    )
+    server_record: dict[str, Any] | None = None
+    if "server" in files:
+        server_record = {
+            "exit_code": codes.get("server"),
+            "log": files["server"][1].name,
+            "outlived_client": server_up_at_client_exit,
+            "linger": linger,
+            "ready_seconds": round(ready, 2),
+        }
+        if namespaced:
+            server_record["nstat"] = parse.nstat_delta(nstat_before, nstat_after)
     record: dict[str, Any] = {
         "bench": bench.id,
         "backend": backend,
+        "series": item.series,
+        "repeat": item.repeat,
         "level": level,
         "unit": bench.unit,
         "kind": bench.kind,
         "workers": len(plan["workers"]),
         "exit_code": exit_code,
         "exit_codes": codes,
-        "error": error,
+        "error": "; ".join(errors),
         "verdict": next((lg.verdict for lg in logs.values() if lg.verdict), ""),
         "seconds": round(seconds, 1),
         "metrics": metrics,
@@ -261,13 +525,16 @@ def run_level(
         "bound": [b for lg in logs.values() for b in lg.bound],
         "lanes": sum(lg.lanes for lg in logs.values()),
         "lane_stats": [st for lg in logs.values() for st in lg.lane_stats],
+        "memory_guard": [t for lg in logs.values() for t in lg.memory_guard],
         "failed_reasons": parse.failed_reasons(snaps, "client"),
         "lanes_panicked": sum(lg.lanes_panicked for lg in logs.values()),
         "files": {s: [str(f[0].name), str(f[1].name)] for s, f in files.items()},
     }
+    if server_record is not None:
+        record["server"] = server_record
     if not snaps:
         record["error"] = record["error"] or "the agent wrote no snapshot line"
-    record["passed"] = report.level_passed(bench.id, level, record) and not error
+    record["passed"] = report.level_passed(bench.id, level, record) and not errors
     return record
 
 
@@ -275,11 +542,37 @@ def default_workers(args: argparse.Namespace, vcpus: int) -> int:
     return args.workers if args.workers > 0 else vcpus
 
 
+def namespace_facts(layout: net.Layout) -> dict[str, Any]:
+    """The facts that are read through the namespaces that hold the ports.
+
+    Both namespaces' sysctls are kept: a limit that the server namespace lacks
+    (somaxconn, tcp_max_syn_backlog) is the first suspect of connect_refused.
+    """
+    return {
+        "ports": {
+            "client": hostinfo.port_info(layout.client_if, layout.prefix("client")),
+            "server": hostinfo.port_info(layout.server_if, layout.prefix("server")),
+        },
+        "sysctl": hostinfo.sysctl_values(layout.prefix("client")),
+        "sysctl_server": hostinfo.sysctl_values(layout.prefix("server")),
+        "neigh_gc_thresh": layout.neigh,
+    }
+
+
+def first_plan(
+    args: argparse.Namespace, backend: str, items: list[Item], workers: int, vcpus: int
+) -> dict[str, Any]:
+    it = items[0]
+    return defs.build_plan(
+        defs.BENCHMARKS[it.bench], it.level, backend, args.client_if,
+        args.server_if, it.workers, vcpus, it.timing,
+    )  # fmt: skip
+
+
 def run_backend(
     args: argparse.Namespace,
     backend: str,
-    names: list[str],
-    ladder: dict[str, tuple[float, ...]],
+    items: list[Item],
     timing: defs.Timing,
     workers: int,
     vcpus: int,
@@ -288,11 +581,9 @@ def run_backend(
     """Runs every level of one backend. Returns the records and the host facts."""
     workdir = args.outdir / backend
     workdir.mkdir(parents=True, exist_ok=True)
-    first = defs.build_plan(
-        defs.BENCHMARKS[names[0]], ladder[names[0]][0], backend, args.client_if,
-        args.server_if, workers, vcpus, timing,
-    )  # fmt: skip
-    client_pool, server_pool = defs.pool_prefixes(first)
+    client_pool, server_pool = defs.pool_prefixes(
+        first_plan(args, backend, items, workers, vcpus)
+    )
     layout: net.Layout | None = None
     runs: list[dict[str, Any]] = []
     host: dict[str, Any] = {}
@@ -306,75 +597,155 @@ def run_backend(
         # The facts are read through the namespaces that hold the ports.
         host = hostinfo.host_info(args.client_if, args.server_if)
         if layout is not None and layout.use_namespaces:
-            host["ports"] = {
-                "client": hostinfo.port_info(args.client_if, layout.prefix("client")),
-                "server": hostinfo.port_info(args.server_if, layout.prefix("server")),
-            }
-            host["sysctl"] = hostinfo.sysctl_values(layout.prefix("client"))
-            host["neigh_gc_thresh"] = layout.neigh
-        for name in names:
-            bench = defs.BENCHMARKS[name]
-            for level in ladder[name]:
-                plan = defs.build_plan(
-                    bench,
-                    level,
-                    backend,
-                    args.client_if,
-                    args.server_if,
-                    workers,
-                    vcpus,
-                    timing,
-                )
-                print(f"qa06: {backend} {name} {level:g}", flush=True)
-                rec = run_level(
-                    args, layout, backend, bench, level, plan, workdir, timing, modules
-                )
-                runs.append(rec)
-                m = rec["metrics"]
-                print(
-                    f"qa06:   exit {rec['exit_code']} passed {rec['passed']} "
-                    f"achieved {report.achieved(name, m)} failed_ratio {m.get('failed_ratio')} "
-                    f"{rec['error']}",
-                    flush=True,
-                )
+            host.update(namespace_facts(layout))
+        queue = list(items)
+        steady_done = False
+        while queue or not steady_done:
+            if queue:
+                item = queue.pop(0)
+            else:
+                steady_done = True
+                maybe = steady_item(args, runs, timing, workers)
+                if maybe is None:
+                    if args.sustain:
+                        print(
+                            f"qa06: {backend} no sustained {SUSTAIN_BENCH} level, no steady run",
+                            flush=True,
+                        )
+                    break
+                item = maybe
+            bench = defs.BENCHMARKS[item.bench]
+            plan = defs.build_plan(
+                bench, item.level, backend, args.client_if, args.server_if,
+                item.workers, vcpus, item.timing, tag=item.tag,
+            )  # fmt: skip
+            print(f"qa06: {backend} {item.series} {item.stem}", flush=True)
+            rec = run_level(args, layout, backend, bench, item, plan, workdir, modules)
+            runs.append(rec)
+            m = rec["metrics"]
+            print(
+                f"qa06:   exit {rec['exit_codes']} passed {rec['passed']} "
+                f"achieved {report.achieved(item.bench, m)} failed_ratio {m.get('failed_ratio')} "
+                f"{rec['error']}",
+                flush=True,
+            )
+            if item.series == "steady":
+                break
     finally:
         if layout is not None:
             layout.teardown()
     return runs, host
 
 
+def estimate(args: argparse.Namespace, backend: str, item: Item) -> tuple[int, int]:
+    """Expected and worst case seconds of one level.
+
+    Kernel: the server ends `total + linger` s after its start, and the runner
+    waits for it. AF_XDP: one process, `total` plus 2 s of linger plus the attach.
+    The worst case is the timeout of the runner, which kills what is left.
+    """
+    total = item.timing.total()
+    if backend == "kernel":
+        linger = linger_of(args)
+        return START_KERNEL + total + linger, total + linger + 60
+    return START_AFXDP + total + defs.CLIENT_LINGER, total + defs.CLIENT_LINGER + 60
+
+
+def format_duration(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return f"{seconds:.0f} s (about {minutes // 60} h {minutes % 60} min)"
+
+
 def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[float, ...]],
-            timing: defs.Timing, workers: int, vcpus: int) -> int:  # fmt: skip
-    """Writes the plans and prints what a real run would execute."""
+            single: dict[str, tuple[float, ...]], timing: defs.Timing, workers: int,
+            vcpus: int) -> int:  # fmt: skip
+    """Writes the plans, prints the plan list, the commands and the expected runtime."""
     modules = defs.stage_modules(args.outdir)
-    total = 0
+    grand = 0
+    worst = 0
+    print(
+        f"qa06: plan list, {workers} workers, {vcpus} vCPU, memory limit {args.memory_limit or 'agent default'}"
+    )
     for backend in backends_of(args):
         workdir = args.outdir / backend
         workdir.mkdir(parents=True, exist_ok=True)
-        for name in names:
-            bench = defs.BENCHMARKS[name]
-            for level in ladder[name]:
-                plan = defs.build_plan(bench, level, backend, args.client_if, args.server_if,
-                                       workers, vcpus, timing)  # fmt: skip
-                path = workdir / f"{name}-{level:g}.plan.json"
-                defs.write_plan(plan, path)
-                sides = ["both"] if backend == "af_xdp" else ["server", "client"]
-                for side in sides:
-                    where = "" if backend == "af_xdp" else (
-                        f"ip netns exec {net.NS_SERVER if side == 'server' else net.NS_CLIENT} "
-                    )  # fmt: skip
-                    linger = args.server_linger if side == "server" else 2
-                    argv = agent_argv(args.agent, path, modules, side, linger)
-                    print(where + " ".join(argv))
-                total += timing.total()
-    print(f"qa06: dry run, {total} s of load, plans under {args.outdir}")
+        items = plan_items(args, names, ladder, single, timing, workers)
+        if args.sustain:
+            level = args.sustain_level
+            if level is None and any(
+                i.bench == SUSTAIN_BENCH and i.series == "vcpu" for i in items
+            ):
+                level = (
+                    -1.0
+                )  # the best sustained level of this backend, known at run time
+            if level is not None:
+                shown = level if level > 0 else ladder[SUSTAIN_BENCH][-1]
+                items.append(
+                    Item(
+                        "steady",
+                        SUSTAIN_BENCH,
+                        shown,
+                        1,
+                        workers,
+                        defs.Timing(timing.ramp, args.sustain, timing.drain),
+                    )
+                )
+        seconds = BACKEND_SETUP
+        worst += BACKEND_SETUP
+        for n, item in enumerate(items, 1):
+            plan = defs.build_plan(defs.BENCHMARKS[item.bench], item.level, backend, args.client_if,
+                                   args.server_if, item.workers, vcpus, item.timing, tag=item.tag)  # fmt: skip
+            path = workdir / f"{item.stem}.plan.json"
+            defs.write_plan(plan, path)
+            expected, bound = estimate(args, backend, item)
+            seconds += expected
+            worst += bound
+            note = (
+                " (level = best sustained session_rate of this backend; the plan shows the top rung)"
+                if item.series == "steady" and args.sustain_level is None
+                else ""
+            )
+            print(f"qa06: {backend} {n}/{len(items)} {item.series} {item.bench} {item.level:g} "
+                  f"workers {item.workers} repeat {item.repeat} steady {item.timing.steady} s, about {expected} s{note}")  # fmt: skip
+            for side in ["both"] if backend == "af_xdp" else ["server", "client"]:
+                where = "" if backend == "af_xdp" else (
+                    f"ip netns exec {net.NS_SERVER if side == 'server' else net.NS_CLIENT} "
+                )  # fmt: skip
+                side_linger = (
+                    linger_of(args) if side == "server" else defs.CLIENT_LINGER
+                )
+                argv = agent_argv(
+                    args.agent, path, modules, side, side_linger, args.memory_limit
+                )
+                print("  " + where + " ".join(argv))
+        print(
+            f"qa06: {backend}: {len(items)} levels, expected {format_duration(seconds)}"
+        )
+        grand += seconds
+    print(
+        f"qa06: dry run, expected total {format_duration(grand)}, worst case {format_duration(worst)} "
+        f"if every level runs into its timeout; plans under {args.outdir}"
+    )
     return EXIT_OK
+
+
+def commit_of() -> str:
+    """The commit of the checkout, for the provenance of the result files."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(defs.ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip()
 
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     names = selected(args)
     ladder = ladders(args)
+    single = one_worker_ladders(args)
     backends = backends_of(args)
     timing = defs.Timing(args.ramp, args.steady, args.drain)
     args.outdir = args.outdir.resolve()
@@ -383,7 +754,7 @@ def main(argv: list[str]) -> int:
     vcpus = hostinfo.vcpus()
     workers = default_workers(args, vcpus)
     if args.dry_run:
-        return dry_run(args, names, ladder, timing, workers, vcpus)
+        return dry_run(args, names, ladder, single, timing, workers, vcpus)
     if os.geteuid() != 0 and not args.no_net:
         print("qa06: needs root for AF_XDP and namespaces, use run.sh", file=sys.stderr)
         return EXIT_USAGE
@@ -394,6 +765,12 @@ def main(argv: list[str]) -> int:
         )
         return EXIT_USAGE
     args.agent = args.agent.resolve()
+    if args.server_linger and args.server_linger < defs.server_linger():
+        print(
+            f"qa06: warning: --server-linger {args.server_linger} is below the {defs.server_linger()} s "
+            "that outlives the longest client; late connects may find no listener",
+            file=sys.stderr,
+        )
     smoke_made = False
     exit_code = EXIT_OK
     try:
@@ -413,8 +790,9 @@ def main(argv: list[str]) -> int:
         modules = defs.stage_modules(args.outdir)
         docs: dict[str, dict[str, Any]] = {}
         for backend in backends:
+            items = plan_items(args, names, ladder, single, timing, workers)
             runs, host = run_backend(
-                args, backend, names, ladder, timing, workers, vcpus, modules
+                args, backend, items, timing, workers, vcpus, modules
             )
             bound = [b for r in runs for b in r["bound"]]
             unique = {
@@ -423,6 +801,8 @@ def main(argv: list[str]) -> int:
                     b["attach"],
                     tuple(b["queue_modes"]),
                     b["xdp_driver_mode"],
+                    tuple(b.get("lane_queues", [])),
+                    tuple(x["queue"] for x in b.get("rx_only", [])),
                 ): b
                 for b in bound
             }
@@ -431,7 +811,12 @@ def main(argv: list[str]) -> int:
                 f"bench/qa06 run of {args.agent.name} with the backend {backend} forced in the plan",
                 {"bound_modes": list(unique.values()), "workers": workers,
                  "timing": {"ramp": timing.ramp, "steady": timing.steady, "drain": timing.drain},
-                 "smoke": args.smoke},
+                 "smoke": args.smoke,
+                 "options": {"repeat": args.repeat, "repeat_only": args.repeat_only,
+                             "one_worker": args.one_worker, "sustain": args.sustain,
+                             "preset": args.preset, "memory_limit": args.memory_limit,
+                             "server_linger": linger_of(args)},
+                 "provenance": {"argv": ["qa06.py", *argv], "commit": commit_of()}},
             )  # fmt: skip
             docs[backend] = doc
             (args.outdir / f"{backend}.json").write_text(
