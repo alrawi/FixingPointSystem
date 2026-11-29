@@ -40,7 +40,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fps_backend_afxdp::memory::{spread_pair, SpreadConfig};
-use fps_backend_afxdp::{open_port, BindMode, FrameIo, KernelCounters, PortConfig, QueueConfig};
+use fps_backend_afxdp::{
+    open_port, AfXdpQueue, BindMode, FrameIo, KernelCounters, PortConfig, QueueConfig,
+};
 
 /// The frames per second that 10 Gbps of 1,500 byte frames needs.
 const TARGET_FPS: f64 = 813_000.0;
@@ -216,6 +218,8 @@ struct Shared {
     stop_rx: AtomicBool,
     sent: AtomicU64,
     received: AtomicU64,
+    /// Senders that have queued their last frame.
+    tx_done: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Debug, Default)]
@@ -226,6 +230,9 @@ struct TxReport {
     send_errors: u64,
     tx_full: u64,
     window_stalls: u64,
+    /// Frames still in the transmit ring after the drain: queued, never taken
+    /// by the kernel.
+    unsent: u64,
     error: Option<String>,
 }
 
@@ -239,7 +246,28 @@ struct RxReport {
     error: Option<String>,
 }
 
-fn tx_thread<Q: FrameIo>(mut q: Q, p: &Params, sh: &Shared) -> TxReport {
+/// Sends until `stop_tx`, then keeps flushing the transmit ring while the
+/// receivers drain, because frames queued in the last batches wait there until
+/// a call hands them to the kernel. Closing the socket first would discard
+/// them. `pending` says how many frames the transmit ring still holds.
+fn tx_thread<Q: FrameIo>(
+    mut q: Q,
+    p: &Params,
+    sh: &Shared,
+    pending: &(dyn Fn(&mut Q) -> u64 + Sync),
+) -> TxReport {
+    let mut r = tx_send(&mut q, p, sh);
+    sh.tx_done.fetch_add(1, Ordering::Release);
+    while !sh.stop_rx.load(Ordering::Acquire) {
+        let _ = q.flush();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = q.flush();
+    r.unsent = pending(&mut q);
+    r
+}
+
+fn tx_send<Q: FrameIo>(q: &mut Q, p: &Params, sh: &Shared) -> TxReport {
     let mut r = TxReport {
         queue_id: q.queue_id(),
         ..TxReport::default()
@@ -359,6 +387,7 @@ struct RowCore {
     send_errors: u64,
     tx_full: u64,
     window_stalls: u64,
+    unsent: u64,
     received: u64,
     other_run: u64,
     foreign: u64,
@@ -370,7 +399,12 @@ struct RowCore {
     errors: Vec<String>,
 }
 
-fn run_row<S, R>(senders: Vec<S>, receivers: Vec<R>, p: &Params) -> RowCore
+fn run_row<S, R>(
+    senders: Vec<S>,
+    receivers: Vec<R>,
+    p: &Params,
+    pending: &(dyn Fn(&mut S) -> u64 + Sync),
+) -> RowCore
 where
     S: FrameIo + 'static,
     R: FrameIo + 'static,
@@ -386,14 +420,17 @@ where
         let start = Instant::now();
         let tx: Vec<_> = senders
             .into_iter()
-            .map(|q| s.spawn(move || tx_thread(q, p, sh)))
+            .map(|q| s.spawn(move || tx_thread(q, p, sh, pending)))
             .collect();
         std::thread::sleep(p.duration);
         sh.stop_tx.store(true, Ordering::Release);
-        let tx: Vec<TxReport> = tx
-            .into_iter()
-            .map(|h| h.join().unwrap_or_default())
-            .collect();
+        // Count nothing as in flight until every sender has queued its last
+        // frame: a sender inside its last batch adds to `sent` after the
+        // frames are already on the wire.
+        let until = Instant::now() + Duration::from_secs(5);
+        while sh.tx_done.load(Ordering::Acquire) < tx.len() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let send_secs = start.elapsed().as_secs_f64();
         // Drain: until everything arrived, or nothing new came for `quiet`.
         let (mut last, mut last_change) = (sh.received.load(Ordering::Relaxed), Instant::now());
@@ -417,6 +454,10 @@ where
             .as_secs_f64()
             .max(send_secs.min(1e-3));
         sh.stop_rx.store(true, Ordering::Release);
+        let tx: Vec<TxReport> = tx
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect();
         let rx: Vec<RxReport> = rx
             .into_iter()
             .map(|h| h.join().unwrap_or_default())
@@ -432,6 +473,7 @@ where
             core.send_errors += t.send_errors;
             core.tx_full += t.tx_full;
             core.window_stalls += t.window_stalls;
+            core.unsent += t.unsent;
             core.errors.extend(t.error.iter().cloned());
         }
         core.attempted = core.sent + core.failed_frames;
@@ -470,6 +512,7 @@ struct Account {
 fn account(core: &RowCore, extra: &[(String, u64)]) -> Account {
     let mut named: Vec<(String, u64)> = vec![
         ("send_failed".into(), core.failed_frames),
+        ("tx_unsent_at_end".into(), core.unsent),
         ("kernel_rx_dropped".into(), core.kernel.rx_dropped),
         ("kernel_rx_ring_full".into(), core.kernel.rx_ring_full),
         (
@@ -686,6 +729,7 @@ fn s3_for(rows: &[(usize, u32, u64)], frame: usize, tx: usize) -> String {
 
 #[derive(Debug)]
 struct RowOut {
+    rep: usize,
     idle: &'static str,
     ring: u32,
     tx: usize,
@@ -715,9 +759,15 @@ fn mean(v: &[f64]) -> f64 {
     }
 }
 
-/// The ring size and the idle behavior that the rows support.
-fn recommend(rows: &[RowOut], threshold: f64) -> Vec<String> {
-    let mut out = Vec::new();
+/// One comparison of one repeat.
+struct Compare {
+    ratio: f64,
+    pairs: usize,
+    change: bool,
+    detail: String,
+}
+
+fn ring_compare(rows: &[&RowOut], threshold: f64) -> Option<Compare> {
     let key = |r: &RowOut| (r.idle, r.tx, r.frame);
     let by = |ring: u32| -> BTreeMap<_, (f64, u64)> {
         rows.iter()
@@ -731,27 +781,22 @@ fn recommend(rows: &[RowOut], threshold: f64) -> Vec<String> {
         .filter_map(|(k, a)| large.get(k).map(|b| (a.0, b.0, a.1, b.1)))
         .collect();
     if pairs.is_empty() {
-        out.push("ring_size: rows for 2048 and 4096 are both needed to compare".into());
-    } else {
-        let ratio = mean(&pairs.iter().map(|p| p.1 / p.0.max(1.0)).collect::<Vec<_>>());
-        let (d_small, d_large): (u64, u64) = (
-            pairs.iter().map(|p| p.2).sum(),
-            pairs.iter().map(|p| p.3).sum(),
-        );
-        let verdict = if ratio >= 1.0 + threshold {
-            "CHANGE QueueConfig::ring_size to 4096"
-        } else if d_small > 0 && d_large * 2 < d_small {
-            "CHANGE QueueConfig::ring_size to 4096 (it halves the named drops)"
-        } else {
-            "KEEP QueueConfig::ring_size at 2048"
-        };
-        out.push(format!(
-            "ring_size: 4096 over 2048 gives {ratio:.3}x the frames per second (mean of {} pairs), \
-             named drops {d_small} at 2048 and {d_large} at 4096, threshold {:.0}%: {verdict}",
-            pairs.len(),
-            threshold * 100.0
-        ));
+        return None;
     }
+    let ratio = mean(&pairs.iter().map(|p| p.1 / p.0.max(1.0)).collect::<Vec<_>>());
+    let (d_small, d_large): (u64, u64) = (
+        pairs.iter().map(|p| p.2).sum(),
+        pairs.iter().map(|p| p.3).sum(),
+    );
+    Some(Compare {
+        ratio,
+        pairs: pairs.len(),
+        change: ratio >= 1.0 + threshold || (d_small > 0 && d_large * 2 < d_small),
+        detail: format!("named drops {d_small} at 2048 and {d_large} at 4096"),
+    })
+}
+
+fn idle_compare(rows: &[&RowOut], threshold: f64) -> Option<Compare> {
     let keyi = |r: &RowOut| (r.ring, r.tx, r.frame);
     let by_idle = |idle: &str| -> BTreeMap<_, (f64, f64)> {
         rows.iter()
@@ -765,24 +810,91 @@ fn recommend(rows: &[RowOut], threshold: f64) -> Vec<String> {
         .filter_map(|(k, a)| busy.get(k).map(|b| (a.0, b.0, a.1, b.1)))
         .collect();
     if pairs.is_empty() {
-        out.push("idle: rows for busy and sleep are both needed to compare".into());
-    } else {
-        let ratio = mean(&pairs.iter().map(|p| p.1 / p.0.max(1.0)).collect::<Vec<_>>());
-        let verdict = if ratio >= 1.0 + threshold {
-            "CHANGE DatapathConfig: raise spin_passes (busy polling pays)"
-        } else {
-            "KEEP DatapathConfig spin_passes and idle_sleep"
-        };
-        out.push(format!(
-            "idle: busy polling over the idle sleep gives {ratio:.3}x the frames per second \
-             (mean of {} pairs), cores used {:.2} busy and {:.2} sleeping, threshold {:.0}%: {verdict}",
-            pairs.len(),
-            mean(&pairs.iter().map(|p| p.3).collect::<Vec<_>>()),
-            mean(&pairs.iter().map(|p| p.2).collect::<Vec<_>>()),
-            threshold * 100.0
-        ));
+        return None;
     }
-    out
+    let ratio = mean(&pairs.iter().map(|p| p.1 / p.0.max(1.0)).collect::<Vec<_>>());
+    Some(Compare {
+        ratio,
+        pairs: pairs.len(),
+        change: ratio >= 1.0 + threshold,
+        detail: format!(
+            "cores used {:.2} busy and {:.2} sleeping",
+            mean(&pairs.iter().map(|p| p.3).collect::<Vec<_>>()),
+            mean(&pairs.iter().map(|p| p.2).collect::<Vec<_>>())
+        ),
+    })
+}
+
+/// Combines the repeats: a default changes only when every repeat says so.
+fn combine(
+    name: &str,
+    what: &str,
+    reps: &[Option<Compare>],
+    threshold: f64,
+    change: &str,
+    keep: &str,
+) -> String {
+    let done: Vec<&Compare> = reps.iter().flatten().collect();
+    if done.is_empty() {
+        return format!("{name}: rows for both {what} are needed to compare");
+    }
+    let ratios: Vec<String> = done.iter().map(|c| format!("{:.3}", c.ratio)).collect();
+    let changes = done.iter().filter(|c| c.change).count();
+    let verdict = if done.len() == 1 {
+        format!(
+            "INDICATIVE ONLY, one repeat ({}); run with --repeats 3 or more before changing a default",
+            if changes == 1 { change } else { keep }
+        )
+    } else if changes == done.len() {
+        change.to_owned()
+    } else if changes == 0 {
+        keep.to_owned()
+    } else {
+        format!(
+            "INCONCLUSIVE, {changes} of {} repeats say change; {keep}",
+            done.len()
+        )
+    };
+    format!(
+        "{name}: {what} ratio per repeat {} (mean of {} pairs each), {}, threshold {:.0}%, every repeat must agree: {verdict}",
+        ratios.join(" "),
+        done[0].pairs,
+        done[0].detail,
+        threshold * 100.0
+    )
+}
+
+/// The ring size and the idle behavior that the rows support. A default
+/// changes only when every repeat of the matrix agrees.
+fn recommend(rows: &[RowOut], threshold: f64) -> Vec<String> {
+    let reps: std::collections::BTreeSet<usize> = rows.iter().map(|r| r.rep).collect();
+    let of = |rep: usize| -> Vec<&RowOut> { rows.iter().filter(|r| r.rep == rep).collect() };
+    let ring: Vec<_> = reps
+        .iter()
+        .map(|&r| ring_compare(&of(r), threshold))
+        .collect();
+    let idle: Vec<_> = reps
+        .iter()
+        .map(|&r| idle_compare(&of(r), threshold))
+        .collect();
+    vec![
+        combine(
+            "ring_size",
+            "4096 over 2048 frames per second",
+            &ring,
+            threshold,
+            "CHANGE QueueConfig::ring_size to 4096",
+            "KEEP QueueConfig::ring_size at 2048",
+        ),
+        combine(
+            "idle",
+            "busy polling over the idle sleep frames per second",
+            &idle,
+            threshold,
+            "CHANGE DatapathConfig: raise spin_passes (busy polling pays)",
+            "KEEP DatapathConfig spin_passes and idle_sleep",
+        ),
+    ]
 }
 
 struct Matrix {
@@ -799,6 +911,8 @@ struct Settings {
     window: u64,
     flows: usize,
     batch: usize,
+    repeats: usize,
+    quiet_ms: u64,
 }
 
 fn params(
@@ -811,7 +925,7 @@ fn params(
     Params {
         frame_len: frame,
         duration: Duration::from_secs_f64(s.seconds),
-        quiet: Duration::from_millis(500),
+        quiet: Duration::from_millis(s.quiet_ms),
         drain_max: Duration::from_secs(5),
         window: s.window,
         flows: s.flows,
@@ -1046,7 +1160,9 @@ fn real_row(s: &Settings, ring: u32, tx: usize, p: &Params) -> Result<RowRun, St
     receivers.append(&mut b.rx_only);
     let before = device_snap(&s.sender, &s.receiver);
     let (cpu0, ticks0, t0) = (cpu_times(), proc_ticks(), Instant::now());
-    let core = run_row(senders, receivers, p);
+    let core = run_row(senders, receivers, p, &|q: &mut AfXdpQueue| {
+        u64::from(ring).saturating_sub(q.tx_frames_free() as u64)
+    });
     let (cpu1, ticks1, secs) = (cpu_times(), proc_ticks(), t0.elapsed().as_secs_f64());
     let after = device_snap(&s.sender, &s.receiver);
     let dt = cpu1.0.saturating_sub(cpu0.0).max(1);
@@ -1070,7 +1186,7 @@ fn memory_row(ring: u32, tx: usize, p: &Params) -> (RowCore, Vec<(String, u64)>,
     let mut receivers = b.queues;
     receivers.extend(b.rx_only);
     let (cpu0, ticks0, t0) = (cpu_times(), proc_ticks(), Instant::now());
-    let core = run_row(senders, receivers, p);
+    let core = run_row(senders, receivers, p, &|_| 0);
     let (cpu1, ticks1, secs) = (cpu_times(), proc_ticks(), t0.elapsed().as_secs_f64());
     let dropped: u64 = counters.dropped().iter().sum();
     let dt = cpu1.0.saturating_sub(cpu0.0).max(1);
@@ -1093,34 +1209,37 @@ fn run_matrix(
 ) -> (Vec<RowOut>, Option<String>) {
     let mut rows = Vec::new();
     let mut run = std::process::id();
-    for &idle in &m.idles {
-        for &ring in &m.rings {
-            for &tx in &m.tx {
-                for &frame in &m.frames {
-                    run = run.wrapping_add(1);
-                    let p = params(s, frame, idle, run, macs);
-                    let (core, extra, steal_pct, cores_used, rx_queues_ok) = if memory {
-                        memory_row(ring, tx, &p)
-                    } else {
-                        match real_row(s, ring, tx, &p) {
-                            Ok(r) => r,
-                            Err(e) => return (rows, Some(e)),
+    for rep in 1..=s.repeats {
+        for &idle in &m.idles {
+            for &ring in &m.rings {
+                for &tx in &m.tx {
+                    for &frame in &m.frames {
+                        run = run.wrapping_add(1);
+                        let p = params(s, frame, idle, run, macs);
+                        let (core, extra, steal_pct, cores_used, rx_queues_ok) = if memory {
+                            memory_row(ring, tx, &p)
+                        } else {
+                            match real_row(s, ring, tx, &p) {
+                                Ok(r) => r,
+                                Err(e) => return (rows, Some(e)),
+                            }
+                        };
+                        let acct = account(&core, &extra);
+                        rows.push(RowOut {
+                            rep,
+                            idle: idle.name(),
+                            ring,
+                            tx,
+                            frame,
+                            core,
+                            acct,
+                            steal_pct,
+                            cores_used,
+                            rx_queues_ok,
+                        });
+                        if let Some(r) = rows.last() {
+                            print_row(r, &parse_s3(S3_RESULTS));
                         }
-                    };
-                    let acct = account(&core, &extra);
-                    rows.push(RowOut {
-                        idle: idle.name(),
-                        ring,
-                        tx,
-                        frame,
-                        core,
-                        acct,
-                        steal_pct,
-                        cores_used,
-                        rx_queues_ok,
-                    });
-                    if let Some(r) = rows.last() {
-                        print_row(r, &parse_s3(S3_RESULTS));
                     }
                 }
             }
@@ -1189,13 +1308,20 @@ fn real_main(args: &[String]) -> Result<i32, String> {
         batch: arg(args, "--batch")
             .and_then(|v| v.parse().ok())
             .unwrap_or(32),
+        quiet_ms: arg(args, "--quiet-ms")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(500),
+        repeats: arg(args, "--repeats")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3)
+            .max(1),
     };
     let s3 = parse_s3(S3_RESULTS);
     say(&format!(
-        "host kernel={} vcpus={} memory_mode={memory} seconds={} window={} flows={} batch={} spin_passes={spin} idle_sleep_us={sleep_us} target_fps={TARGET_FPS}",
+        "host kernel={} vcpus={} memory_mode={memory} seconds={} window={} flows={} repeats={} batch={} spin_passes={spin} idle_sleep_us={sleep_us} target_fps={TARGET_FPS}",
         std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim(),
         std::thread::available_parallelism().map_or(0, usize::from),
-        settings.seconds, settings.window, settings.flows, settings.batch,
+        settings.seconds, settings.window, settings.flows, settings.repeats, settings.batch,
     ));
     say(&format!("s3 rows={} source=spikes/s3-afxdp/RESULTS.md (DPDK testpmd between two guests, 1 and 2 queues, small host, indicative)", s3.len()));
     let matrix = Matrix {
@@ -1315,7 +1441,7 @@ mod tests {
             let counters = b.counters.clone();
             let mut rx = b.queues;
             rx.extend(b.rx_only);
-            let core = run_row(a.queues, rx, &quick(frame, SLEEP, 512));
+            let core = run_row(a.queues, rx, &quick(frame, SLEEP, 512), &|_| 0);
             let acct = account(
                 &core,
                 &[("memory_rx_dropped".into(), counters.dropped().iter().sum())],
@@ -1341,7 +1467,7 @@ mod tests {
         });
         let counters = b.counters.clone();
         // Bug 746: the receiver has a socket on its four queues only.
-        let core = run_row(a.queues, b.queues, &quick(64, IdleMode::Busy, 0));
+        let core = run_row(a.queues, b.queues, &quick(64, IdleMode::Busy, 0), &|_| 0);
         let dropped: u64 = counters.dropped().iter().sum();
         assert!(dropped > 0);
         assert!(core.received < core.sent);
@@ -1409,8 +1535,9 @@ mod tests {
         assert_eq!(s3_for(&rows, 64, 4), "n/a");
     }
 
-    fn row(idle: &'static str, ring: u32, fps: u64, drops: u64, cores: f64) -> RowOut {
+    fn row(rep: usize, idle: &'static str, ring: u32, fps: u64, drops: u64, cores: f64) -> RowOut {
         RowOut {
+            rep,
             idle,
             ring,
             tx: 1,
@@ -1435,14 +1562,21 @@ mod tests {
         }
     }
 
+    /// Four rows of one repeat: sleep and busy at 2048, sleep and busy at 4096.
+    fn rep_rows(rep: usize, v: [u64; 4], drops: [u64; 2]) -> Vec<RowOut> {
+        vec![
+            row(rep, "sleep", 2048, v[0], drops[0], 2.0),
+            row(rep, "sleep", 4096, v[1], drops[1], 2.0),
+            row(rep, "busy", 2048, v[2], 0, 6.0),
+            row(rep, "busy", 4096, v[3], 0, 6.0),
+        ]
+    }
+
     #[test]
-    fn recommendations_follow_the_measured_ratios() {
-        let flat = [
-            row("sleep", 2048, 800_000, 0, 2.0),
-            row("sleep", 4096, 810_000, 0, 2.0),
-            row("busy", 2048, 820_000, 0, 6.0),
-            row("busy", 4096, 815_000, 0, 6.0),
-        ];
+    fn recommendations_need_every_repeat_to_agree() {
+        let flat: Vec<RowOut> = (1..=3)
+            .flat_map(|r| rep_rows(r, [800_000, 810_000, 820_000, 815_000], [0, 0]))
+            .collect();
         let r = recommend(&flat, 0.10);
         assert!(
             r[0].contains("KEEP QueueConfig::ring_size at 2048"),
@@ -1450,25 +1584,58 @@ mod tests {
             r[0]
         );
         assert!(r[1].contains("KEEP DatapathConfig"), "{}", r[1]);
-        let better = [
-            row("sleep", 2048, 500_000, 0, 2.0),
-            row("sleep", 4096, 600_000, 0, 2.0),
-            row("busy", 2048, 800_000, 0, 6.0),
-            row("busy", 4096, 900_000, 0, 6.0),
-        ];
+        let better: Vec<RowOut> = (1..=3)
+            .flat_map(|r| rep_rows(r, [500_000, 600_000, 800_000, 900_000], [0, 0]))
+            .collect();
         let r = recommend(&better, 0.10);
         assert!(
             r[0].contains("CHANGE QueueConfig::ring_size to 4096"),
             "{}",
             r[0]
         );
+        assert!(!r[0].contains("INCONCLUSIVE"));
         assert!(r[1].contains("CHANGE DatapathConfig"), "{}", r[1]);
-        let drops = [
-            row("sleep", 2048, 800_000, 900, 2.0),
-            row("sleep", 4096, 800_000, 100, 2.0),
-        ];
-        assert!(recommend(&drops, 0.10)[0].contains("halves the named drops"));
-        assert!(recommend(&[], 0.10)[0].contains("both needed"));
+        // The two runs of the guest: one repeat says 2.38x, the other 0.985x.
+        let mut mixed = rep_rows(1, [500_000, 1_190_000, 800_000, 800_000], [0, 0]);
+        mixed.extend(rep_rows(2, [800_000, 788_000, 800_000, 800_000], [0, 0]));
+        let r = recommend(&mixed, 0.10);
+        assert!(r[0].contains("INCONCLUSIVE, 1 of 2 repeats"), "{}", r[0]);
+        assert!(r[0].contains("KEEP QueueConfig::ring_size"), "{}", r[0]);
+        // One repeat is indicative only.
+        let r = recommend(
+            &rep_rows(1, [500_000, 600_000, 800_000, 900_000], [0, 0]),
+            0.10,
+        );
+        assert!(r[0].contains("INDICATIVE ONLY"), "{}", r[0]);
+        let drops: Vec<RowOut> = (1..=2)
+            .flat_map(|r| rep_rows(r, [800_000, 800_000, 800_000, 800_000], [900, 100]))
+            .collect();
+        assert!(recommend(&drops, 0.10)[0].contains("CHANGE QueueConfig::ring_size"));
+        assert!(recommend(&[], 0.10)[0].contains("are needed"));
+    }
+
+    /// A sender that holds its last frames in the ring until flushed twice, as
+    /// a transmit ring does when the kernel was busy: the drain must keep
+    /// flushing, and a frame that stays is named, not silently lost.
+    #[test]
+    fn frames_left_in_the_transmit_ring_are_drained_or_named() {
+        let (a, b) = spread_pair(SpreadConfig {
+            rx_queues: 2,
+            tx_queues: 1,
+            depth: 256,
+            max_frame_len: 1792,
+            seed: 1,
+        });
+        let mut rx = b.queues;
+        rx.extend(b.rx_only);
+        let core = run_row(a.queues, rx, &quick(64, SLEEP, 128), &|_| 0);
+        assert_eq!(core.unsent, 0);
+        let stuck = RowCore { unsent: 7, ..core };
+        let acct = account(&stuck, &[]);
+        assert!(acct
+            .named
+            .iter()
+            .any(|(k, v)| k == "tx_unsent_at_end" && *v == 7));
     }
 
     #[test]
@@ -1480,6 +1647,8 @@ mod tests {
             window: 512,
             flows: 64,
             batch: 32,
+            repeats: 2,
+            quiet_ms: 500,
         };
         let m = Matrix {
             tx: vec![1, 4],
@@ -1489,7 +1658,7 @@ mod tests {
         };
         let (rows, err) = run_matrix(&s, &m, true, ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]));
         assert!(err.is_none());
-        assert_eq!(rows.len(), 16);
+        assert_eq!(rows.len(), 32);
         assert!(
             rows.iter().all(|r| r.acct.ok && r.rx_queues_ok),
             "{rows:#?}"
