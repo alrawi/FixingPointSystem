@@ -57,6 +57,13 @@ struct Load {
     hosts: u32,
     /// A stall of the lane: no pass of the stack from `second` for `ms`.
     stall: Option<(u64, u64)>,
+    /// A stall of the application side (TRN-41 round 2): no `accept` call
+    /// from `second` for `ms`, while the lane keeps completing handshakes.
+    accept_stall: Option<(u64, u64)>,
+    /// The sessions per second that the application side can take after
+    /// that, which models a hub and workers with little headroom. `None` is
+    /// unbounded.
+    accept_cap: Option<u64>,
 }
 
 fn run(load: &Load) -> Vec<Sample> {
@@ -70,10 +77,27 @@ fn run(load: &Load) -> Vec<Sample> {
             .expect("a stack");
         stack.listen(PORT).expect("listen");
         let tally = Arc::new(Tally::default());
+        // The application side takes `accept_budget` sessions each step.
+        let accept_budget = Arc::new(AtomicU64::new(0));
+        let accept_open = Arc::new(AtomicU64::new(1));
         let acceptor = {
             let stack = stack.clone();
+            let (budget, open) = (accept_budget.clone(), accept_open.clone());
+            let capped = load.accept_cap.is_some();
             tokio::spawn(async move {
-                while let Ok(mut s) = stack.accept(PORT).await {
+                loop {
+                    // Wait for the stall to end and for budget.
+                    while open.load(Ordering::Relaxed) == 0
+                        || (capped && budget.load(Ordering::Relaxed) == 0)
+                    {
+                        tokio::task::yield_now().await;
+                    }
+                    let Ok(mut s) = stack.accept(PORT).await else {
+                        break;
+                    };
+                    if capped {
+                        budget.fetch_sub(1, Ordering::Relaxed);
+                    }
                     tokio::spawn(async move {
                         let mut buf = [0u8; 64];
                         if s.read_exact(&mut buf).await.is_err() || s.write_all(&buf).await.is_err()
@@ -90,6 +114,8 @@ fn run(load: &Load) -> Vec<Sample> {
             .collect();
         let dest = pools.server.ip(0).expect("a server host");
         let per_step = load.rate as f64 * STEP_US as f64 / 1e6;
+        let cap_per_step = load.accept_cap.map(|c| c as f64 * STEP_US as f64 / 1e6);
+        let mut cap_owed = 0.0f64;
         let mut owed = 0.0f64;
         let mut next = 0usize;
         let mut last = (0u64, 0u64, 0u64);
@@ -97,6 +123,18 @@ fn run(load: &Load) -> Vec<Sample> {
         for second in 0..load.seconds {
             for _ in 0..(1_000_000 / STEP_US) {
                 clock.advance_micros(STEP_US);
+                if let Some(c) = cap_per_step {
+                    // Unused budget does not pile up beyond one step.
+                    cap_owed += c;
+                    let whole = cap_owed.floor();
+                    cap_owed -= whole;
+                    let have = accept_budget.load(Ordering::Relaxed);
+                    accept_budget.store(have.min(1) + whole as u64, Ordering::Relaxed);
+                }
+                let closed = load.accept_stall.is_some_and(|(at, ms)| {
+                    second == at && (clock.now_micros() % 1_000_000) < (ms * 1000) as i64
+                });
+                accept_open.store(u64::from(!closed), Ordering::Relaxed);
                 owed += per_step;
                 while owed >= 1.0 {
                     owed -= 1.0;
@@ -237,6 +275,8 @@ fn the_rate_and_the_state_are_flat_over_the_second_half() {
         seconds: 45,
         hosts: 256,
         stall: None,
+        accept_stall: None,
+        accept_cap: None,
     };
     let samples = run(&load);
     let last = &samples[samples.len() - 1];
@@ -258,6 +298,8 @@ fn the_stack_returns_to_the_offered_rate_after_a_stall_of_the_lane() {
         seconds: 22,
         hosts: 256,
         stall: Some((4, 1_000)),
+        accept_stall: None,
+        accept_cap: None,
     };
     let samples = run(&load);
     let hit = &samples[4..9];
@@ -271,6 +313,42 @@ fn the_stack_returns_to_the_offered_rate_after_a_stall_of_the_lane() {
 }
 
 #[test]
+fn a_stall_of_the_accept_path_drains_at_the_rate_of_the_headroom_and_fails_no_session() {
+    // Repeat 3 of 2026-11-29 (guest, 90,000 per second): the server accept
+    // queue went from 6 to 27,402 in about a second while the lane kept
+    // completing handshakes. At one lane's 12,000 per second with an
+    // application side that takes 13,000 (the guest has about 8% headroom), a
+    // stall of 400 ms of the accept path fills the backlog of 4,096 and drops
+    // SYNs. The stack must hold what it has, take the retransmitted SYNs,
+    // and return to the offered rate in about 1 s of backlog per 1,000 of
+    // headroom, with no failed session. A longer stall or a smaller headroom
+    // fails sessions after the connect timeout, which is the guest event:
+    // run `accept_stall_probe`.
+    let load = Load {
+        rate: 12_000,
+        seconds: 16,
+        hosts: 256,
+        stall: None,
+        accept_stall: Some((3, 400)),
+        accept_cap: Some(13_000),
+    };
+    let samples = run(&load);
+    let hit = &samples[3..9];
+    assert!(
+        hit.iter()
+            .any(|s| s.state.server.sizes.backlog_pending >= 4_000),
+        "the stall did not fill the backlog: {}",
+        line(&samples[4])
+    );
+    assert!(
+        samples[3..].iter().all(|s| s.failed == 0),
+        "a session failed after a stall of 400 ms: {}",
+        line(&samples[samples.len() - 1])
+    );
+    assert_stable(&samples[11..], load.rate);
+}
+
+#[test]
 #[ignore = "a probe of 130 s at the rate of one lane of the guest; run it with --release --nocapture"]
 fn long_run() {
     let rate = std::env::var("RATE").ok().and_then(|v| v.parse().ok());
@@ -279,8 +357,69 @@ fn long_run() {
         seconds: 130,
         hosts: 256,
         stall: None,
+        accept_stall: None,
+        accept_cap: None,
     });
     for s in &samples {
         println!("{}", line(s));
     }
+}
+
+/// The accept path stalls while the lane keeps completing handshakes, as the
+/// guest did in repeat 3 of 2026-11-29 at t = 121 s (TRN-41 round 2). The
+/// application side then takes `CAP` sessions per second, a little above the
+/// offered rate. Run: `RATE=12000 CAP=13000 STALL_MS=400 SECONDS=30 cargo test
+/// --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "a probe with a line per second; run it with --release --nocapture"]
+fn accept_stall_probe() {
+    let env = |k: &str, d: u64| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let samples = run(&Load {
+        rate: env("RATE", 12_000),
+        seconds: env("SECONDS", 30),
+        hosts: 256,
+        stall: None,
+        accept_stall: Some((5, env("STALL_MS", 400))),
+        accept_cap: match env("CAP", 13_000) {
+            0 => None,
+            c => Some(c),
+        },
+    });
+    for s in &samples {
+        println!("{}", line(s));
+    }
+}
+
+/// What an empty pass of a lane costs on memory ports: the lock, four clock
+/// reads, and the receive and transmit calls with nothing to do (346 ns in the
+/// sandbox of TRN-41 round 2). A lane thread spins `spin_passes` of them (256)
+/// after a busy pass before it sleeps, so one idle episode costs up to about
+/// 90 microseconds of CPU. On AF_XDP the receive call also reads the ring, so
+/// this is a lower bound. Run: `cargo test --release -p fps-tcp-own --test
+/// steady_rate empty_pass_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a probe; run it with --release --nocapture"]
+fn empty_pass_cost() {
+    let pools = Pools::sized("16.0.0.0/20", 256, "48.0.0.0/24", 1, None).expect("pools");
+    let stack = OwnStack::with_pools(
+        OwnConfig::default(),
+        pools,
+        Arc::new(fps_tcp_own::clock::MonotonicClock::new()),
+    )
+    .expect("a stack");
+    stack.listen(PORT).expect("listen");
+    let n = 5_000_000u32;
+    let began = std::time::Instant::now();
+    let mut moved = 0u32;
+    for _ in 0..n {
+        moved += u32::from(stack.pump());
+    }
+    let per = began.elapsed().as_nanos() as f64 / f64::from(n);
+    println!("empty pass: {per:.0} ns each, {moved} moved");
 }

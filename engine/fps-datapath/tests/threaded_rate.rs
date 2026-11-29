@@ -50,7 +50,14 @@ fn probe() {
         })
         .collect();
     let slices = split_pools(&pools, lanes_n).unwrap();
-    let dp = Datapath::start(lanes, DatapathConfig::default()).unwrap();
+    // SPIN and SLEEP_US set the idle policy of the lane threads (TRN-41
+    // round 2): the empty passes that a lane spins before it sleeps.
+    let config = DatapathConfig {
+        spin_passes: u32::try_from(env("SPIN", 256)).unwrap_or(256),
+        idle_sleep: Duration::from_micros(env("SLEEP_US", 30)),
+        ..DatapathConfig::default()
+    };
+    let dp = Datapath::start(lanes, config).unwrap();
     let hub = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -157,12 +164,15 @@ fn probe() {
             .max()
             .unwrap_or(0);
         let cpu: u64 = st.iter().map(|s| s.lane_loop.thread.cpu_ns).sum();
+        let (passes, sleeps) = st.iter().fold((0, 0), |a, s| {
+            (a.0 + s.lane_loop.passes, a.1 + s.lane_loop.sleeps)
+        });
         let d = done.load(Ordering::Relaxed);
         let f = failed.load(Ordering::Relaxed);
         println!(
-            "t={sec:3} started={} done={} failed={} | lock_contended={} wait_ms={} wait_max_ms={} busy_passes={} pass_max_us={} lane_cpu_ms={} sockets={}",
+            "t={sec:3} started={} done={} failed={} | lock_contended={} wait_ms={} wait_max_ms={} busy_passes={} pass_max_us={} lane_cpu_ms={} passes={} sleeps={} sockets={}",
             started - last.0, d - last.1, f - last.2, cont - last.3,
-            (wait / 1_000_000), wmax / 1_000_000, busy, pmax, cpu / 1_000_000, monitor.sockets_open(),
+            (wait / 1_000_000), wmax / 1_000_000, busy, pmax, cpu / 1_000_000, passes, sleeps, monitor.sockets_open(),
         );
         last = (started, d, f, cont);
     }

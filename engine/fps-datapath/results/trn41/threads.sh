@@ -10,7 +10,12 @@
 # It reads only /proc and runs `perf record` on the one process, so it changes
 # nothing on the host. Files in OUTDIR:
 #   threads.tsv   second, tid, thread name, cpu_ns, runq_wait_ns, slices
-#   perf.data and perf-by-thread.txt (only with perf installed)
+#   perf.data and perf-by-thread.txt (only with perf installed, and only when
+#   the script runs as the owner of the agent, which `bench/qa06/run.sh` starts
+#   under sudo: run this script with sudo too, or `perf record` fails and
+#   perf-by-thread.txt stays empty, as on 2026-11-29. perf-record.log says why.
+#   TRN41_PERF=0 skips perf for a long run: 199 Hz with call graphs of 8 lanes
+#   and 16 workers is large.)
 # The thread names tell the parts apart: the lane threads (fps-dp0 to fps-dpN, or the
 # name that DatapathConfig::name sets), the Tokio workers, fps-dp-hub, and the
 # memory guard monitor. The difference of cpu_ns between two seconds is the
@@ -33,7 +38,7 @@ done
 echo "threads.sh: sampling pid $pid for $seconds s" >&2
 
 perf_pid=""
-if command -v perf >/dev/null 2>&1; then
+if [[ ${TRN41_PERF:-1} == 1 ]] && command -v perf >/dev/null 2>&1; then
   perf record -F 199 -g -p "$pid" -o "$out/perf.data" -- sleep "$seconds" \
     >"$out/perf-record.log" 2>&1 &
   perf_pid=$!
