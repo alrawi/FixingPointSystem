@@ -35,13 +35,16 @@
 //!
 //! | backend | held session | one side |
 //! |---|---|---|
-//! | kernel | 72 KiB RSS per process, about 2 KiB of kernel socket memory | 74 KiB |
-//! | AF_XDP | 150 KiB for both sides in one process | 75 KiB |
+//! | kernel | 15.5 KiB RSS per process, about 4 KiB of kernel socket memory | 20 KiB |
+//! | AF_XDP | 30.5 KiB for both sides in one process | 15.3 KiB (18 KiB with margin) |
 //!
-//! 64 KiB of every side is the discard buffer that `expect bytes` of
-//! `fps-interp` zero fills before it waits for the bytes (`DISCARD_CHUNK`,
-//! `engine/fps-interp/src/session.rs`). That crate is another workstream's, so
-//! this guard states the cost as it is and the handoff proposes the change.
+//! These are the figures after bug #759. Before it, a side cost 74 KiB
+//! (kernel) and 75 KiB (AF_XDP).
+//!
+//! Before bug #759, 64 KiB of every side was the discard buffer that
+//! `expect bytes` of `fps-interp` zero filled before it waited for the bytes
+//! (`DISCARD_CHUNK`). Since then the scratch starts at 4 KiB and widens only
+//! when a read fills it.
 
 use std::fs;
 use std::io;
@@ -63,11 +66,13 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::assemble::Sides;
 
-/// Bytes of one live session side on the kernel backend, measured.
-pub const KERNEL_SIDE_BYTES: u64 = 74 * 1024;
+/// Bytes of one live session side on the kernel backend, measured after bug
+/// #759: 15.5 KiB of RSS plus about 4 KiB of kernel socket memory.
+pub const KERNEL_SIDE_BYTES: u64 = 20 * 1024;
 
-/// Bytes of one live session side on the AF_XDP backend, measured.
-pub const AF_XDP_SIDE_BYTES: u64 = 76 * 1024;
+/// Bytes of one live session side on the AF_XDP backend, measured after bug
+/// #759: 15.3 KiB, plus about 15% for a loaded run.
+pub const AF_XDP_SIDE_BYTES: u64 = 18 * 1024;
 
 /// How long a refused `connect` waits before it fails, so that a closed loop
 /// schedule that is over the ceiling does not retry without a pause.
@@ -712,9 +717,9 @@ mod tests {
         let afxdp = Limits::derive(available, budget_of(available), AF_XDP_SIDE_BYTES);
         let kernel = Limits::derive(available, budget_of(available) / 2, KERNEL_SIDE_BYTES);
         // AF_XDP holds both sides in one process, so a held session takes two.
-        assert!((85_000..95_000).contains(&(afxdp.ceiling / 2)), "{afxdp:?}");
+        assert!((380_000..395_000).contains(&(afxdp.ceiling / 2)), "{afxdp:?}");
         // Each kernel arm process holds one side and takes half of the budget.
-        assert!((90_000..98_000).contains(&kernel.ceiling), "{kernel:?}");
+        assert!((340_000..360_000).contains(&kernel.ceiling), "{kernel:?}");
     }
 
     #[test]
