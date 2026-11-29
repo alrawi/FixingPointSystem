@@ -178,3 +178,65 @@ fn a_closed_loop_ask_over_the_ceiling_is_capped_and_counted() {
         "the start warning: {log}"
     );
 }
+
+/// An open loop client whose sessions never close, against a guard with a
+/// small ceiling. The cap of the worker drops the starts beyond it, and the
+/// guard counts every one of them as refused with its own reason, so the
+/// verdict is `fail` and the QA-06 runner reads them in `refused N (`.
+///
+/// The rate of 1,000,000 sessions/s is far above what the worker thread
+/// starts, so the due starts pile up beyond the open cap of the worker (its
+/// share of the ceiling and the start slack). A deferred start would have run
+/// late and counted nowhere (bug 780).
+#[test]
+fn an_open_loop_start_held_back_by_the_cap_is_refused_and_fails_the_run() {
+    let mut plan = loopback_plan(85, 86, 18_086, 15_359);
+    for w in plan["workers"].as_array_mut().expect("workers") {
+        w["rates"][0]["sessionsPerSecond"] = 1_000_000.into();
+        w["rates"][1]["sessionsPerSecond"] = 1.into();
+    }
+    // The two server hosts listen and never accept, so no session closes.
+    let stalled: Vec<_> = ["127.86.0.1:18086", "127.86.0.2:18086"]
+        .iter()
+        .map(|a| std::net::TcpListener::bind(a).expect("a stalled server"))
+        .collect();
+    let path = write_plan("held_back.json", &plan);
+    let mut opts = options(&path);
+    opts.sides = fps_agent::assemble::Sides::Client;
+    opts.memory = MemorySetting::Limit(1024);
+    let (mut out, mut log) = (Vec::new(), Vec::new());
+    let summary = run(&opts, &mut out, &mut log).expect("the run ends with a summary");
+    drop(stalled);
+    let log = String::from_utf8(log).unwrap();
+    assert_eq!(summary.outcome, Outcome::Fail, "{log}");
+    let memory = summary.memory.expect("a guarded run reports");
+    assert!(memory.held_back > 0, "{memory:?}\n{log}");
+    assert!(memory.refused() >= memory.held_back, "{memory:?}");
+    let end = log
+        .lines()
+        .find(|l| l.contains("peak live"))
+        .expect("the end line of the guard");
+    // The shape that bench/qa06/qa06_parse.py GUARD_REFUSED reads.
+    let after = end.split("peak live ").nth(1).expect("peak live");
+    let refused = after
+        .split(", refused ")
+        .nth(1)
+        .and_then(|r| r.split(" (").next())
+        .and_then(|n| n.parse::<u64>().ok())
+        .expect("refused N (");
+    assert_eq!(refused, memory.refused(), "{end}");
+    assert!(
+        end.contains(&format!(
+            "held back by the open loop cap {})",
+            memory.held_back
+        )),
+        "{end}"
+    );
+    let cause = log
+        .find("fps-agent: memory guard: refused ")
+        .expect("the cause line");
+    assert!(
+        log[cause..].contains("starts that the open loop cap held back"),
+        "{log}"
+    );
+}

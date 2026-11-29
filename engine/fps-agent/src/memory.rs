@@ -33,9 +33,12 @@
 //! ended, and a start owns its task and session state before `connect` reaches
 //! the guard, and after a refusal while it waits out [`REFUSE_PAUSE`]. Three
 //! bounds cover them and the cost that grows under overload: at most
-//! [`PAUSE_SLOTS`] refusals wait at once; every open loop worker may have open
-//! its rate share of the ceiling plus [`START_SLACK`] sessions
-//! ([`guard_workers`]); and the monitor thread refuses a side when the resident
+//! [`PAUSE_SLOTS`] refusals of an open loop worker wait at once (a closed loop
+//! worker waits with every refusal, so that it does not restart one at once);
+//! every open loop worker may have open its rate share of the client share of
+//! the ceiling plus [`START_SLACK`] sessions, and the schedule drops the starts
+//! beyond that, which the report counts as refused (`held back`, bug 780;
+//! [`guard_workers`]); and the monitor thread refuses a side when the resident
 //! size of the process grew by the whole budget, whatever the count of live
 //! sides says ([`Guard::set_rss`]). The budget of the two processes of the kernel
 //! arm is [`shared_budget_of`], which leaves the kernel more than [`budget_of`].
@@ -74,7 +77,7 @@ use fps_runtime::transport::{
     BoxFuture, DatagramListener, DatagramSession, StreamListener, StreamSession, Transport,
 };
 use fps_runtime::{KernelTransport, Role, WorkerConfig};
-use fps_sched::Objective;
+use fps_sched::{CapPolicy, Objective};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::assemble::Sides;
@@ -268,6 +271,9 @@ pub struct Guard {
     probes: AtomicU64,
     min_available: AtomicU64,
     unstarted: AtomicU64,
+    /// Starts that the open loop cap held back. The schedules count them here
+    /// through [`Guard::held_back_sink`].
+    held_back: Arc<AtomicU64>,
     rss_growth: AtomicU64,
     peak_rss_growth: AtomicU64,
     parked: AtomicU64,
@@ -301,6 +307,7 @@ impl Guard {
             probes: AtomicU64::new(0),
             min_available: AtomicU64::new(u64::MAX),
             unstarted: AtomicU64::new(0),
+            held_back: Arc::new(AtomicU64::new(0)),
             rss_growth: AtomicU64::new(0),
             peak_rss_growth: AtomicU64::new(0),
             parked: AtomicU64::new(0),
@@ -382,11 +389,18 @@ impl Guard {
         })
     }
 
+    /// Returns the counter that open loop schedules add the starts to that the
+    /// cap of their worker drops (`ScheduleConfig::skip_sink`). The report
+    /// counts them as refused.
+    pub fn held_back_sink(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.held_back)
+    }
+
     /// Takes a place for a refused start that waits out [`REFUSE_PAUSE`], or
-    /// returns `None` when [`PAUSE_SLOTS`] others wait already.
-    fn park(self: &Arc<Self>) -> Option<Parked> {
+    /// returns `None` when `limit` others wait already.
+    fn park(self: &Arc<Self>, limit: u64) -> Option<Parked> {
         let n = self.parked.fetch_add(1, Ordering::Relaxed) + 1;
-        if n > PAUSE_SLOTS {
+        if n > limit {
             self.parked.fetch_sub(1, Ordering::Relaxed);
             return None;
         }
@@ -413,6 +427,7 @@ impl Guard {
             probes: self.probes.load(Ordering::Relaxed),
             min_available: self.min_available.load(Ordering::Relaxed),
             unstarted: self.unstarted.load(Ordering::Relaxed),
+            held_back: self.held_back.load(Ordering::Relaxed),
             peak_rss_growth: self.peak_rss_growth.load(Ordering::Relaxed),
             peak_parked: self.peak_parked.load(Ordering::Relaxed),
         }
@@ -452,6 +467,9 @@ pub struct MemoryReport {
     pub min_available: u64,
     /// Held sessions of a closed loop plan that the cap never started.
     pub unstarted: u64,
+    /// Starts of an open loop plan that the cap of the worker held back and
+    /// dropped, so the offered load did not run in full.
+    pub held_back: u64,
     /// The most that the resident size of the process grew since the guard
     /// started, as the monitor thread saw it.
     pub peak_rss_growth: u64,
@@ -462,7 +480,11 @@ pub struct MemoryReport {
 impl MemoryReport {
     /// Returns every refused side.
     pub fn refused(&self) -> u64 {
-        self.refused_ceiling + self.refused_pressure + self.refused_process + self.unstarted
+        self.refused_ceiling
+            + self.refused_pressure
+            + self.refused_process
+            + self.unstarted
+            + self.held_back
     }
 
     /// Returns the line that a run logs when its guard starts.
@@ -535,6 +557,12 @@ impl MemoryReport {
                 self.unstarted
             ));
         }
+        if self.held_back > 0 {
+            parts.push(format!(
+                "{} starts that the open loop cap held back",
+                self.held_back
+            ));
+        }
         parts.join(", ")
     }
 
@@ -543,7 +571,7 @@ impl MemoryReport {
         let l = &self.limits;
         format!(
             "memory guard: ceiling {} session sides of {} KiB (budget {} MiB of {} MiB available), \
-             peak live {}, refused {} (ceiling {}, memory pressure {}, process memory {}, of them accepts {}, never started {}), {} probes, least available {} MiB, \
+             peak live {}, refused {} (ceiling {}, memory pressure {}, process memory {}, of them accepts {}, never started {}, held back by the open loop cap {}), {} probes, least available {} MiB, \
              process grew {} MiB at most, refusals waiting {} at most",
             l.ceiling,
             l.side_bytes / 1024,
@@ -556,6 +584,7 @@ impl MemoryReport {
             self.refused_process,
             self.refused_accepts,
             self.unstarted,
+            self.held_back,
             self.probes,
             self.min_available.min(u64::MAX / 2) / MIB,
             self.peak_rss_growth / MIB,
@@ -579,12 +608,27 @@ fn refusal_error(why: Refusal) -> io::Error {
 pub struct GuardedTransport {
     inner: Arc<dyn Transport>,
     guard: Arc<Guard>,
+    pause_limit: u64,
 }
 
 impl GuardedTransport {
     /// Wraps `inner`.
     pub fn new(inner: Arc<dyn Transport>, guard: Arc<Guard>) -> Self {
-        Self { inner, guard }
+        Self {
+            inner,
+            guard,
+            pause_limit: PAUSE_SLOTS,
+        }
+    }
+
+    /// Makes every refused `connect` wait out [`REFUSE_PAUSE`], with no limit
+    /// on how many wait at once. For the worker of a closed loop schedule: it
+    /// owns at most its cap of starts, which is within the ceiling that the
+    /// guard budgets, and a refusal that failed at once would be restarted at
+    /// once, so the worker would spin.
+    pub fn pause_every_refusal(mut self) -> Self {
+        self.pause_limit = u64::MAX;
+        self
     }
 }
 
@@ -603,8 +647,10 @@ impl Transport for GuardedTransport {
                 Err(why) => {
                     // The pause is for a closed loop schedule that would
                     // retry at once, and it holds the task of the start, so
-                    // only the first PAUSE_SLOTS refusals wait.
-                    if let Some(_place) = self.guard.park() {
+                    // an open loop worker lets only the first PAUSE_SLOTS
+                    // refusals wait. A closed loop worker bounds its own
+                    // starts and waits with every one of them.
+                    if let Some(_place) = self.guard.park(self.pause_limit) {
                         tokio::time::sleep(REFUSE_PAUSE).await;
                     }
                     Err(refusal_error(why))
@@ -756,8 +802,11 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
     // earlier ones ended, and every start owns a task before it reaches the
     // guard. The guard counts live sides, so it cannot bound the starts that
     // wait for the thread or sleep out a refusal. Each worker may have open
-    // its share of the ceiling and the start slack, and the schedule defers
-    // the starts beyond that.
+    // its share of the client share of the ceiling (`room`, half of it for a
+    // process that runs both sides) and the start slack. The schedule drops
+    // the starts beyond that and counts each one in the guard as refused: a
+    // deferred start would run late and let a level that did not carry its
+    // offered load pass (bug 780).
     let rate = |w: &WorkerConfig| match &w.role {
         Role::Client(c) => match c.schedule.objective {
             Objective::SessionsPerSecond(r) if r > 0.0 => r,
@@ -766,7 +815,7 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
         Role::Server(_) => 0.0,
     };
     let rate_total: f64 = workers.iter().map(|w| rate(w)).sum();
-    let open_total = ceiling.saturating_add(START_SLACK);
+    let open_total = room.saturating_add(START_SLACK);
     for worker in workers {
         let r = rate(worker);
         if r > 0.0 {
@@ -780,6 +829,8 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
             if let Role::Client(c) = &mut worker.role {
                 c.schedule.max_concurrent =
                     Some(c.schedule.max_concurrent.map_or(cap32, |m| m.min(cap32)));
+                c.schedule.cap_policy = CapPolicy::Skip;
+                c.schedule.skip_sink = Some(guard.held_back_sink());
             }
         }
         let n = ask(worker);
@@ -800,7 +851,12 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
                 Role::Server(s) => KernelTransport::new(ConnectConfig::default(), s.config.clone()),
             })
         });
-        worker.transport = Some(Arc::new(GuardedTransport::new(inner, Arc::clone(guard))));
+        let guarded = GuardedTransport::new(inner, Arc::clone(guard));
+        worker.transport = Some(Arc::new(if n > 0 {
+            guarded.pause_every_refusal()
+        } else {
+            guarded
+        }));
     }
 }
 
@@ -915,14 +971,19 @@ mod tests {
         // MemAvailable of the 16 GiB guest is about 15.5 GiB.
         let available = 15 * 1024 * MIB + 512 * MIB;
         let afxdp = Limits::derive(available, budget_of(available), AF_XDP_SIDE_BYTES);
-        let kernel = Limits::derive(available, budget_of(available) / 2, KERNEL_SIDE_BYTES);
+        let kernel = Limits::derive(
+            available,
+            shared_budget_of(available) / 2,
+            KERNEL_SIDE_BYTES,
+        );
         // AF_XDP holds both sides in one process, so a held session takes two.
         assert!(
             (380_000..395_000).contains(&(afxdp.ceiling / 2)),
             "{afxdp:?}"
         );
-        // Each kernel arm process holds one side and takes half of the budget.
-        assert!((340_000..360_000).contains(&kernel.ceiling), "{kernel:?}");
+        // Each kernel arm process holds one side and takes half of the budget
+        // of both together (bug 772, 3/4 less 256 MiB): about 298,000 sides.
+        assert!((290_000..305_000).contains(&kernel.ceiling), "{kernel:?}");
     }
 
     #[test]
@@ -1022,10 +1083,12 @@ mod tests {
     #[test]
     fn at_most_pause_slots_refusals_wait_at_once() {
         let g = guard(1);
-        let places: Vec<_> = (0..PAUSE_SLOTS).map(|_| g.park().unwrap()).collect();
-        assert!(g.park().is_none());
+        let places: Vec<_> = (0..PAUSE_SLOTS)
+            .map(|_| g.park(PAUSE_SLOTS).unwrap())
+            .collect();
+        assert!(g.park(PAUSE_SLOTS).is_none());
         drop(places);
-        let _again = g.park().unwrap();
+        let _again = g.park(PAUSE_SLOTS).unwrap();
         assert_eq!(g.report().peak_parked, PAUSE_SLOTS);
     }
 
@@ -1093,5 +1156,93 @@ mod tests {
         drop(held);
         assert_eq!(g.live(), 0, "the session value gave its place back");
         t.connect(src, dst).await.unwrap();
+    }
+
+    #[test]
+    fn starts_held_back_by_the_open_loop_cap_are_refused_with_their_own_reason() {
+        let g = guard(10);
+        // The schedules of the open loop workers add the starts that their
+        // cap drops to this counter.
+        let sink = g.held_back_sink();
+        sink.fetch_add(3, Ordering::Relaxed);
+        let r = g.report();
+        assert_eq!((r.held_back, r.refused()), (3, 3));
+        let line = r.line();
+        assert!(line.contains("peak live 0, refused 3 ("), "{line}");
+        assert!(line.contains("held back by the open loop cap 3)"), "{line}");
+        let cause = r.cause_line().unwrap();
+        assert!(
+            cause.contains("3 starts that the open loop cap held back"),
+            "{cause}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_loop_worker_waits_out_every_refusal_and_does_not_spin() {
+        use fps_runtime::transport::StreamSession as S;
+        use std::net::SocketAddr;
+
+        #[derive(Debug)]
+        struct Fake;
+        impl Transport for Fake {
+            fn connect(&self, _: std::net::IpAddr, _: SocketAddr) -> BoxFuture<'_, io::Result<S>> {
+                Box::pin(async {
+                    let (a, _b) = fps_io::memory::duplex(64);
+                    Ok(S::new(a, None, None))
+                })
+            }
+            fn listen(&self, _: &[SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            fn connect_datagram(
+                &self,
+                _: std::net::IpAddr,
+                _: SocketAddr,
+            ) -> io::Result<DatagramSession> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            fn listen_datagram(&self, _: &[SocketAddr]) -> io::Result<Box<dyn DatagramListener>> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+        }
+
+        let (src, dst): (std::net::IpAddr, SocketAddr) =
+            ("10.0.0.1".parse().unwrap(), "10.0.0.2:80".parse().unwrap());
+        let refused_after = |t: Arc<GuardedTransport>, n: u64| async move {
+            let local = tokio::task::LocalSet::new();
+            let tasks: Vec<_> = (0..n)
+                .map(|_| {
+                    let t = Arc::clone(&t);
+                    local.spawn_local(async move {
+                        let at = std::time::Instant::now();
+                        let e = t.connect(src, dst).await.unwrap_err();
+                        assert_eq!(e.kind(), io::ErrorKind::OutOfMemory);
+                        at.elapsed()
+                    })
+                })
+                .collect();
+            local
+                .run_until(async move {
+                    let mut quick = 0;
+                    for task in tasks {
+                        quick += u64::from(task.await.unwrap() < REFUSE_PAUSE);
+                    }
+                    quick
+                })
+                .await
+        };
+        let n = PAUSE_SLOTS * 2;
+        // An open loop worker fails the refusals past the slots at once.
+        let g = guard(1);
+        let t = GuardedTransport::new(Arc::new(Fake), Arc::clone(&g));
+        let _held = t.connect(src, dst).await.unwrap();
+        let open = Arc::new(t);
+        assert!(refused_after(Arc::clone(&open), n).await > 0);
+        // A closed loop worker waits with every one of them.
+        let g = guard(1);
+        let t = GuardedTransport::new(Arc::new(Fake), Arc::clone(&g)).pause_every_refusal();
+        let _held = t.connect(src, dst).await.unwrap();
+        assert_eq!(refused_after(Arc::new(t), n).await, 0);
+        assert_eq!(g.report().peak_parked, n);
     }
 }

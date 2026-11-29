@@ -11,6 +11,8 @@
 //! [`Schedule::drain`] with its clock and its open session count, starts every
 //! session that the drain yields, and sleeps until [`Schedule::next_due`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rand::Rng;
@@ -75,6 +77,11 @@ pub struct ScheduleConfig {
     pub max_concurrent: Option<u32>,
     /// The handling of arrivals at the cap.
     pub cap_policy: CapPolicy,
+    /// A counter that also gets every arrival that [`CapPolicy::Skip`] drops,
+    /// for a caller that does not own the schedule and cannot read
+    /// [`Schedule::skipped`] (the worker of a runtime owns it). `None` for no
+    /// sink.
+    pub skip_sink: Option<Arc<AtomicU64>>,
 }
 
 impl ScheduleConfig {
@@ -88,6 +95,7 @@ impl ScheduleConfig {
             stream: 0,
             max_concurrent: None,
             cap_policy: CapPolicy::default(),
+            skip_sink: None,
         }
     }
 }
@@ -418,6 +426,9 @@ impl Iterator for Drain<'_> {
                         CapPolicy::Defer => return None,
                         CapPolicy::Skip => {
                             s.skipped += 1;
+                            if let Some(sink) = &s.cfg.skip_sink {
+                                sink.fetch_add(1, Ordering::Relaxed);
+                            }
                             s.advance();
                             continue;
                         }
