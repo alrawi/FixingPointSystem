@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #774 |
 | Branch | `wp/TRN-41` |
-| Pull request | see the PR of the branch |
+| Pull request | #777 |
 | Status | in progress (round 1: timeline, counters, test, host commands) |
 | Progress | 35% (round 1 of the package) |
 | Current holder | claude-t41a7c |
-| Last verified commit | see the session log |
+| Last verified commit | c71031a1 |
 
 ## Goal
 
