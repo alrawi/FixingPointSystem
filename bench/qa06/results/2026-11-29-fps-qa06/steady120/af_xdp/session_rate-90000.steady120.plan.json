@@ -1,0 +1,280 @@
+{
+  "planId": "qa06-af_xdp-session_rate-90000-steady120/agent-a",
+  "runId": "qa06-af_xdp-session_rate-90000-steady120",
+  "agentId": "agent-a",
+  "testName": "qa06_session_rate",
+  "engineApi": "0.2.0",
+  "seed": "4206",
+  "topology": "TOPOLOGY_APP_SIM",
+  "backend": "BACKEND_AF_XDP",
+  "modules": [
+    {
+      "name": "http1",
+      "version": "0.1.0",
+      "digest": "sha256:2c2faa806b80e328c7ea59222a1bf2235c3b7b40a72265ae98f8e20a1ed74f8f"
+    }
+  ],
+  "scenarios": [
+    {
+      "ref": "http1/tiny",
+      "module": "http1",
+      "source": "scenario: tiny\ndescription: One TCP connection with a 64 byte request and a 64 byte response. Session rate benchmark of QA-06.\nvars:\n  server_port: 9102\nflows:\n  - id: tiny\n    module: http1\n    client:\n      - connect: { port: \"{{ vars.server_port }}\" }\n      - send: \"{{ fill(64) }}\"\n      - expect: { bytes: 64, timeout_ms: 5000 }\n      - close: fin\n    server:\n      - accept: { port: \"{{ vars.server_port }}\" }\n      - expect: { bytes: 64, timeout_ms: 5000 }\n      - send: \"{{ fill(64) }}\"\n      - close: fin\n",
+      "digest": "sha256:6ab2e4194cec26626af4189d70b9f1ade0aca4213eef14518e87aba574308058"
+    }
+  ],
+  "mix": [
+    {
+      "id": "session_rate",
+      "scenario": "http1/tiny",
+      "weight": 1.0,
+      "params": {
+        "server_port": 9102
+      },
+      "clientPool": "clients",
+      "serverPool": "servers"
+    }
+  ],
+  "ports": [
+    {
+      "name": "client0",
+      "interfaceName": "eth1"
+    },
+    {
+      "name": "server0",
+      "interfaceName": "eth2"
+    }
+  ],
+  "hostPools": [
+    {
+      "name": "clients",
+      "port": "client0",
+      "role": "HOST_ROLE_CLIENT",
+      "ipv4Prefix": "16.0.0.0/20",
+      "poolCount": 2048,
+      "count": 2048,
+      "macBase": "<removed>",
+      "osProfile": "linux6"
+    },
+    {
+      "name": "servers",
+      "port": "server0",
+      "role": "HOST_ROLE_SERVER",
+      "ipv4Prefix": "48.0.0.0/24",
+      "poolCount": 8,
+      "count": 8,
+      "macBase": "<removed>",
+      "osProfile": "linux6"
+    }
+  ],
+  "workers": [
+    {
+      "core": 0,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 0,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 0,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ]
+    },
+    {
+      "core": 1,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 256,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 1,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 1
+    },
+    {
+      "core": 2,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 512,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 2,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 2
+    },
+    {
+      "core": 3,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 768,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 3,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 3
+    },
+    {
+      "core": 4,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1024,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 4,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 4
+    },
+    {
+      "core": 5,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1280,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 5,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 5
+    },
+    {
+      "core": 6,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1536,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 6,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 6
+    },
+    {
+      "core": 7,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1792,
+          "count": 256
+        },
+        {
+          "pool": "servers",
+          "offset": 7,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "session_rate",
+          "sessionsPerSecond": 11250.0
+        }
+      ],
+      "workerId": 7
+    }
+  ],
+  "load": {
+    "objective": "LOAD_OBJECTIVE_SESSIONS_PER_SECOND",
+    "objectiveValue": 90000.0,
+    "phases": [
+      {
+        "name": "ramp_up",
+        "duration": "3s",
+        "shape": "PHASE_SHAPE_LINEAR",
+        "endFraction": 1
+      },
+      {
+        "name": "steady",
+        "duration": "120s",
+        "shape": "PHASE_SHAPE_HOLD",
+        "startFraction": 1,
+        "endFraction": 1
+      },
+      {
+        "name": "drain",
+        "duration": "2s",
+        "shape": "PHASE_SHAPE_LINEAR",
+        "startFraction": 1,
+        "endFraction": 0
+      }
+    ]
+  },
+  "warmup": "0s",
+  "criteria": [
+    {
+      "metric": "sessions.failed_ratio",
+      "op": "CRITERION_OP_LT",
+      "value": 0.001
+    }
+  ]
+}

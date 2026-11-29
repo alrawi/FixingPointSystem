@@ -1,0 +1,12 @@
+fps-agent: warning: no --module-trust-store: the signatures of 1 module(s) are not required and not checked
+fps-agent: module http1 has no native functions, because its manifest catalog differs from the crate: function request has other parameters
+fps-agent: plan qa06-af_xdp-tls-3000-w1/agent-a with 1 tcp and 0 udp client workers and 1 tcp and 0 udp server workers, native functions [], load 15s
+fps-agent: backend af_xdp bound port client0 interface eth1 attach native queues copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0 rx_only 1:copy,2:copy,3:copy,4:copy,5:copy,6:copy,7:copy,8:copy,9:copy,10:copy,11:copy,12:copy,13:copy,14:copy,15:copy
+fps-agent: backend af_xdp bound port server0 interface eth2 attach native queues copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0 rx_only 1:copy,2:copy,3:copy,4:copy,5:copy,6:copy,7:copy,8:copy,9:copy,10:copy,11:copy,12:copy,13:copy,14:copy,15:copy
+fps-agent: memory guard: ceiling 732623 session sides of 18 KiB (budget 12878 MiB of 15010 MiB available); --memory-limit SIZE or off changes it
+fps-agent: client sessions attempted 37304 succeeded 37304 failed 0
+fps-agent: server sessions attempted 37304 succeeded 37304 failed 0
+fps-agent: criterion sessions.failed_ratio < 0.001 measured 0 holds
+fps-agent: datapath lane 0 tcp frames 560986 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 0 handoff_in 0 handoff_dropped 0 unowned 2 rx_only_frames 326205 ring_high_water 0 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: memory guard: ceiling 732623 session sides of 18 KiB (budget 12878 MiB of 15010 MiB available), peak live 45, refused 0 (ceiling 0, memory pressure 0, of them accepts 0, never started 0), 1497 probes, least available 15007 MiB
+fps-agent: verdict pass

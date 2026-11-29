@@ -1,0 +1,902 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 105000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 3642,
+      "available_mib": 15298,
+      "least_available_mib": 15175,
+      "kib_per_side": 34.5831960461285,
+      "processes": {
+        "server": {
+          "peak_live": 1850,
+          "available_mib": 15298,
+          "least_available_mib": 15175,
+          "kib_per_side": 68.08216216216216
+        },
+        "client": {
+          "peak_live": 1792,
+          "available_mib": 15296,
+          "least_available_mib": 15175,
+          "kib_per_side": 69.14285714285714
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 110000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 198005,
+      "available_mib": 15287,
+      "least_available_mib": 9125,
+      "kib_per_side": 31.86731648190702,
+      "processes": {
+        "server": {
+          "peak_live": 99014,
+          "available_mib": 15287,
+          "least_available_mib": 9125,
+          "kib_per_side": 63.727230492657604
+        },
+        "client": {
+          "peak_live": 98991,
+          "available_mib": 15287,
+          "least_available_mib": 9125,
+          "kib_per_side": 63.74203715489287
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 115000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 860,
+      "available_mib": 15239,
+      "least_available_mib": 15202,
+      "kib_per_side": 44.055813953488375,
+      "processes": {
+        "server": {
+          "peak_live": 448,
+          "available_mib": 15239,
+          "least_available_mib": 15202,
+          "kib_per_side": 84.57142857142857
+        },
+        "client": {
+          "peak_live": 412,
+          "available_mib": 15239,
+          "least_available_mib": 15202,
+          "kib_per_side": 91.96116504854369
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 121000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 141377,
+      "peak_live": 277432,
+      "available_mib": 15264,
+      "least_available_mib": 447,
+      "kib_per_side": 54.689466247584996,
+      "processes": {
+        "client": {
+          "peak_live": 277432,
+          "available_mib": 15264,
+          "least_available_mib": 447,
+          "kib_per_side": 54.689466247584996
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 127000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 795,
+      "peak_live": 272572,
+      "available_mib": 15299,
+      "least_available_mib": 182,
+      "kib_per_side": 56.791629367653314,
+      "processes": {
+        "server": {
+          "peak_live": 272572,
+          "available_mib": 15299,
+          "least_available_mib": 182,
+          "kib_per_side": 56.791629367653314
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 133000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 970,
+      "peak_live": 281526,
+      "available_mib": 15299,
+      "least_available_mib": 358,
+      "kib_per_side": 54.34519014229591,
+      "processes": {
+        "server": {
+          "peak_live": 281526,
+          "available_mib": 15299,
+          "least_available_mib": 358,
+          "kib_per_side": 54.34519014229591
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 207,
+      "peak_live": 286938,
+      "available_mib": 15285,
+      "least_available_mib": 418,
+      "kib_per_side": 53.05608877179042,
+      "processes": {
+        "server": {
+          "peak_live": 286938,
+          "available_mib": 15285,
+          "least_available_mib": 418,
+          "kib_per_side": 53.05608877179042
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 105000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 3382,
+      "available_mib": 15284,
+      "least_available_mib": 15174,
+      "kib_per_side": 33.30573625073921,
+      "processes": {
+        "server": {
+          "peak_live": 1776,
+          "available_mib": 15284,
+          "least_available_mib": 15174,
+          "kib_per_side": 63.42342342342342
+        },
+        "client": {
+          "peak_live": 1606,
+          "available_mib": 15283,
+          "least_available_mib": 15174,
+          "kib_per_side": 69.49937733499377
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 110000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 226108,
+      "available_mib": 15306,
+      "least_available_mib": 8313,
+      "kib_per_side": 31.6699630265183,
+      "processes": {
+        "server": {
+          "peak_live": 113077,
+          "available_mib": 15306,
+          "least_available_mib": 8313,
+          "kib_per_side": 63.32704263466488
+        },
+        "client": {
+          "peak_live": 113031,
+          "available_mib": 15306,
+          "least_available_mib": 8313,
+          "kib_per_side": 63.352814714547335
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 115000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": true,
+      "refused": 182179,
+      "peak_live": 514761,
+      "available_mib": 15292,
+      "least_available_mib": 498,
+      "kib_per_side": 29.429300199510063,
+      "processes": {
+        "server": {
+          "peak_live": 257397,
+          "available_mib": 15292,
+          "least_available_mib": 498,
+          "kib_per_side": 58.85482736784034
+        },
+        "client": {
+          "peak_live": 257364,
+          "available_mib": 15290,
+          "least_available_mib": 499,
+          "kib_per_side": 58.85043751262803
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 121000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": true,
+      "refused": 98,
+      "peak_live": 263047,
+      "available_mib": 15280,
+      "least_available_mib": 388,
+      "kib_per_side": 57.9721798766,
+      "processes": {
+        "server": {
+          "peak_live": 263047,
+          "available_mib": 15280,
+          "least_available_mib": 388,
+          "kib_per_side": 57.9721798766
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 127000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": true,
+      "refused": 75,
+      "peak_live": 273881,
+      "available_mib": 15229,
+      "least_available_mib": 313,
+      "kib_per_side": 55.76868786078625,
+      "processes": {
+        "server": {
+          "peak_live": 273881,
+          "available_mib": 15229,
+          "least_available_mib": 313,
+          "kib_per_side": 55.76868786078625
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 133000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": true,
+      "refused": 414605,
+      "peak_live": 335709,
+      "available_mib": 15279,
+      "least_available_mib": 420,
+      "kib_per_side": 45.323825098522825,
+      "processes": {
+        "client": {
+          "peak_live": 335709,
+          "available_mib": 15279,
+          "least_available_mib": 420,
+          "kib_per_side": 45.323825098522825
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": true,
+      "refused": 401767,
+      "peak_live": 336316,
+      "available_mib": 15306,
+      "least_available_mib": 472,
+      "kib_per_side": 45.165903495522066,
+      "processes": {
+        "client": {
+          "peak_live": 336316,
+          "available_mib": 15306,
+          "least_available_mib": 472,
+          "kib_per_side": 45.165903495522066
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 105000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 287732,
+      "available_mib": 15268,
+      "least_available_mib": 6132,
+      "kib_per_side": 32.51381146344515,
+      "processes": {
+        "server": {
+          "peak_live": 143903,
+          "available_mib": 15267,
+          "least_available_mib": 6132,
+          "kib_per_side": 65.00378727337164
+        },
+        "client": {
+          "peak_live": 143829,
+          "available_mib": 15268,
+          "least_available_mib": 6132,
+          "kib_per_side": 65.04435127825404
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 110000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 187037,
+      "available_mib": 15288,
+      "least_available_mib": 9584,
+      "kib_per_side": 31.228559055160208,
+      "processes": {
+        "server": {
+          "peak_live": 93521,
+          "available_mib": 15288,
+          "least_available_mib": 9584,
+          "kib_per_side": 62.45544850889105
+        },
+        "client": {
+          "peak_live": 93516,
+          "available_mib": 15286,
+          "least_available_mib": 9584,
+          "kib_per_side": 62.43688780529535
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 115000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": true,
+      "refused": 293015,
+      "peak_live": 516034,
+      "available_mib": 15278,
+      "least_available_mib": 462,
+      "kib_per_side": 29.400357340795374,
+      "processes": {
+        "server": {
+          "peak_live": 257996,
+          "available_mib": 15278,
+          "least_available_mib": 478,
+          "kib_per_side": 58.741995999937984
+        },
+        "client": {
+          "peak_live": 258038,
+          "available_mib": 15278,
+          "least_available_mib": 462,
+          "kib_per_side": 58.7959292817337
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 121000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 7166,
+      "available_mib": 15295,
+      "least_available_mib": 15012,
+      "kib_per_side": 40.439854870220486,
+      "processes": {
+        "server": {
+          "peak_live": 3596,
+          "available_mib": 15295,
+          "least_available_mib": 15012,
+          "kib_per_side": 80.587319243604
+        },
+        "client": {
+          "peak_live": 3570,
+          "available_mib": 15293,
+          "least_available_mib": 15012,
+          "kib_per_side": 80.60056022408963
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 127000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": true,
+      "refused": 677,
+      "peak_live": 272524,
+      "available_mib": 15329,
+      "least_available_mib": 341,
+      "kib_per_side": 56.31691887686956,
+      "processes": {
+        "server": {
+          "peak_live": 272524,
+          "available_mib": 15329,
+          "least_available_mib": 341,
+          "kib_per_side": 56.31691887686956
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 133000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": true,
+      "refused": 64,
+      "peak_live": 280041,
+      "available_mib": 15220,
+      "least_available_mib": 407,
+      "kib_per_side": 54.16532579158052,
+      "processes": {
+        "server": {
+          "peak_live": 280041,
+          "available_mib": 15220,
+          "least_available_mib": 407,
+          "kib_per_side": 54.16532579158052
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": true,
+      "refused": 394203,
+      "peak_live": 335014,
+      "available_mib": 15248,
+      "least_available_mib": 435,
+      "kib_per_side": 45.27724811500415,
+      "processes": {
+        "client": {
+          "peak_live": 335014,
+          "available_mib": 15248,
+          "least_available_mib": 435,
+          "kib_per_side": 45.27724811500415
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [
+    {
+      "benchmark": "session_rate",
+      "series": "vcpu",
+      "unit": "sessions/s",
+      "kernel": {
+        "memory_bound": true,
+        "memory_bound_levels": [
+          115000.0,
+          121000.0,
+          127000.0,
+          133000.0,
+          140000.0
+        ],
+        "gap_above": 0.04958677685950419,
+        "sustained": 121400.7731967521,
+        "sustained_level": 121000.0,
+        "peak": 121400.7731967521,
+        "peak_level": 121000.0,
+        "repeat_sustained": [
+          116441.58725509117,
+          113351.30749032683,
+          121400.7731967521
+        ],
+        "range": [
+          113351.30749032683,
+          121400.7731967521
+        ],
+        "failed_above": 127000.0,
+        "bracketed": true
+      },
+      "kernel_workers": [
+        8
+      ],
+      "t1_target": 100000.0,
+      "t1_vcpus": 16,
+      "t1_source": "docs/spec/specification.md, Non-Functional Requirements, row T1 (AF_XDP, KVM or cloud VM, 16 vCPU), and decision 0014 Context",
+      "t1_note": "New sessions per second per agent",
+      "measured_vcpus": 8,
+      "kernel_pct_of_t1": 121.40077319675208
+    }
+  ],
+  "one_worker_rows": [],
+  "steady": [],
+  "connect_timeouts": {
+    "kernel": []
+  },
+  "suspects": {
+    "kernel": [
+      {
+        "bench": "session_rate",
+        "level": 121000.0,
+        "series": "vcpu",
+        "repeat": 1,
+        "bad_exits": {
+          "server": -9
+        },
+        "exit_codes": {
+          "client": 1,
+          "server": -9
+        },
+        "failed_reasons": {
+          "connect_refused": 235365,
+          "internal": 141377,
+          "unexpected_reset": 78399
+        },
+        "error": "the server ended before the client did, so late connects had no listener; the server process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 321511,
+          "ListenOverflows": 321511
+        },
+        "files": {
+          "server": [
+            "session_rate-121000.server.jsonl",
+            "session_rate-121000.server.log"
+          ],
+          "client": [
+            "session_rate-121000.client.jsonl",
+            "session_rate-121000.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 127000.0,
+        "series": "vcpu",
+        "repeat": 1,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {
+          "internal": 195904,
+          "unexpected_reset": 386
+        },
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-127000.server.jsonl",
+            "session_rate-127000.server.log"
+          ],
+          "client": [
+            "session_rate-127000.client.jsonl",
+            "session_rate-127000.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 133000.0,
+        "series": "vcpu",
+        "repeat": 1,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {},
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-133000.server.jsonl",
+            "session_rate-133000.server.log"
+          ],
+          "client": [
+            "session_rate-133000.client.jsonl",
+            "session_rate-133000.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 140000.0,
+        "series": "vcpu",
+        "repeat": 1,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {},
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-140000.server.jsonl",
+            "session_rate-140000.server.log"
+          ],
+          "client": [
+            "session_rate-140000.client.jsonl",
+            "session_rate-140000.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 121000.0,
+        "series": "vcpu",
+        "repeat": 2,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {},
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-121000.r2.server.jsonl",
+            "session_rate-121000.r2.server.log"
+          ],
+          "client": [
+            "session_rate-121000.r2.client.jsonl",
+            "session_rate-121000.r2.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 127000.0,
+        "series": "vcpu",
+        "repeat": 2,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {},
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-127000.r2.server.jsonl",
+            "session_rate-127000.r2.server.log"
+          ],
+          "client": [
+            "session_rate-127000.r2.client.jsonl",
+            "session_rate-127000.r2.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 133000.0,
+        "series": "vcpu",
+        "repeat": 2,
+        "bad_exits": {
+          "server": -9
+        },
+        "exit_codes": {
+          "client": 1,
+          "server": -9
+        },
+        "failed_reasons": {
+          "connect_refused": 271569,
+          "internal": 414605,
+          "peer_closed": 7753,
+          "unexpected_reset": 118072
+        },
+        "error": "the server ended before the client did, so late connects had no listener; the server process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 597206,
+          "ListenOverflows": 597206
+        },
+        "files": {
+          "server": [
+            "session_rate-133000.r2.server.jsonl",
+            "session_rate-133000.r2.server.log"
+          ],
+          "client": [
+            "session_rate-133000.r2.client.jsonl",
+            "session_rate-133000.r2.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 140000.0,
+        "series": "vcpu",
+        "repeat": 2,
+        "bad_exits": {
+          "server": -9
+        },
+        "exit_codes": {
+          "client": 1,
+          "server": -9
+        },
+        "failed_reasons": {
+          "connect_refused": 471904,
+          "internal": 401767,
+          "peer_closed": 2516,
+          "unexpected_reset": 127429
+        },
+        "error": "the server ended before the client did, so late connects had no listener; the server process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 715188,
+          "ListenOverflows": 715188
+        },
+        "files": {
+          "server": [
+            "session_rate-140000.r2.server.jsonl",
+            "session_rate-140000.r2.server.log"
+          ],
+          "client": [
+            "session_rate-140000.r2.client.jsonl",
+            "session_rate-140000.r2.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 127000.0,
+        "series": "vcpu",
+        "repeat": 3,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {},
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-127000.r3.server.jsonl",
+            "session_rate-127000.r3.server.log"
+          ],
+          "client": [
+            "session_rate-127000.r3.client.jsonl",
+            "session_rate-127000.r3.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 133000.0,
+        "series": "vcpu",
+        "repeat": 3,
+        "bad_exits": {
+          "client": -9
+        },
+        "exit_codes": {
+          "client": -9,
+          "server": 1
+        },
+        "failed_reasons": {},
+        "error": "the client process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        },
+        "files": {
+          "server": [
+            "session_rate-133000.r3.server.jsonl",
+            "session_rate-133000.r3.server.log"
+          ],
+          "client": [
+            "session_rate-133000.r3.client.jsonl",
+            "session_rate-133000.r3.client.log"
+          ]
+        }
+      },
+      {
+        "bench": "session_rate",
+        "level": 140000.0,
+        "series": "vcpu",
+        "repeat": 3,
+        "bad_exits": {
+          "server": -9
+        },
+        "exit_codes": {
+          "client": 1,
+          "server": -9
+        },
+        "failed_reasons": {
+          "connect_refused": 492051,
+          "internal": 394203,
+          "peer_closed": 1994,
+          "unexpected_reset": 128719
+        },
+        "error": "the server ended before the client did, so late connects had no listener; the server process died from signal 9",
+        "server_nstat": {
+          "ListenDrops": 661807,
+          "ListenOverflows": 661807
+        },
+        "files": {
+          "server": [
+            "session_rate-140000.r3.server.jsonl",
+            "session_rate-140000.r3.server.log"
+          ],
+          "client": [
+            "session_rate-140000.r3.client.jsonl",
+            "session_rate-140000.r3.client.log"
+          ]
+        }
+      }
+    ]
+  },
+  "queues": []
+}

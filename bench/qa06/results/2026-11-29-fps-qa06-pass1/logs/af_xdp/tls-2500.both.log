@@ -1,0 +1,19 @@
+fps-agent: warning: no --module-trust-store: the signatures of 1 module(s) are not required and not checked
+fps-agent: module http1 has no native functions, because its manifest catalog differs from the crate: function request has other parameters
+fps-agent: plan qa06-af_xdp-tls-2500/agent-a with 8 tcp and 0 udp client workers and 8 tcp and 0 udp server workers, native functions [], load 15s
+fps-agent: backend af_xdp bound port client0 interface eth1 attach native queues copy,copy,copy,copy,copy,copy,copy,copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0,1,2,3,4,5,6,7 rx_only 8:copy,9:copy,10:copy,11:copy,12:copy,13:copy,14:copy,15:copy
+fps-agent: backend af_xdp bound port server0 interface eth2 attach native queues copy,copy,copy,copy,copy,copy,copy,copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0,1,2,3,4,5,6,7 rx_only 8:copy,9:copy,10:copy,11:copy,12:copy,13:copy,14:copy,15:copy
+fps-agent: memory guard: ceiling 705913 session sides of 18 KiB (budget 12408 MiB of 14473 MiB available); --memory-limit SIZE or off changes it
+fps-agent: client sessions attempted 30871 succeeded 30871 failed 0
+fps-agent: server sessions attempted 30871 succeeded 30871 failed 0
+fps-agent: criterion sessions.failed_ratio < 0.001 measured 0 holds
+fps-agent: datapath lane 0 tcp frames 56841 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 27346 handoff_in 28138 handoff_dropped 0 unowned 0 rx_only_frames 15623 ring_high_water 7 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 1 tcp frames 56387 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 27445 handoff_in 27224 handoff_dropped 0 unowned 2 rx_only_frames 15575 ring_high_water 6 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 2 tcp frames 56043 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 28013 handoff_in 27062 handoff_dropped 0 unowned 0 rx_only_frames 15858 ring_high_water 7 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 3 tcp frames 57173 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 27604 handoff_in 27673 handoff_dropped 0 unowned 0 rx_only_frames 15542 ring_high_water 7 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 4 tcp frames 55701 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 26577 handoff_in 27900 handoff_dropped 0 unowned 0 rx_only_frames 15446 ring_high_water 6 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 5 tcp frames 55250 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 26017 handoff_in 27292 handoff_dropped 0 unowned 0 rx_only_frames 14799 ring_high_water 6 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 6 tcp frames 55991 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 28580 handoff_in 26899 handoff_dropped 0 unowned 0 rx_only_frames 15729 ring_high_water 8 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 7 tcp frames 56305 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 28497 handoff_in 27891 handoff_dropped 0 unowned 2 rx_only_frames 16065 ring_high_water 10 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: memory guard: ceiling 705913 session sides of 18 KiB (budget 12408 MiB of 14473 MiB available), peak live 26, refused 0 (ceiling 0, memory pressure 0, of them accepts 0, never started 0), 1512 probes, least available 14473 MiB
+fps-agent: verdict pass

@@ -1,0 +1,21 @@
+fps-agent: warning: no --module-trust-store: the signatures of 1 module(s) are not required and not checked
+fps-agent: module http1 has no native functions, because its manifest catalog differs from the crate: function request has other parameters
+fps-agent: plan qa06-af_xdp-concurrency-400000-r3/agent-a with 8 tcp and 0 udp client workers and 8 tcp and 0 udp server workers, native functions [], load 15s
+fps-agent: backend af_xdp bound port client0 interface eth1 attach native queues copy,copy,copy,copy,copy,copy,copy,copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0,1,2,3,4,5,6,7 rx_only 8:copy,9:copy,10:copy,11:copy,12:copy,13:copy,14:copy,15:copy
+fps-agent: backend af_xdp bound port server0 interface eth2 attach native queues copy,copy,copy,copy,copy,copy,copy,copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0,1,2,3,4,5,6,7 rx_only 8:copy,9:copy,10:copy,11:copy,12:copy,13:copy,14:copy,15:copy
+fps-agent: memory guard: ceiling 721712 session sides of 18 KiB (budget 12686 MiB of 14791 MiB available); --memory-limit SIZE or off changes it
+fps-agent: warning: memory guard: 39144 held sessions of the plan never start, so the verdict will be fail
+fps-agent: client sessions attempted 425667 succeeded 385634 failed 40033
+fps-agent: server sessions attempted 385634 succeeded 385360 failed 274
+fps-agent: criterion sessions.failed_ratio < 0.001 measured 0.09404769455936213 fails
+fps-agent: datapath lane 0 tcp frames 649748 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 565764 handoff_in 558764 handoff_dropped 0 unowned 0 rx_only_frames 321612 ring_high_water 1788 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 1 tcp frames 654323 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 564657 handoff_in 566254 handoff_dropped 0 unowned 2 rx_only_frames 321714 ring_high_water 716 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 2 tcp frames 676734 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 559114 handoff_in 571860 handoff_dropped 0 unowned 0 rx_only_frames 322199 ring_high_water 4096 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 3 tcp frames 642077 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 569110 handoff_in 554637 handoff_dropped 0 unowned 0 rx_only_frames 321876 ring_high_water 565 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 4 tcp frames 653640 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 566929 handoff_in 563115 handoff_dropped 0 unowned 0 rx_only_frames 324696 ring_high_water 486 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 5 tcp frames 657998 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 561836 handoff_in 565639 handoff_dropped 0 unowned 0 rx_only_frames 322338 ring_high_water 708 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 6 tcp frames 666476 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 559704 handoff_in 567260 handoff_dropped 0 unowned 0 rx_only_frames 321881 ring_high_water 521 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: datapath lane 7 tcp frames 652738 udp datagrams sent 0 delivered 0 accepted 0 handoff_out 565167 handoff_in 564752 handoff_dropped 0 unowned 2 rx_only_frames 323770 ring_high_water 587 dropped_owner_idle 0 drop_owner_age_max_us 0 kernel_rx_dropped 0 kernel_rx_ring_full 0 kernel_rx_fill_empty 0
+fps-agent: memory guard: ceiling 721712 session sides of 18 KiB (budget 12686 MiB of 14791 MiB available), peak live 721712, refused 39144 (ceiling 0, memory pressure 0, of them accepts 0, never started 39144), 2855 probes, least available 3602 MiB
+fps-agent: memory guard: refused 39144 session sides, so the verdict is fail whatever the criteria say
+fps-agent: verdict fail
