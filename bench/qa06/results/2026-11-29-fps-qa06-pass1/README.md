@@ -27,3 +27,7 @@ Published at commit `a65fd9cd2fcbfcdc6679edac95c4c423696261e4` of the checkout.
 - `kernel.json`, `af_xdp.json`: the fps-bench/v1 documents, with every MAC address removed.
 - `summary.md`, `summary.json`: the two backends against each other and against tier T1.
 - `logs/<backend>/`: the agent logs of every level (server and client side of the kernel arm).
+
+## Session rate row
+
+The session rate row of `summary.md` in this directory is not the comparison of record: the first pass has no 120 s run, and the kernel passed the top of its ladder (100,000). Kernel levels above that ended in killed agents (bug #772) in `../2026-11-29-fps-qa06-kernel-session-rate`. The comparison of record is the reading in `../2026-11-29-fps-qa06/README.md`.

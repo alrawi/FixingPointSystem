@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import shutil
@@ -411,6 +412,16 @@ def make_run(
     return run
 
 
+def steady_run(
+    backend: str, level: float, value: float, ratio: float = 0.0, attempt: int = 1
+) -> dict[str, Any]:
+    """A 120 s run of the session rate benchmark."""
+    run = make_run("session_rate", level, backend, value, ratio)
+    run.update(series="steady", steady_attempt=attempt)
+    run["metrics"]["steady_seconds"] = 120.0
+    return run
+
+
 def fake_host() -> dict[str, Any]:
     port = {
         "interface": "eth1", "mtu": 1500, "driver": {"driver": "virtio_net"},
@@ -482,10 +493,14 @@ def test_summary_table_quotes_t1_and_says_it_is_16_vcpu() -> None:
     kernel_runs = [
         make_run("throughput", 16, "kernel", 2.0),
         make_run("session_rate", 25000, "kernel", 24800),
+        make_run("session_rate", 30000, "kernel", 12000),
+        steady_run("kernel", 25000, 24800),
     ]
     afxdp_runs = [
         make_run("throughput", 16, "af_xdp", 5.0),
         make_run("session_rate", 25000, "af_xdp", 24900),
+        make_run("session_rate", 30000, "af_xdp", 12000),
+        steady_run("af_xdp", 25000, 24900),
     ]
     docs = {
         "kernel": report.result_document("kernel", fake_host(), kernel_runs, "t", "t"),
@@ -679,6 +694,7 @@ def test_runner_end_to_end_with_a_fake_agent(tmp_path: Path) -> None:
     code = qa06.main([
         str(out), "--agent", str(agent), "--no-net", "--workers", "2",
         "--benchmarks", "throughput,session_rate", "--levels", "throughput=4", "--levels", "session_rate=1000",
+        "--max-extensions", "0",
     ])  # fmt: skip
     assert code == 0
     for name in ("kernel.json", "af_xdp.json", "summary.json", "summary.md"):
@@ -1046,10 +1062,13 @@ def test_range_and_bracket_over_repeats() -> None:
         70_000,
         80_000,
     ]
+    # The compared level passed in every repeat. 80,000 passed in one repeat only.
     assert (
-        best["sustained_level"] == 80_000
-        and best["failed_above"] == 90_000
+        best["sustained_level"] == 70_000
+        and best["failed_above"] == 80_000
+        and best["none_passed_above"] == 90_000
         and best["bracketed"] is True
+        and best["top_of_ladder"] is False
     )
     far = [dict(r, passed=r["level"] < 60_000) for r in runs]
     assert (
@@ -1165,7 +1184,8 @@ def test_runner_passes_the_limit_to_the_agent_and_records_the_guard(
     agent.chmod(0o755)
     out = tmp_path / "out"
     code = qa06.main([str(out), "--agent", str(agent), "--no-net", "--workers", "2", "--backends", "af_xdp",
-                      "--benchmarks", "session_rate", "--levels", "session_rate=1000", "--memory-limit", "2G"])  # fmt: skip
+                      "--benchmarks", "session_rate", "--levels", "session_rate=1000", "--memory-limit", "2G",
+                      "--max-extensions", "0"])  # fmt: skip
     assert code == 0
     doc = json.loads((out / "af_xdp.json").read_text(encoding="utf-8"))
     assert doc["runs"][0]["memory_guard"] == ["ceiling 2G"]
@@ -1372,8 +1392,14 @@ def test_refine_plans_rungs_between_the_sustained_and_the_first_failed_level(
     )
     by_bench: dict[str, list[float]] = {}
     for it in bp.items:
-        assert it.series == "refine" and it.repeat == 1 and it.workers == 8
-        by_bench.setdefault(it.bench, []).append(it.level)
+        assert it.series == "refine" and it.workers == 8
+        if it.repeat == 1:
+            by_bench.setdefault(it.bench, []).append(it.level)
+        # Every rung is repeated as often as the ladders (--repeat 3).
+    for bench, rungs in by_bench.items():
+        each = [i for i in bp.items if i.bench == bench]
+        assert sorted({i.repeat for i in each}) == [1, 2, 3]
+        assert len(each) == 3 * len(rungs)
     assert set(by_bench) == {"session_rate", "concurrency"}
     for bench, low, high in (
         ("session_rate", 70_000, 80_000),
@@ -1412,7 +1438,7 @@ def test_refine_plans_rungs_between_the_sustained_and_the_first_failed_level(
     assert none["rungs"] == [] and "nothing to refine" in none["note"]
 
 
-def test_refined_rungs_decide_the_levels_but_not_the_repeat_range() -> None:
+def test_refined_rungs_decide_the_levels_and_the_range() -> None:
     runs = [
         make_run("session_rate", 70_000, "kernel", 70_000),
         make_run("session_rate", 80_000, "kernel", 10_000),
@@ -1421,7 +1447,8 @@ def test_refined_rungs_decide_the_levels_but_not_the_repeat_range() -> None:
     rung_fail = dict(make_run("session_rate", 77_500, "kernel", 1_000), series="refine")
     best = report.best_levels("session_rate", [*runs, rung, rung_fail])
     assert best["sustained_level"] == 75_000 and best["failed_above"] == 77_500
-    assert best["range"] == [70_000, 70_000] and best["repeat_sustained"] == [70_000]
+    # The rungs are repeated as often as the ladder, so they count in the range.
+    assert best["range"] == [75_000, 75_000] and best["repeat_sustained"] == [75_000]
     assert best["gap_above"] == pytest.approx(77_500 / 75_000 - 1)
 
 
@@ -1486,7 +1513,8 @@ def test_refine_dry_run_lists_rungs_and_second_pass_keeps_both(
         "refine concurrency: sustained 20,000, first failed 100,000, rungs" in printed
     )
     assert "steady 120 s" in printed and "expected total" in printed
-    assert "one_worker" not in printed and "repeat 2" not in printed
+    assert "one_worker" not in printed and "refine session_rate" in printed
+    assert "repeat 3" in printed  # the rungs run as often as the ladders
     # The first pass is not touched, and the plans of the rungs are written.
     assert (out / "kernel").is_dir() and any(
         f.name.endswith(".refine.plan.json") for f in (out / "kernel").iterdir()
@@ -1595,3 +1623,787 @@ def test_publish_with_one_outdir_copies_the_summary_and_refuses_a_smoke_run(
     doc["smoke"] = True
     (smoke / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
     assert publish.main([str(smoke), str(tmp_path / "s")]) == 1
+
+
+# ---- round 4: compared level, extended ladders, 120 s step down, publish (QA-06) -------------
+
+RESULTS = HERE / "results"
+RUN_OF_1129 = RESULTS / "2026-11-29-fps-qa06"
+KERNEL_RATE_OF_1129 = RESULTS / "2026-11-29-fps-qa06-kernel-session-rate"
+
+
+def rec(
+    bench: str,
+    level: float,
+    backend: str,
+    ok: bool,
+    repeat: int = 1,
+    series: str = "vcpu",
+) -> dict[str, Any]:
+    """A record of a level that passed (it reached its offered load) or failed (it reached a tenth)."""
+    run = make_run(bench, level, backend, level if ok else level / 10)
+    run.update(repeat=repeat, series=series)
+    return run
+
+
+def ladder_runs(
+    backend: str,
+    passed: dict[int, set[float]],
+    levels: tuple[float, ...],
+    bench: str = "session_rate",
+) -> list[dict[str, Any]]:
+    """Records of `levels` for each repeat in `passed` (repeat to the levels that passed)."""
+    return [
+        rec(bench, lv, backend, lv in ok, repeat)
+        for repeat, ok in passed.items()
+        for lv in levels
+    ]
+
+
+def test_compared_level_is_the_highest_that_passed_in_every_repeat() -> None:
+    levels = (50_000.0, 60_000.0, 70_000.0, 80_000.0, 90_000.0)
+    runs = ladder_runs(
+        "kernel",
+        {1: {*levels[:3]}, 2: {*levels[:4]}, 3: {*levels[:4], 90_000.0}},
+        levels,
+    )
+    best = report.best_levels("session_rate", runs)
+    # 80k passed in two of three repeats and 90k in one: neither is the compared level.
+    assert best["sustained_level"] == 70_000 and best["sustained"] == 70_000
+    assert best["failed_above"] == 80_000 and best["none_passed_above"] is None
+    # The best of any one repeat is the range, and is not compared.
+    assert best["repeat_levels"] == [70_000, 80_000, 90_000]
+    assert best["range"] == [70_000, 90_000] and best["repeats"] == 3
+    # 80k and 90k each passed somewhere, so no level was failed by every repeat: top of ladder.
+    assert best["top_of_ladder"] is True
+
+
+def test_a_signal_exit_or_memory_bound_mark_in_one_repeat_spoils_the_level() -> None:
+    levels = (50_000.0, 60_000.0)
+    runs = ladder_runs("kernel", {1: {*levels}, 2: {*levels}, 3: {*levels}}, levels)
+    assert report.best_levels("session_rate", runs)["sustained_level"] == 60_000
+    killed = [dict(r) for r in runs]
+    victim = next(r for r in killed if r["level"] == 60_000 and r["repeat"] == 2)
+    victim["exit_codes"] = {
+        "client": 1,
+        "server": -9,
+    }  # `passed` says True, the exit code says killed
+    assert report.best_levels("session_rate", killed)["sustained_level"] == 50_000
+    bound = [dict(r) for r in runs]
+    next(r for r in bound if r["level"] == 60_000 and r["repeat"] == 3)[
+        "memory_bound"
+    ] = True
+    best = report.best_levels("session_rate", bound)
+    assert best["sustained_level"] == 50_000 and best["failed_above"] == 60_000
+    assert best["memory_bound"] is True
+
+
+def test_refined_rungs_must_be_repeated_as_often_as_the_ladder() -> None:
+    levels = (70_000.0, 80_000.0)
+    runs = ladder_runs("kernel", {1: {70_000.0}, 2: {70_000.0}, 3: {70_000.0}}, levels)
+    once = rec("session_rate", 75_000, "kernel", True, 1, "refine")
+    assert (
+        report.best_levels("session_rate", [*runs, once])["sustained_level"] == 70_000
+    )
+    full = [rec("session_rate", 75_000, "kernel", True, r, "refine") for r in (1, 2, 3)]
+    best = report.best_levels("session_rate", [*runs, *full])
+    assert best["sustained_level"] == 75_000 and best["failed_above"] == 80_000
+    one_fails = [*full[:2], rec("session_rate", 75_000, "kernel", False, 3, "refine")]
+    assert (
+        report.best_levels("session_rate", [*runs, *one_fails])["sustained_level"]
+        == 70_000
+    )
+
+
+def test_next_rung_is_at_most_ten_percent_up() -> None:
+    for top in (1_000, 2_500, 25_000, 100_000, 121_000, 400_000, 733_333):
+        nxt = refine.next_rung(top)
+        assert top < nxt <= top * 1.10 and nxt == int(nxt)
+    assert refine.next_rung(100_000) == 110_000 and refine.next_rung(5) == 6
+
+
+def targets_of(*cells: tuple[str, str]) -> set[tuple[str, str]]:
+    return set(cells)
+
+
+def test_extension_adds_one_level_per_repeat_until_a_level_that_no_repeat_passed(
+    tmp_path: Path,
+) -> None:
+    args = qa06.parse_args(
+        [str(tmp_path), "--repeat", "3", "--repeat-only", "session_rate"]
+    )
+    levels = (90_000.0, 100_000.0)
+    runs = ladder_runs("kernel", {1: {*levels}, 2: {*levels}, 3: {*levels}}, levels)
+    counts: dict[tuple[str, str], int] = {}
+    timing = defs.Timing(3, 10, 2)
+    batch = qa06.extension_items(
+        args, runs, targets_of(("vcpu", "session_rate")), 8, timing, counts
+    )
+    assert [(i.level, i.repeat, i.extended, i.series, i.workers) for i in batch] == [
+        (110_000, r, True, "vcpu", 8) for r in (1, 2, 3)
+    ]
+    assert len({i.stem for i in batch}) == 3 and counts == {("vcpu", "session_rate"): 1}
+    # 110k passes in two repeats only: the ladder goes on, 10% above the highest level tried.
+    runs += [rec("session_rate", 110_000, "kernel", r != 3, r) for r in (1, 2, 3)]
+    batch = qa06.extension_items(
+        args, runs, targets_of(("vcpu", "session_rate")), 8, timing, counts
+    )
+    assert [i.level for i in batch] == [121_000] * 3
+    # 121k passed in no repeat: the backend has a level that no repeat passed. Done.
+    runs += [rec("session_rate", 121_000, "kernel", False, r) for r in (1, 2, 3)]
+    assert (
+        qa06.extension_items(
+            args, runs, targets_of(("vcpu", "session_rate")), 8, timing, counts
+        )
+        == []
+    )
+    best = report.best_levels("session_rate", runs)
+    assert best["sustained_level"] == 100_000 and best["top_of_ladder"] is False
+
+
+def test_extension_stops_at_the_cap_and_skips_what_it_must(tmp_path: Path) -> None:
+    args = qa06.parse_args([str(tmp_path), "--max-extensions", "2"])
+    runs = [rec("session_rate", 1_000, "kernel", True)]
+    cell = targets_of(("vcpu", "session_rate"))
+    counts: dict[tuple[str, str], int] = {}
+    timing = defs.Timing(3, 10, 2)
+    for expected in (1_100, 1_210):
+        (item,) = qa06.extension_items(args, runs, cell, 8, timing, counts)
+        assert item.level == expected and item.repeat == 1
+        runs.append(rec("session_rate", item.level, "kernel", True))
+    assert qa06.extension_items(args, runs, cell, 8, timing, counts) == []  # the cap
+    assert report.best_levels("session_rate", runs)["top_of_ladder"] is True
+    # A ladder that no level passed in every repeat has nothing to extend, and 0 turns it off.
+    nothing = [rec("session_rate", 1_000, "kernel", False)]
+    assert qa06.extension_items(args, nothing, cell, 8, timing, {}) == []
+    off = qa06.parse_args([str(tmp_path), "--max-extensions", "0"])
+    assert qa06.extension_items(off, runs[:1], cell, 8, timing, {}) == []
+    # The one worker ladder extends with one worker, once.
+    one_worker = [rec("session_rate", 100, "kernel", True, 1, "one_worker")]
+    (single,) = qa06.extension_items(
+        args, one_worker, targets_of(("one_worker", "session_rate")), 8, timing, {}
+    )
+    assert (
+        single.series == "one_worker"
+        and single.workers == 1
+        and single.stem.endswith(".w1")
+    )
+
+
+def test_a_cell_at_the_top_of_its_ladder_has_no_ratio_and_no_verdict() -> None:
+    def doc_of(backend: str, one_worker: bool, top: bool) -> dict[str, Any]:
+        runs = []
+        for series, base in (("vcpu", 1_000), ("one_worker", 100)):
+            for lv in (base, 2 * base):
+                for r in (1, 2):
+                    runs.append(
+                        rec("session_rate", lv, backend, top or lv == base, r, series)
+                    )
+        runs.append(steady_run(backend, 1_000, 1_000))
+        return report.result_document(backend, fake_host(), runs, "t", "t")
+
+    docs = {
+        "kernel": doc_of("kernel", True, True),
+        "af_xdp": doc_of("af_xdp", True, False),
+    }
+    summ = report.summary(docs)
+    for row in (summ["rows"][0], summ["one_worker_rows"][0]):
+        assert (
+            row["kernel"]["top_of_ladder"] is True
+            and row["af_xdp"]["top_of_ladder"] is False
+        )
+        assert row["af_xdp_over_kernel"] is None and row["verdict"] == "n/a"
+        assert row["no_verdict_reason"] == "top of ladder"
+    text = report.render_markdown(docs, summ)
+    assert "(top of ladder)" in text and "n/a (top of ladder)" in text
+    assert "| YES |" in text
+    # Both have a level that every repeat failed: a verdict comes back.
+    both = report.summary(
+        {
+            "kernel": doc_of("kernel", True, False),
+            "af_xdp": doc_of("af_xdp", True, False),
+        }
+    )
+    assert (
+        both["rows"][0]["verdict"] == "within 10%"
+        and both["one_worker_rows"][0]["verdict"] == "within 10%"
+    )
+
+
+def test_the_session_rate_verdict_comes_from_the_levels_held_for_120_s() -> None:
+    def doc_of(backend: str, steady: list[dict[str, Any]]) -> dict[str, Any]:
+        runs = [
+            rec("session_rate", lv, backend, lv <= 100_000, r)
+            for lv in (90_000, 100_000, 110_000)
+            for r in (1, 2)
+        ]
+        return report.result_document(backend, fake_host(), [*runs, *steady], "t", "t")
+
+    # Kernel holds 100k at once. AF_XDP fails at 100k, steps down, and holds 90k.
+    kernel = doc_of("kernel", [steady_run("kernel", 100_000, 100_000)])
+    afxdp = doc_of(
+        "af_xdp",
+        [
+            steady_run("af_xdp", 100_000, 33_000, ratio=0.6),
+            steady_run("af_xdp", 90_000, 90_000, attempt=2),
+        ],
+    )
+    summ = report.summary({"kernel": kernel, "af_xdp": afxdp})
+    row = summ["rows"][0]
+    # The compared levels of the short runs are both 100k, and the verdict ignores them.
+    assert (
+        row["kernel"]["sustained_level"] == row["af_xdp"]["sustained_level"] == 100_000
+    )
+    assert row["ratio_basis"] == "levels held for 120 s"
+    assert (
+        row["af_xdp_over_kernel"] == pytest.approx(0.9)
+        and row["verdict"] == "within 10%"
+    )
+    assert (
+        summ["held_120s"]["kernel"]["level"] == 100_000
+        and summ["held_120s"]["af_xdp"]["level"] == 90_000
+    )
+    assert [a["passed"] for a in summ["held_120s"]["af_xdp"]["attempts"]] == [
+        False,
+        True,
+    ]
+    text = report.render_markdown({"kernel": kernel, "af_xdp": afxdp}, summ)
+    assert (
+        "held 90,000 sessions/s for 120 s" in text
+        and "0.90 (within 10%, levels held for 120 s)" in text
+    )
+    # A backend with no level that holds has no verdict, and a run without a 120 s run has none either.
+    failing = doc_of("af_xdp", [steady_run("af_xdp", 100_000, 33_000, ratio=0.6)])
+    none = report.summary({"kernel": kernel, "af_xdp": failing})
+    assert (
+        none["rows"][0]["verdict"] == "n/a"
+        and none["rows"][0]["no_verdict_reason"] == "no level held for 120 s"
+    )
+    assert none["held_120s"]["af_xdp"]["level"] is None
+    assert "no level held for 120 s" in report.render_markdown(
+        {"kernel": kernel, "af_xdp": failing}, none
+    )
+    bare = report.summary(
+        {"kernel": doc_of("kernel", []), "af_xdp": doc_of("af_xdp", [])}
+    )
+    assert bare["rows"][0]["no_verdict_reason"] == "no level held for 120 s"
+
+
+def test_the_steady_run_steps_down_the_levels_that_every_repeat_passed(
+    tmp_path: Path,
+) -> None:
+    args = qa06.parse_args([str(tmp_path), "--sustain", "120"])
+    timing = defs.Timing(3, 10, 2)
+    levels = (50_000.0, 60_000.0, 70_000.0, 80_000.0)
+    runs = ladder_runs("kernel", {1: {*levels[:3]}, 2: {*levels[:3]}}, levels)
+    runs += [rec("session_rate", 65_000, "kernel", False, r, "refine") for r in (1, 2)]
+    first = qa06.steady_item(args, runs, timing, 8)
+    assert first is not None and first.level == 70_000 and first.attempt == 1
+    tried = [70_000.0]
+    step = qa06.steady_item(args, runs, timing, 8, tried)
+    # 65k failed its short run, so it is no rung to step to; the next is 60k.
+    assert step is not None and step.level == 60_000 and step.attempt == 2
+    assert step.stem == "session_rate-60000.steady120" and step.timing.steady == 120
+    last = qa06.steady_item(args, runs, timing, 8, [70_000.0, 60_000.0, 50_000.0])
+    assert last is None  # nothing is left below 50k
+
+
+FAKE_CAP_AGENT = """#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+plan = json.load(open(args[args.index("--plan") + 1]))
+cfg = json.load(open({cfg!r}))
+offered = plan["load"]["objectiveValue"]
+long_run = plan["load"]["phases"][1]["duration"] == "120s"
+cap = cfg["hold_cap"] if long_run else cfg["cap"]
+achieved = min(offered, cap)
+failed = 0 if offered <= cap * 1.1 else int(achieved)
+def line(seq, t, phase, n, final=False):
+    ok = int(n)
+    counters = [
+        {{"metric": "sessions.attempted", "labels": {{"side": "client"}}, "count": str(ok + (failed if final else 0))}},
+        {{"metric": "sessions.succeeded", "labels": {{"side": "client"}}, "count": str(ok)}},
+        {{"metric": "sessions.failed", "labels": {{"side": "client", "reason": "connect_timeout"}}, "count": str(failed if final else 0)}},
+    ]
+    return json.dumps({{"sequence": str(seq), "time": "2026-11-28T10:00:%02d.000000000Z" % t,
+                       "phase": phase, "isFinal": final, "counters": counters}})
+rows = [line(1, 1, "ramp_up", 0), line(2, 2, "steady", 0), line(3, 3, "steady", achieved),
+        line(4, 4, "drain", achieved, True)]
+sys.stdout.write("\\n".join(rows) + "\\n")
+sys.stderr.write("fps-agent: verdict pass\\n")
+"""
+
+
+def cap_agent(tmp_path: Path, cap: float, hold_cap: float) -> Path:
+    cfg = tmp_path / "cap.json"
+    cfg.write_text(json.dumps({"cap": cap, "hold_cap": hold_cap}), encoding="utf-8")
+    path = tmp_path / "cap-agent"
+    path.write_text(FAKE_CAP_AGENT.format(cfg=str(cfg)), encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def run_capped(
+    tmp_path: Path, cap: float, hold_cap: float, *extra: str
+) -> dict[str, Any]:
+    out = tmp_path / "out"
+    qa06.main([str(out), "--agent", str(cap_agent(tmp_path, cap, hold_cap)), "--no-net", "--workers", "2",
+               "--backends", "af_xdp", "--benchmarks", "session_rate", *extra])  # fmt: skip
+    doc: dict[str, Any] = json.loads((out / "af_xdp.json").read_text(encoding="utf-8"))
+    return doc
+
+
+def test_a_run_extends_a_ladder_that_the_backend_passes_at_its_top(
+    tmp_path: Path,
+) -> None:
+    doc = run_capped(
+        tmp_path,
+        2_100,
+        2_100,
+        "--levels",
+        "session_rate=1000,2000",
+        "--repeat",
+        "2",
+        "--sustain",
+        "0",
+    )
+    seen = [
+        (r["level"], r["repeat"], r["passed"], r.get("extended")) for r in doc["runs"]
+    ]
+    assert seen == [
+        (1000, 1, True, False), (2000, 1, True, False), (1000, 2, True, False), (2000, 2, True, False),
+        (2200, 1, True, True), (2200, 2, True, True),  # 2,100 is above 90% of 2,200
+        (2420, 1, False, True), (2420, 2, False, True),
+    ]  # fmt: skip
+    best = report.best_levels("session_rate", doc["runs"])
+    assert best["sustained_level"] == 2200 and best["failed_above"] == 2420
+    assert best["top_of_ladder"] is False and best["bracketed"] is True
+    stems = {f for r in doc["runs"] for f in (r["files"]["both"][0],)}
+    assert len(stems) == len(doc["runs"])  # every extension has files of its own
+
+
+def test_a_ladder_that_never_fails_stops_at_the_cap_and_is_marked(
+    tmp_path: Path,
+) -> None:
+    doc = run_capped(
+        tmp_path,
+        1e9,
+        1e9,
+        "--levels",
+        "session_rate=1000",
+        "--max-extensions",
+        "3",
+        "--sustain",
+        "0",
+    )
+    assert [r["level"] for r in doc["runs"]] == [1000, 1100, 1210, 1331]
+    assert report.best_levels("session_rate", doc["runs"])["top_of_ladder"] is True
+
+
+def test_the_steady_run_steps_down_in_a_run_and_stops_after_three_more_failures(
+    tmp_path: Path,
+) -> None:
+    sub = tmp_path / "a"
+    sub.mkdir()
+    doc = run_capped(
+        sub,
+        1e9,
+        1_500,
+        "--levels",
+        "session_rate=1000,2000",
+        "--max-extensions",
+        "0",
+        "--sustain",
+        "120",
+    )
+    steady = [r for r in doc["runs"] if r["series"] == "steady"]
+    assert [(r["level"], r["steady_attempt"], r["passed"]) for r in steady] == [
+        (2000, 1, False), (1000, 2, True),
+    ]  # fmt: skip
+    held = report.held_steady(doc["runs"])
+    assert held is not None and held["level"] == 1000 and len(held["attempts"]) == 2
+    # Nothing holds: the first level and three more fail, and the lowest rung is never tried.
+    sub = tmp_path / "b"
+    sub.mkdir()
+    doc = run_capped(
+        sub,
+        1e9,
+        100,
+        "--levels",
+        "session_rate=1000,2000,3000,4000,5000",
+        "--max-extensions",
+        "0",
+        "--sustain",
+        "120",
+    )
+    steady = [r for r in doc["runs"] if r["series"] == "steady"]
+    assert [r["level"] for r in steady] == [5000, 4000, 3000, 2000]
+    held = report.held_steady(doc["runs"])
+    assert held is not None and held["level"] is None
+    assert not (
+        sub / "out" / "af_xdp" / "session_rate-1000.steady120.plan.json"
+    ).exists()
+
+
+def test_a_refining_pass_with_no_rungs_still_runs_the_steady_level(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prev = tmp_path / "pass1"
+    prev.mkdir()
+    for backend in ("kernel", "af_xdp"):
+        runs = [
+            rec("session_rate", lv, backend, lv <= 100_000, r)
+            for lv in (100_000, 105_000)
+            for r in (1, 2, 3)
+        ]
+        runs.append(rec("concurrency", 20_000, backend, True))
+        runs.append(rec("concurrency", 21_000, backend, False))
+        doc = report.result_document(backend, fake_host(), runs, "t", "t", {})
+        (prev / f"{backend}.json").write_text(json.dumps(doc), encoding="utf-8")
+    code = qa06.main(
+        [str(tmp_path / "p2"), "--preset", "trn31", "--refine", str(prev), "--dry-run"]
+    )
+    printed = capsys.readouterr().out
+    assert code == 0 and "no rungs" in printed
+    assert "keeps its first pass" not in printed and "steady 120 s" in printed
+    assert "session_rate 100000" in printed  # the steady run is at the compared level
+
+
+def test_dry_run_says_what_extension_and_step_down_add(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert (
+        qa06.main(
+            [str(tmp_path / "o"), "--preset", "trn31", "--dry-run", "--workers", "8"]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert (
+        "is extended at run time in steps of 10%, up to 8 levels of 4 ladders"
+        in printed
+    )
+    assert "steps down the measured levels, up to 3 more runs" in printed
+    capsys.readouterr()
+    assert (
+        qa06.main(
+            [
+                str(tmp_path / "o2"),
+                "--preset",
+                "trn31",
+                "--dry-run",
+                "--max-extensions",
+                "0",
+            ]
+        )
+        == 0
+    )
+    assert "extended at run time" not in capsys.readouterr().out
+
+
+def test_summary_of_the_1129_run_reads_with_the_new_rules() -> None:
+    docs = {
+        b: json.loads((RUN_OF_1129 / f"{b}.json").read_text(encoding="utf-8"))
+        for b in ("kernel", "af_xdp")
+    }
+    summ = report.summary(docs)
+    row = next(r for r in summ["rows"] if r["benchmark"] == "session_rate")
+    # The kernel passed 100k in every repeat and nothing above it ran: still the top of its ladder.
+    assert (
+        row["kernel"]["sustained_level"] == 100_000
+        and row["kernel"]["top_of_ladder"] is True
+    )
+    assert (
+        row["af_xdp"]["sustained_level"] == 90_000
+        and row["af_xdp"]["top_of_ladder"] is False
+    )
+    assert (
+        row["af_xdp_over_kernel"] is None
+        and row["no_verdict_reason"] == "top of ladder"
+    )
+    # The refined rungs of that run ran once, so they are not passed in every repeat.
+    conc = next(r for r in summ["rows"] if r["benchmark"] == "concurrency")
+    assert (
+        conc["kernel"]["sustained_level"] == 200_000
+        and conc["kernel"]["failed_above"] == 218_102
+    )
+    assert (
+        summ["held_120s"]["kernel"]["level"] == 100_000
+        and summ["held_120s"]["af_xdp"]["level"] is None
+    )
+    text = report.render_markdown(docs, summ)
+    assert (
+        "no level held for 120 s" in text
+        and "held 100,000 sessions/s for 120 s" in text
+    )
+    # The supplementary kernel ladder, joined, brackets the kernel limit.
+    supp = json.loads((KERNEL_RATE_OF_1129 / "kernel.json").read_text(encoding="utf-8"))
+    joined = publish.join_documents(
+        "kernel", [(docs["kernel"], Path("main")), (supp, Path("supp"))]
+    )
+    best = report.best_levels("session_rate", joined["runs"])
+    assert best["sustained_level"] == 110_000 and best["failed_above"] == 115_000
+    assert best["top_of_ladder"] is False and len(joined["runs"]) == 65 + 21
+
+
+# ---- the agent log: extra lines and extra fields (TRN-41, bug 772) -----------------------------
+
+STACK_LINE = (
+    "fps-agent: stack second 12.003 lanes 4 busy_passes 910 sleeps 22 pass_max_us 311 slow_passes 0 "
+    "lane_cpu_ns 912345678 lane_runq_wait_ns 5120 syn_retransmits 3 synack_retransmits 0 new_field 7"
+)
+GUARD_END_772 = (
+    "fps-agent: memory guard: ceiling 165000 session sides of 20 KiB (budget 3000 MiB of 3600 MiB available), "
+    "peak live 4821, refused 12 (ceiling 2, memory pressure 4, process memory 6, of them accepts 3, never started 0), "
+    "9 probes, least available 3400 MiB, process memory 55 MiB, process grew 21 MiB at most, refusals waiting 0 at most"
+)
+GUARD_CAUSE_772 = (
+    "fps-agent: memory guard: refused 12 session sides (2 at the ceiling of 165,000 live sides, 4 because the "
+    "host's available memory fell under 512 MiB, to 400 MiB, 6 because the process grew by its budget of 3000 MiB), "
+    "so the verdict is fail whatever the criteria say"
+)
+
+
+def test_stack_second_lines_and_extra_log_lines_do_not_change_the_reading() -> None:
+    plain = parse.parse_log(LOG)
+    extra = "".join(
+        f"{STACK_LINE.replace('12.003', f'{n}.000')}\nfps-agent: something new 1 2 3\n"
+        for n in range(5)
+    )
+    noisy = parse.parse_log(extra + LOG + extra)
+    assert noisy.bound == plain.bound and noisy.lanes == plain.lanes == 2
+    assert (
+        noisy.totals == plain.totals
+        and noisy.verdict == "pass"
+        and noisy.memory_guard == []
+    )
+    assert noisy.warnings == plain.warnings and noisy.lane_stats == plain.lane_stats
+    assert noisy.stack_seconds == 10 and noisy.stack_last["new_field"] == 7
+    assert (
+        noisy.stack_last["syn_retransmits"] == 3
+        and noisy.stack_last["second"] == 0.0 + 4.0
+    )
+    # A lane line with fields that a later agent adds still lands in lane_stats.
+    lane = parse.parse_log(
+        "fps-agent: datapath lane 2 tcp frames 5 loop_busy_passes 9 clients_syn_retransmits 4\n"
+    )
+    assert (
+        lane.lane_stats[0]["loop_busy_passes"] == 9
+        and lane.lane_stats[0]["tcp_frames"] == 5
+    )
+
+
+def test_the_guard_line_may_gain_fields() -> None:
+    log = parse.parse_log(f"{GUARD_END_772}\n{GUARD_CAUSE_772}\n")
+    assert (
+        log.memory_guard[0].startswith("ceiling 165000") and len(log.memory_guard) == 2
+    )
+    # Only the end of run line counts as a refusal: 12 sides, and the cause line is not added again.
+    assert parse.guard_refused(log.memory_guard) == 12
+    f = parse.guard_figures(log.memory_guard[0])
+    assert f is not None and f["peak_live"] == 4821 and f["refused"] == 12
+    assert (
+        f["least_available_mib"] == 3400
+        and f["budget_mib"] == 3000
+        and f["available_mib"] == 3600
+    )
+    assert parse.guard_figures(log.memory_guard[1]) is None
+    mem = parse.memory_per_side({"both": log.memory_guard})
+    assert mem is not None and mem["peak_live"] == 4821 and mem["refused"] == 12
+    # A field inserted before the budget, and one before the peak, do not hide the figures.
+    shifted = GUARD_END_772.replace("(budget", "(note x, budget").replace(
+        "peak live", "new 1, peak live"
+    )
+    assert (
+        parse.guard_figures(shifted) is not None
+        and parse.guard_refused([shifted]) == 12
+    )
+
+
+# ---- publish: carried logs, 120 s runs, joining runs of one commit -------------------------------
+
+
+def write_outdir(
+    tmp_path: Path,
+    name: str,
+    backend: str,
+    runs: list[dict[str, Any]],
+    commit: str = "c0ffee",
+    extra: dict[str, Any] | None = None,
+) -> Path:
+    """An OUTDIR with one backend document whose records name files, and the files they name."""
+    out = tmp_path / name
+    (out / backend).mkdir(parents=True)
+    for r in runs:
+        if "files" in r and "carried_from" not in r:
+            for side, (jsonl, log) in r["files"].items():
+                (out / backend / log).write_text(
+                    f"agent {side} {r['level']:g} mac {MAC_A}\n", encoding="utf-8"
+                )
+                (out / backend / jsonl).write_text(
+                    f'{{"side": "{side}", "mac": "{MAC_A}"}}\n', encoding="utf-8"
+                )
+        if "carried_from" not in r and r.get("series") == "steady":
+            stem = r["files"]["both"][1].removesuffix(".both.log")
+            (out / backend / f"{stem}.plan.json").write_text(
+                '{"plan": true}\n', encoding="utf-8"
+            )
+    host = fake_host()
+    host["sysctl_server"] = {}
+    doc = report.result_document(
+        backend, host, runs, f"t-{name}", "t",
+        {"provenance": {"argv": ["qa06.py", name], "commit": commit}, **(extra or {})},
+    )  # fmt: skip
+    (out / f"{backend}.json").write_text(json.dumps(doc), encoding="utf-8")
+    return out
+
+
+def with_files(run: dict[str, Any], stem: str) -> dict[str, Any]:
+    run["files"] = {"both": [f"{stem}.both.jsonl", f"{stem}.both.log"]}
+    return run
+
+
+def test_publish_carries_the_logs_of_a_first_pass_and_the_120_s_run(
+    tmp_path: Path,
+) -> None:
+    first = write_outdir(
+        tmp_path, "pass1", "af_xdp",
+        [with_files(rec("session_rate", 90_000, "af_xdp", True), "session_rate-90000")],
+    )  # fmt: skip
+    carried = dict(
+        with_files(rec("session_rate", 90_000, "af_xdp", True), "session_rate-90000")
+    )
+    carried["carried_from"] = str(first)
+    steady = with_files(
+        steady_run("af_xdp", 90_000, 90_000), "session_rate-90000.steady120"
+    )
+    second = write_outdir(
+        tmp_path, "pass2", "af_xdp",
+        [carried, with_files(rec("session_rate", 95_000, "af_xdp", False, 1, "refine"), "session_rate-95000.refine"), steady],
+    )  # fmt: skip
+    # pass2 has the refine and the steady files, but not the carried level's: they are in pass1.
+    assert not (second / "af_xdp" / "session_rate-90000.both.log").exists()
+    dest = tmp_path / "res"
+    assert publish.main([str(second), str(dest)]) == 0
+    logs = sorted(p.name for p in (dest / "logs" / "af_xdp").iterdir())
+    assert logs == [
+        "session_rate-90000.both.log", "session_rate-90000.steady120.both.log", "session_rate-95000.refine.both.log",
+    ]  # fmt: skip
+    assert (dest / "logs" / "af_xdp" / "session_rate-90000.both.log").read_text(
+        encoding="utf-8"
+    ) == ("agent both 90,000 mac xx:xx:xx:xx:xx:xx\n".replace("90,000", "90000"))
+    folder = dest / publish.STEADY_DIR / "af_xdp"
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "session_rate-90000.steady120.both.jsonl.gz", "session_rate-90000.steady120.both.log",
+        "session_rate-90000.steady120.plan.json",
+    ]  # fmt: skip
+    snap = gzip.decompress(
+        (folder / "session_rate-90000.steady120.both.jsonl.gz").read_bytes()
+    ).decode()
+    assert "xx:xx:xx:xx:xx:xx" in snap and MAC_A not in snap
+    readme = (dest / "README.md").read_text(encoding="utf-8")
+    assert "steady120/" in readme and "not found" not in readme
+    # When the first pass is gone, the level is named in the README and nothing is invented.
+    shutil.rmtree(first)
+    gone = tmp_path / "gone"
+    assert publish.main([str(second), str(gone)]) == 0
+    assert (
+        "Agent log not found among the given directories: af_xdp/session_rate-90000.both.log"
+        in (gone / "README.md").read_text(encoding="utf-8")
+    )
+    # Giving the first pass as a directory too finds the log, even when `carried_from` is stale.
+    first = write_outdir(
+        tmp_path,
+        "pass1b",
+        "af_xdp",
+        [with_files(rec("session_rate", 90_000, "af_xdp", True), "session_rate-90000")],
+    )
+    both = tmp_path / "both"
+    assert publish.main([str(first), str(second), str(both)]) == 0
+    assert (both / "logs" / "af_xdp" / "session_rate-90000.both.log").is_file()
+    assert "not found" not in (both / "README.md").read_text(encoding="utf-8")
+
+
+def test_publish_joins_two_runs_of_one_backend_and_one_commit(tmp_path: Path) -> None:
+    main_runs = [
+        with_files(rec("session_rate", lv, "kernel", lv <= 100_000, r), f"session_rate-{lv}.r{r}")
+        for lv in (90_000, 100_000) for r in (1, 2)
+    ]  # fmt: skip
+    supp_runs = [
+        with_files(rec("session_rate", lv, "kernel", lv <= 110_000, r), f"session_rate-{lv}.s.r{r}")
+        for lv in (110_000, 121_000) for r in (1, 2)
+    ]  # fmt: skip
+    # The supplementary run also carries a copy of the 100k level.
+    copy = dict(main_runs[2], carried_from="/tmp/gone")
+    a = write_outdir(tmp_path, "main", "kernel", main_runs)
+    b = write_outdir(tmp_path, "supp", "kernel", [copy, *supp_runs])
+    dest = tmp_path / "joined"
+    assert publish.main([str(a), str(b), str(dest)]) == 0
+    doc = json.loads((dest / "kernel.json").read_text(encoding="utf-8"))
+    assert [(r["level"], r["repeat"]) for r in doc["runs"]] == [
+        (90_000, 1), (90_000, 2), (100_000, 1), (100_000, 2),
+        (110_000, 1), (110_000, 2), (121_000, 1), (121_000, 2),
+    ]  # fmt: skip
+    assert "carried_from" not in doc["runs"][2]  # the original stays, not the copy
+    # The metrics are those of the joined records, and the summary is recomputed from them.
+    assert doc["metrics"]["session_rate.sustained"]["value"] == 110_000
+    assert json.loads(
+        (dest / "summary.json").read_text(encoding="utf-8")
+    ) == report.summary({"kernel": doc})
+    assert [p["directory"] for p in doc["provenance"]["joined"]] == ["main", "supp"]
+    readme = (dest / "README.md").read_text(encoding="utf-8")
+    assert "joined from 2 runs of commit `c0ffee`" in readme and "`supp`" in readme
+    assert len(list((dest / "logs" / "kernel").iterdir())) == 8
+
+
+def test_publish_refuses_a_join_that_it_cannot_stand_behind(tmp_path: Path) -> None:
+    def one(name: str, **kw: Any) -> Path:
+        run = with_files(rec("session_rate", 90_000, "kernel", True), f"x-{name}")
+        return write_outdir(tmp_path, name, "kernel", [run], **kw)
+
+    other_commit = one("c2", commit="deadbeef")
+    assert publish.main([str(one("c1")), str(other_commit), str(tmp_path / "d1")]) == 1
+    no_commit = one("c3", commit="")
+    assert (
+        publish.main([str(one("c4", commit="")), str(no_commit), str(tmp_path / "d2")])
+        == 1
+    )
+    # Two measurements of one level that neither carried from the other: no choice is made.
+    assert publish.main([str(one("c5")), str(one("c6")), str(tmp_path / "d3")]) == 1
+    # Another guest.
+    odd = one("c7")
+    doc = json.loads((odd / "kernel.json").read_text(encoding="utf-8"))
+    doc["host"]["hostname"] = "elsewhere"
+    doc["runs"][0]["level"] = 95_000
+    (odd / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert publish.main([str(one("c8")), str(odd), str(tmp_path / "d4")]) == 1
+    # The same directory twice is an input error, as before.
+    same = one("c9")
+    assert publish.main([str(same), str(same), str(tmp_path / "d5")]) == 1
+
+
+def test_publish_names_the_bug_at_every_killed_level(tmp_path: Path) -> None:
+    killed = rec("session_rate", 121_000, "kernel", False)
+    killed.update(
+        exit_codes={"client": 1, "server": -9},
+        error="the server process died from signal 9",
+    )
+    killed["passed"] = False
+    refused = rec("session_rate", 127_000, "kernel", False)
+    refused.update(failed_reasons={"connect_refused": 4})
+    out = write_outdir(
+        tmp_path,
+        "k",
+        "kernel",
+        [rec("session_rate", 100_000, "kernel", True), killed, refused],
+    )
+    dest = tmp_path / "r"
+    assert publish.main([str(out), str(dest), "--killed-bug", "#772"]) == 0
+    text = (dest / "README.md").read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if ln.startswith("- Suspect level")]
+    assert len(lines) == 2
+    assert "121000" in lines[0] and lines[0].endswith("Killed: bug #772.")
+    assert "Killed" not in lines[1]  # refused, not killed
+    plain = tmp_path / "plain"
+    assert publish.main([str(out), str(plain)]) == 0
+    assert "bug #" not in (plain / "README.md").read_text(encoding="utf-8")

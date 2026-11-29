@@ -24,10 +24,14 @@ GUARD = re.compile(r"memory guard: (?P<text>.*)")
 # cause line reads `refused R session sides,`, and the plan warning says `never start`.
 # R counts every side that the guard refused or never started.
 GUARD_REFUSED = re.compile(r"peak live \d+, refused (?P<n>\d+) \(")
-GUARD_END = re.compile(
-    r"\(budget (?P<budget>\d+) MiB of (?P<available>\d+) MiB available\), "
-    r"peak live (?P<peak>\d+), refused (?P<refused>\d+) \("
-)
+# Each figure of the end line is read on its own, so a field that a later agent adds
+# between them (`process memory N` since bug #772) or after them cannot hide the rest.
+GUARD_END_FIELDS = {
+    "budget": re.compile(r"budget (\d+) MiB of \d+ MiB available"),
+    "available": re.compile(r"budget \d+ MiB of (\d+) MiB available"),
+    "peak": re.compile(r"peak live (\d+)"),
+    "refused": re.compile(r"refused (\d+) \("),
+}
 GUARD_LEAST = re.compile(r"least available (?P<least>\d+) MiB")
 GUARD_SIDE = re.compile(r"session sides of (?P<kib>\d+) KiB")
 NSTAT_KEYS = ("TcpExtListenOverflows", "TcpExtListenDrops")
@@ -38,6 +42,10 @@ SUMMARY = re.compile(
     r"succeeded (?P<succeeded>\d+) failed (?P<failed>\d+)"
 )
 VERDICT = re.compile(r"fps-agent: verdict (?P<verdict>\w+)")
+# TRN-41: the AF_XDP backend writes `fps-agent: stack second T key value key value ...`
+# once a second. The keys are whatever the agent adds, so they are read as pairs.
+STACK = re.compile(r"fps-agent: stack second (?P<rest>.*)")
+STACK_PAIR = re.compile(r"([a-z][a-z0-9_]*) (-?\d+(?:\.\d+)?)")
 
 
 @dataclass
@@ -56,10 +64,22 @@ class AgentLog:
     warnings: list[str] = field(default_factory=list)
     # The `memory guard: ...` lines of the agent (bug #754), verbatim.
     memory_guard: list[str] = field(default_factory=list)
+    # The `stack second` lines (TRN-41): how many, and the last one as `key: number`.
+    # The lines themselves stay in the agent log that is published.
+    stack_seconds: int = 0
+    stack_last: dict[str, float] = field(default_factory=dict)
 
     def xdp_modes(self) -> dict[str, str]:
         """The reported `xdp_driver_mode` of each port, by port name."""
         return {b["port"]: b["xdp_driver_mode"] for b in self.bound}
+
+
+def _isnum(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _numbers(text: str | None) -> list[int]:
@@ -145,6 +165,14 @@ def parse_log(text: str) -> AgentLog:
             }
         elif (m := VERDICT.search(line)) is not None:
             log.verdict = m["verdict"]
+        elif (m := STACK.search(line)) is not None:
+            log.stack_seconds += 1
+            rest = m["rest"].split(None, 1)
+            log.stack_last = (
+                {"second": float(rest[0])} if rest and _isnum(rest[0]) else {}
+            )
+            for key, value in STACK_PAIR.findall(rest[1] if len(rest) > 1 else ""):
+                log.stack_last[key] = float(value)
         elif (m := GUARD.search(line)) is not None:
             log.memory_guard.append(m["text"].strip())
         elif "warning:" in line:
@@ -162,10 +190,10 @@ def guard_figures(line: str) -> dict[str, int] | None:
 
     `least_available_mib` is absent from a line of an agent that does not print it.
     """
-    m = GUARD_END.search(line)
-    if m is None:
+    found = {k: rx.search(line) for k, rx in GUARD_END_FIELDS.items()}
+    if any(m is None for m in found.values()):
         return None
-    out = {k: int(v) for k, v in m.groupdict().items()}
+    out = {k: int(m[1]) for k, m in found.items() if m is not None}
     if (least := GUARD_LEAST.search(line)) is not None:
         out["least_available_mib"] = int(least["least"])
     if (side := GUARD_SIDE.search(line)) is not None:
