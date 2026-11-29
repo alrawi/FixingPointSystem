@@ -2370,6 +2370,13 @@ work_packages:
       failed for a reason of its own setup. The specification names AF_XDP with copy mode fallback as the KVM
       default and also says that the agent selects the fastest working backend, and on this guest the two disagree
       for bulk transfer, which is the owner's to settle.
+      The vetting agent decided on 2026-11-29 (PR #758, PR #763) that the flip also waits for bug #759 and bug
+      #764, which are bugs and not packages, so depends_on cannot name them. Bug #759 comes through QA-06, whose
+      deciding run is measured after it. Bug #764 is the missing persist timer of fps-tcp-own. A lost window
+      update leaves a sender with a zero window waiting for ever, and after the flip that stack carries every
+      unforced run on a host with native XDP. The memory guard of bug #754 stays on by default in the run that
+      decides the rule, because the rule asks that no AF_XDP level ends with a killed agent, and that must hold
+      for the agent a user gets.
     deliverables:
       - The flip, with a test that the selection picks AF_XDP on a fake host with native XDP.
       - A test for each shape that the datapath refuses, where an unforced agent runs it on the kernel backend and reports that, and a forced agent refuses it.
@@ -2771,6 +2778,13 @@ work_packages:
       second with one worker, which means that no listener answered and points at the server process of the kernel
       arm, not at the speed of the backend. Three agents were killed, and two rows with one worker read 0 because
       their lowest level was above what one worker carries.
+      The vetting agent decided on 2026-11-29 (bug #754, PR #758) that the run TRN-31 is decided on waits for bug
+      #759, which is a bug and not a package, so depends_on cannot name it. With the memory guard both backends
+      hold 82,000 to 90,000 sessions on the 16 GiB guest, because 64 KiB of the 74 to 76 KiB of a held session
+      side is the scratch buffer of expect bytes in fps-interp, which both backends share. A concurrency cell
+      measured before that fix compares the budget arithmetic of the guard and not the backends. It is published
+      as memory bound with bug #759 named and is no result for TRN-31. The deciding run keeps the guard at its
+      default, and --memory-limit off is for diagnostic rows that are never the published cell.
     deliverables:
       - Benchmark definitions for throughput, session rate, concurrency, and TLS.
     acceptance:
@@ -2778,6 +2792,8 @@ work_packages:
       - The AF_XDP results are measured after AGT-31 and carry a row with one worker and a row with one worker per vCPU, the receive queue count of each port while the agent runs, and the handoff counters of each lane.
       - No published cell comes from a level that failed for a reason of the setup. Every level that failed with connect_refused or whose agent was killed is explained from the logs of both sides, and it is either repaired in the runner and measured again or named in the results with the bug that tracks it. A level whose agent died from a signal never counts as passed. The results record the sysctls of the server namespace next to those of the client namespace.
       - No row reads 0 because its lowest level was too high, and the rows with one worker run on ladders of their own. For session rate and concurrency each backend has a level that it sustains and a higher level that it does not, at most 20% above it for session rate and at most twice it for concurrency. Those two ladders are measured three times with one worker per vCPU and the range is shown, and each backend runs its best sustained session rate once with 120 seconds of steady load.
+      - A level at which the memory guard of any process refused a session or never started one does not count as sustained, whatever its failed ratio, and its cell is marked memory bound. Every session rate and concurrency level records the guard line of each process and the memory per held session side.
+      - The run that TRN-31 is decided on is measured after bug 759 and bug 764 with the guard at its default. For session rate and for concurrency, the rungs between the best sustained level and the first failed level of each backend are refined until they are at most 10% apart before the two backends are compared, and the comparison with tier T1 states the memory that 2,000,000 held sessions need at the measured cost per side.
   - id: QA-07
     title: Gate 3 acceptance suite
     phase: 3
@@ -2789,6 +2805,10 @@ work_packages:
     paths: [tests/gates/gate3/]
     summary: >-
       Automate the v1 release criteria.
+      The memory guard of bug #754 caps the held sessions by the available memory. At 76 KiB a session side,
+      2,000,000 held sessions with both sides in one AF_XDP agent need about 332 GiB available, and bug #759 is
+      expected to lower that several times. The reference host must give the guest that memory, so the owner
+      needs the figure before naming the host. It is restated once bug #759 is measured.
     deliverables:
       - A gate script and report for tier T1, multi agent runs, image formats, and the UI suite.
     acceptance:

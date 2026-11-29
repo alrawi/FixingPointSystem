@@ -19,6 +19,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const PORT: u16 = 8081;
 const LANES: usize = 4;
+/// Every case ends within this time or fails with the counters printed.
+const DEADLINE: Duration = Duration::from_secs(20);
 
 /// A queue whose receive call sleeps `pause` once every `every`: the lane
 /// thread that polls it does not run for that long.
@@ -78,7 +80,19 @@ struct Outcome {
 }
 
 /// `sessions` uploads of `size` bytes, `streams` at a time, over every lane, half of them on lane 0, which stalls.
-fn run(ring: Option<usize>, pause: Duration, sessions: u64, size: u64, streams: usize) -> Outcome {
+///
+/// With `soft` set the transfers get that long and the case then ends with
+/// what is done, however many sessions are still open. Without it every
+/// session must finish within [`DEADLINE`], or the case fails with the
+/// counters printed.
+fn run(
+    ring: Option<usize>,
+    pause: Duration,
+    sessions: u64,
+    size: u64,
+    streams: usize,
+    soft: Option<Duration>,
+) -> Outcome {
     let (a, b) = spread_pair(SpreadConfig {
         rx_queues: 8,
         tx_queues: LANES,
@@ -173,7 +187,7 @@ fn run(ring: Option<usize>, pause: Duration, sessions: u64, size: u64, streams: 
         let (clients, servers) = (addrs(&pools.client), addrs(&pools.server));
         let connector = dp.connector();
         let next = Arc::new(AtomicU64::new(0));
-        runtime.block_on(async {
+        let finished = runtime.block_on(tokio::time::timeout(soft.unwrap_or(DEADLINE), async {
             let mut workers = Vec::new();
             for _ in 0..streams {
                 let (connector, next, ok, failed, bad) = (
@@ -233,7 +247,22 @@ fn run(ring: Option<usize>, pause: Duration, sessions: u64, size: u64, streams: 
             for w in workers {
                 w.await.unwrap();
             }
-        });
+        }));
+        if finished.is_err() && soft.is_none() {
+            // A hang fails in seconds with the counters, not in 30 minutes.
+            let stuck = Outcome {
+                ok: ok.load(Ordering::Relaxed),
+                failed: failed.load(Ordering::Relaxed),
+                bad_bytes: bad.load(Ordering::Relaxed),
+                stats: dp.stats(),
+            };
+            report(&stuck);
+            eprintln!("sockets open: {}", dp.sockets_open());
+            let (done, failed) = (stuck.ok, stuck.failed);
+            // Do not stop the datapath: a wedged lane could block the join.
+            std::mem::forget(dp);
+            panic!("no progress within {DEADLINE:?}: {done} of {sessions} sessions done, {failed} failed");
+        }
     }
     let stats = dp.stop().into_iter().map(|r| r.stats).collect();
     Outcome {
@@ -253,6 +282,7 @@ fn dropped(o: &Outcome) -> Vec<u64> {
 
 fn report(o: &Outcome) {
     for (n, s) in o.stats.iter().enumerate() {
+        eprintln!("lane {n} stack: {:?}", s.stack);
         for (arm, h) in [("client", &s.handoff_client), ("server", &s.handoff_server)] {
             eprintln!(
                 "lane {n} {arm}: out={} in={} dropped={} high={:?} by_owner={:?} idle={} age_us={}",
@@ -272,21 +302,49 @@ fn report(o: &Outcome) {
 /// 5 ms while three lanes upload to its hosts at full speed.
 #[test]
 fn a_stall_within_the_burst_loses_no_frame() {
-    let o = run(None, Duration::from_millis(5), 48, 2 << 20, 24);
+    let o = run(None, Duration::from_millis(5), 48, 2 << 20, 24, None);
     report(&o);
     assert_eq!((o.ok, o.failed, o.bad_bytes), (48, 0, 0));
     assert_eq!(dropped(&o), vec![0; LANES], "no frame lost");
     assert!(o.stats[0].handoff_server.handoff_in > 0);
 }
 
-/// A stall beyond the burst (a ring of 16 frames) is counted and not silent,
-/// and the transfers still complete with every byte right, because the
-/// stack retransmits.
+/// What TRN-39 first claimed for a stall beyond the burst: every transfer
+/// still completes, because the stack retransmits. It hangs in about one run
+/// in ten until `fps-tcp-own` has a persist timer (bug 764), so it is
+/// quarantined by the rule of the Testing page. The pull request of bug 764
+/// removes the attribute.
 #[test]
-fn a_stall_beyond_the_burst_is_counted() {
-    let o = run(Some(16), Duration::from_millis(5), 24, 1 << 20, 24);
+#[ignore = "bug 764: fps-tcp-own has no persist timer, so a lost window update leaves a session open for ever"]
+fn a_stall_beyond_the_burst_still_completes() {
+    let o = run(Some(16), Duration::from_millis(5), 24, 1 << 20, 24, None);
     report(&o);
     assert_eq!((o.ok, o.failed, o.bad_bytes), (24, 0, 0));
+}
+
+/// A stall beyond the burst (a ring of 16 frames) is counted and not silent.
+///
+/// The case does not wait for every transfer to finish. With a ring of 16 the
+/// handoff drops a window update now and then, and a sender that sees a zero
+/// window with nothing in flight has no persist timer to probe it (bug 764,
+/// `fps-tcp-own`), so about one run in ten leaves a session open for good.
+/// The case runs the transfers for a fixed time and asserts on the counters
+/// and on the bytes that arrived: every session that finished is right, none
+/// failed, and every drop is counted and charged to an owner lane.
+#[test]
+fn a_stall_beyond_the_burst_is_counted() {
+    let o = run(
+        Some(16),
+        Duration::from_millis(5),
+        24,
+        1 << 20,
+        24,
+        Some(Duration::from_secs(4)),
+    );
+    report(&o);
+    eprintln!("sessions finished: {} of 24", o.ok);
+    assert!(o.ok > 0, "no transfer finished within the window");
+    assert_eq!((o.failed, o.bad_bytes), (0, 0));
     assert!(dropped(&o).iter().sum::<u64>() > 0, "the drops are counted");
     let by_owner: u64 = o
         .stats
