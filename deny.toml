@@ -31,11 +31,14 @@ multiple-versions = "warn"
 
 [advisories]
 yanked = "deny"
-# RUSTSEC-2026-0620: curve25519-dalek 4.1.3 (through ssh-key, x25519-dalek in fps-module-ssh) computes wrong
-# results only on its AVX-512 backend, which 4.0.0 to 4.1.3 select only when built with a nightly compiler.
-# Every workflow builds with dtolnay/rust-toolchain@stable and the guest builds use stable, so the serial or AVX2
-# backend is used. No 4.x release is fixed and ed25519-dalek 2.2.0 and x25519-dalek 2.0.1 require ^4.
-# Remove this entry when they allow a fixed curve25519-dalek.
+# RUSTSEC-2026-0620: curve25519-dalek computes wrong results on its AVX-512 backend. Version 4.1.3 comes in
+# through ssh-key (ed25519-dalek 2.2.0) and x25519-dalek 2.0.1 in fps-module-ssh. Versions 4.0.0 to 4.1.3
+# compile that backend only with a nightly compiler. Every CI job that compiles fps-module-ssh or fps-agent
+# uses dtolnay/rust-toolchain@stable or the pinned rust:1.99.1 image, and host and guest builds must use
+# stable. This reason holds for 4.0.0 to 4.1.3 only. Remove this entry in the pull request that moves
+# curve25519-dalek off 4.1.3: to a patched 4.x, or by moving fps-module-ssh to ed25519-dalek 3 and
+# x25519-dalek 3 on a release newer than 5.0.0. Never land 5.0.0 under this entry: it can enable the backend
+# on stable rustc 1.89 or newer.
 ignore = [
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only, selected only on nightly; all builds use stable" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 compiles the AVX-512 backend only on nightly; all builds use stable. Valid for 4.0.0 to 4.1.3 only" },
 ]

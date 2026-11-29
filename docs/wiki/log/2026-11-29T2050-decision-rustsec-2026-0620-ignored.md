@@ -1,7 +1,23 @@
 ## [2026-11-29] decision | RUSTSEC-2026-0620 (curve25519-dalek AVX-512) is ignored in cargo-deny
 
-- **Advisory and status:** a new advisory, RUSTSEC-2026-0620, made the `licenses` job (cargo-deny advisories) fail on every pull request from 2026-11-29.
-- **Where the crate comes from:** curve25519-dalek 4.1.3 comes in through `ssh-key` (ed25519-dalek 2.2.0) and x25519-dalek 2.0.1 in fps-module-ssh. Both require `^4`, and no 4.x release is fixed.
-- **Why we are not affected:** the advisory affects only the AVX-512 backend. In 4.0.0 to 4.1.3 that backend is selected only when the crate is built with a nightly compiler. Every workflow builds with `dtolnay/rust-toolchain@stable`, and the guest builds use stable.
-- **What changes:** `deny.toml` ignores this one ID, with its reason. The entry comes out when ed25519-dalek and x25519-dalek allow a fixed curve25519-dalek.
-- **Who decided:** Jev flagged the change as a weakened check (test_weakened, 0.85), so it went to the vetting agent under D13. Its verdict is recorded below.
+- **What fails.** From 2026-11-29 the advisory makes the `licenses` job (cargo-deny advisories) fail on every pull request.
+- **Where the crate comes from.** curve25519-dalek 4.1.3 comes in through `ssh-key` (ed25519-dalek 2.2.0) and x25519-dalek 2.0.1 in fps-module-ssh.
+  - Both require `^4`, and no 4.x release is fixed.
+  - The advisory covers versions up to 5.0.0.
+- **Why the builds are not affected.** The advisory affects only the AVX-512 backend, and versions 4.0.0 to 4.1.3 compile it only with a nightly compiler.
+  - Every CI job that compiles `fps-module-ssh` or `fps-agent` uses `dtolnay/rust-toolchain@stable` or the pinned `rust:1.99.1` image.
+  - Host and guest builds must use stable.
+- **What changes.** `deny.toml` ignores this one ID, with its reason, valid for 4.0.0 to 4.1.3 only.
+  - The entry comes out in the pull request that moves curve25519-dalek off 4.1.3, either to a patched 4.x, or by moving fps-module-ssh to ed25519-dalek 3 and x25519-dalek 3 on a release newer than 5.0.0.
+  - Version 5.0.0 never lands under this entry.
+- **Who decides: the owner.** D13 keeps any loosening of `deny.toml` with the owner. Jev flagged the change as a weakened check (test_weakened, 0.85), so the vetting agent read it first; its answer is below.
+- **Vetting agent's answer.** Vetted by Fable 5.2 under D13 (2026-11-29): defer to the owner. An advisory `ignore` loosens `deny.toml`, so the vetting agent does not approve the merge itself (precedent: 0BSD, PR #612). It recommends that the owner approve it.
+- **What the vetting agent checked:** the advisory text, the source of curve25519-dalek 4.1.3, and every build path.
+  - No tracked file selects nightly, sets `RUSTFLAGS`, or adds a toolchain file or a Cargo config.
+  - Host and guest builds use the default toolchain of the machine. That default must be stable, and the repository does not check it.
+- **Risk if a build used nightly.** Only the client's check of the host key signature takes a point from the peer.
+  - The worst case there is that a valid signature fails, so a generated SSH session fails.
+  - The X25519 exchange is not affected.
+  - No secret or trust decision depends on these keys, and the agent's control channel uses rustls and ring.
+- **No serial backend pin.** It cannot clear the advisory, the stable compiler already is the workaround, and a `RUSTFLAGS` set in the environment would replace it without notice.
+- **Owner's answer:** pending.
