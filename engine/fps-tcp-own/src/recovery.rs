@@ -86,7 +86,8 @@ pub fn backoff_us(rto_us: i64, max_us: i64) -> i64 {
 /// least `min_us`, doubled for every probe sent, at most `max_us`.
 pub fn persist_interval_us(rto_us: i64, backoff: u8, min_us: i64, max_us: i64) -> i64 {
     let base = rto_us.max(min_us).max(1);
-    base.saturating_mul(1_i64 << backoff.min(20)).min(max_us.max(min_us))
+    base.saturating_mul(1_i64 << backoff.min(20))
+        .min(max_us.max(min_us))
 }
 
 /// Whether an acknowledgment is a duplicate in the sense of RFC 5681 section

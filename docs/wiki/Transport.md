@@ -536,7 +536,7 @@ TRN-32 gave the stack host pools. The connection table is keyed by the 4-tuple (
 | Setup | SYN, SYN-ACK, and ACK with an MSS option. The initial sequence number is a counter that ticks every 4 microseconds plus a hash of the tuple and a secret (the idea of RFC 6528, with a mixing function and not a keyed cryptographic one). A SYN for a port without a listener gets a reset, which the client sees as `ConnectionRefused`. A new SYN may replace a TIME-WAIT tuple when its sequence number is higher |
 | Data | Sequence and acknowledgment numbers, segments of at most MSS bytes, a receive window that follows the free space of the receive buffer, and a window update when a read opens the window by a worthwhile amount |
 | Teardown | FIN in both directions with the states FIN-WAIT-1, FIN-WAIT-2, CLOSE-WAIT, CLOSING, LAST-ACK, and TIME-WAIT. Half close works: data that arrives after the own FIN is delivered. `abort` sends a reset, and the peer reads `ConnectionReset` after its data was discarded. Dropping a session closes it with a FIN, or with a reset when unread data is left |
-| Loss recovery (TRN-23) | A round trip estimator and the retransmission timeout of RFC 6298 (minimum 200 ms, maximum 2 s, Karn's rule, backoff kept until a valid sample), fast retransmit on three duplicate acknowledgments with Limited Transmit, an out of order queue, and NewReno with an initial window of 10 segments. A one segment probe into a zero window, and a reset with `TimedOut` after 8 timeouts without any segment from the peer. See [Loss recovery in the own stack](#loss-recovery-in-the-own-stack-trn-23) |
+| Loss recovery (TRN-23) | A round trip estimator and the retransmission timeout of RFC 6298 (minimum 200 ms, maximum 2 s, Karn's rule, backoff kept until a valid sample), fast retransmit on three duplicate acknowledgments with Limited Transmit, an out of order queue, and NewReno with an initial window of 10 segments. A one segment probe into a zero window while data is in flight, a persist timer with zero window probes when nothing is (bug 764), and a reset with `TimedOut` after 8 timeouts without any segment from the peer. See [Loss recovery in the own stack](#loss-recovery-in-the-own-stack-trn-23) |
 | Options for long fat paths (TRN-24) | Window scaling and timestamps (RFC 7323, with PAWS), selective acknowledgment (RFC 2018 blocks, RFC 6675 recovery beside NewReno), and a delayed acknowledgment (every second segment or 40 ms, at once for out of order data). Each is offered in the SYN and used only when the peer offers it. See [Options for long fat paths in the own stack](#options-for-long-fat-paths-in-the-own-stack-trn-24) |
 | CUBIC (TRN-25) | CUBIC of RFC 9438 is the default congestion control and NewReno stays selectable (`OwnConfig::congestion_control`, `tcp_bench --own-cc newreno\|cubic`). Both run on the same loss recovery. See [CUBIC in the own stack](#cubic-in-the-own-stack-trn-25) |
 | OS profiles (TRN-28) | A side can take the TTL, MSS, SYN window, window scale, offered options, and option order of `windows11`, `linux6`, or `macos14` (`OwnConfig::client_os_profile` and `server_os_profile`), which the kernel backend can set only in part. See [OS profiles in the own stack](#os-profiles-in-the-own-stack-trn-28) |
@@ -1138,6 +1138,22 @@ Not changed, and open:
 
 - The kernel sends 9 segments again on this link where the own stack sends 40 to 70. The own stack does not pace and has no HyStart, so each probe of the 32 KiB queue overflows it by a few segments. Pacing in slow start, HyStart or a tail loss probe (RFC 8985) would lower it; none is in the stack.
 - Against smoltcp 0.14, the own sender with options on stalls twice on this link (11.3 against 18.8 Mbit/s, two timeouts). The assembler of smoltcp holds four out of order ranges and discards the rest without reporting them in SACK blocks, so the unreported tail stays in the pipe of the sender until the timer fires. The kernel reports what it holds, so it does not show there. A time based loss detection (RACK, RFC 8985) would end the stall at the sender.
+
+### Persist timer of the own stack (bug 764)
+
+A sender with a closed window and nothing in flight has no acknowledgment to wait for except the window update, and one lost update ended the session in a wait for ever: `on_timer` returned at `!conn.outstanding()`. The hang showed in `handoff_bulk::a_stall_beyond_the_burst_is_counted` (17 of 200 runs without a pin, bug 762). The stack now has the persist timer of RFC 9293 section 3.8.6.1.
+
+| Part | Behavior |
+|---|---|
+| When | State ESTABLISHED or CLOSE-WAIT, `snd_wnd` 0, nothing in flight, data waiting. A FIN that waits behind such data is in the same case. With data in flight the retransmission timer stays in charge |
+| Probe form | The one of Linux (`tcp_write_wakeup`, `tcp_xmit_probe_skb`): an ACK with sequence number `snd_una - 1` and no data. A byte of data would enter the send log, arm the retransmission timer, and make the next timeout count a loss and cut the window. The probe touches none of the retransmission timeout, the tail loss probe, RACK, the window, and `retransmits` |
+| Interval | `max(rto, min_rto) << probes`, at most `max_rto`: 200, 400, 800, 1,600 ms, then 2 s. The exponent is `persist_backoff` of the recovery box, apart from the timeout (which no probe changes), and it returns to 0 when a window above zero arrives |
+| End | The window opens: the data goes out, and the one timer of the connection becomes the retransmission timer of the flight. A stale persist expiry sends nothing |
+| Abort | Any ACK of the peer resets `retries`, so a peer that answers its probes with a zero window keeps the connection for ever (as Linux does). A silent peer ends it with `TimedOut` after `max_retries` probes |
+| Receiver | A zero length segment at `rcv_nxt - 1` is answered with an ACK that carries the window (RFC 9293 section 3.10.7.4; it also answers keepalives). Before, only segments with data were |
+| Counter | `HostCounters::zero_window_probes` |
+
+The unit tests are in `recovery_tests.rs` (`a_lost_window_update_is_recovered_by_the_first_probe` and the others after "The persist timer (bug 764)"). They fail without the timer: the transfer stops at 4,380 of 14,600 bytes.
 
 ### Pacing, HyStart, RACK and tail loss probes in the own stack (TRN-34)
 

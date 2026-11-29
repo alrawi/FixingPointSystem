@@ -2825,13 +2825,15 @@ impl Host {
             // arms this timer.
             if due || (!waiting && !conn.has(O_DELACK)) {
                 let backoff = conn.rec.as_deref().map_or(0, |r| r.persist_backoff);
-                let wait = recovery::persist_interval_us(
-                    conn.rto_us(),
-                    backoff,
-                    min_rto,
-                    max_rto,
+                let wait = recovery::persist_interval_us(conn.rto_us(), backoff, min_rto, max_rto);
+                arm_conn(
+                    conn,
+                    &mut self.timers,
+                    id,
+                    gen,
+                    now + wait,
+                    TimerKind::Persist,
                 );
-                arm_conn(conn, &mut self.timers, id, gen, now + wait, TimerKind::Persist);
             }
         } else if let Some(rec) = conn.rec.as_deref_mut() {
             rec.zwp_due = false;
