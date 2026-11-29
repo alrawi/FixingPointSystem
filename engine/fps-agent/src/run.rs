@@ -679,6 +679,12 @@ impl Active {
         &self.plan
     }
 
+    /// Returns what the memory guard did so far, or `None` for a run without
+    /// one.
+    pub fn memory(&self) -> Option<MemoryReport> {
+        self.guard.as_ref().map(|g| g.report())
+    }
+
     /// Returns the rate registries of the client workers, which
     /// `UpdateRates` drives. A mix entry that no client worker of this process
     /// serves is not in them.
@@ -869,6 +875,12 @@ pub fn run(
         writeln!(log, "fps-agent: backend af_xdp bound {port}")?;
     }
     let mut active = prepared.start_on(started, opts.interval, CaptureCell::new())?;
+    if let Some(m) = active.memory() {
+        writeln!(log, "fps-agent: {}", m.start_line())?;
+        if let Some(w) = m.unstarted_line() {
+            writeln!(log, "fps-agent: warning: {w}")?;
+        }
+    }
     let mut printer = Printer {
         out,
         plan_id: active.plan().plan_id.clone(),
@@ -981,6 +993,9 @@ pub fn run(
     let refused = finished.memory.as_ref().map_or(0, MemoryReport::refused);
     if let Some(m) = &finished.memory {
         writeln!(log, "fps-agent: {}", m.line())?;
+        if let Some(cause) = m.cause_line() {
+            writeln!(log, "fps-agent: {cause}")?;
+        }
     }
     let outcome = if refused == 0 && criteria.iter().all(|c| c.holds) {
         Outcome::Pass

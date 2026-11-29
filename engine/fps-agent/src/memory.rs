@@ -22,8 +22,10 @@
 //! pause, so the schedule counts a failed session with the catalog reason
 //! `internal`, and a closed loop schedule does not spin. A refused `accept`
 //! resets the peer, which then counts a failed session of its own. Every
-//! refusal is also counted here, and the run reports the counts and ends with
-//! the verdict `fail`, so a refusal is never silent.
+//! refusal is also counted here. The standalone mode (`run`) logs the counts and
+//! ends with the verdict `fail`, and the controller mode (`connect`) logs them
+//! through `tracing` at the start and the end of every run, so a refusal is
+//! never silent in either mode.
 //!
 //! # Cost of a session side
 //!
@@ -118,7 +120,9 @@ impl MemorySetting {
                 (available, budget_of(available) / share)
             }
         };
-        let guard = Arc::new(Guard::new(Limits::derive(available, budget, side_bytes)));
+        let mut limits = Limits::derive(available, budget, side_bytes);
+        limits.halved = self == Self::Auto && sides != Sides::Both;
+        let guard = Arc::new(Guard::new(limits));
         guard.start_monitor(available_bytes);
         Some(guard)
     }
@@ -165,6 +169,9 @@ pub struct Limits {
     pub ceiling: u64,
     /// Available memory under which the pressure brake refuses.
     pub floor: u64,
+    /// True when the budget is half of the automatic one, because the
+    /// process runs one side only.
+    pub halved: bool,
 }
 
 impl Limits {
@@ -176,6 +183,7 @@ impl Limits {
             side_bytes,
             ceiling: (budget / side_bytes.max(1)).max(1),
             floor: (available / 16).max(256 * MIB).min(available / 4),
+            halved: false,
         }
     }
 }
@@ -336,6 +344,44 @@ impl MemoryReport {
     /// Returns every refused side.
     pub fn refused(&self) -> u64 {
         self.refused_ceiling + self.refused_pressure + self.unstarted
+    }
+
+    /// Returns the line that a run logs when its guard starts.
+    pub fn start_line(&self) -> String {
+        let l = &self.limits;
+        format!(
+            "memory guard: ceiling {} session sides of {} KiB (budget {} MiB of {} MiB available{}); \
+             --memory-limit SIZE or off changes it",
+            l.ceiling,
+            l.side_bytes / 1024,
+            l.budget / MIB,
+            l.available / MIB,
+            if l.halved {
+                ", half of the budget because this process runs one side"
+            } else {
+                ""
+            }
+        )
+    }
+
+    /// Returns the warning of a plan whose held sessions the cap keeps back.
+    pub fn unstarted_line(&self) -> Option<String> {
+        (self.unstarted > 0).then(|| {
+            format!(
+                "memory guard: {} held sessions of the plan never start, so the verdict will be fail",
+                self.unstarted
+            )
+        })
+    }
+
+    /// Returns the line that names the cause of a `fail` that the guard made.
+    pub fn cause_line(&self) -> Option<String> {
+        (self.refused() > 0).then(|| {
+            format!(
+                "memory guard: refused {} session sides, so the verdict is fail whatever the criteria say",
+                self.refused()
+            )
+        })
     }
 
     /// Returns the operator line of the run.

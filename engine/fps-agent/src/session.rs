@@ -53,6 +53,7 @@ use crate::backend::BackendError;
 use crate::control::{CaptureError, CaptureSettings, Captures, Rates, RatesError, Transfer};
 use crate::convert::{self, plan_from_pb, snapshot_to_pb};
 use crate::identity::{self, Identity, IdentityError, TlsConfig};
+use crate::memory::MemorySetting;
 use crate::modules::ModuleError;
 use crate::pb::{self, AgentState, ErrorCode};
 use crate::portfilter::{self, PortNets};
@@ -242,6 +243,9 @@ pub struct Config {
     /// `Heartbeat.run_backend`, where a forced agent refuses the plan with the
     /// cause. `false` keeps the refusal, as the standalone mode does.
     pub fall_back: bool,
+    /// The memory guard of every run, see [`crate::memory`]. The default
+    /// derives the budget from the available memory.
+    pub memory: MemorySetting,
 }
 
 impl Config {
@@ -259,6 +263,7 @@ impl Config {
             jitter_seed: 0,
             linger: Duration::from_secs(5),
             captures: CaptureSettings::default(),
+            memory: MemorySetting::Auto,
             tls: None,
             policy: ModulePolicy::default(),
             backend: None,
@@ -1124,7 +1129,7 @@ impl Shared {
                 ),
             ));
         }
-        let prepared = run::prepare_selected(
+        let mut prepared = run::prepare_selected(
             plan,
             &self.cfg.modules,
             self.cfg.sides,
@@ -1134,6 +1139,7 @@ impl Shared {
             self.cfg.fall_back,
         )
         .map_err(|e| (code_of(&e), chain(&e)))?;
+        prepared.set_memory(self.cfg.memory);
         if let Some(cause) = prepared.fallback() {
             tracing::warn!(
                 plan_id = %prepared.plan().plan_id,
@@ -1388,6 +1394,12 @@ impl Shared {
                 return;
             }
         };
+        if let Some(m) = active.memory() {
+            tracing::info!(plan_id = %plan_id, "{}", m.start_line());
+            if let Some(w) = m.unstarted_line() {
+                tracing::warn!(plan_id = %plan_id, unstarted = m.unstarted, "{w}");
+            }
+        }
         {
             let mut core = self.lock();
             if core.generation == generation {
@@ -1465,6 +1477,13 @@ impl Shared {
         let phase = active.phase_at(active.elapsed());
         match active.finish(server_ramp) {
             Ok(f) => {
+                if let Some(m) = &f.memory {
+                    if m.refused() > 0 {
+                        tracing::warn!(plan_id = %plan_id, refused = m.refused(), "{}", m.line());
+                    } else {
+                        tracing::info!(plan_id = %plan_id, "{}", m.line());
+                    }
+                }
                 let meta = SnapshotMeta {
                     is_final: true,
                     ..self.meta(&plan_id, sequence + 1, phase)

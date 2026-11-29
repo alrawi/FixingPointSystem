@@ -42,7 +42,7 @@ use fps_backend_afxdp::BackendKind;
 
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
-       fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS]
+       fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] [--memory-limit auto|off|SIZE]
                           [--module-trust-store FILE] [--dev-modules]
                           [--cert-dir DIR [--tls-ca FILE] [--tls-ca-sha256 HEX] [--enroll-address HOST:PORT]
                            [--enroll-token-file FILE | --enroll-token-env NAME]]   (https:// controllers)";
@@ -239,6 +239,7 @@ fn parse_connect_args(
     let mut retention = Some(fps_agent::control::DEFAULT_CAPTURE_RETENTION);
     let mut tls = TlsFlags::default();
     let mut signing = SigningFlags::default();
+    let mut memory = fps_agent::memory::MemorySetting::Auto;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         if flag == "--dev-modules" {
@@ -247,6 +248,10 @@ fn parse_connect_args(
         }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
+            "--memory-limit" => {
+                memory = fps_agent::memory::MemorySetting::parse(value)
+                    .ok_or_else(|| format!("invalid --memory-limit {value:?}"))?;
+            }
             "--module-trust-store" => signing.store = Some(PathBuf::from(value)),
             "--controller" => controller = Some(value.clone()),
             "--agent-id" => id = Some(value.clone()),
@@ -312,6 +317,7 @@ fn parse_connect_args(
     cfg.tls = tls;
     cfg.policy = signing.policy()?;
     cfg.sides = sides;
+    cfg.memory = memory;
     cfg.capabilities.labels = labels;
     cfg.redial_limit = redial_limit;
     cfg.captures.retention = retention;
@@ -542,4 +548,38 @@ fn render(host: &HostCapabilities) -> String {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fps_agent::memory::MemorySetting;
+
+    fn connect(extra: &[&str]) -> Result<MemorySetting, String> {
+        let mut args: Vec<String> = [
+            "--controller",
+            "http://127.0.0.1:1",
+            "--agent-id",
+            "a",
+            "--modules",
+            "m",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        parse_connect_args(&args).map(|(cfg, _, _)| cfg.memory)
+    }
+
+    #[test]
+    fn connect_takes_the_memory_limit_flag() {
+        assert_eq!(connect(&[]), Ok(MemorySetting::Auto));
+        assert_eq!(connect(&["--memory-limit", "off"]), Ok(MemorySetting::Off));
+        assert_eq!(
+            connect(&["--memory-limit", "2GiB"]),
+            Ok(MemorySetting::Limit(2 << 30))
+        );
+        let e = connect(&["--memory-limit", "many"]).unwrap_err();
+        assert!(e.contains("invalid --memory-limit"), "{e}");
+    }
 }

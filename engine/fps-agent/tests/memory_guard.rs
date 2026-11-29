@@ -99,7 +99,18 @@ fn an_overload_is_refused_counted_and_ends_with_a_verdict() {
     assert!(memory.peak_live <= memory.limits.ceiling, "{memory:?}");
     assert!(memory.refused() > 0, "{memory:?}");
     assert!(log.contains("fps-agent: memory guard: ceiling 1 "), "{log}");
-    assert!(log.contains("fps-agent: verdict fail"), "{log}");
+    assert!(
+        log.contains("; --memory-limit SIZE or off changes it"),
+        "the start line: {log}"
+    );
+    let cause = log
+        .find("fps-agent: memory guard: refused ")
+        .expect("the cause line");
+    assert!(log[cause..].contains("so the verdict is fail whatever the criteria say"));
+    assert!(
+        cause < log.find("fps-agent: verdict fail").expect("verdict"),
+        "{log}"
+    );
     // The client side counts the refusals as failed sessions, not silently.
     let client = summary.client.expect("client totals");
     assert!(client.counter_total(fps_stats::metric::SESSIONS_FAILED) > 0);
@@ -157,4 +168,9 @@ fn a_closed_loop_ask_over_the_ceiling_is_capped_and_counted() {
     assert!(memory.unstarted > 0, "{memory:?}\n{log}");
     assert!(memory.peak_live <= memory.limits.ceiling, "{memory:?}");
     assert!(log.contains("never started"), "{log}");
+    assert!(
+        log.contains("fps-agent: warning: memory guard: ")
+            && log.contains(" held sessions of the plan never start, so the verdict will be fail"),
+        "the start warning: {log}"
+    );
 }
