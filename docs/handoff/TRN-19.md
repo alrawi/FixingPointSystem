@@ -5,10 +5,10 @@
 | Issue | #573 |
 | Branch | `wp/TRN-19` |
 | Pull request | #771 |
-| Status | in progress |
+| Status | ready for review |
 | Progress | 100% (guest run is the coordinator's) |
 | Current holder | claude-t19a7c, see the status card on #573 |
-| Last verified commit | b66e2800 |
+| Last verified commit | 4f3f14b4 |
 
 ## Goal
 
