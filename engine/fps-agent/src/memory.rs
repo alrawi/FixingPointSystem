@@ -717,7 +717,10 @@ mod tests {
         let afxdp = Limits::derive(available, budget_of(available), AF_XDP_SIDE_BYTES);
         let kernel = Limits::derive(available, budget_of(available) / 2, KERNEL_SIDE_BYTES);
         // AF_XDP holds both sides in one process, so a held session takes two.
-        assert!((380_000..395_000).contains(&(afxdp.ceiling / 2)), "{afxdp:?}");
+        assert!(
+            (380_000..395_000).contains(&(afxdp.ceiling / 2)),
+            "{afxdp:?}"
+        );
         // Each kernel arm process holds one side and takes half of the budget.
         assert!((340_000..360_000).contains(&kernel.ceiling), "{kernel:?}");
     }
