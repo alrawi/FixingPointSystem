@@ -310,12 +310,9 @@ fn a_stall_within_the_burst_loses_no_frame() {
 }
 
 /// What TRN-39 first claimed for a stall beyond the burst: every transfer
-/// still completes, because the stack retransmits. It hangs in about one run
-/// in ten until `fps-tcp-own` has a persist timer (bug 764), so it is
-/// quarantined by the rule of the Testing page. The pull request of bug 764
-/// removes the attribute.
+/// still completes, because the stack retransmits and, since bug 764, probes
+/// a closed window with its persist timer.
 #[test]
-#[ignore = "bug 764: fps-tcp-own has no persist timer, so a lost window update leaves a session open for ever"]
 fn a_stall_beyond_the_burst_still_completes() {
     let o = run(Some(16), Duration::from_millis(5), 24, 1 << 20, 24, None);
     report(&o);
