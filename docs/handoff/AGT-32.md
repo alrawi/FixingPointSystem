@@ -58,11 +58,11 @@ Commands and results (sandbox, 2 shared CPUs, `CARGO_BUILD_JOBS=1`):
 
 ## Remaining
 
-The guest run of the Host test (the coordinator's).
+None. The coordinator ran the Host test on 2026-11-30 (results in `engine/fps-agent/results/agt-32-guest-2026-11-30/`), and the vetting agent accepted the package the same day (`docs/wiki/log/2026-11-30T1800-decision-agt-32-accepted-stack-locks-spin-diagnostic.md`).
 
 ## Next action
 
-The coordinator runs the Host test and posts the result on PR #788.
+Merge PR #788. The next steps belong to TRN-41: a diagnostic run with `--agent-flag lane-spin-passes=32`, then the session addresses without the stack lock, then lock wait and hold by caller, lane and second.
 
 ## Blockers and open questions
 
@@ -190,7 +190,7 @@ Nothing. No module interface changes.
 
 ## Not verified
 
-- The guest run (acceptance item 4): nothing here reaches the guest.
+- The guest run (acceptance item 4): run by the coordinator on 2026-11-30. Three runs of 120 s at 90,000 passed, with lane CPU within 0.5% of f52d1fe2. The run of 60 s at 100,000 fell in second 41, and the new figures show the hub and the server workers blocked, not starved.
 - Real AF_XDP: the tests use in memory queues. The thread times, `schedstat`, and the hub figures were read in the sandbox only; the sandbox has `/proc/thread-self/schedstat`.
 - That the lag task and the per second read of `/proc/self/task` leave the lane CPU and the completed rate within 2%: that is acceptance item 4 on the guest.
 - The side of a worker of a plan worker numbered 39 or more (see Pitfalls).
@@ -204,3 +204,6 @@ Nothing. No module interface changes.
 | 2026-11-30T15:28Z | claude-a32c01 | claim | 00c4a6c4 | claimed #786 |
 | 2026-11-30T16:25Z | claude-a32c01 | checkpoint | 201bde1c | PR #788 opened, all checks green after one rerun of `eng-capture` |
 | 2026-11-30T16:30Z | claude-a32c01 | review | see PR | ready for review |
+| 2026-11-30T16:45Z | coordinator | checkpoint | ec176a58 | bench/qa06 `--agent-flag`, Testing and bench README notes |
+| 2026-11-30T16:55Z | coordinator | host test | 1b7d4754 | guest results committed |
+| 2026-11-30T17:10Z | coordinator | accepted | see PR | vetting agent accepted AGT-32 |

@@ -9,9 +9,9 @@ These runs are on fps-qa06, with the agent at fc901b6d (wp/AGT-32). They use for
 | 120 s at 90,000, repeat 3 | 11,028,574 | 0 | 786 | pass | 5.907 |
 | 60 s at 100,000 | 5,853,794 | 994,987 | 334,114 | fail | |
 
-At f52d1fe2 (`../../../fps-datapath/results/trn41/guest-2026-11-29b/`) the lane CPU of the three 120 s runs was 5.908, 5.905 and 5.900. The new runs differ by 0.5% at most, and the completed sessions are equal. The new figures therefore cost nothing measurable. Each 120 s run printed 125 stack second lines, one a second.
+At f52d1fe2 (`../../../fps-datapath/results/trn41/guest-2026-11-29b/`) the lane CPU of the three 120 s runs was 5.908, 5.905 and 5.900. The new runs differ by 0.5% at most, and the completed sessions are within 0.04% (11,028,574 in each new run; 11,028,574, 11,028,574 and 11,024,112 at f52d1fe2, whose repeat 3 had an event). The new figures therefore cost nothing measurable. Each 120 s run printed 125 stack second lines, one a second.
 
-**The run at 100,000 fell into the overload event at second 41.** `first_mover.txt` shows it (the output of `engine/fps-agent/tests/host/first_mover.py`). In the steady seconds 33 to 40 each figure sits in its steady band:
+**The run at 100,000 fell into the overload event at second 41.** `a32-first.txt` shows it (the output of `engine/fps-agent/tests/host/first_mover.py`). In the steady seconds 33 to 40 each figure sits in its steady band:
 
 | Figure | Steady band (s 33–40) | Second 41 |
 |---|---|---|
