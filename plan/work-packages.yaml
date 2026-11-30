@@ -3128,6 +3128,20 @@ work_packages:
       are enough. They are the addresses of a session without the lock, then spin_passes, then a SYN timeout of
       1 s, each alone. The sendto outside the lock waits for the perf split, and the lane owned stack for that
       result.
+      The vetting agent read the guest runs of AGT-32 on 2026-11-30 (fc901b6d, no flag). Three runs of 120 s at
+      90,000 passed with no event. The run of 60 s at 100,000 held the rate from second 8 to second 40 with an
+      accept queue of 2 to 105 and fell in second 41, so it is the fall that 90,000 showed and not a queue that
+      grows from the start. In that one second the accept queue rose to 23,340, the hub lag from 7 ms to 26 ms,
+      and the slow lane passes from 43 to 391, while the hub and the server workers used less CPU and waited less
+      for a CPU. They were blocked and not starved. The hub runtime is busy 0.84 s a second at 90,000 and 0.90 at
+      100,000 on 0.22 s of CPU, and the rest is waiting for a stack lock or for a CPU after a wake up. One second
+      cannot order the lane pass and the hub. The lanes make 9.0 million passes a second at 90,000, 96% of them
+      move nothing and each takes the stack lock, and the perf run of 2026-11-30 puts about 30% of the process in
+      their fixed cost (the UDP outbox and the clock reads). The order of the changes in the TRN paths stays, and
+      a diagnostic run with spin_passes 32 comes before them because it needs no code. The next round names the
+      holder of the lock: the hold of a lane pass apart from its wait, and the wait and the hold by caller, by
+      lane, and by second. A hub runtime per lane gets a package only when those figures show the hub waiting for
+      the long passes of all lanes in turn.
     deliverables:
       - A timeline of the 120 s run at 90,000 sessions per second on the guest, per second, with the sessions started, completed, and failed by reason, the live session sides, the connections of the own stack by state on each side, the length of the timer heap and of the connection table, the SYN and SYN-ACK retransmissions, the SYNs dropped at a full backlog, the resets sent, the queue depth and the resets of the hub, the handoff counters with the ring high water mark, the kernel counters of every socket, the CPU time of each lane thread, worker thread, and the hub thread, and the guard figures. It names the second at which the completed rate first falls below 90% of the offered rate and the counter that moved first. The first version is read from the files of the run of 2026-11-29 and needs no new run.
       - The counters that the timeline needs and the stack does not have yet, in HostCounters, LaneStats, and Monitor. The lines of the agent log and the snapshot are outside workstream TRN, so the coordinator adds them in the same pull request.
@@ -3136,7 +3150,7 @@ work_packages:
       - The change that removes the cause, and each further change to our part of the session path, each measured alone on the guest.
       - A profile of the session rate benchmark of bench/qa06 on the guest at the level that holds for 120 s, with one worker per vCPU and with one worker, which splits the CPU time into the copy mode send and receive of the kernel, the own stack, the handoff, the splitter, the session layer above the stack, the hub, and idle spinning.
       - Results committed under engine/fps-datapath/results/ with host details, the bound mode of every queue, the CPU steal, and every drop counter of TRN-39. The limits table of the Transport page states the session rate that the backend holds on the guest and what an open loop beyond it does.
-      - The lock wait of a stack divided by caller (the pass of the lane, accept and the address calls, the calls of a session), so that the wait of the hub thread is a figure. threads.sh follows the newest agent process, so one sampler covers every repeat.
+      - The lock wait and the lock hold of a stack divided by caller (the pass of the lane, accept and the address calls, the calls of a session, the reads of the monitor), by lane and by second, so that the wait of the hub thread at each lane is a figure. The time of a lane pass is split into its wait for the lock and its hold, with a histogram of the hold, and the longest hold and the longest wait of each second replace the maxima since the start. The stack second line is outside workstream TRN, so the coordinator adds the fields in the same pull request. threads.sh follows the newest agent process, so one sampler covers every repeat.
       - Runs of 60 s at 94,868 and at 100,000 on the guest at f52d1fe2 with the thread sampler, and the perf split at 90,000 under sudo.
     acceptance:
       - The results hold the timeline and the cause. The cause names the thread and the queue that fall behind first, from the figures of AGT-32 for at least one overload at the level or at a level that fails, with the measurement that rules out the other threads. Every change of behavior in the TRN paths has a test without root that fails before it and passes after it. A part of the cause in engine/fps-agent/ is tested in the AGT package that changes it.
