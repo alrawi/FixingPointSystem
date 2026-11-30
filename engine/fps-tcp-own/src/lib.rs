@@ -315,6 +315,56 @@ pub struct OwnStats {
     /// The calls, waits, holds, and the histogram of the hold by kind of
     /// caller (TRN-41).
     pub locks: LockBook,
+    /// The send that the lane does outside the lock (TRN-41).
+    pub send: SendStats,
+}
+
+/// The time of the send of a pass, which runs with the stack lock released
+/// (TRN-41): the frames of a pass go to the link in batches and the link is
+/// kicked. Next to the hold of the lock it says how much of a pass left the
+/// lock. Only phases that had frames to send are counted and timed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SendStats {
+    /// Sends that had at least one frame to hand to the link.
+    pub sends: u64,
+    /// The frames that the link took.
+    pub frames: u64,
+    /// The time of those sends, in nanoseconds of the wall clock.
+    pub ns: u64,
+    /// The longest send since the stack began.
+    pub max_ns: u64,
+}
+
+/// The send figures, kept in atomics because the lane thread writes them
+/// while it holds no lock of the stack, and the monitor reads them without
+/// taking the lock of the links.
+#[derive(Default)]
+struct SendFigures {
+    sends: AtomicU64,
+    frames: AtomicU64,
+    ns: AtomicU64,
+    max_ns: AtomicU64,
+    /// The longest send since the last read of the maxima of the second.
+    second_max_ns: AtomicU64,
+}
+
+impl SendFigures {
+    fn note(&self, frames: usize, ns: u64) {
+        self.sends.fetch_add(1, Ordering::Relaxed);
+        self.frames.fetch_add(frames as u64, Ordering::Relaxed);
+        self.ns.fetch_add(ns, Ordering::Relaxed);
+        self.max_ns.fetch_max(ns, Ordering::Relaxed);
+        self.second_max_ns.fetch_max(ns, Ordering::Relaxed);
+    }
+
+    fn read(&self) -> SendStats {
+        SendStats {
+            sends: self.sends.load(Ordering::Relaxed),
+            frames: self.frames.load(Ordering::Relaxed),
+            ns: self.ns.load(Ordering::Relaxed),
+            max_ns: self.max_ns.load(Ordering::Relaxed),
+        }
+    }
 }
 
 /// The two states of the hosts of an [`OwnStack`], by connection state
@@ -541,6 +591,8 @@ struct Shared {
     /// The links, and the frames that wait for them. Only the pumping thread
     /// takes it (TRN-41).
     links: Mutex<LinkLane>,
+    /// What the sends of the lane took (TRN-41).
+    send: SendFigures,
     work: Notify,
     clock: Arc<dyn Clock>,
     pumped: AtomicU64,
@@ -748,6 +800,7 @@ impl OwnStack {
                     client_out: VecDeque::new(),
                     server_out: VecDeque::new(),
                 }),
+                send: SendFigures::default(),
                 work: Notify::new(),
                 clock,
                 pumped: AtomicU64::new(0),
@@ -857,7 +910,14 @@ impl Pumper<'_> {
             };
             // The stack lock is free from here: the send and its kick run
             // without it.
-            let (sent, bad) = self.links.send();
+            let (sent, bad) = if self.links.blocked() {
+                let began = Instant::now();
+                let out = self.links.send();
+                shared.send.note(out.0, ns_since(began));
+                out
+            } else {
+                (0, [0, 0])
+            };
             if bad != [0, 0] {
                 let mut inner = shared.lock_from(LockCaller::Pass, None);
                 inner.client.host.counters.bad_frames += bad[0];
@@ -1103,6 +1163,7 @@ impl OwnStack {
             lock_wait_ns: locks.wait_ns(),
             lock_wait_max_ns: locks.wait_max_ns(),
             locks,
+            send: self.shared.send.read(),
         }
     }
 
@@ -1113,6 +1174,13 @@ impl OwnStack {
     /// A second reader would take the maxima of the first.
     pub fn take_lock_maxima(&self) -> [LockMax; LOCK_CALLERS] {
         self.shared.lock(LockCaller::Monitor).locks.take_second()
+    }
+
+    /// The longest send of the lane since the last call, in nanoseconds, which
+    /// starts the next second (TRN-41). Read it with
+    /// [`OwnStack::take_lock_maxima`], once a second, from one reader.
+    pub fn take_send_max_ns(&self) -> u64 {
+        self.shared.send.second_max_ns.swap(0, Ordering::Relaxed)
     }
 
     /// What both hosts hold now, with the connections counted by state. This

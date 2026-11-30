@@ -130,7 +130,8 @@ use fps_tcp_own::{
     PoolError, Pools,
 };
 pub use fps_tcp_own::{
-    LockBook, LockCaller, LockMax, LockStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
+    LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
+    LOCK_CALLER_ALL,
 };
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
@@ -1241,6 +1242,9 @@ pub struct LaneSecond {
     /// The longest wait and hold of the lock of the stack by kind of caller,
     /// indexed as [`fps_tcp_own::LOCK_CALLER_ALL`].
     pub locks: [LockMax; LOCK_CALLERS],
+    /// The longest send of the lane, outside the lock, in nanoseconds
+    /// (TRN-41).
+    pub send_max_ns: u64,
 }
 
 impl Monitor {
@@ -1256,6 +1260,7 @@ impl Monitor {
             .map(|l| LaneSecond {
                 pass_max_us: l.loop_counters.take_pass_max_second(),
                 locks: l.stack.take_lock_maxima(),
+                send_max_ns: l.stack.take_send_max_ns(),
             })
             .collect()
     }

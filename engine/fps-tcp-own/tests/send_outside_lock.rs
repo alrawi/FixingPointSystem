@@ -218,6 +218,17 @@ fn check(blocks: Blocks) {
         // The frames that waited at the gate went out in order, so the
         // handshake finishes and the pair of sessions carries no error.
         let (client, server) = connecting.join().expect("the connect task");
+        // The send that waited at the gate is in the figures next to the hold.
+        let send = stack.stats().send;
+        assert!(
+            send.sends > 0 && send.frames > 0,
+            "sends were counted: {send:?}"
+        );
+        assert!(send.max_ns >= send.ns / send.sends.max(1));
+        assert!(
+            stack.take_send_max_ns() > 0 && stack.take_send_max_ns() == 0,
+            "the longest send of a second is read once"
+        );
         assert_eq!(
             client.peer_addr().expect("peer"),
             server.local_addr().expect("local")
