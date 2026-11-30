@@ -3087,7 +3087,7 @@ work_packages:
     workstream: TRN
     size: M
     depends_on: [TRN-39, AGT-31, AGT-32]
-    paths: [engine/fps-datapath/, engine/fps-tcp-own/, engine/fps-backend-afxdp/]
+    paths: [engine/fps-datapath/, engine/fps-tcp-own/, engine/fps-backend-afxdp/, engine/fps-udp-own/]
     summary: >-
       The vetting agent decided the QA-06 run of 2026-11-29 on the guest fps-qa06 under the owner's rule of
       2026-11-28, and the rule failed on session rate. With eight workers the forced AF_XDP backend passed
@@ -3142,6 +3142,28 @@ work_packages:
       holder of the lock: the hold of a lane pass apart from its wait, and the wait and the hold by caller, by
       lane, and by second. A hub runtime per lane gets a package only when those figures show the hub waiting for
       the long passes of all lanes in turn.
+      The vetting agent read round 3 (PR #790) on 2026-11-30. A session keeps its two addresses, and the hub
+      takes the lock of a stack once for an accepted session. The contended lock calls fell by 8% with no flag
+      and by 12% with spin_passes 32, and the busy time of the hub by 0.05 s a second at most, because the calls
+      that went away came right after the accept and seldom met a pass. The lock figures name the holder. At
+      90,000 with no flag the busy passes of a lane hold its stack 0.44 s of every second, in 48,000 holds of
+      9 microseconds on average, and all other callers together hold it 0.02 s. The hub waits 0.70 s a second
+      for the eight locks, which is four fifths of the 0.85 s that its runtime is busy. The connects wait 1.27 s
+      and the calls of the sessions 3.91 s. The hub waits the same at every lane (0.077 to 0.090 s), and the
+      longest wait of each second is 1% of it. With spin_passes 32 the passes above 1 ms are gone and the hub
+      still waits 0.70 s. So the hub waits for the ordinary pass of every lane and not for the long one. A time
+      slice of a worker or of the hub starts with about 10 microseconds of run queue wait (7 to 9 with
+      spin_passes 32), so most of that wait is the price of a wake up and not a shortage of CPU. In the perf run
+      of 2026-11-30 the send of the kernel is 8% of the samples of the process, about a sixth of the hold. The
+      clock reads and the UDP outbox are 35%, the cost of the 96% of the passes that move nothing, and that cost
+      is not in the hold. No single part is the hold. A lane holds the lock for everything that a pass does, and
+      only the two hosts need it. Round 4 takes the link out of the lock in two changes, first the send, then
+      the receive with no lock on a pass that has nothing for the hosts. Each is compared with the commit before
+      it in one session of the guest, because the runs of two sessions differed by more than change 1 did. The
+      fixed cost of an empty pass follows, then the default of spin_passes, then the SYN timeout of 1 s. A hub
+      runtime per lane gets a package when the runtime of the hub is still busy 0.60 s a second or more at
+      90,000 after the two changes, or when a fall with the lock figures shows the accept wait of the hub rising
+      before the accept queue. The lane owned stack waits for the same figures.
     deliverables:
       - A timeline of the 120 s run at 90,000 sessions per second on the guest, per second, with the sessions started, completed, and failed by reason, the live session sides, the connections of the own stack by state on each side, the length of the timer heap and of the connection table, the SYN and SYN-ACK retransmissions, the SYNs dropped at a full backlog, the resets sent, the queue depth and the resets of the hub, the handoff counters with the ring high water mark, the kernel counters of every socket, the CPU time of each lane thread, worker thread, and the hub thread, and the guard figures. It names the second at which the completed rate first falls below 90% of the offered rate and the counter that moved first. The first version is read from the files of the run of 2026-11-29 and needs no new run.
       - The counters that the timeline needs and the stack does not have yet, in HostCounters, LaneStats, and Monitor. The lines of the agent log and the snapshot are outside workstream TRN, so the coordinator adds them in the same pull request.
@@ -3152,8 +3174,12 @@ work_packages:
       - Results committed under engine/fps-datapath/results/ with host details, the bound mode of every queue, the CPU steal, and every drop counter of TRN-39. The limits table of the Transport page states the session rate that the backend holds on the guest and what an open loop beyond it does.
       - The lock wait and the lock hold of a stack divided by caller (the pass of the lane, accept and the address calls, the calls of a session, the reads of the monitor), by lane and by second, so that the wait of the hub thread at each lane is a figure. The time of a lane pass is split into its wait for the lock and its hold, with a histogram of the hold, and the longest hold and the longest wait of each second replace the maxima since the start. The stack second line is outside workstream TRN, so the coordinator adds the fields in the same pull request. threads.sh follows the newest agent process, so one sampler covers every repeat.
       - Runs of 60 s at 94,868 and at 100,000 on the guest at f52d1fe2 with the thread sampler, and the perf split at 90,000 under sudo.
+      - Round 4 takes the link out of the lock of the stack, in two commits that are each measured alone. In the first, the hosts hand the frames of a pass to the lane under the lock and the lane gives them to the link after the release, so the send of copy mode and its kick run with the lock free, and the lock is released between the batches of a pass. In the second, the lane polls its queue, hands the frames of other lanes on, and runs the hooks with the lock free, and it takes the lock only for frames of its own hosts, for connections that a call left with work, and for a timer that is due, so a pass with none of these takes no lock. The time of the send and of the receive outside the lock are figures next to the hold, and the coordinator adds them to the stack second line in the same pull request.
+      - After round 4, each alone, an empty pass reads the clock once and the UDP outbox is not locked while it is empty, then the default of spin_passes is compared at 256 and 32, then the SYN timeout of 1 s is measured with the overload step.
+      - A fall at 100,000 at the head of round 3 with the stack lock lane lines in the results, and a perf profile of a build with frame pointers whose report gives the share of the send, the receive, the hosts, and the wake ups inside a lane pass. perf_split.py sorts the clock reads, the UDP outbox, and the parts of the kernel, so that other is below 5% of the process.
     acceptance:
-      - The results hold the timeline and the cause. The cause names the thread and the queue that fall behind first, from the figures of AGT-32 for at least one overload at the level or at a level that fails, with the measurement that rules out the other threads. Every change of behavior in the TRN paths has a test without root that fails before it and passes after it. A part of the cause in engine/fps-agent/ is tested in the AGT package that changes it.
+      - The results hold the timeline and the cause. The cause names the thread and the queue that fall behind first, from the figures of AGT-32 and the lock figures by caller and lane for at least one overload at the level or at a level that fails, with the measurement that rules out the other threads. Every change of behavior in the TRN paths has a test without root that fails before it and passes after it. A part of the cause in engine/fps-agent/ is tested in the AGT package that changes it.
+      - Every change of behavior in the TRN paths is compared with the commit before it in one session of the guest, with three runs of 120 s of each at 90,000, alternating, and no agent flag. The results give the calls, the contended calls, the wait, and the hold of the lock by caller for both commits. Runs of another session are not the comparison.
       - On the guest fps-qa06 with one worker per vCPU and the memory guard at its default, the forced AF_XDP backend runs session_rate of bench/qa06 with 120 s of steady load three times at the highest level that it passes in three of three ladders of 10 s levels. Each run passes by the bar of the runner and holds no overload event, which is three seconds in a row of the steady phase that complete below 90% of the offered rate, or a SYN dropped at a full backlog in any stack second line. No process ends from a signal, no guard refuses a session, handoff_dropped is 0, and the kernel counters of every socket are in the results. The runs at f52d1fe2 do not meet this item, because repeat 3 holds an event.
       - One run of 600 s and one run of 1,800 s at that level pass with no overload event, and the live session sides, the connections of the own stack by state, and the least available memory are flat over the second half of each.
       - A run at that level with one overload step returns. The offered rate is the level for 30 s, 1.25 times the level for 2 s, and the level for 60 s more, written as phases of the plan. From 15 s after the step to the end of the load every second completes at least 90% of the level, and no guard refuses a session. The same run at f52d1fe2 is in the results as the state before. bench/ is outside workstream TRN, so the coordinator adds the step to bench/qa06 in the same pull request.
