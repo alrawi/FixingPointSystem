@@ -1,0 +1,9 @@
+fps-agent: warning: no --module-trust-store: the signatures of 1 module(s) are not required and not checked
+fps-agent: module http1 has no native functions, because its manifest catalog differs from the crate: function request has other parameters
+fps-agent: plan qa06-kernel-session_rate-133000/agent-a with 8 tcp and 0 udp client workers and 0 tcp and 0 udp server workers, native functions [], load 15s
+fps-agent: memory guard: ceiling 284042 session sides of 20 KiB (budget 5547 MiB of 15135 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it
+fps-agent: client sessions attempted 1366018 succeeded 957454 failed 408564
+fps-agent: criterion sessions.failed_ratio < 0.001 measured 0.29909122720198417 fails
+fps-agent: memory guard: ceiling 284042 session sides of 20 KiB (budget 5547 MiB of 15135 MiB available), peak live 211456, refused 298586 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 298586), 1459 probes, least available 2404 MiB, process grew 5214 MiB at most, refusals waiting 0 at most
+fps-agent: memory guard: refused 298586 session sides (298586 starts that the open loop cap held back), so the verdict is fail whatever the criteria say
+fps-agent: verdict fail

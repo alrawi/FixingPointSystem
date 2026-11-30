@@ -1,0 +1,15 @@
+samples covered: 93.1% of the process
+part                              % of process   (lanes / workers / hub)
+other                                 32.2   (31.7 / 0.5 / 0.0)
+kernel other                          23.2   (18.0 / 5.2 / 0.0)
+own stack                              9.2   (8.8 / 0.4 / 0.0)
+session layer                          9.0   (4.7 / 4.3 / 0.0)
+kernel scheduler and locks             5.7   (3.2 / 2.6 / 0.0)
+handoff                                5.5   (5.5 / 0.0 / 0.0)
+lane loop (other datapath)             3.4   (3.4 / 0.0 / 0.0)
+hub                                    2.7   (0.0 / 0.0 / 2.7)
+kernel rx (copy mode receive)          0.9   (0.8 / 0.1 / 0.0)
+splitter                               0.8   (0.8 / 0.0 / 0.0)
+kernel tx (copy mode send)             0.5   (0.5 / 0.0 / 0.0)
+thread group fps-agent: 0.0%
+thread group fps-memory-guar: 0.0%
