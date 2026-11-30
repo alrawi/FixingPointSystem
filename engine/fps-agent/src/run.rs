@@ -640,6 +640,18 @@ pub struct Active {
     guard: Option<Arc<crate::memory::Guard>>,
 }
 
+impl Active {
+    /// A handle on the counters of the datapath, when the run uses the
+    /// AF_XDP backend (TRN-41).
+    #[must_use]
+    pub fn monitor(&self) -> Option<fps_datapath::Monitor> {
+        match self.backend.as_ref()? {
+            StartedBackend::AfXdp(b) => Some(b.datapath().monitor()),
+            StartedBackend::Kernel => None,
+        }
+    }
+}
+
 impl std::fmt::Debug for Active {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Active")
@@ -887,6 +899,9 @@ pub fn run(
         sequence: 0,
     };
     let mut next = Instant::now() + opts.interval;
+    // TRN-41: one `stack second` line a second on the AF_XDP backend.
+    let monitor = active.monitor();
+    let mut next_stack = Instant::now();
     let result = (|| -> Result<(), RunError> {
         loop {
             if active.is_done(opts.linger) {
@@ -904,6 +919,12 @@ pub fn run(
             let elapsed = active.elapsed();
             let shown = active.sample()?;
             printer.line(&shown, active.phase_at(elapsed), false)?;
+            if let Some(m) = &monitor {
+                if now >= next_stack {
+                    next_stack = now + Duration::from_secs(1);
+                    writeln!(log, "{}", stack_second(elapsed, m))?;
+                }
+            }
         }
     })();
     if let Err(e) = result {
@@ -987,6 +1008,42 @@ pub fn run(
             kernel_sum(s, |k| k.rx_fill_ring_empty_descs),
             if lane.panicked { " panicked" } else { "" }
         )?;
+        // TRN-41: what the lane thread and the two hosts of its stack did.
+        let (l, c, v) = (&s.lane_loop, &s.client_host, &s.server_host);
+        writeln!(
+            log,
+            "fps-agent: stack lane {n} busy_passes {} sleeps {} pass_max_us {} slow_passes {} \
+             thread_cpu_ns {} thread_runq_wait_ns {} syn_retransmits {} synack_retransmits {} \
+             syn_dropped_backlog {} resets_sent {} aborted {} retransmits {} port_wraps {} \
+             port_conflicts {} port_exhausted {} time_wait_reused {} timers_stale {} holds_expired {} \
+             client_timer_heap {} client_table {} server_timer_heap {} server_table {} \
+             lock_contended {} lock_wait_ns {} lock_wait_max_ns {}",
+            l.busy_passes,
+            l.sleeps,
+            l.pass_max_us,
+            l.slow_passes,
+            l.thread.cpu_ns,
+            l.thread.runq_wait_ns,
+            c.syn_retransmits,
+            v.synack_retransmits,
+            v.syn_dropped_backlog,
+            c.resets_sent + v.resets_sent,
+            c.aborted + v.aborted,
+            c.retransmits + v.retransmits,
+            c.port_wraps,
+            c.port_conflicts,
+            c.port_exhausted,
+            v.time_wait_reused,
+            c.timers_stale + v.timers_stale,
+            c.holds_expired + v.holds_expired,
+            s.stack.client_sizes.timer_heap,
+            s.stack.client_sizes.table,
+            s.stack.server_sizes.timer_heap,
+            s.stack.server_sizes.table,
+            s.stack.lock_contended,
+            s.stack.lock_wait_ns,
+            s.stack.lock_wait_max_ns,
+        )?;
     }
     // A session that the guard refused is a failed session whatever the
     // criteria say, because the server side does not count it.
@@ -1038,6 +1095,127 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// The sum of one kernel socket counter over every queue of both arms of a
 /// lane (TRN-39).
+/// One line of what the stacks of every lane hold now and what they did so
+/// far (TRN-41), summed over the lanes. Counters are totals since the start,
+/// sizes are the values now. It reads every connection slot once, so the
+/// caller writes it once a second.
+fn stack_second(elapsed: Duration, m: &fps_datapath::Monitor) -> String {
+    use std::fmt::Write as _;
+    let stats = m.stats();
+    let states = m.states();
+    let sum = |f: &dyn Fn(&fps_datapath::LaneStats) -> u64| stats.iter().map(f).sum::<u64>();
+    let mut line = format!("fps-agent: stack second {:.3}", elapsed.as_secs_f64());
+    let mut put = |k: &str, v: u64| {
+        let _ = write!(line, " {k} {v}");
+    };
+    put("lanes", stats.len() as u64);
+    put("busy_passes", sum(&|s| s.lane_loop.busy_passes));
+    put("sleeps", sum(&|s| s.lane_loop.sleeps));
+    put(
+        "pass_max_us",
+        stats
+            .iter()
+            .map(|s| s.lane_loop.pass_max_us)
+            .max()
+            .unwrap_or(0),
+    );
+    put("slow_passes", sum(&|s| s.lane_loop.slow_passes));
+    put("lane_cpu_ns", sum(&|s| s.lane_loop.thread.cpu_ns));
+    put(
+        "lane_runq_wait_ns",
+        sum(&|s| s.lane_loop.thread.runq_wait_ns),
+    );
+    put("syn_retransmits", sum(&|s| s.client_host.syn_retransmits));
+    put(
+        "synack_retransmits",
+        sum(&|s| s.server_host.synack_retransmits),
+    );
+    put(
+        "syn_dropped_backlog",
+        sum(&|s| s.server_host.syn_dropped_backlog),
+    );
+    put(
+        "resets_sent",
+        sum(&|s| s.client_host.resets_sent + s.server_host.resets_sent),
+    );
+    put(
+        "aborted",
+        sum(&|s| s.client_host.aborted + s.server_host.aborted),
+    );
+    put(
+        "retransmits",
+        sum(&|s| s.client_host.retransmits + s.server_host.retransmits),
+    );
+    put("port_conflicts", sum(&|s| s.client_host.port_conflicts));
+    put("time_wait_reused", sum(&|s| s.server_host.time_wait_reused));
+    put(
+        "timers_stale",
+        sum(&|s| s.client_host.timers_stale + s.server_host.timers_stale),
+    );
+    put("lock_contended", sum(&|s| s.stack.lock_contended));
+    put("lock_wait_ns", sum(&|s| s.stack.lock_wait_ns));
+    put(
+        "lock_wait_max_ns",
+        stats
+            .iter()
+            .map(|s| s.stack.lock_wait_max_ns)
+            .max()
+            .unwrap_or(0),
+    );
+    put(
+        "handoff_dropped",
+        sum(&|s| s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped),
+    );
+    put(
+        "kernel_rx_dropped",
+        sum(&|s| kernel_sum(s, |k| k.rx_dropped)),
+    );
+    put(
+        "kernel_rx_ring_full",
+        sum(&|s| kernel_sum(s, |k| k.rx_ring_full)),
+    );
+    for (side, pick) in [
+        (
+            "client",
+            (|o: &fps_tcp_own::OwnState| o.client)
+                as fn(&fps_tcp_own::OwnState) -> fps_tcp_own::HostState,
+        ),
+        ("server", |o: &fps_tcp_own::OwnState| o.server),
+    ] {
+        let hs: Vec<_> = states.iter().map(pick).collect();
+        let z = |f: &dyn Fn(&fps_tcp_own::HostState) -> u64| hs.iter().map(f).sum::<u64>();
+        put(&format!("{side}_live"), z(&|h| h.sizes.live));
+        put(&format!("{side}_table"), z(&|h| h.sizes.table));
+        put(&format!("{side}_slots"), z(&|h| h.sizes.slots));
+        put(&format!("{side}_timer_heap"), z(&|h| h.sizes.timer_heap));
+        put(
+            &format!("{side}_backlog_pending"),
+            z(&|h| h.sizes.backlog_pending),
+        );
+        put(
+            &format!("{side}_accept_queued"),
+            z(&|h| h.sizes.accept_queued),
+        );
+        put(
+            &format!("{side}_accept_waiters"),
+            z(&|h| h.sizes.accept_waiters),
+        );
+        for (i, st) in fps_tcp_own::host::State::ALL.iter().enumerate() {
+            put(&format!("{side}_{}", st.name()), z(&|h| h.by_state[i]));
+        }
+    }
+    put("rss_kib", rss_kib().unwrap_or(0));
+    line
+}
+
+/// The resident size of this process in KiB, from `/proc/self/status`.
+fn rss_kib() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.split_whitespace().next()?.parse().ok())
+}
+
 fn kernel_sum(
     s: &fps_datapath::LaneStats,
     field: impl Fn(&fps_backend_afxdp::KernelCounters) -> u64,
