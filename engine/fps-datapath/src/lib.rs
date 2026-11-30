@@ -567,13 +567,16 @@ fn run_lane(
     sleep: Duration,
 ) {
     let mut empty = 0u32;
+    // This thread is the pumping thread of the stack: it holds the links of
+    // the stack for its whole life, so a pass takes no second lock (TRN-41).
+    let mut pumper = stack.pumper();
     while !stop.load(Ordering::Acquire) {
         let n = passes.fetch_add(1, Ordering::Relaxed);
         if n & (loopstat::SCHEDSTAT_EVERY - 1) == 0 {
             counters.read_thread();
         }
         let began = std::time::Instant::now();
-        if stack.pump_timed(began) {
+        if pumper.pump_timed(began) {
             counters.busy_pass(began);
             empty = 0;
         } else if empty < spin {
