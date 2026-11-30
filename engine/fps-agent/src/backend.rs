@@ -253,6 +253,103 @@ impl fmt::Display for BoundPort {
     }
 }
 
+/// The lane and stack settings that `fps-agent run` takes as flags for
+/// measurement (AGT-32): the lane spin passes, the lane idle sleep, the listen
+/// backlog, the retransmission timeout of the stack, and the most lanes.
+///
+/// The default of each field is the value that the agent used before the flags
+/// existed. The two stack and two lane fields are read from
+/// [`DatapathConfig::default`] and [`OwnConfig::default`], so the default of a
+/// field cannot drift from the library. A run with any other value is a
+/// diagnostic run, never a published or compared result, see [`Tuning::is_default`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tuning {
+    /// Empty passes that a lane thread spins before it sleeps
+    /// (`--lane-spin-passes`, `DatapathConfig::spin_passes`).
+    pub lane_spin_passes: u32,
+    /// How long a lane thread sleeps after the spin, in microseconds
+    /// (`--lane-idle-sleep-us`, `DatapathConfig::idle_sleep`).
+    pub lane_idle_sleep_us: u64,
+    /// The connections of a port that handshake or wait for an accept
+    /// (`--tcp-backlog`, `OwnConfig::backlog`).
+    pub tcp_backlog: usize,
+    /// The retransmission timeout of the stack before the first round trip
+    /// sample, in milliseconds (`--tcp-rto-ms`, `OwnConfig::rto_us`). It is the
+    /// timeout of a SYN and a SYN-ACK. The smallest timeout of an established
+    /// connection (`OwnConfig::min_rto_us`) is not changed.
+    pub tcp_rto_ms: u64,
+    /// The most lanes (`--lanes`, [`AfXdpSettings::lanes`]). 0 lets the lanes
+    /// follow the workers of the plan.
+    pub lanes: usize,
+}
+
+impl Default for Tuning {
+    /// Today's values: the defaults of the datapath and of the stack, and
+    /// lanes that follow the workers.
+    fn default() -> Self {
+        let datapath = DatapathConfig::default();
+        let own = OwnConfig::default();
+        Self {
+            lane_spin_passes: datapath.spin_passes,
+            lane_idle_sleep_us: u64::try_from(datapath.idle_sleep.as_micros())
+                .unwrap_or(u64::MAX),
+            tcp_backlog: own.backlog,
+            tcp_rto_ms: u64::try_from(own.rto_us / 1000).unwrap_or(0),
+            lanes: 0,
+        }
+    }
+}
+
+impl Tuning {
+    /// Whether every field holds today's value.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The settings of the stack of every lane with the fields of `self`
+    /// applied to `own`.
+    #[must_use]
+    pub fn apply_own(&self, mut own: OwnConfig) -> OwnConfig {
+        own.backlog = self.tcp_backlog;
+        own.rto_us = i64::try_from(self.tcp_rto_ms.saturating_mul(1000)).unwrap_or(i64::MAX);
+        own
+    }
+
+    /// `config` with the lane fields of `self` applied.
+    #[must_use]
+    pub fn apply_datapath(&self, mut config: DatapathConfig) -> DatapathConfig {
+        config.spin_passes = self.lane_spin_passes;
+        config.idle_sleep = Duration::from_micros(self.lane_idle_sleep_us);
+        config
+    }
+
+    /// The most lanes as the limit that [`lanes::plan_lanes`] takes.
+    fn lane_limit(&self) -> usize {
+        if self.lanes == 0 {
+            usize::MAX
+        } else {
+            self.lanes
+        }
+    }
+
+    /// The values in force as `key value` pairs, the text of the line that
+    /// the run writes at its start. `diagnostic` is 0 when every value is the
+    /// default.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "stack settings lane_spin_passes {} lane_idle_sleep_us {} tcp_backlog {} tcp_rto_ms {} lanes {} diagnostic {}",
+            self.lane_spin_passes,
+            self.lane_idle_sleep_us,
+            self.tcp_backlog,
+            self.tcp_rto_ms,
+            self.lanes,
+            u8::from(!self.is_default())
+        )
+    }
+}
+
 /// The settings of the AF_XDP backend.
 #[derive(Debug, Clone)]
 pub struct AfXdpSettings {
@@ -263,14 +360,28 @@ pub struct AfXdpSettings {
     /// The queue settings, which also choose the bind mode (the default asks
     /// for zero copy and falls back to copy mode).
     pub queue: QueueConfig,
+    /// The lane and stack settings for measurement (AGT-32). Its `lanes`
+    /// field is not read here: [`AfXdpSettings::lanes`] is, and
+    /// [`AfXdpSettings::from_tuning`] sets both.
+    pub tuning: Tuning,
 }
 
 impl Default for AfXdpSettings {
-    /// Lanes that follow the workers and the default queue settings.
+    /// Lanes that follow the workers, the default queue settings, and the
+    /// default lane and stack settings.
     fn default() -> Self {
+        Self::from_tuning(&Tuning::default())
+    }
+}
+
+impl AfXdpSettings {
+    /// The default queue settings with the lane and stack settings `tuning`.
+    #[must_use]
+    pub fn from_tuning(tuning: &Tuning) -> Self {
         Self {
-            lanes: 0,
+            lanes: tuning.lanes,
             queue: QueueConfig::default(),
+            tuning: tuning.clone(),
         }
     }
 }
@@ -631,13 +742,18 @@ fn own_config(l: &Layout<'_>) -> Result<OwnConfig, BackendError> {
 /// follow the leases inside the datapath (TRN-37), so the agent builds none,
 /// and the router of a leased host is a next hop that the datapath resolves,
 /// so a leasing pool turns the resolution on too.
-fn datapath_config(pools: &Pools, mut own: OwnConfig, seed: u64) -> DatapathConfig {
+fn datapath_config(
+    pools: &Pools,
+    mut own: OwnConfig,
+    seed: u64,
+    tuning: &Tuning,
+) -> DatapathConfig {
     let leasing = pools.client.pool.is_dhcp();
     let resolving =
         leasing || pools.client.pool.gateway().is_some() || pools.server.pool.gateway().is_some();
     own.resolve_next_hop = resolving;
-    DatapathConfig {
-        own,
+    tuning.apply_datapath(DatapathConfig {
+        own: tuning.apply_own(own),
         neighbors: resolving.then(NeighborConfig::default),
         dhcp: leasing.then(|| DhcpSettings {
             config: DhcpConfig {
@@ -647,7 +763,7 @@ fn datapath_config(pools: &Pools, mut own: OwnConfig, seed: u64) -> DatapathConf
             ..DhcpSettings::default()
         }),
         ..DatapathConfig::default()
-    }
+    })
 }
 
 /// Opens a port, and again for a short time while the kernel still holds the
@@ -775,7 +891,15 @@ pub fn start_af_xdp(
             )
         })
         .collect();
-    launch(&l, layout_of_lanes, queues, rx_only, ports, plan.seed)
+    launch(
+        &l,
+        layout_of_lanes,
+        queues,
+        rx_only,
+        ports,
+        plan.seed,
+        &settings.tuning,
+    )
 }
 
 /// Starts the datapath of a plan on queues that the caller opened, one pair
@@ -813,12 +937,37 @@ pub fn start_on_queues_with(
     queues: Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)>,
     rx_only: RxOnly,
 ) -> Result<AfXdpBackend, BackendError> {
+    start_on_queues_tuned(plan, sides, queues, rx_only, &Tuning::default())
+}
+
+/// As [`start_on_queues_with`], with the lane and stack settings `tuning`
+/// (AGT-32): the lane count is at most `tuning.lanes` when that is not 0.
+///
+/// # Errors
+///
+/// As [`start_on_queues`].
+pub fn start_on_queues_tuned(
+    plan: &Plan,
+    sides: Sides,
+    queues: Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)>,
+    rx_only: RxOnly,
+    tuning: &Tuning,
+) -> Result<AfXdpBackend, BackendError> {
     let l = layout(plan, sides)?;
     let mut queues = queues;
-    let layout_of_lanes = lanes::plan_lanes(plan, l.client, l.server, queues.len().max(1));
+    let limit = queues.len().max(1).min(tuning.lane_limit());
+    let layout_of_lanes = lanes::plan_lanes(plan, l.client, l.server, limit);
     // A plan with fewer lanes than queue pairs leaves the last pairs unused.
     queues.truncate(layout_of_lanes.lanes.len());
-    launch(&l, layout_of_lanes, queues, rx_only, Vec::new(), plan.seed)
+    launch(
+        &l,
+        layout_of_lanes,
+        queues,
+        rx_only,
+        Vec::new(),
+        plan.seed,
+        tuning,
+    )
 }
 
 /// Gives each lane of `layout_of_lanes` its slices, pairs each with its queues, and
@@ -830,6 +979,7 @@ fn launch(
     rx_only: RxOnly,
     ports: Vec<BoundPort>,
     plan_seed: u64,
+    tuning: &Tuning,
 ) -> Result<AfXdpBackend, BackendError> {
     let pools = Pools {
         client: slice_of(l.client)?,
@@ -867,7 +1017,7 @@ fn launch(
             pools,
         })
         .collect();
-    let config = datapath_config(&pools, own, plan_seed);
+    let config = datapath_config(&pools, own, plan_seed, tuning);
     let datapath = Arc::new(Datapath::start_on_queues(built, rx_only, config)?);
     // The lease phase ends before any traffic starts. It returns at once when
     // no pool leases. On a timeout the datapath stops with the error.
@@ -1246,7 +1396,7 @@ mod tests {
             server: slice_of(l.server).unwrap(),
             vlan: None,
         };
-        let config = datapath_config(&pools, own_config(&l).unwrap(), 42);
+        let config = datapath_config(&pools, own_config(&l).unwrap(), 42, &Tuning::default());
         let dhcp = config.dhcp.expect("the clients lease");
         assert_eq!(dhcp.config.seed, 42, "the seed of the run");
         assert!(
@@ -1261,7 +1411,7 @@ mod tests {
             server: slice_of(l.server).unwrap(),
             vlan: None,
         };
-        assert!(datapath_config(&pools, own_config(&l).unwrap(), 42)
+        assert!(datapath_config(&pools, own_config(&l).unwrap(), 42, &Tuning::default())
             .dhcp
             .is_none());
     }
@@ -1396,7 +1546,7 @@ mod tests {
                 server: slice_of(l.server).unwrap(),
                 vlan: l.vlan,
             };
-            datapath_config(&pools, own_config(&l).unwrap(), 7)
+            datapath_config(&pools, own_config(&l).unwrap(), 7, &Tuning::default())
         };
         assert!(off.neighbors.is_none() && !off.own.resolve_next_hop);
         p.host_pools[0].gateway = "fd00:1::ffff".into();
@@ -1410,7 +1560,7 @@ mod tests {
             pools.client.pool.gateway(),
             Some("fd00:1::ffff".parse().unwrap())
         );
-        let on = datapath_config(&pools, own_config(&l).unwrap(), 7);
+        let on = datapath_config(&pools, own_config(&l).unwrap(), 7, &Tuning::default());
         assert_eq!(on.neighbors, Some(NeighborConfig::default()));
         assert!(on.own.resolve_next_hop);
     }
@@ -1690,7 +1840,7 @@ mod tests {
                 server: slice_of(l.server).unwrap(),
                 vlan: l.vlan,
             };
-            let config = datapath_config(&pools, own_config(&l).unwrap(), 7);
+            let config = datapath_config(&pools, own_config(&l).unwrap(), 7, &Tuning::default());
             assert_eq!(config.neighbors.is_some(), on, "{what}");
             assert_eq!(config.own.resolve_next_hop, on, "{what}");
             if on {
@@ -2088,5 +2238,209 @@ mod tests {
             ]
         );
         let _ = started.stop();
+    }
+
+    // ---- AGT-32: the flags are measurement settings, and no flag is main ----
+
+    /// The datapath settings of main before the flags: the two lines of the
+    /// literal that `datapath_config` held.
+    fn main_datapath_config(pools: &Pools, own: OwnConfig, seed: u64) -> DatapathConfig {
+        let leasing = pools.client.pool.is_dhcp();
+        let resolving = leasing
+            || pools.client.pool.gateway().is_some()
+            || pools.server.pool.gateway().is_some();
+        let mut own = own;
+        own.resolve_next_hop = resolving;
+        DatapathConfig {
+            own,
+            neighbors: resolving.then(NeighborConfig::default),
+            dhcp: leasing.then(|| DhcpSettings {
+                config: DhcpConfig {
+                    seed,
+                    ..DhcpConfig::default()
+                },
+                ..DhcpSettings::default()
+            }),
+            ..DatapathConfig::default()
+        }
+    }
+
+    fn pools_of(p: &Plan) -> (Pools, OwnConfig) {
+        let l = layout(p, Sides::Both).unwrap();
+        let pools = Pools {
+            client: slice_of(l.client).unwrap(),
+            server: slice_of(l.server).unwrap(),
+            vlan: l.vlan,
+        };
+        (pools, own_config(&l).unwrap())
+    }
+
+    #[test]
+    fn without_a_flag_the_settings_equal_those_of_main() {
+        let tuning = Tuning::default();
+        assert!(tuning.is_default());
+        // The values of main, written out.
+        assert_eq!(tuning.lane_spin_passes, 256);
+        assert_eq!(tuning.lane_idle_sleep_us, 30);
+        assert_eq!(tuning.tcp_backlog, 4096);
+        assert_eq!(tuning.tcp_rto_ms, 200);
+        assert_eq!(tuning.lanes, 0);
+
+        let mut p = plan();
+        p.host_pools[0].os_profile = "windows11".into();
+        p.host_pools[1].os_profile = "macos14".into();
+        for leasing in [false, true] {
+            let mut p = p.clone();
+            if leasing {
+                p.host_pools[0].dhcp4 = Some(crate::plan::Dhcp4 {});
+                p.host_pools[0].ipv4_prefix.clear();
+            }
+            let (pools, own) = pools_of(&p);
+            let main = main_datapath_config(&pools, own.clone(), 7);
+            let now = datapath_config(&pools, own, 7, &tuning);
+            assert_eq!(now.own, main.own, "the stack settings");
+            assert_eq!(format!("{now:?}"), format!("{main:?}"), "the datapath settings");
+            assert_eq!(now.own.backlog, 4096);
+            assert_eq!(now.own.rto_us, 200_000);
+            assert_eq!(now.own.min_rto_us, 200_000);
+            assert_eq!(now.spin_passes, 256);
+            assert_eq!(now.idle_sleep, Duration::from_micros(30));
+        }
+
+        // The lanes: no flag leaves the limit of main, and `start_on_queues`
+        // is the call without a tuning.
+        assert_eq!(AfXdpSettings::default().lanes, 0);
+        assert_eq!(tuning.lane_limit(), usize::MAX);
+        assert_eq!(AfXdpSettings::default().tuning, tuning);
+        let p = plan();
+        let queues = || -> Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)> {
+            (0..2)
+                .map(|_| {
+                    let (c, s) = fps_backend_afxdp::memory::frame_pair(64, 1600);
+                    (Box::new(c) as Box<dyn FrameIo>, Box::new(s) as Box<dyn FrameIo>)
+                })
+                .collect()
+        };
+        let a = start_on_queues(&p, Sides::Both, queues()).unwrap();
+        let b = start_on_queues_tuned(&p, Sides::Both, queues(), RxOnly::default(), &tuning)
+            .unwrap();
+        assert_eq!(a.lane_layout().lanes.len(), b.lane_layout().lanes.len());
+        let _ = (a.stop(), b.stop());
+    }
+
+    #[test]
+    fn each_flag_changes_its_one_field() {
+        let (pools, own) = pools_of(&plan());
+        let base = datapath_config(&pools, own.clone(), 7, &Tuning::default());
+        let with = |f: &dyn Fn(&mut Tuning)| {
+            let mut t = Tuning::default();
+            f(&mut t);
+            assert!(!t.is_default());
+            datapath_config(&pools, own.clone(), 7, &t)
+        };
+
+        let c = with(&|t| t.lane_spin_passes = 32);
+        assert_eq!(c.spin_passes, 32);
+        let mut expect = base.clone();
+        expect.spin_passes = 32;
+        assert_eq!(format!("{c:?}"), format!("{expect:?}"));
+        assert_eq!(c.own, base.own);
+
+        let c = with(&|t| t.lane_idle_sleep_us = 500);
+        assert_eq!(c.idle_sleep, Duration::from_micros(500));
+        let mut expect = base.clone();
+        expect.idle_sleep = Duration::from_micros(500);
+        assert_eq!(format!("{c:?}"), format!("{expect:?}"));
+        assert_eq!(c.own, base.own);
+
+        let c = with(&|t| t.tcp_backlog = 16_384);
+        let mut expect = base.own.clone();
+        expect.backlog = 16_384;
+        assert_eq!(c.own, expect);
+        assert_eq!(format!("{c:?}"), format!("{base:?}"));
+
+        let c = with(&|t| t.tcp_rto_ms = 1000);
+        let mut expect = base.own.clone();
+        expect.rto_us = 1_000_000;
+        assert_eq!(c.own, expect, "only the initial timeout, min_rto_us stays");
+        assert_eq!(c.own.min_rto_us, 200_000);
+        assert_eq!(format!("{c:?}"), format!("{base:?}"));
+
+        // The lanes flag moves the limit and nothing else.
+        let t = Tuning {
+            lanes: 3,
+            ..Tuning::default()
+        };
+        assert!(!t.is_default());
+        assert_eq!(t.lane_limit(), 3);
+        assert_eq!(AfXdpSettings::from_tuning(&t).lanes, 3);
+        let c = datapath_config(&pools, own, 7, &t);
+        assert_eq!(c.own, base.own);
+        assert_eq!(format!("{c:?}"), format!("{base:?}"));
+    }
+
+    #[test]
+    fn the_lanes_flag_limits_the_lanes_of_a_datapath_on_queues() {
+        use crate::plan::{HostRangePlan, WorkerPlan, WorkerRate};
+        let mut p = plan();
+        p.workers = (0..4u32)
+            .map(|w| WorkerPlan {
+                worker_id: w,
+                hosts: vec![
+                    HostRangePlan {
+                        pool: "clients".into(),
+                        offset: 2 * w,
+                        count: 2,
+                    },
+                    HostRangePlan {
+                        pool: "servers".into(),
+                        offset: 2 * w,
+                        count: 2,
+                    },
+                ],
+                rates: vec![WorkerRate::default()],
+                ..WorkerPlan::default()
+            })
+            .collect();
+        let queues = || -> Vec<(Box<dyn FrameIo>, Box<dyn FrameIo>)> {
+            (0..4)
+                .map(|_| {
+                    let (c, s) = fps_backend_afxdp::memory::frame_pair(64, 1600);
+                    (Box::new(c) as Box<dyn FrameIo>, Box::new(s) as Box<dyn FrameIo>)
+                })
+                .collect()
+        };
+        let lanes_with = |lanes: usize| {
+            let t = Tuning {
+                lanes,
+                ..Tuning::default()
+            };
+            let b = start_on_queues_tuned(&p, Sides::Both, queues(), RxOnly::default(), &t)
+                .unwrap();
+            let n = b.lane_layout().lanes.len();
+            let _ = b.stop();
+            n
+        };
+        assert_eq!(lanes_with(0), 4, "no flag: one lane per worker");
+        assert_eq!(lanes_with(2), 2);
+        assert_eq!(lanes_with(1), 1);
+        assert_eq!(lanes_with(9), 4, "more than the queues give changes nothing");
+    }
+
+    #[test]
+    fn the_start_line_lists_the_values_in_force() {
+        assert_eq!(
+            Tuning::default().line(),
+            "stack settings lane_spin_passes 256 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
+        );
+        let t = Tuning {
+            lane_spin_passes: 32,
+            lanes: 6,
+            ..Tuning::default()
+        };
+        assert_eq!(
+            t.line(),
+            "stack settings lane_spin_passes 32 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 6 diagnostic 1"
+        );
     }
 }
