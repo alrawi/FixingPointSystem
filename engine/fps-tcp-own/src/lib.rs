@@ -675,11 +675,17 @@ impl OwnStack {
         }
     }
 
-    fn session(&self, side: Side, handle: (u32, u32)) -> OwnSession {
+    fn session(
+        &self,
+        side: Side,
+        handle: (u32, u32),
+        addrs: (SocketAddr, SocketAddr),
+    ) -> OwnSession {
         OwnSession {
             shared: Arc::clone(&self.shared),
             side,
             handle: Some(handle),
+            addrs,
         }
     }
 }
@@ -794,10 +800,17 @@ impl OwnStack {
                 let handle = inner
                     .endpoint(Side::Client)
                     .open(local, remote, port, now)?;
+                // The connection exists now, so its two addresses are read
+                // under this lock and the session keeps them (TRN-41).
+                let addrs = inner
+                    .endpoint(Side::Client)
+                    .addrs(handle.0, handle.1)
+                    .ok_or_else(not_connected)?;
                 stack.shared.kick(&inner);
-                handle
+                (handle, addrs)
             };
-            let session = stack.session(Side::Client, handle);
+            let (handle, addrs) = handle;
+            let session = stack.session(Side::Client, handle, addrs);
             std::future::poll_fn(|cx| {
                 let mut inner = stack.shared.lock();
                 match inner
@@ -823,7 +836,7 @@ impl OwnStack {
                 port,
                 ticket: None,
             };
-            let handle = std::future::poll_fn(|cx| {
+            let (handle, addrs) = std::future::poll_fn(|cx| {
                 let mut inner = stack.shared.lock();
                 let mut ticket = guard.ticket;
                 let result = inner
@@ -831,13 +844,20 @@ impl OwnStack {
                     .accept(port, &mut ticket, cx.waker());
                 guard.ticket = ticket;
                 match result {
-                    Ok(Some(handle)) => Poll::Ready(Ok(handle)),
+                    // The addresses are read in the lock that took the
+                    // session off the queue, so the hub takes the lock of the
+                    // stack once for an accepted session (TRN-41).
+                    Ok(Some(handle)) => match inner.endpoint(Side::Server).addrs(handle.0, handle.1)
+                    {
+                        Some(addrs) => Poll::Ready(Ok((handle, addrs))),
+                        None => Poll::Ready(Err(not_connected())),
+                    },
                     Ok(None) => Poll::Pending,
                     Err(error) => Poll::Ready(Err(error)),
                 }
             })
             .await?;
-            Ok(stack.session(Side::Server, handle))
+            Ok(stack.session(Side::Server, handle, addrs))
         }
     }
 
@@ -911,6 +931,10 @@ pub struct OwnSession {
     shared: Arc<Shared>,
     side: Side,
     handle: Option<(u32, u32)>,
+    /// The local and the peer address, read once when the session was
+    /// accepted or connected, so that asking for them takes no lock of the
+    /// stack (TRN-41). A connection never changes them.
+    addrs: (SocketAddr, SocketAddr),
 }
 
 impl std::fmt::Debug for OwnSession {
@@ -949,12 +973,8 @@ impl OwnSession {
     }
 
     fn addrs(&self) -> io::Result<(SocketAddr, SocketAddr)> {
-        let (id, gen) = self.handle.ok_or_else(not_connected)?;
-        let mut inner = self.shared.lock();
-        inner
-            .endpoint(self.side)
-            .addrs(id, gen)
-            .ok_or_else(not_connected)
+        self.handle.ok_or_else(not_connected)?;
+        Ok(self.addrs)
     }
 }
 
@@ -1036,5 +1056,60 @@ impl Drop for OwnSession {
             inner.endpoint(self.side).drop_app(id, gen, now);
             self.shared.kick(&inner);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    /// TRN-41: the hub asked a session for its addresses under the lock of
+    /// the stack, which a busy lane holds. The addresses are known at accept
+    /// and connect, so asking takes no lock.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_addresses_of_a_session_need_no_lock_of_the_stack() {
+        let stack = OwnStack::default();
+        stack.listen(8080).expect("listen");
+        let driver = stack.clone();
+        let task = tokio::spawn(async move { driver.drive().await });
+        let (client, server) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(stack.connect(8080), stack.accept(8080))
+        })
+        .await
+        .expect("the handshake finishes");
+        let (client, server) = (client.expect("connect"), server.expect("accept"));
+        task.abort();
+
+        let held = stack.shared.inner.lock().expect("the lock");
+        let (done, answer) = mpsc::channel();
+        let asked = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let all = (
+                    client.local_addr(),
+                    client.peer_addr(),
+                    server.local_addr(),
+                    server.peer_addr(),
+                );
+                let _ = done.send(all);
+            });
+            let got = answer.recv_timeout(Duration::from_secs(2));
+            // Release the lock before the scope joins, so a failure shows as
+            // the assertion below and not as a hang.
+            drop(held);
+            got
+        });
+        let (cl, cp, sl, sp) = asked.expect("the addresses were returned while the lock was held");
+        let (cl, cp, sl, sp) = (
+            cl.expect("client local"),
+            cp.expect("client peer"),
+            sl.expect("server local"),
+            sp.expect("server peer"),
+        );
+        assert_eq!((cl, cp), (sp, sl));
+        assert_eq!(cp.port(), 8080);
+        assert!(cl.port() >= 10_000, "an ephemeral port, got {cl}");
     }
 }
