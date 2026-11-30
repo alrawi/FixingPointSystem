@@ -641,7 +641,35 @@ def compare_backends(
 
 
 def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Compares the backends with each other and with the T1 targets."""
+    """Compares the backends with each other and with the T1 targets.
+
+    A diagnostic document (a run with agent flags, AGT-32) is listed under `diagnostic`
+    and has no compared level, no sustained level, no ratio and no verdict.
+    """
+    diagnostic = {
+        b: (d.get("options") or {}).get("agent_flags") or {}
+        for b, d in docs.items()
+        if d.get("diagnostic")
+    }
+    all_docs = docs
+    docs = {b: d for b, d in docs.items() if not d.get("diagnostic")}
+    if not docs:
+        some = next(iter(all_docs.values()))
+        return {
+            "format": "fps-qa06-summary/v1",
+            "diagnostic": diagnostic,
+            "measured_vcpus": some["host"]["vcpus"],
+            "t1_vcpus": defs.T1_VCPUS,
+            "memory": [],
+            "t1_memory": None,
+            "rows": [],
+            "one_worker_rows": [],
+            "steady": [],
+            "held_120s": {},
+            "connect_timeouts": {},
+            "suspects": {},
+            "queues": [],
+        }
     some = next(iter(docs.values()))
     vcpus = some["host"]["vcpus"]
     rows = []
@@ -691,11 +719,28 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "connect_timeouts": {b: timeout_failures(d) for b, d in docs.items()},
         "suspects": {b: suspects(d) for b, d in docs.items()},
         "queues": queue_rows(docs),
+        "diagnostic": diagnostic,
     }
 
 
 def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> str:
     """The summary table, in Markdown, with the notes that a reader needs."""
+    if summ.get("diagnostic"):
+        flags = ", ".join(
+            f"{name}={value}"
+            for b in sorted(summ["diagnostic"])
+            for name, value in summ["diagnostic"][b].items()
+        )
+        head = f"DIAGNOSTIC RUN, NOT A RESULT: agent flags {flags}\n\n"
+        if not summ["rows"] and not summ["one_worker_rows"]:
+            return (
+                head
+                + "# QA-06 benchmark summary\n\nNo level of a diagnostic run is compared.\n"
+            )
+        return head + render_markdown(
+            {b: d for b, d in docs.items() if not d.get("diagnostic")},
+            {**summ, "diagnostic": {}},
+        )
     some = next(iter(docs.values()))
     host = some["host"]
     lines = [

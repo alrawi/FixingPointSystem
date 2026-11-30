@@ -21,7 +21,7 @@ levels that a refining pass carried from its first pass (it finds them in the
 `carried_from` directory of the record, or in any given OUTDIR). The 120 s runs
 also go to steady120/<backend>/ with their plan and their snapshot lines, gzipped.
 
-It commits nothing. A smoke run is refused.
+It commits nothing. A smoke run and a diagnostic run (agent flags, AGT-32) are refused.
 """
 
 from __future__ import annotations
@@ -193,6 +193,10 @@ def read_documents(
             doc = json.loads(path.read_text(encoding="utf-8"))
             if doc.get("smoke"):
                 raise PublishError(f"{path} is a smoke run, which is not a result")
+            if doc.get("diagnostic"):
+                raise PublishError(
+                    f"{path} is a diagnostic run (agent flags), which is never published"
+                )
             parts.setdefault(backend, []).append((doc, outdir))
     if not parts:
         raise PublishError("no kernel.json or af_xdp.json in the given directories")

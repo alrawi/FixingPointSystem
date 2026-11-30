@@ -96,6 +96,17 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Agent settings for measurement (AGT-32). A run with any of them is diagnostic.
+AGENT_FLAGS = (
+    "lane-spin-passes",
+    "lane-idle-sleep-us",
+    "tcp-backlog",
+    "tcp-rto-ms",
+    "lanes",
+)
+AGENT_FLAG = re.compile(r"(?P<name>[a-z-]+)=(?P<value>\d+)")
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else "")
     p.add_argument("outdir", type=Path)
@@ -205,6 +216,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="passed to the agent as --memory-limit (default: the agent's own default)",
     )
     p.add_argument(
+        "--agent-flag",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help=(
+            "diagnostic (AGT-32): pass --NAME VALUE to every AF_XDP agent process. NAME is one of "
+            + ", ".join(AGENT_FLAGS)
+            + ". A run with it is marked diagnostic and is never compared or published"
+        ),
+    )
+    p.add_argument(
         "--server-linger",
         type=int,
         default=0,
@@ -256,6 +278,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             p.error("--refine reads another OUTDIR than the one it writes")
     if args.memory_limit is not None and not MEMORY_LIMIT.fullmatch(args.memory_limit):
         p.error("--memory-limit is auto, off, or a size such as 512M or 4G")
+    flags: dict[str, str] = {}
+    for item in args.agent_flag:
+        m = AGENT_FLAG.fullmatch(item)
+        if m is None or m["name"] not in AGENT_FLAGS:
+            p.error(
+                f"--agent-flag {item!r}: NAME=VALUE with NAME one of {', '.join(AGENT_FLAGS)} and VALUE digits"
+            )
+        if m["name"] in flags:
+            p.error(f"--agent-flag {m['name']} is given twice")
+        flags[m["name"]] = m["value"]
+    if flags and backends_of(args) != ["af_xdp"]:
+        p.error("--agent-flag needs --backends af_xdp")
+    args.agent_flags = flags
     return args
 
 
@@ -469,6 +504,12 @@ def backend_plan(
     if args.refine is None:
         return BackendPlan(plan_items(args, names, ladder, single, timing, workers), [])
     prev = refine.load_previous(args.refine.resolve(), backend)
+    prev_flags = (prev.get("options") or {}).get("agent_flags") or {}
+    if prev_flags != args.agent_flags:
+        raise SystemExit(
+            f"qa06: --refine {args.refine}: its agent flags {prev_flags} differ from this run's "
+            f"{args.agent_flags}, so a diagnostic ladder never refines a published one"
+        )
     carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.sustain))
     benches = [b for b in args.refine_benchmarks.split(",") if b]
     plans = refine.plan_backend({"runs": carried}, benches)
@@ -494,11 +535,14 @@ def agent_argv(
     side: str,
     linger: int,
     memory_limit: str | None = None,
+    agent_flags: dict[str, str] | None = None,
 ) -> list[str]:
     argv = [str(agent), "run", "--plan", str(plan), "--modules", str(modules),
             "--side", side, "--linger", str(linger)]  # fmt: skip
     if memory_limit is not None:
         argv += ["--memory-limit", memory_limit]
+    for name, value in (agent_flags or {}).items():
+        argv += ["--" + name, value]
     return argv
 
 
@@ -574,7 +618,13 @@ def run_level(
             files[side] = (out, log)
             side_linger = linger if side == "server" else defs.CLIENT_LINGER
             argv = agent_argv(
-                args.agent, plan_path, modules, side, side_linger, args.memory_limit
+                args.agent,
+                plan_path,
+                modules,
+                side,
+                side_linger,
+                args.memory_limit,
+                args.agent_flags if backend == "af_xdp" else None,
             )
             prefix = (
                 layout.prefix("server" if side == "server" else "client")
@@ -920,7 +970,13 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
                     linger_of(args) if side == "server" else defs.CLIENT_LINGER
                 )
                 argv = agent_argv(
-                    args.agent, path, modules, side, side_linger, args.memory_limit
+                    args.agent,
+                    path,
+                    modules,
+                    side,
+                    side_linger,
+                    args.memory_limit,
+                    args.agent_flags if backend == "af_xdp" else None,
                 )
                 print("  " + where + " ".join(argv))
         extra_worst = 0
@@ -1061,7 +1117,8 @@ def main(argv: list[str]) -> int:
                 {"bound_modes": list(unique.values()), "workers": workers,
                  "timing": {"ramp": timing.ramp, "steady": timing.steady, "drain": timing.drain},
                  "smoke": args.smoke,
-                 "options": {"repeat": args.repeat, "repeat_only": args.repeat_only,
+                 "diagnostic": bool(args.agent_flags),
+                 "options": {"agent_flags": args.agent_flags, "repeat": args.repeat, "repeat_only": args.repeat_only,
                              "one_worker": args.one_worker, "sustain": args.sustain,
                              "preset": args.preset, "memory_limit": args.memory_limit,
                              "refine": str(args.refine) if args.refine else None,

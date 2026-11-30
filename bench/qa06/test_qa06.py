@@ -2407,3 +2407,100 @@ def test_publish_names_the_bug_at_every_killed_level(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     assert publish.main([str(out), str(plain)]) == 0
     assert "bug #" not in (plain / "README.md").read_text(encoding="utf-8")
+
+
+# ---- agent flags for measurement, diagnostic runs (AGT-32) ------------------
+
+
+def test_agent_flags_parse_and_are_checked() -> None:
+    base = ["out", "--dry-run", "--no-net"]
+    args = qa06.parse_args(
+        base
+        + [
+            "--backends",
+            "af_xdp",
+            "--agent-flag",
+            "lane-spin-passes=32",
+            "--agent-flag",
+            "tcp-rto-ms=1000",
+        ]
+    )
+    assert args.agent_flags == {"lane-spin-passes": "32", "tcp-rto-ms": "1000"}
+    assert qa06.parse_args(base + ["--backends", "af_xdp"]).agent_flags == {}
+    for bad in (
+        ["--backends", "af_xdp", "--agent-flag", "spin=32"],
+        ["--backends", "af_xdp", "--agent-flag", "lanes=two"],
+        ["--backends", "af_xdp", "--agent-flag", "lanes=2", "--agent-flag", "lanes=3"],
+        ["--backends", "kernel,af_xdp", "--agent-flag", "lanes=2"],
+        ["--agent-flag", "lanes=2"],
+    ):
+        with pytest.raises(SystemExit):
+            qa06.parse_args(base + bad)
+
+
+def test_agent_argv_without_flags_is_unchanged_and_with_flags_ends_with_them() -> None:
+    plain = qa06.agent_argv(Path("agent"), Path("p.json"), Path("m"), "both", 2)
+    assert plain == [
+        "agent",
+        "run",
+        "--plan",
+        "p.json",
+        "--modules",
+        "m",
+        "--side",
+        "both",
+        "--linger",
+        "2",
+    ]
+    assert (
+        qa06.agent_argv(Path("agent"), Path("p.json"), Path("m"), "both", 2, None, {})
+        == plain
+    )
+    flagged = qa06.agent_argv(
+        Path("agent"),
+        Path("p.json"),
+        Path("m"),
+        "both",
+        2,
+        "2G",
+        {"lane-spin-passes": "32"},
+    )
+    assert flagged[-4:] == ["--memory-limit", "2G", "--lane-spin-passes", "32"]
+
+
+def test_runner_passes_agent_flags_and_marks_the_run_diagnostic(tmp_path: Path) -> None:
+    script = (
+        "#!/usr/bin/env python3\nimport sys\n"
+        f"sys.stdout.write({run_text()!r})\n"
+        "sys.stderr.write('fps-agent: argv ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "sys.stderr.write('fps-agent: verdict pass\\n')\n"
+    )
+    agent = tmp_path / "agent"
+    agent.write_text(script, encoding="utf-8")
+    agent.chmod(0o755)
+    common = ["--agent", str(agent), "--no-net", "--workers", "2", "--backends", "af_xdp",
+              "--benchmarks", "session_rate", "--levels", "session_rate=1000", "--max-extensions", "0"]  # fmt: skip
+    out = tmp_path / "diag"
+    assert qa06.main([str(out), *common, "--agent-flag", "lane-spin-passes=32"]) == 0
+    doc = json.loads((out / "af_xdp.json").read_text(encoding="utf-8"))
+    assert doc["diagnostic"] is True and doc["options"]["agent_flags"] == {
+        "lane-spin-passes": "32"
+    }
+    logs = "".join(p.read_text(encoding="utf-8") for p in out.rglob("*.log"))
+    assert "--lane-spin-passes 32" in logs
+    md = (out / "summary.md").read_text(encoding="utf-8")
+    assert md.startswith(
+        "DIAGNOSTIC RUN, NOT A RESULT: agent flags lane-spin-passes=32"
+    )
+    summ = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert (
+        summ["diagnostic"] == {"af_xdp": {"lane-spin-passes": "32"}}
+        and summ["rows"] == []
+    )
+    assert publish.main([str(out), str(tmp_path / "pub")]) != 0
+    plain = tmp_path / "plain"
+    assert qa06.main([str(plain), *common]) == 0
+    doc = json.loads((plain / "af_xdp.json").read_text(encoding="utf-8"))
+    assert doc["diagnostic"] is False and doc["options"]["agent_flags"] == {}
+    logs = "".join(p.read_text(encoding="utf-8") for p in plain.rglob("*.log"))
+    assert "--lane-spin-passes" not in logs
