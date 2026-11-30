@@ -20,4 +20,4 @@
   - The X25519 exchange is not affected.
   - No secret or trust decision depends on these keys, and the agent's control channel uses rustls and ring.
 - **No serial backend pin.** It cannot clear the advisory, the stable compiler already is the workaround, and a `RUSTFLAGS` set in the environment would replace it without notice.
-- **Owner's answer:** pending.
+- **Owner's answer:** approved on 2026-11-30 ("approve #784").
