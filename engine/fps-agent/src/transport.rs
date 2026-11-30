@@ -97,6 +97,74 @@ const PENDING_MAX: usize = 256;
 const EPHEMERAL_FIRST: u32 = 32_768;
 const EPHEMERAL_COUNT: u32 = 28_000;
 
+/// What the hub did, for the `stack second` line of the agent (AGT-32).
+///
+/// The counters are totals since the transport started and count TCP sessions
+/// only. The two maxima cover one second: [`DatapathTransport::take_hub_figures`]
+/// returns them and starts the next second. Every update is one relaxed atomic
+/// operation, so the hub thread pays a few nanoseconds for each session.
+#[derive(Debug, Default)]
+pub struct HubStats {
+    routed: AtomicU64,
+    reset_queue_full: AtomicU64,
+    reset_no_call: AtomicU64,
+    queue_depth_max: AtomicU64,
+    lag_max_us: AtomicU64,
+}
+
+/// The hub figures of one second, from [`DatapathTransport::take_hub_figures`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HubFigures {
+    /// TCP sessions handed to the queue of a call, since the start.
+    pub routed: u64,
+    /// TCP sessions reset because the queue of the call that holds their host
+    /// was full (or its call had gone), since the start.
+    pub reset_queue_full: u64,
+    /// TCP sessions reset because no call took them: the ones whose grace
+    /// ended, and the ones that the port could not park (its park was full),
+    /// since the start.
+    pub reset_no_call: u64,
+    /// The deepest queue of a call that a routed session found, in the second.
+    pub queue_depth_max: u64,
+    /// The largest delay of a timer of 1 ms on the hub runtime, in
+    /// microseconds, in the second. A hub thread that a task blocks shows it.
+    pub lag_max_us: u64,
+    /// The time that the hub runtime spent in tasks, in nanoseconds, since the
+    /// start.
+    pub busy_ns: u64,
+}
+
+impl HubStats {
+    fn depth(&self, depth: usize) {
+        self.queue_depth_max
+            .fetch_max(depth as u64, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> (u64, u64) {
+        (
+            self.queue_depth_max.swap(0, Ordering::Relaxed),
+            self.lag_max_us.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+
+/// The delay that a timer of this length is measured against.
+const LAG_TICK: Duration = Duration::from_millis(1);
+
+/// A task of the hub runtime that sleeps [`LAG_TICK`] in a loop and records
+/// the largest time that a sleep took beyond it. A thread of the hub that a
+/// long task blocks wakes the timer late, so the figure is the stall of the
+/// thread as the accept and routing tasks see it.
+async fn measure_lag(stats: Arc<HubStats>) {
+    loop {
+        let began = Instant::now();
+        tokio::time::sleep(LAG_TICK).await;
+        let late = began.elapsed().saturating_sub(LAG_TICK);
+        let us = u64::try_from(late.as_micros()).unwrap_or(u64::MAX);
+        stats.lag_max_us.fetch_max(us, Ordering::Relaxed);
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A critical section here only pushes, removes, or reads whole values, so a
     // panic in another one leaves the data consistent.
@@ -162,6 +230,8 @@ struct Port<T> {
     /// Ends the task of the hub that serves the port.
     close: Notify,
     registry: Weak<Registry<T>>,
+    /// The figures of the hub, for the ports that are counted (TCP).
+    stats: Option<Arc<HubStats>>,
 }
 
 type Ports<T> = Mutex<HashMap<u16, Arc<Port<T>>>>;
@@ -207,7 +277,12 @@ impl<T> Port<T> {
             for (at, host, item) in std::mem::take(&mut state.pending) {
                 if hosts.contains(&host) {
                     match tx.try_send(Ok(item)) {
-                        Ok(()) => continue,
+                        Ok(()) => {
+                            if let Some(stats) = &self.stats {
+                                stats.routed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            continue;
+                        }
                         Err(e) => {
                             if let Ok(item) = e.into_inner() {
                                 rest.push_back((at, host, item));
@@ -237,15 +312,30 @@ impl<T> Port<T> {
         let mut state = lock(&self.state);
         let Some(sub) = state.subs.iter().find(|s| s.hosts.contains(&host)) else {
             if self.grace.is_zero() || state.pending.len() >= PENDING_MAX {
+                if let Some(stats) = &self.stats {
+                    stats.reset_no_call.fetch_add(1, Ordering::Relaxed);
+                }
                 return Err(item);
             }
             state.pending.push_back((Instant::now(), host, item));
             return Ok(());
         };
         match sub.tx.try_send(Ok(item)) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                if let Some(stats) = &self.stats {
+                    stats.routed.fetch_add(1, Ordering::Relaxed);
+                    stats.depth(sub.tx.max_capacity() - sub.tx.capacity());
+                }
+                Ok(())
+            }
             // A refused send holds the `Ok` that was sent.
-            Err(e) => e.into_inner().map_or(Ok(()), Err),
+            Err(e) => {
+                if let Some(stats) = &self.stats {
+                    stats.reset_queue_full.fetch_add(1, Ordering::Relaxed);
+                    stats.depth(sub.tx.max_capacity() - sub.tx.capacity());
+                }
+                e.into_inner().map_or(Ok(()), Err)
+            }
         }
     }
 
@@ -265,6 +355,11 @@ impl<T> Port<T> {
             }
         }
         let next = state.pending.front().map(|(at, _, _)| *at + self.grace);
+        if let Some(stats) = &self.stats {
+            stats
+                .reset_no_call
+                .fetch_add(expired.len() as u64, Ordering::Relaxed);
+        }
         (expired, next)
     }
 
@@ -425,22 +520,28 @@ fn serve_udp(
 // The hub: a runtime on a thread of its own
 // ---------------------------------------------------------------------------
 
+/// The name of the hub thread, which the agent finds in `/proc/self/task`.
+pub const HUB_THREAD: &str = "fps-dp-hub";
+
 struct Hub {
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Hub {
-    fn start() -> io::Result<(Handle, Self)> {
+    /// Starts the hub thread and, on its runtime, the task that measures the
+    /// lag of its timer into `stats`.
+    fn start(stats: Arc<HubStats>) -> io::Result<(Handle, Self)> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         let handle = runtime.handle().clone();
         let (stop, stopped) = oneshot::channel::<()>();
         let thread = std::thread::Builder::new()
-            .name("fps-dp-hub".to_owned())
+            .name(HUB_THREAD.to_owned())
             .spawn(move || {
                 runtime.block_on(async {
+                    tokio::spawn(measure_lag(stats));
                     let _ = stopped.await;
                 });
                 // Dropping the runtime drops the tasks, so every datapath
@@ -585,6 +686,7 @@ struct Inner {
     ids: AtomicU64,
     ephemeral: AtomicU32,
     leases: Option<LeaseMap>,
+    stats: Arc<HubStats>,
 }
 
 impl Drop for Inner {
@@ -633,7 +735,8 @@ impl DatapathTransport {
     }
 
     fn build(datapath: Arc<Datapath>, leases: Option<LeaseMap>) -> io::Result<Self> {
-        let (handle, hub) = Hub::start()?;
+        let stats = Arc::new(HubStats::default());
+        let (handle, hub) = Hub::start(Arc::clone(&stats))?;
         Ok(Self {
             inner: Arc::new(Inner {
                 connector: datapath.connector(),
@@ -649,6 +752,7 @@ impl DatapathTransport {
                 ids: AtomicU64::new(0),
                 ephemeral: AtomicU32::new(0),
                 leases,
+                stats,
             }),
         })
     }
@@ -675,6 +779,31 @@ impl DatapathTransport {
         )
     }
 
+    /// The figures of the hub (AGT-32): the totals since the start, the
+    /// busy time of the hub runtime, and the two maxima of the second that
+    /// ended now. Each call starts a new second for the maxima, so one caller
+    /// reads it once a second.
+    #[must_use]
+    pub fn take_hub_figures(&self) -> HubFigures {
+        let stats = &self.inner.stats;
+        let (queue_depth_max, lag_max_us) = stats.take();
+        HubFigures {
+            routed: stats.routed.load(Ordering::Relaxed),
+            reset_queue_full: stats.reset_queue_full.load(Ordering::Relaxed),
+            reset_no_call: stats.reset_no_call.load(Ordering::Relaxed),
+            queue_depth_max,
+            lag_max_us,
+            busy_ns: u64::try_from(
+                self.inner
+                    .handle
+                    .metrics()
+                    .worker_total_busy_duration(0)
+                    .as_nanos(),
+            )
+            .unwrap_or(u64::MAX),
+        }
+    }
+
     /// The address that a session opens from: the source that the worker
     /// picked, or for a run whose client pool leases the address that the
     /// host holds now.
@@ -699,7 +828,13 @@ impl DatapathTransport {
         // `Datapath::listen` spawns its accept tasks on the current runtime.
         let _enter = self.inner.handle.enter();
         let listener = datapath.listen(number).map_err(to_io)?;
-        let port = self.new_port(number, ephemeral, PENDING_GRACE, &self.inner.tcp);
+        let port = self.new_port(
+            number,
+            ephemeral,
+            PENDING_GRACE,
+            &self.inner.tcp,
+            Some(Arc::clone(&self.inner.stats)),
+        );
         self.inner
             .handle
             .spawn(serve_tcp(listener, Arc::clone(&port)));
@@ -730,7 +865,7 @@ impl DatapathTransport {
         }
         let datapath = self.datapath()?;
         let listener = datapath.listen_udp(number).map_err(to_io)?;
-        let port = self.new_port(number, ephemeral, Duration::ZERO, &self.inner.udp);
+        let port = self.new_port(number, ephemeral, Duration::ZERO, &self.inner.udp, None);
         self.inner
             .handle
             .spawn(serve_udp(listener, Arc::clone(&port)));
@@ -744,6 +879,7 @@ impl DatapathTransport {
         ephemeral: bool,
         grace: Duration,
         registry: &Arc<Registry<T>>,
+        stats: Option<Arc<HubStats>>,
     ) -> Arc<Port<T>> {
         Arc::new(Port {
             number,
@@ -756,6 +892,7 @@ impl DatapathTransport {
             }),
             close: Notify::new(),
             registry: Arc::downgrade(registry),
+            stats,
         })
     }
 
@@ -887,6 +1024,16 @@ mod tests {
 
     /// A port with no datapath behind it, to test the routing alone.
     fn port(ephemeral: bool) -> (Arc<Registry<u32>>, Arc<Port<u32>>) {
+        let (registry, port, _) = port_with_stats(ephemeral, true);
+        (registry, port)
+    }
+
+    /// As [`port`], and the figures that the hub keeps for it, when `counted`.
+    fn port_with_stats(
+        ephemeral: bool,
+        counted: bool,
+    ) -> (Arc<Registry<u32>>, Arc<Port<u32>>, Arc<HubStats>) {
+        let stats = Arc::new(HubStats::default());
         let registry = Arc::new(Registry {
             ports: Mutex::new(HashMap::new()),
         });
@@ -901,9 +1048,10 @@ mod tests {
             }),
             close: Notify::new(),
             registry: Arc::downgrade(&registry),
+            stats: counted.then(|| Arc::clone(&stats)),
         });
         lock(&registry.ports).insert(80, Arc::clone(&port));
-        (registry, port)
+        (registry, port, stats)
     }
 
     #[test]
@@ -966,6 +1114,7 @@ mod tests {
             }),
             close: Notify::new(),
             registry: Weak::new(),
+            stats: None,
         };
         assert_eq!(none.route(addr(1, 80).ip(), 4), Err(4));
         for i in 0..PENDING_MAX {
@@ -1127,5 +1276,135 @@ mod tests {
         let e = map.source_of(IpAddr::from([10, 201, 0, 100])).unwrap_err();
         assert!(e.to_string().contains("dhcp4"), "{e}");
         assert!(!e.to_string().contains("10.201.0.100"), "{e}");
+    }
+
+    // ---- AGT-32: the figures of the hub ----
+
+    fn figures(stats: &HubStats) -> (u64, u64, u64, u64) {
+        (
+            stats.routed.load(Ordering::Relaxed),
+            stats.reset_queue_full.load(Ordering::Relaxed),
+            stats.reset_no_call.load(Ordering::Relaxed),
+            stats.queue_depth_max.load(Ordering::Relaxed),
+        )
+    }
+
+    #[test]
+    fn the_1025th_session_for_a_call_that_takes_none_is_reset_for_a_full_queue() {
+        let (_registry, port, stats) = port_with_stats(false, true);
+        let ids = AtomicU64::new(0);
+        let _a = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        for i in 0..QUEUE {
+            assert!(port
+                .route(addr(1, 80).ip(), u32::try_from(i).unwrap())
+                .is_ok());
+        }
+        // 1,024 are routed and queued, and nothing was reset yet.
+        assert_eq!(figures(&stats), (1024, 0, 0, 1024));
+        // The 1,025th finds the queue full and goes back to be reset.
+        assert_eq!(port.route(addr(1, 80).ip(), 1025), Err(1025));
+        assert_eq!(figures(&stats), (1024, 1, 0, 1024));
+        // The deepest queue is a figure of the second: taken, it starts again.
+        assert_eq!(stats.take().0, 1024);
+        assert_eq!(stats.take().0, 0);
+    }
+
+    #[test]
+    fn a_session_that_no_call_takes_is_counted_after_the_grace() {
+        let (_registry, port, stats) = port_with_stats(false, true);
+        assert!(port.route(addr(1, 80).ip(), 1).is_ok());
+        assert!(port.route(addr(1, 80).ip(), 2).is_ok());
+        // Parked, and neither routed nor reset.
+        assert_eq!(figures(&stats), (0, 0, 0, 0));
+        let now = Instant::now();
+        let (expired, _) = port.expire(now);
+        assert!(expired.is_empty());
+        assert_eq!(figures(&stats), (0, 0, 0, 0), "the grace is not over");
+        let (expired, _) = port.expire(now + PENDING_GRACE);
+        assert_eq!(expired.len(), 2);
+        assert_eq!(figures(&stats), (0, 0, 2, 0));
+    }
+
+    #[test]
+    fn a_session_that_the_port_cannot_park_is_counted_as_no_call() {
+        let (_registry, port, stats) = port_with_stats(false, true);
+        for i in 0..PENDING_MAX {
+            assert!(port
+                .route(addr(1, 80).ip(), u32::try_from(i).unwrap())
+                .is_ok());
+        }
+        assert_eq!(port.route(addr(1, 80).ip(), 5), Err(5));
+        assert_eq!(figures(&stats), (0, 0, 1, 0));
+    }
+
+    #[test]
+    fn a_parked_session_that_a_call_takes_is_routed_when_it_is_given() {
+        let (_registry, port, stats) = port_with_stats(false, true);
+        let ids = AtomicU64::new(0);
+        for i in 0..3 {
+            assert!(port.route(addr(1, 80).ip(), i).is_ok());
+        }
+        let _a = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        assert_eq!(figures(&stats), (3, 0, 0, 0));
+        // A route to a call that holds the host counts its depth.
+        assert!(port.route(addr(1, 80).ip(), 9).is_ok());
+        assert_eq!(figures(&stats), (4, 0, 0, 4));
+    }
+
+    #[test]
+    fn a_port_without_figures_counts_nothing() {
+        let (_registry, port, stats) = port_with_stats(false, false);
+        let ids = AtomicU64::new(0);
+        let _a = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        assert!(port.route(addr(1, 80).ip(), 1).is_ok());
+        assert_eq!(figures(&stats), (0, 0, 0, 0));
+    }
+
+    /// A task that blocks the hub thread for 50 ms shows as a lag of the
+    /// timer of at least 40 ms in that second, and the next second is quiet.
+    #[test]
+    fn a_task_that_blocks_the_hub_thread_for_50_ms_shows_a_lag_of_40_ms() {
+        let stats = Arc::new(HubStats::default());
+        let (handle, mut hub) = Hub::start(Arc::clone(&stats)).unwrap();
+        // The timer runs: with an idle hub the lag stays far below 40 ms.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(stats.take().1 < 40_000, "an idle hub lags");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        handle.spawn(async move {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the task ran");
+        // Let the timer task run once after the stall.
+        std::thread::sleep(Duration::from_millis(50));
+        let (_, lag_us) = stats.take();
+        assert!(lag_us >= 40_000, "lag {lag_us} us after a 50 ms stall");
+        assert!(lag_us < 2_000_000, "lag {lag_us} us");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(stats.take().1 < 40_000, "the second after is quiet");
+        hub.stop();
+    }
+
+    #[test]
+    fn the_hub_thread_has_the_name_that_the_agent_reads() {
+        let stats = Arc::new(HubStats::default());
+        let (handle, mut hub) = Hub::start(stats).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        handle.spawn(async move {
+            let _ = tx.send(std::thread::current().name().map(str::to_owned));
+        });
+        let name = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(name.as_deref(), Some(HUB_THREAD));
+        // The busy time of the runtime counts the task above. The runtime adds
+        // it when the thread parks, so it shows a moment after the task.
+        let busy = || handle.metrics().worker_total_busy_duration(0);
+        let until = Instant::now() + Duration::from_secs(5);
+        while busy() == Duration::ZERO && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(busy() > Duration::ZERO);
+        hub.stop();
     }
 }

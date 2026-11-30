@@ -33,7 +33,7 @@ use fps_stats::{metric, Snapshot, SnapshotMeta, StatsError, Timestamp};
 use fps_backend_afxdp::BackendKind;
 
 use crate::assemble::{assemble, load_profile, Sides};
-use crate::backend::{self, AfXdpSettings, BackendError, StartedBackend};
+use crate::backend::{self, AfXdpSettings, BackendError, StartedBackend, Tuning};
 use crate::control::{CaptureCell, Rates};
 use crate::criteria::{evaluate_for, CriterionResult};
 use crate::memory::{guard_workers, MemoryReport, MemorySetting};
@@ -75,6 +75,11 @@ pub struct RunOptions {
     /// The memory guard, see [`crate::memory`]. The default derives the
     /// budget from the available memory.
     pub memory: MemorySetting,
+    /// The lane and stack settings of the AF_XDP backend, which the flags of
+    /// `fps-agent run` change for a measurement (AGT-32). The default is the
+    /// settings of the agent before the flags existed. A value that is not the
+    /// default on a run that does not use the AF_XDP backend is refused.
+    pub tuning: Tuning,
 }
 
 impl RunOptions {
@@ -90,6 +95,7 @@ impl RunOptions {
             policy: ModulePolicy::default(),
             keylog: None,
             memory: MemorySetting::Auto,
+            tuning: Tuning::default(),
         }
     }
 }
@@ -278,6 +284,7 @@ pub struct Prepared {
     summary: String,
     tls: Option<Arc<TlsProfiles>>,
     memory: MemorySetting,
+    tuning: Tuning,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -395,6 +402,7 @@ pub fn prepare_selected(
         summary,
         tls,
         memory: MemorySetting::default(),
+        tuning: Tuning::default(),
     })
 }
 
@@ -403,6 +411,17 @@ impl Prepared {
     /// available memory gives (bug 754).
     pub fn set_memory(&mut self, memory: MemorySetting) {
         self.memory = memory;
+    }
+
+    /// Sets the lane and stack settings of the AF_XDP backend, which default
+    /// to the values of the agent before the flags of AGT-32.
+    pub fn set_tuning(&mut self, tuning: Tuning) {
+        self.tuning = tuning;
+    }
+
+    /// Returns the lane and stack settings of the run.
+    pub fn tuning(&self) -> &Tuning {
+        &self.tuning
     }
 
     /// Returns the plan.
@@ -470,7 +489,7 @@ impl Prepared {
             self.backend,
             &self.plan,
             self.sides,
-            &AfXdpSettings::default(),
+            &AfXdpSettings::from_tuning(&self.tuning),
         )?;
         for port in started.ports() {
             tracing::info!(
@@ -647,6 +666,16 @@ impl Active {
     pub fn monitor(&self) -> Option<fps_datapath::Monitor> {
         match self.backend.as_ref()? {
             StartedBackend::AfXdp(b) => Some(b.datapath().monitor()),
+            StartedBackend::Kernel => None,
+        }
+    }
+
+    /// The transport of the hub, when the run uses the AF_XDP backend, for the
+    /// hub figures of the `stack second` line (AGT-32).
+    #[must_use]
+    pub fn hub(&self) -> Option<crate::transport::DatapathTransport> {
+        match self.backend.as_ref()? {
+            StartedBackend::AfXdp(b) => Some(b.transport()),
             StartedBackend::Kernel => None,
         }
     }
@@ -861,6 +890,19 @@ pub fn run(
     out: &mut dyn Write,
     log: &mut dyn Write,
 ) -> Result<RunSummary, RunError> {
+    run_with_backend(opts, out, log, Prepared::start_backend)
+}
+
+/// As [`run`], and `start` starts the backend of the prepared run. A test
+/// passes the datapath on in memory ports here
+/// ([`crate::backend::start_on_queues_tuned`]), which makes the whole loop of
+/// the command, with its `stack second` lines, run without root.
+pub fn run_with_backend(
+    opts: &RunOptions,
+    out: &mut dyn Write,
+    log: &mut dyn Write,
+    start: impl FnOnce(&Prepared) -> Result<StartedBackend, RunError>,
+) -> Result<RunSummary, RunError> {
     let plan = Plan::load(&opts.plan)?;
     // The file exists before the run starts, so that a path that cannot be
     // written ends the command before any load.
@@ -874,6 +916,14 @@ pub fn run(
     }
     let mut prepared = prepare_with(plan, &opts.modules, opts.sides, &opts.policy, &keys)?;
     prepared.set_memory(opts.memory);
+    if !opts.tuning.is_default() && prepared.backend() != BackendKind::AfXdp {
+        return Err(RunError::rule(
+            "the lane and stack flags (--lane-spin-passes, --lane-idle-sleep-us, --tcp-backlog, \
+             --tcp-rto-ms, --lanes) apply to the AF_XDP backend, and this run uses the kernel backend"
+                .to_owned(),
+        ));
+    }
+    prepared.set_tuning(opts.tuning.clone());
     for warning in prepared.warnings() {
         writeln!(log, "fps-agent: warning: {warning}")?;
     }
@@ -882,7 +932,11 @@ pub fn run(
     }
     writeln!(log, "fps-agent: {}", prepared.summary())?;
     let criteria_plan = prepared.plan().criteria.clone();
-    let started = prepared.start_backend()?;
+    if prepared.backend() == BackendKind::AfXdp {
+        // The values in force, as `k v` pairs.
+        writeln!(log, "fps-agent: {}", prepared.tuning().line())?;
+    }
+    let started = start(&prepared)?;
     for port in started.ports() {
         writeln!(log, "fps-agent: backend af_xdp bound {port}")?;
     }
@@ -901,6 +955,7 @@ pub fn run(
     let mut next = Instant::now() + opts.interval;
     // TRN-41: one `stack second` line a second on the AF_XDP backend.
     let monitor = active.monitor();
+    let hub = active.hub();
     let mut next_stack = Instant::now();
     let result = (|| -> Result<(), RunError> {
         loop {
@@ -911,6 +966,13 @@ pub fn run(
                 writeln!(log, "fps-agent: {message}")?;
             }
             let now = Instant::now();
+            // AGT-32: a line for every second, whatever the snapshot interval.
+            if let (Some(m), Some(h)) = (&monitor, &hub) {
+                if now >= next_stack {
+                    next_stack = next_stack_after(next_stack, now);
+                    writeln!(log, "{}", stack_second(active.elapsed(), m, h))?;
+                }
+            }
             if now < next {
                 std::thread::sleep((next - now).min(Duration::from_millis(50)));
                 continue;
@@ -919,12 +981,6 @@ pub fn run(
             let elapsed = active.elapsed();
             let shown = active.sample()?;
             printer.line(&shown, active.phase_at(elapsed), false)?;
-            if let Some(m) = &monitor {
-                if now >= next_stack {
-                    next_stack = now + Duration::from_secs(1);
-                    writeln!(log, "{}", stack_second(elapsed, m))?;
-                }
-            }
         }
     })();
     if let Err(e) = result {
@@ -1099,7 +1155,11 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 /// far (TRN-41), summed over the lanes. Counters are totals since the start,
 /// sizes are the values now. It reads every connection slot once, so the
 /// caller writes it once a second.
-fn stack_second(elapsed: Duration, m: &fps_datapath::Monitor) -> String {
+fn stack_second(
+    elapsed: Duration,
+    m: &fps_datapath::Monitor,
+    hub: &crate::transport::DatapathTransport,
+) -> String {
     use std::fmt::Write as _;
     let stats = m.stats();
     let states = m.states();
@@ -1109,6 +1169,7 @@ fn stack_second(elapsed: Duration, m: &fps_datapath::Monitor) -> String {
         let _ = write!(line, " {k} {v}");
     };
     put("lanes", stats.len() as u64);
+    put("passes", sum(&|s| s.lane_loop.passes));
     put("busy_passes", sum(&|s| s.lane_loop.busy_passes));
     put("sleeps", sum(&|s| s.lane_loop.sleeps));
     put(
@@ -1125,6 +1186,28 @@ fn stack_second(elapsed: Duration, m: &fps_datapath::Monitor) -> String {
         "lane_runq_wait_ns",
         sum(&|s| s.lane_loop.thread.runq_wait_ns),
     );
+    // The threads that the lanes do not report, and the hub (AGT-32). The
+    // times are totals since each thread started, read from /proc/self/task
+    // by thread name, and the hub figures are totals except the two maxima of
+    // the second.
+    let threads = crate::threads::read_self();
+    for (prefix, g) in [
+        ("hub", threads.hub),
+        ("sworker", threads.server_workers),
+        ("cworker", threads.client_workers),
+    ] {
+        put(&format!("{prefix}_threads"), g.threads);
+        put(&format!("{prefix}_cpu_ns"), g.cpu_ns);
+        put(&format!("{prefix}_runq_wait_ns"), g.runq_wait_ns);
+        put(&format!("{prefix}_slices"), g.slices);
+    }
+    let h = hub.take_hub_figures();
+    put("hub_routed", h.routed);
+    put("hub_reset_queue_full", h.reset_queue_full);
+    put("hub_reset_no_call", h.reset_no_call);
+    put("hub_queue_depth_max", h.queue_depth_max);
+    put("hub_lag_max_us", h.lag_max_us);
+    put("hub_busy_ns", h.busy_ns);
     put("syn_retransmits", sum(&|s| s.client_host.syn_retransmits));
     put(
         "synack_retransmits",
@@ -1208,6 +1291,21 @@ fn stack_second(elapsed: Duration, m: &fps_datapath::Monitor) -> String {
     line
 }
 
+/// When the next `stack second` line is due, after the one due at `due` was
+/// written at `now`. The schedule advances by one second from its own value,
+/// so a tick that comes a few milliseconds early or late neither skips a line
+/// nor moves the later ones. A schedule that fell more than a second behind
+/// (the thread stood still) starts again from `now`, so it does not write a
+/// burst of lines to catch up.
+fn next_stack_after(due: Instant, now: Instant) -> Instant {
+    let next = due + Duration::from_secs(1);
+    if next < now {
+        now + Duration::from_secs(1)
+    } else {
+        next
+    }
+}
+
 /// The resident size of this process in KiB, from `/proc/self/status`.
 fn rss_kib() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -1225,4 +1323,40 @@ fn kernel_sum(
         .flat_map(|h| h.kernel.iter())
         .map(|(_, k)| field(k))
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AGT-32: the stack second schedule advances by one second from its own
+    /// value. A tick that comes a few milliseconds early skipped a line when
+    /// the next due time was `now + 1 s` (65% of the lines were written).
+    #[test]
+    fn the_stack_second_schedule_advances_by_one_second_from_its_own_value() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        // A tick that comes a little late does not move the later lines.
+        let due1 = next_stack_after(t0, t0 + ms(40));
+        assert_eq!(due1, t0 + ms(1000));
+        // The tick of the next line comes 3 ms before the loop would have
+        // written it at `now + 1 s`, and still lands on its own second.
+        let due2 = next_stack_after(due1, due1 + ms(2));
+        assert_eq!(due2, t0 + ms(2000));
+        // One hundred ticks, each up to 49 ms late, never skip a second.
+        let mut due = t0;
+        for n in 1..=100u32 {
+            let now = due + ms(u64::from(n * 7 % 50));
+            due = next_stack_after(due, now);
+            assert_eq!(due, t0 + Duration::from_secs(u64::from(n)));
+        }
+        // A thread that stood still for 5 s starts again from `now`.
+        let now = t0 + Duration::from_secs(6);
+        assert_eq!(next_stack_after(t0, now), now + Duration::from_secs(1));
+        // Exactly one second behind is not behind.
+        assert_eq!(
+            next_stack_after(t0, t0 + Duration::from_secs(1)),
+            t0 + Duration::from_secs(1)
+        );
+    }
 }

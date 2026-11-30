@@ -6,7 +6,10 @@
 //! - `fps-agent capabilities [--root DIR]` detects the host capabilities and
 //!   prints them, one fact per line.
 //! - `fps-agent run --plan FILE --modules DIR [--side both|client|server]
-//!   [--linger SECONDS]` runs a plan without a controller and prints one
+//!   [--linger SECONDS]` (and, for a measurement on the AF_XDP backend,
+//!   `--lane-spin-passes N`, `--lane-idle-sleep-us N`, `--tcp-backlog N`,
+//!   `--tcp-rto-ms N`, `--lanes N`, each with today's value as its default,
+//!   see [`fps_agent::backend::Tuning`]) runs a plan without a controller and prints one
 //!   counter snapshot per second as JSON lines. It exits with
 //!   [`EXIT_PASS`] when every criterion holds, [`EXIT_FAIL`] when one fails,
 //!   and [`EXIT_ERROR`] on any error.
@@ -42,6 +45,7 @@ use fps_backend_afxdp::BackendKind;
 
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
+                      [--lane-spin-passes N] [--lane-idle-sleep-us N] [--tcp-backlog N] [--tcp-rto-ms N] [--lanes N]   (settings for measurement, AF_XDP only)
        fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] [--memory-limit auto|off|SIZE]
                           [--module-trust-store FILE] [--dev-modules]
                           [--cert-dir DIR [--tls-ca FILE] [--tls-ca-sha256 HEX] [--enroll-address HOST:PORT]
@@ -431,6 +435,7 @@ fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     let mut signing = SigningFlags::default();
     let mut keylog = None;
     let mut memory = fps_agent::memory::MemorySetting::Auto;
+    let mut tuning = fps_agent::backend::Tuning::default();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         if flag == "--dev-modules" {
@@ -439,6 +444,16 @@ fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
+            // Settings for measurement (AGT-32). Each defaults to today's value.
+            "--lane-spin-passes" => {
+                tuning.lane_spin_passes = number(flag, value, 0, u32::MAX.into())?
+            }
+            "--lane-idle-sleep-us" => {
+                tuning.lane_idle_sleep_us = number(flag, value, 0, 1_000_000)?;
+            }
+            "--tcp-backlog" => tuning.tcp_backlog = number(flag, value, 1, 1_000_000)?,
+            "--tcp-rto-ms" => tuning.tcp_rto_ms = number(flag, value, 1, 60_000)?,
+            "--lanes" => tuning.lanes = number(flag, value, 0, 256)?,
             "--module-trust-store" => signing.store = Some(PathBuf::from(value)),
             "--plan" => plan = Some(PathBuf::from(value)),
             "--modules" => modules = Some(PathBuf::from(value)),
@@ -469,10 +484,26 @@ fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     opts.policy = signing.policy()?;
     opts.keylog = keylog;
     opts.memory = memory;
+    opts.tuning = tuning;
     if let Some(l) = linger {
         opts.linger = l;
     }
     Ok(opts)
+}
+
+/// Parses the value of an integer flag that lies in `min..=max`.
+fn number<T>(flag: &str, value: &str, min: u64, max: u64) -> Result<T, String>
+where
+    T: TryFrom<u64>,
+{
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .and_then(|n| T::try_from(n).ok())
+        .ok_or_else(|| {
+            format!("invalid {flag} {value:?}, expected a whole number from {min} to {max}")
+        })
 }
 
 fn parse_args(args: &[String]) -> Result<SystemRoot, String> {
@@ -581,5 +612,112 @@ mod tests {
         );
         let e = connect(&["--memory-limit", "many"]).unwrap_err();
         assert!(e.contains("invalid --memory-limit"), "{e}");
+    }
+
+    fn run_args(extra: &[&str]) -> Result<RunOptions, String> {
+        let mut args: Vec<String> = ["--plan", "p.json", "--modules", "m"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        parse_run_args(&args)
+    }
+
+    #[test]
+    fn run_without_a_measurement_flag_has_the_default_settings() {
+        let opts = run_args(&[]).unwrap();
+        assert!(opts.tuning.is_default());
+        assert_eq!(opts.tuning, fps_agent::backend::Tuning::default());
+    }
+
+    #[test]
+    fn each_measurement_flag_sets_its_one_field() {
+        let base = fps_agent::backend::Tuning::default();
+        let t = run_args(&["--lane-spin-passes", "32"]).unwrap().tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                lane_spin_passes: 32,
+                ..base.clone()
+            }
+        );
+        let t = run_args(&["--lane-idle-sleep-us", "200"]).unwrap().tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                lane_idle_sleep_us: 200,
+                ..base.clone()
+            }
+        );
+        let t = run_args(&["--tcp-backlog", "16384"]).unwrap().tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                tcp_backlog: 16384,
+                ..base.clone()
+            }
+        );
+        let t = run_args(&["--tcp-rto-ms", "1000"]).unwrap().tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                tcp_rto_ms: 1000,
+                ..base.clone()
+            }
+        );
+        let t = run_args(&["--lanes", "6"]).unwrap().tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                lanes: 6,
+                ..base.clone()
+            }
+        );
+        // All five together, in any order, next to the old flags.
+        let t = run_args(&[
+            "--lanes",
+            "6",
+            "--side",
+            "both",
+            "--tcp-rto-ms",
+            "1000",
+            "--lane-spin-passes",
+            "0",
+            "--tcp-backlog",
+            "8192",
+            "--lane-idle-sleep-us",
+            "0",
+        ])
+        .unwrap()
+        .tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                lane_spin_passes: 0,
+                lane_idle_sleep_us: 0,
+                tcp_backlog: 8192,
+                tcp_rto_ms: 1000,
+                lanes: 6,
+            }
+        );
+    }
+
+    #[test]
+    fn a_measurement_flag_refuses_a_value_that_is_not_a_whole_number_in_range() {
+        for (flag, bad) in [
+            ("--lane-spin-passes", "-1"),
+            ("--lane-spin-passes", "many"),
+            ("--lane-spin-passes", "4294967296"),
+            ("--lane-idle-sleep-us", "1.5"),
+            ("--tcp-backlog", "0"),
+            ("--tcp-rto-ms", "0"),
+            ("--tcp-rto-ms", "61000"),
+            ("--lanes", "257"),
+        ] {
+            let e = run_args(&[flag, bad]).unwrap_err();
+            assert!(e.contains(&format!("invalid {flag}")), "{flag} {bad}: {e}");
+        }
+        let e = run_args(&["--lanes"]).unwrap_err();
+        assert!(e.contains("--lanes needs a value"), "{e}");
     }
 }
