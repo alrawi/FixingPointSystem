@@ -445,7 +445,9 @@ fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
             // Settings for measurement (AGT-32). Each defaults to today's value.
-            "--lane-spin-passes" => tuning.lane_spin_passes = number(flag, value, 0, u32::MAX.into())?,
+            "--lane-spin-passes" => {
+                tuning.lane_spin_passes = number(flag, value, 0, u32::MAX.into())?
+            }
             "--lane-idle-sleep-us" => {
                 tuning.lane_idle_sleep_us = number(flag, value, 0, 1_000_000)?;
             }
@@ -499,7 +501,9 @@ where
         .ok()
         .filter(|n| (min..=max).contains(n))
         .and_then(|n| T::try_from(n).ok())
-        .ok_or_else(|| format!("invalid {flag} {value:?}, expected a whole number from {min} to {max}"))
+        .ok_or_else(|| {
+            format!("invalid {flag} {value:?}, expected a whole number from {min} to {max}")
+        })
 }
 
 fn parse_args(args: &[String]) -> Result<SystemRoot, String> {

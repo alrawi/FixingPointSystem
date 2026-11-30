@@ -291,8 +291,7 @@ impl Default for Tuning {
         let own = OwnConfig::default();
         Self {
             lane_spin_passes: datapath.spin_passes,
-            lane_idle_sleep_us: u64::try_from(datapath.idle_sleep.as_micros())
-                .unwrap_or(u64::MAX),
+            lane_idle_sleep_us: u64::try_from(datapath.idle_sleep.as_micros()).unwrap_or(u64::MAX),
             tcp_backlog: own.backlog,
             tcp_rto_ms: u64::try_from(own.rto_us / 1000).unwrap_or(0),
             lanes: 0,
@@ -1411,9 +1410,11 @@ mod tests {
             server: slice_of(l.server).unwrap(),
             vlan: None,
         };
-        assert!(datapath_config(&pools, own_config(&l).unwrap(), 42, &Tuning::default())
-            .dhcp
-            .is_none());
+        assert!(
+            datapath_config(&pools, own_config(&l).unwrap(), 42, &Tuning::default())
+                .dhcp
+                .is_none()
+        );
     }
 
     #[test]
@@ -2299,7 +2300,11 @@ mod tests {
             let main = main_datapath_config(&pools, own.clone(), 7);
             let now = datapath_config(&pools, own, 7, &tuning);
             assert_eq!(now.own, main.own, "the stack settings");
-            assert_eq!(format!("{now:?}"), format!("{main:?}"), "the datapath settings");
+            assert_eq!(
+                format!("{now:?}"),
+                format!("{main:?}"),
+                "the datapath settings"
+            );
             assert_eq!(now.own.backlog, 4096);
             assert_eq!(now.own.rto_us, 200_000);
             assert_eq!(now.own.min_rto_us, 200_000);
@@ -2317,13 +2322,16 @@ mod tests {
             (0..2)
                 .map(|_| {
                     let (c, s) = fps_backend_afxdp::memory::frame_pair(64, 1600);
-                    (Box::new(c) as Box<dyn FrameIo>, Box::new(s) as Box<dyn FrameIo>)
+                    (
+                        Box::new(c) as Box<dyn FrameIo>,
+                        Box::new(s) as Box<dyn FrameIo>,
+                    )
                 })
                 .collect()
         };
         let a = start_on_queues(&p, Sides::Both, queues()).unwrap();
-        let b = start_on_queues_tuned(&p, Sides::Both, queues(), RxOnly::default(), &tuning)
-            .unwrap();
+        let b =
+            start_on_queues_tuned(&p, Sides::Both, queues(), RxOnly::default(), &tuning).unwrap();
         assert_eq!(a.lane_layout().lanes.len(), b.lane_layout().lanes.len());
         let _ = (a.stop(), b.stop());
     }
@@ -2406,7 +2414,10 @@ mod tests {
             (0..4)
                 .map(|_| {
                     let (c, s) = fps_backend_afxdp::memory::frame_pair(64, 1600);
-                    (Box::new(c) as Box<dyn FrameIo>, Box::new(s) as Box<dyn FrameIo>)
+                    (
+                        Box::new(c) as Box<dyn FrameIo>,
+                        Box::new(s) as Box<dyn FrameIo>,
+                    )
                 })
                 .collect()
         };
@@ -2415,8 +2426,8 @@ mod tests {
                 lanes,
                 ..Tuning::default()
             };
-            let b = start_on_queues_tuned(&p, Sides::Both, queues(), RxOnly::default(), &t)
-                .unwrap();
+            let b =
+                start_on_queues_tuned(&p, Sides::Both, queues(), RxOnly::default(), &t).unwrap();
             let n = b.lane_layout().lanes.len();
             let _ = b.stop();
             n
@@ -2424,7 +2435,11 @@ mod tests {
         assert_eq!(lanes_with(0), 4, "no flag: one lane per worker");
         assert_eq!(lanes_with(2), 2);
         assert_eq!(lanes_with(1), 1);
-        assert_eq!(lanes_with(9), 4, "more than the queues give changes nothing");
+        assert_eq!(
+            lanes_with(9),
+            4,
+            "more than the queues give changes nothing"
+        );
     }
 
     #[test]

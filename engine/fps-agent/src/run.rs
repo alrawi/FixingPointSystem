@@ -1324,3 +1324,39 @@ fn kernel_sum(
         .map(|(_, k)| field(k))
         .sum()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AGT-32: the stack second schedule advances by one second from its own
+    /// value. A tick that comes a few milliseconds early skipped a line when
+    /// the next due time was `now + 1 s` (65% of the lines were written).
+    #[test]
+    fn the_stack_second_schedule_advances_by_one_second_from_its_own_value() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        // A tick that comes a little late does not move the later lines.
+        let due1 = next_stack_after(t0, t0 + ms(40));
+        assert_eq!(due1, t0 + ms(1000));
+        // The tick of the next line comes 3 ms before the loop would have
+        // written it at `now + 1 s`, and still lands on its own second.
+        let due2 = next_stack_after(due1, due1 + ms(2));
+        assert_eq!(due2, t0 + ms(2000));
+        // One hundred ticks, each up to 49 ms late, never skip a second.
+        let mut due = t0;
+        for n in 1..=100u32 {
+            let now = due + ms(u64::from(n * 7 % 50));
+            due = next_stack_after(due, now);
+            assert_eq!(due, t0 + Duration::from_secs(u64::from(n)));
+        }
+        // A thread that stood still for 5 s starts again from `now`.
+        let now = t0 + Duration::from_secs(6);
+        assert_eq!(next_stack_after(t0, now), now + Duration::from_secs(1));
+        // Exactly one second behind is not behind.
+        assert_eq!(
+            next_stack_after(t0, t0 + Duration::from_secs(1)),
+            t0 + Duration::from_secs(1)
+        );
+    }
+}
