@@ -1,0 +1,19 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "diagnostic": {
+    "af_xdp": {
+      "lane-spin-passes": "32"
+    }
+  },
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "memory": [],
+  "t1_memory": null,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {},
+  "connect_timeouts": {},
+  "suspects": {},
+  "queues": []
+}

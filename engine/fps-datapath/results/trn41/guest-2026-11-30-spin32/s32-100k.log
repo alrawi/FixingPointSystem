@@ -1,0 +1,10 @@
+qa06: af_xdp vcpu session_rate-100000
+qa06:   exit {'both': 0} passed True achieved 100053.6588457819 failed_ratio 0.0 
+DIAGNOSTIC RUN, NOT A RESULT: agent flags lane-spin-passes=32
+
+# QA-06 benchmark summary
+
+No level of a diagnostic run is compared.
+
+exit=0
+ALLDONE

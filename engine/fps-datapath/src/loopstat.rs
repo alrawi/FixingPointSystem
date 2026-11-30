@@ -67,6 +67,10 @@ pub struct LoopStats {
     pub pass_max_us: u64,
     /// Busy passes that took longer than [`SLOW_PASS_US`].
     pub slow_passes: u64,
+    /// The time of all busy passes together, in nanoseconds: the wait for the
+    /// lock of the stack, the hold of it (`OwnStats::locks`, kind `Pass`), and
+    /// the rest of the pass.
+    pub busy_ns: u64,
     /// The times of the lane thread at its last read (zero until the first).
     pub thread: ThreadTimes,
 }
@@ -78,6 +82,9 @@ pub(crate) struct LoopCounters {
     pub sleeps: AtomicU64,
     pub pass_max_us: AtomicU64,
     pub slow: AtomicU64,
+    pub busy_ns: AtomicU64,
+    /// The longest busy pass since the last read of the second.
+    pass_max_us_second: AtomicU64,
     cpu_ns: AtomicU64,
     runq_ns: AtomicU64,
     slices: AtomicU64,
@@ -87,11 +94,20 @@ impl LoopCounters {
     /// Notes a busy pass that began at `began`.
     pub fn busy_pass(&self, began: Instant) {
         self.busy.fetch_add(1, Ordering::Relaxed);
-        let us = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let ns = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let us = ns / 1_000;
         self.pass_max_us.fetch_max(us, Ordering::Relaxed);
+        self.pass_max_us_second.fetch_max(us, Ordering::Relaxed);
+        self.busy_ns.fetch_add(ns, Ordering::Relaxed);
         if us > SLOW_PASS_US {
             self.slow.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// The longest busy pass since the last call, in microseconds, which
+    /// starts the next second.
+    pub fn take_pass_max_second(&self) -> u64 {
+        self.pass_max_us_second.swap(0, Ordering::Relaxed)
     }
 
     /// Reads the thread times of the calling thread, which is the lane's.
@@ -110,6 +126,7 @@ impl LoopCounters {
             sleeps: self.sleeps.load(Ordering::Relaxed),
             pass_max_us: self.pass_max_us.load(Ordering::Relaxed),
             slow_passes: self.slow.load(Ordering::Relaxed),
+            busy_ns: self.busy_ns.load(Ordering::Relaxed),
             thread: ThreadTimes {
                 cpu_ns: self.cpu_ns.load(Ordering::Relaxed),
                 runq_wait_ns: self.runq_ns.load(Ordering::Relaxed),
@@ -140,5 +157,22 @@ mod tests {
         let s = c.snapshot(10);
         assert_eq!((s.passes, s.busy_passes, s.slow_passes), (10, 2, 1));
         assert!(s.pass_max_us >= 5_000);
+        assert!(s.busy_ns >= 5_000_000, "the busy time adds up the passes");
+    }
+
+    #[test]
+    fn the_longest_pass_of_a_second_starts_again_when_read() {
+        let c = LoopCounters::default();
+        c.busy_pass(Instant::now() - std::time::Duration::from_millis(5));
+        assert!(c.take_pass_max_second() >= 5_000);
+        c.busy_pass(Instant::now());
+        let second = c.take_pass_max_second();
+        assert!(
+            second < 5_000,
+            "the earlier pass is not in this second: {second}"
+        );
+        assert_eq!(c.take_pass_max_second(), 0);
+        // The maximum since the start keeps the longest pass.
+        assert!(c.snapshot(0).pass_max_us >= 5_000);
     }
 }

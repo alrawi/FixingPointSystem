@@ -1245,6 +1245,49 @@ fn stack_second(
             .max()
             .unwrap_or(0),
     );
+    // TRN-41: the lock of each stack by caller. The counts, waits, and holds
+    // are totals since the start over all lanes; the two maxima of each caller
+    // and the longest pass are those of the second (`Monitor::lock_maxima`
+    // resets them, so this is its only caller).
+    let second = m.lock_maxima();
+    put(
+        "pass_max_second_us",
+        second.iter().map(|l| l.pass_max_us).max().unwrap_or(0),
+    );
+    put("lane_busy_ns", sum(&|s| s.lane_loop.busy_ns));
+    for c in fps_datapath::LOCK_CALLER_ALL {
+        let n = c.name();
+        let by = |f: &dyn Fn(&fps_datapath::LockStats) -> u64| {
+            stats.iter().map(|s| f(s.stack.locks.of(c))).sum::<u64>()
+        };
+        put(&format!("lk_{n}_calls"), by(&|k| k.calls));
+        put(&format!("lk_{n}_contended"), by(&|k| k.contended));
+        put(&format!("lk_{n}_wait_ns"), by(&|k| k.wait_ns));
+        put(&format!("lk_{n}_holds"), by(&|k| k.holds));
+        put(&format!("lk_{n}_hold_ns"), by(&|k| k.hold_ns));
+        put(
+            &format!("lk_{n}_wait_max_ns"),
+            second
+                .iter()
+                .map(|l| l.locks[c as usize].wait_ns)
+                .max()
+                .unwrap_or(0),
+        );
+        put(
+            &format!("lk_{n}_hold_max_ns"),
+            second
+                .iter()
+                .map(|l| l.locks[c as usize].hold_ns)
+                .max()
+                .unwrap_or(0),
+        );
+    }
+    for b in 0..fps_datapath::HOLD_BUCKETS {
+        put(
+            &format!("lk_pass_hold_b{b}"),
+            sum(&|s| s.stack.locks.of(fps_datapath::LockCaller::Pass).hold_hist[b]),
+        );
+    }
     put(
         "handoff_dropped",
         sum(&|s| s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped),
@@ -1288,6 +1331,38 @@ fn stack_second(
         }
     }
     put("rss_kib", rss_kib().unwrap_or(0));
+    // TRN-41: one `stack lock` line a lane, so that the wait of the hub at
+    // each lane and the hold of each lane's pass are figures. The fields are
+    // the same as above, for one lane. The line is joined to the `stack
+    // second` line with a newline, and the parsers of `stack second` skip it.
+    for (i, (s, l)) in stats.iter().zip(&second).enumerate() {
+        let _ = write!(
+            line,
+            "\nfps-agent: stack lock lane {i} second {:.3} pass_max_second_us {} lane_busy_ns {}",
+            elapsed.as_secs_f64(),
+            l.pass_max_us,
+            s.lane_loop.busy_ns
+        );
+        for c in fps_datapath::LOCK_CALLER_ALL {
+            let (n, k, mx) = (c.name(), s.stack.locks.of(c), &l.locks[c as usize]);
+            let _ = write!(
+                line,
+                " lk_{n}_calls {} lk_{n}_contended {} lk_{n}_wait_ns {} lk_{n}_holds {} \
+                 lk_{n}_hold_ns {} lk_{n}_wait_max_ns {} lk_{n}_hold_max_ns {}",
+                k.calls, k.contended, k.wait_ns, k.holds, k.hold_ns, mx.wait_ns, mx.hold_ns
+            );
+        }
+        for (b, v) in s
+            .stack
+            .locks
+            .of(fps_datapath::LockCaller::Pass)
+            .hold_hist
+            .iter()
+            .enumerate()
+        {
+            let _ = write!(line, " lk_pass_hold_b{b} {v}");
+        }
+    }
     line
 }
 

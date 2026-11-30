@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | `wp/TRN-41` |
-| Pull request | #777 |
-| Status | in progress (round 2: the event of repeat 3, the thread split, the cause as far as the data shows, the changes and their owners) |
-| Progress | 55% (round 2 of the package) |
-| Current holder | none: the lease of claude-t41a7c ran out at 11:12Z and the round 2 worker could not renew it (`claim` says not claimable, `takeover` was refused by the sandbox); the round 2 commit is local and not pushed |
-| Last verified commit | 0bd45bea (the guest results) plus the round 2 commit |
+| Branch | `wp/TRN-41-r3` (rounds 1 and 2 are merged as PR #777 from `wp/TRN-41`) |
+| Pull request | #790 (round 3; rounds 1 and 2: #777) |
+| Status | ready for review (round 3: the session addresses without the stack lock, the lock wait and hold by caller, and the guest runs of 2026-11-30 in `engine/fps-datapath/results/trn41/guest-2026-11-30-r3/`; the package stays open: no cause is named to a part and the level is not sustained with margin) |
+| Progress | 100% (of round 3; the package is at 65%) |
+| Current holder | claude-t41r3 (card 7286608474 on #774) |
+| Last verified commit | 90096002 (CI green, 71 checks; the vetting fixes are the commit after it) |
 
 ## Goal
 
@@ -22,6 +22,7 @@ The forced AF_XDP backend passed 90,000 sessions per second for 10 s on fps-qa06
 - [x] 4. Host test commands (below).
 - [x] 5a. The guest run of the counters (coordinator, 2026-11-29, `guest-2026-11-29b/`), the event of repeat 3, the thread split.
 - [ ] 5b. The cause (named as far as the data goes, round 2; the trigger needs the per-thread series of one event), the change, each change measured alone.
+- [x] 5c. Round 3: change 1 (the session addresses without the stack lock) and the lock figures by caller (below). The guest runs are in (`guest-2026-11-30-r3/`, `guest-2026-11-30-spin32/`): every run passed with 0 failed, change 1 lowers `lock_contended` by 8% (no flag) and 12% (spin 32) across two sessions, and the lane pass holds each stack about 0.44 s of every second (below, and the README of the results).
 - [ ] 6. Profile, 120 s x3, 600 s, throughput/concurrency/TLS rows, both backends on one commit, limits table.
 
 ## The first timeline (read from the files, no new run)
@@ -255,6 +256,174 @@ The regular test `a_stall_of_the_accept_path_drains_at_the_rate_of_the_headroom_
 
 `engine/fps-datapath/tests/threaded_rate.rs` (ignored) takes `SPIN` and `SLEEP_US` now. `RATE=10000 SECS=14 LANES=2 WORKERS=2`, two sandbox CPUs, memory links, over seconds 2 to 13: spin 256 used 12.6 lane CPU seconds and 10.6 s of lock wait, spin 32 used 7.5 and 6.8, spin 4 used 5.7 and 4.1, all at 10,000 a second with no failure. This is a sandbox figure at a low rate (the lanes idle), not a guest figure.
 
+## Round 3: the addresses without the lock, and who waits for and who holds the lock
+
+Rounds 1 and 2 are merged (PR #777), and AGT-32 (PR #788) gave the agent's `stack second` line the hub and thread figures and the settings flags. The decision log of 2026-11-30 (`2026-11-30T1800-decision-agt-32-accepted-stack-locks-spin-diagnostic.md`) names the stack locks as where the hub and the server workers block, and asks for the first change alone (the addresses), and for the wait and the hold of the lock by caller.
+
+### What the spin 32 diagnostic says (agent at 1b7d4754, `--agent-flag lane-spin-passes=32`; the files are committed in `engine/fps-datapath/results/trn41/guest-2026-11-30-spin32/`, and the table below was recomputed from their logs in round 3)
+
+Per second over seconds 20 to 115 of the runs of 120 s at 90,000, default 256 against spin 32:
+
+| Figure | Spin 256 | Spin 32 |
+|---|---|---|
+| Lane CPU (vCPU) | 5.88, 5.88, 5.91 | 4.32, 4.36, 4.37 |
+| Hub run queue wait (s/s) | 0.31 | 0.20 to 0.21 |
+| Server worker run queue wait (s/s) | 1.21 to 1.22 | 1.22 to 1.24 |
+| Client worker run queue wait (s/s) | 1.44 to 1.45 | 1.42 to 1.46 |
+| `lock_contended` (a second) | 369,000 to 382,000 | 431,000 to 433,000 |
+| Hub busy (s/s) | 0.83 to 0.84 | 0.93 to 0.94 |
+| Slow lane passes (a second) | 10 to 14 | 0.3 to 1.0 |
+| Longest lane pass | 3.8 to 5.3 ms | 2.0 to 2.5 ms |
+| Hub lag, longest | about 10.5 to 11.5 ms | 4.1 to 13.4 ms (mixed) |
+
+All three runs at 90,000 passed with 11,028,574 sessions and 0 failed, and the one run of 60 s at 100,000 with spin 32 passed (6,253,449, 0 failed). At 100,000 with the default the lane CPU was 5.78 vCPU, the hub run queue wait 0.28, 36 slow passes a second, the longest pass 4,060 us, and the hub busy 0.93; with spin 32 it was 4.42, 0.22, 0.7, 3,877 us, and 0.96. One run at 100,000 decides nothing, because the fall of 100,000 starts at a second that no run predicts (second 41 of the earlier run).
+
+Reading, checked against the figures:
+
+- **Holders that lost their CPU explain the long passes.** Freeing 1.5 vCPUs took the slow passes from 10 to 14 a second to under 1 and halved the longest pass. A pass that took 4 ms with the lock held was a lane thread that the scheduler took off its CPU, not 4 ms of work. This holds for the slow passes and for the longest pass in the table. It does not remove the passes of 2 ms (what remains may be work under the lock, such as the `sendto` of copy mode, or a lane thread that still lost its CPU, and the figures cannot tell which until the hold is its own figure).
+- **The worker run queue wait did not move at all, with 1.5 vCPUs more idle.** If the workers waited for a CPU because the machine was short of CPU, freeing 1.5 of 8 vCPUs would have shortened it. It did not (1.22 to 1.24 against 1.21 to 1.22). So the run queue wait of the workers is not a shortage of CPU in the sense of the lanes taking it. Candidates that this package cannot separate: wake up latency of a vCPU that halted (the guest counts the time between the wake up and the dispatch as run queue wait), a worker sharing a CPU with the lane thread of its own queue, or the workers' own work. It is a cost of the wake ups, and the lock is the thing that produces a wake up per call.
+- **The lock is busier for the hub, not less busy.** `lock_contended` rose 15% and the hub's busy time rose from 0.84 to 0.93 s/s on the same CPU (0.22) and a shorter run queue wait. The time of the hub that is not CPU and not run queue wait is about 0.5 s/s (0.93 minus 0.22 minus 0.20), so about half a second of every second the hub spends in a task that is blocked. The stack lock is where its tasks block (it takes it in `accept`, which polls under the lock), but the figures do not say which lock call. Shorter and more frequent holds by the lanes (a lane that sleeps after 32 empty passes comes back sooner to take the lock again) fit a higher count of contended calls. The reading "the hub is lock bound and not CPU bound" fits, and it is not proved: the wait of the hub's accept calls at each lane (`Accept` below) is the figure that proves or disproves it.
+- **The hub lag did not improve in a way that a run can show** (4.1 to 13.4 ms against 10.5 to 11.5 ms): the best repeat is much better and the worst is worse. The change in the hub's lag that a thinner spin buys is not established by three runs.
+
+So the spin stays a lever for the CPU (1.5 vCPUs are freed with no failed session) and not yet for the headroom of the hub. Change 1 is not a CPU change: it removes two of the three lock calls that the hub makes for one session, and it removes two of the calls that the client connect path makes.
+
+### Change 1: the addresses of a session without the stack lock
+
+`OwnSession` keeps its local and peer address (`engine/fps-tcp-own/src/lib.rs`). `connect` reads them in the lock that opens the connection (the connection exists, its ephemeral port is chosen), and `accept` reads them in the lock that takes the session from the queue. `local_addr()` and `peer_addr()` then read a field. Before, each call took the stack lock: the hub took it three times for an accepted session (the `accept` poll, `peer_addr()` in `Listener::accept` of `engine/fps-datapath/src/lib.rs`, and `session.local_addr()` in the accept task of `engine/fps-agent/src/transport.rs`), and the client connect path two more times (`local_addr()` and `peer_addr()` after `connector.connect` in `transport.rs`). Now the hub takes it once for the accept; the connect path none for the addresses.
+
+- Behavior: unchanged for a live session. After `SessionIo::abort` the calls still return `NotConnected`. After the connection closed and its slot was freed, the calls return the addresses (before, they returned `NotConnected` once the handle was stale; the test checks this after a reset of the server side). `accept` skips a popped handle whose addresses are gone and takes the next one, where it returned `NotConnected` and so ended the lane's accept task in `Datapath::listen`. No caller in the tree depends on the old error: the places that read them (`Listener::accept` and the two in `transport.rs`) do so right after the accept or connect.
+- Test (no root): `the_addresses_of_a_session_need_no_lock_of_the_stack` in `engine/fps-tcp-own/src/lib.rs`. The test holds the lock of the stack and asks all four addresses of a connected pair from another thread. It **fails before** the change (the reader waits for the lock, `recv_timeout` of 2 s expires, "the addresses were returned while the lock was held"; checked by restoring the locking `addrs()` on this commit) and **passes after**. The test of the first round that read them with the lock free (`engine/fps-tcp-own/tests/api.rs`) passes before and after, which is the check that the values did not change.
+- The change is commit 6307026c alone (nothing else of this round), so the host test below can measure it alone.
+
+### The lock figures (change 2, counters only, no change of behavior)
+
+`engine/fps-tcp-own/src/lockstat.rs`, `Shared::lock(caller)`, `OwnStats::locks`:
+
+- Five kinds of caller (`LockCaller`): `Pass` (the lane thread's `pump`, and the `drive` task of tests), `Accept` (`accept`, `listen`, `unlisten`, the cancel of a dropped accept: this is the hub thread), `Connect` (opening a connection and polling it until the handshake finishes), `Session` (read, write, shutdown, abort, drop), `Monitor` (`counters`, `stats`, `state`, and the read of the maxima). The address calls are not a kind any more: they take no lock after change 1. A stack is one lane's stack, so "by lane" is one `OwnStats` per `LaneStats`.
+- For each kind (`LockStats`): `calls`, `contended` (found the lock taken), `wait_ns`, `wait_max_ns` (since the start), `holds`, `hold_ns`, `hold_max_ns` (since the start), and `hold_hist` (16 buckets: under 1 us, then 1 to 2, 2 to 4, up to 4,096 to 8,192 us (bucket 13), 8,192 to 16,384 us (bucket 14), and 16,384 us and over (bucket 15); `hold_bucket`). The wait is measured only when `try_lock` finds the lock taken (so an uncontended call adds nothing to it), from the clock before the blocking `lock` to the clock after it.
+- **The lane pass is split into its wait and its hold**: `OwnStack::pump_timed(began)` takes the `Instant` that the lane loop already reads for the pass. A free lock is taken at once, so `began` stands for the moment of the acquisition and the call reads no clock of its own; a taken lock is timed from `began`. A pass that moved something is timed as a hold with one more clock read at the release. A pass that moved nothing is counted (`calls`) and not timed (`holds` is smaller than `calls`), because 96% of the 9 million passes a second move nothing and hold the lock for well under a microsecond. `LoopStats::busy_ns` adds the time of the busy passes, so a pass is wait plus hold plus the rest, which the agent can print as the difference.
+- **Per-second maxima**: `OwnStack::take_lock_maxima()` (the longest wait and the longest hold of each kind since the last call, reset by the call), `LoopCounters::take_pass_max_second()`, and `Monitor::lock_maxima()` (both, for each lane: `LaneSecond`). One reader calls them once a second, which is the agent's `stack_second`. The since-start maxima (`lock_wait_max_ns`, `pass_max_us`) stay, so nothing that reads them changes.
+- Where the figures live: plain integers inside the stack, updated by the holder under the lock (no atomic and no shared cache line beyond the lock's own). The cost is one clock read per call of the non-pass kinds at the acquisition and one at the release, and one at the release for a lane pass that moved something. The number of calls per session is not measured yet (the new `calls` counters give it). If it is a few tens, 90,000 sessions a second make a few million calls with two clock reads each, which at 20 to 25 ns a read is a few tenths of a vCPU. That is an estimate and a cost to measure: step 4 of the host test compares the lane CPU of the head with the commit of change 1.
+- Tests (no root): `a_wait_and_a_hold_are_charged_to_their_callers` (a thread holds the lock as `Session` for 300 ms while another reads `stats()`, 300 ms and not 30 so that a loaded machine does not eat the margin of the 20 ms asserts: the monitor has one contended call and a wait of 20 ms or more, the session one hold of 20 ms or more in the last histogram bucket and no wait, and the maxima of the second reset when read while the totals keep them), `the_callers_of_a_handshake_are_counted_apart` (accept and connect are counted apart, an empty pass counts a call and no hold, and `local_addr()` and `peer_addr()` add no call of any kind), `lockstat::tests` (the bucket edges and the reset of the maxima), `loopstat::tests::the_longest_pass_of_a_second_starts_again_when_read`, and `engine/fps-datapath/tests/lock_figures.rs` (a lane of memory ports: the maxima of the first read are set, those of the next read are not those of the first, the calls are counted by kind, and wait plus hold of the pass do not exceed the busy time). These tests do not fail before the change in the sense of an assertion: they use calls that did not exist, so they do not compile before it. What fails before is the absence of the figures.
+
+### Shared page notes: the exact additions for `engine/fps-agent/src/run.rs`, `fn stack_second` (do not edit in this PR; the coordinator applies them)
+
+This diff compiled against this branch (`cargo check -p fps-agent --tests`), the existing tests of `engine/fps-agent/tests/stack_second.rs` ran with it applied, and it was reverted. It adds to the `stack second` line 7 + 2 fields for the all-lane view, the 16 buckets of the pass hold, and one `stack lock lane N second T` line for each lane (joined to the first line by a newline, so the caller `writeln!(log, "{}", stack_second(...))` does not change). The lane lines do not match the `stack second` pattern of `first_mover.py` (they read `stack lock lane`). `m.lock_maxima()` resets the maxima, so `stack_second` must be its only caller.
+
+Fields of the `stack second` line (totals since the start over all lanes unless it says second; a rate is the change between two lines):
+
+| Field | Meaning |
+|---|---|
+| `pass_max_second_us` | longest busy pass of any lane in the second (replaces `pass_max_us`, which stays) |
+| `lane_busy_ns` | time of all busy passes of all lanes |
+| `lk_<kind>_calls`, `_contended`, `_wait_ns`, `_holds`, `_hold_ns` | for `<kind>` in `pass`, `accept`, `connect`, `session`, `monitor` |
+| `lk_<kind>_wait_max_ns`, `lk_<kind>_hold_max_ns` | the longest of any lane in the second (replaces `lock_wait_max_ns`, which stays) |
+| `lk_pass_hold_b0` to `lk_pass_hold_b15` | the pass hold histogram summed over lanes |
+
+The `stack lock lane N` line has the same fields for one lane, so the wait of the hub at lane N is `lk_accept_wait_ns` and the hold of its passes is `lk_pass_hold_ns`.
+
+```diff
+diff --git a/engine/fps-agent/src/run.rs b/engine/fps-agent/src/run.rs
+index d422dd4a..221cb000 100644
+--- a/engine/fps-agent/src/run.rs
++++ b/engine/fps-agent/src/run.rs
+@@ -1245,6 +1245,49 @@ fn stack_second(
+             .max()
+             .unwrap_or(0),
+     );
++    // TRN-41: the lock of each stack by caller. The counts, waits, and holds
++    // are totals since the start over all lanes; the two maxima of each caller
++    // and the longest pass are those of the second (`Monitor::lock_maxima`
++    // resets them, so this is its only caller).
++    let second = m.lock_maxima();
++    put(
++        "pass_max_second_us",
++        second.iter().map(|l| l.pass_max_us).max().unwrap_or(0),
++    );
++    put("lane_busy_ns", sum(&|s| s.lane_loop.busy_ns));
++    for c in fps_datapath::LOCK_CALLER_ALL {
++        let n = c.name();
++        let by = |f: &dyn Fn(&fps_datapath::LockStats) -> u64| {
++            stats.iter().map(|s| f(s.stack.locks.of(c))).sum::<u64>()
++        };
++        put(&format!("lk_{n}_calls"), by(&|k| k.calls));
++        put(&format!("lk_{n}_contended"), by(&|k| k.contended));
++        put(&format!("lk_{n}_wait_ns"), by(&|k| k.wait_ns));
++        put(&format!("lk_{n}_holds"), by(&|k| k.holds));
++        put(&format!("lk_{n}_hold_ns"), by(&|k| k.hold_ns));
++        put(
++            &format!("lk_{n}_wait_max_ns"),
++            second
++                .iter()
++                .map(|l| l.locks[c as usize].wait_ns)
++                .max()
++                .unwrap_or(0),
++        );
++        put(
++            &format!("lk_{n}_hold_max_ns"),
++            second
++                .iter()
++                .map(|l| l.locks[c as usize].hold_ns)
++                .max()
++                .unwrap_or(0),
++        );
++    }
++    for b in 0..fps_datapath::HOLD_BUCKETS {
++        put(
++            &format!("lk_pass_hold_b{b}"),
++            sum(&|s| s.stack.locks.of(fps_datapath::LockCaller::Pass).hold_hist[b]),
++        );
++    }
+     put(
+         "handoff_dropped",
+         sum(&|s| s.handoff_client.handoff_dropped + s.handoff_server.handoff_dropped),
+@@ -1288,6 +1331,38 @@ fn stack_second(
+         }
+     }
+     put("rss_kib", rss_kib().unwrap_or(0));
++    // TRN-41: one `stack lock` line a lane, so that the wait of the hub at
++    // each lane and the hold of each lane's pass are figures. The fields are
++    // the same as above, for one lane. The line is joined to the `stack
++    // second` line with a newline, and the parsers of `stack second` skip it.
++    for (i, (s, l)) in stats.iter().zip(&second).enumerate() {
++        let _ = write!(
++            line,
++            "\nfps-agent: stack lock lane {i} second {:.3} pass_max_second_us {} lane_busy_ns {}",
++            elapsed.as_secs_f64(),
++            l.pass_max_us,
++            s.lane_loop.busy_ns
++        );
++        for c in fps_datapath::LOCK_CALLER_ALL {
++            let (n, k, mx) = (c.name(), s.stack.locks.of(c), &l.locks[c as usize]);
++            let _ = write!(
++                line,
++                " lk_{n}_calls {} lk_{n}_contended {} lk_{n}_wait_ns {} lk_{n}_holds {} \
++                 lk_{n}_hold_ns {} lk_{n}_wait_max_ns {} lk_{n}_hold_max_ns {}",
++                k.calls, k.contended, k.wait_ns, k.holds, k.hold_ns, mx.wait_ns, mx.hold_ns
++            );
++        }
++        for (b, v) in s
++            .stack
++            .locks
++            .of(fps_datapath::LockCaller::Pass)
++            .hold_hist
++            .iter()
++            .enumerate()
++        {
++            let _ = write!(line, " lk_pass_hold_b{b} {v}");
++        }
++    }
+     line
+ }
+ 
+```
+
+How to read the figures once they exist (the three questions of the decision log):
+
+1. **Does the hub wait for the long passes of all lanes in turn?** `lk_accept_wait_ns` per lane against `lk_pass_hold_ns` per lane, and `lk_accept_wait_max_ns` against `lk_pass_hold_max_ns` in the same second. If the hub's wait at a lane is mostly in seconds where that lane's pass hold maximum is large, the hub waits for passes. A hub runtime per lane gets a package only if this holds for all lanes in turn.
+2. **Is a long pass a holder that lost its CPU or work under the lock?** `pass_max_second_us` against `lk_pass_hold_max_ns` (the pass time minus the hold is the wait and the rest), and the histogram: a hold that exceeds 1 ms with the lane's `lane_runq_wait_ns` rising in that second is a holder off its CPU; a hold of the same length with a flat run queue wait is work (the `sendto`).
+3. **Who else holds it?** `lk_session_hold_ns` and `lk_monitor_hold_ns` against `lk_pass_hold_ns`: the share of the hold that the passes own.
+
 ## Acceptance status
 
 | # | Item | Status | Evidence and what is open |
@@ -264,6 +433,17 @@ The regular test `a_stall_of_the_accept_path_drains_at_the_rate_of_the_headroom_
 | 3 | 600 s at that level passes and the live sides, the stack's connections by state, and the least available memory are flat over its second half | **Met** | 54,230,712 sessions, 0 failed, peak live 1,130, least available 14,737 MiB. The two quarters of the second half (stack lines 300 to 450 s and 450 to 600 s): client live max 852 and 787, server table 90,694 and 90,880, server timer heap 181,369 and 181,756, slots 93,288 and 93,337, RSS 491,236 and 492,480 KiB |
 | 4 | Throughput, concurrency, and TLS rows of the AF_XDP arm not below the run of 2026-11-29 by more than 10%; `handoff_dropped` 0 at every level | **Not run** | The new runs are `session_rate` only. The counters add one clock read and one atomic add per busy pass, so a change is not expected, and it is not measured |
 | 5 | The level that each backend holds for 120 s on the same commit in one session, and the ratio | **Not run (coordinator)** | The kernel arm held 100,000 for 120 s on 2026-11-29 (a different commit). At 90,000 against 100,000 the ratio is 0.90 and it rests on a level that fell in 2 of 5 runs of 120 s. It needs both backends on one commit in one session, and the AF_XDP level should be the one that holds in every run of that session |
+
+### Round 3 on the guest (2026-11-30, `guest-2026-11-30-r3/`)
+
+| Item | Result |
+|---|---|
+| Runs | change 1 alone: 3 x 120 s at 90,000 and 60 s at 100,000; the same with spin 32 (diagnostic); the head with the lock figures, with no flag and with spin 32, one run of 120 s each. All passed with 0 failed (11,028,574 sessions at 90,000, 6,253,449 at 100,000), refused 0 |
+| Acceptance 2 (level for 120 s) | Still not met with margin: repeat 3 of change 1 had a pass of 17.7 ms, a hub lag of 23.7 ms and a server accept queue of 314, and passed. 100,000 passed once for 60 s, which decides nothing |
+| Change 1 against AGT-32 (two sessions) | `lock_contended` 335k to 366k against 369k to 382k (about 8% lower); lane CPU, hub busy and hub run queue wait did not rise. Lock wait (4.7 to 4.9 against 6.3 to 7.0 s/s), lane run queue wait (1.45 to 1.48 against 1.62 to 1.72 s) and passes (9.0M to 9.2M against 7.9M to 8.2M) moved the other way with no flag, while the spin 32 pair is flat (lock wait +2%): the README reads these as drift between the sessions, not as change 1 |
+| Cost of the counters | Lane CPU 5.59 vCPU against 5.72 to 5.81: none measurable. Passes fell 7 to 11% and `lock_contended` 8 to 16% against change 1, one run each |
+| Who holds the lock | The lane passes hold each stack about 0.44 s of every second (3.48 s summed over 8 stacks); the other callers together hold about 0.02 s per stack. Per contended call the wait is 7.6 us (pass), 15.2 us (accept), 35.1 us (connect), 33.6 us (session). Most of the wait of the hub is the ordinary passes: the longest accept wait of a second is 2.9 ms against 0.70 s of accept wait, and spin 32 removes the long passes (longest pass hold 1.9 ms against 4.9 ms) and not the wait |
+| Open | Which holder stalls first in an event, the per-thread series of an event, and both backends on one commit |
 
 ## Host test for the next run (after the agent change A)
 
@@ -332,6 +512,52 @@ So the remaining distance is outside the pure stack and outside what memory port
 
 ## Host test
 
+### Round 3: change 1 alone, then the spin 32 diagnostic
+
+Where: the guest fps-qa06, as root (`bench/qa06/run.sh` calls `sudo -n` itself); it moves `eth1` and `eth2` into namespaces for the run and back, and changes nothing else. A run at 90,000 for 120 s falls into the overload event in about 2 of 5 runs, and a run that falls is a result: return it whole. `--max-extensions 0` keeps qa06 from stepping a passing single level up by 10%. The runs are the same as those of AGT-32, so they are compared with `engine/fps-agent/results/agt-32-guest-2026-11-30/` (no flag) and with the spin 32 diagnostic (the same flags).
+
+Change 1 alone is the commit 6307026c, the first commit of `wp/TRN-41-r3` (the lock figures come after it, and they cost CPU). Build that commit in its own worktree so that the build of the head does not replace it:
+
+1. Build, any user, timeout 1800 s:
+
+```
+git worktree add /tmp/trn41-c1 6307026c
+cargo build --release -p fps-agent --manifest-path /tmp/trn41-c1/Cargo.toml --target-dir /tmp/trn41-c1/target
+```
+
+2. Change 1 alone against the AGT-32 no flag runs: 120 s at 90,000, three repeats (about 7 minutes, timeout 900 s), and 60 s at 100,000 (about 3 minutes, timeout 600 s). No agent flag:
+
+```
+bench/qa06/run.sh /tmp/trn41-c1-120 --agent /tmp/trn41-c1/target/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 3 --max-extensions 0
+bench/qa06/run.sh /tmp/trn41-c1-100k --agent /tmp/trn41-c1/target/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=100000 --steady 60 --repeat 1 --max-extensions 0
+```
+
+3. The same with the spin 32 diagnostic (it is a diagnostic run, never compared or published as a level; `bench/qa06` marks it so):
+
+```
+bench/qa06/run.sh /tmp/trn41-c1s32-120 --agent /tmp/trn41-c1/target/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 3 --max-extensions 0 --agent-flag lane-spin-passes=32
+bench/qa06/run.sh /tmp/trn41-c1s32-100k --agent /tmp/trn41-c1/target/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=100000 --steady 60 --repeat 1 --max-extensions 0 --agent-flag lane-spin-passes=32
+```
+
+4. The lock figures (needs the agent additions of "Shared page notes" above applied to the checkout of the head of the PR; the cost of the counters is read from this): one run of 120 s at 90,000 with no flag, and one with spin 32 (about 2.5 minutes each, timeout 450 s each):
+
+```
+cargo build --release -p fps-agent
+bench/qa06/run.sh /tmp/trn41-lk-120 --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh /tmp/trn41-lk-s32-120 --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0 --agent-flag lane-spin-passes=32
+```
+
+Return, as `tar czf` of each directory (`/tmp/trn41-c1-120`, `/tmp/trn41-c1-100k`, `/tmp/trn41-c1s32-120`, `/tmp/trn41-c1s32-100k`, and the two of step 4 when they ran): the agent logs (`af_xdp/session_rate-<level>[.rN].both.log`), the plans, the `*.jsonl.gz` snapshot files, and the `fps-bench/v1` documents.
+
+What the coordinator compares, per second over seconds 20 to 115 of each run of 120 s (the same window and method as the diagnostic above):
+
+- Against the AGT-32 no flag runs (change 1 with no flag): lane CPU, `lock_contended`, hub busy, hub run queue wait, server and client worker run queue wait, slow passes, longest pass, hub lag. The expected effect of change 1: fewer locks for the hub (3 to 1 per session) and fewer for the client (3 to 1), so `lock_contended` and the hub's wait should fall, with an unchanged lane CPU. If `lock_contended` does not fall by about a third of the hub's and client's share, the change did not do what the arithmetic says.
+- Against the spin 32 diagnostic (change 1 with spin 32): the same figures; the question is whether the rise of `lock_contended` and of the hub's busy time that spin 32 showed is smaller.
+- Pass: verdict `pass`, `refused` 0 in the guard line, `handoff_dropped` 0, no signal exit, and the overload event (three seconds in a row below 90% of the offered rate). One run decides nothing at 100,000.
+- Step 4: the lane CPU of the head against change 1 (the cost of the counters; an estimate of a few tenths of a vCPU, and a figure above 0.5 vCPUs means the counters change what they measure), then the three questions under "How to read the figures".
+
+### Rounds 1 and 2
+
 Where: the guest fps-qa06, as root (`bench/qa06/run.sh` calls `sudo -n` itself). It moves `eth1` and `eth2` into two network namespaces for the run and back, as QA-06 does, and changes nothing else. Do these in the checkout of the branch `wp/TRN-41` after the coordinator has applied the agent diff above (the counters need it to show in the log).
 
 1. Build, any user, timeout 1800 s:
@@ -365,6 +591,8 @@ Return, for each step: the whole output directory (`tar czf trn41-120.tgz /tmp/t
 ## Verify the current state
 
 ```
+cargo test -p fps-tcp-own --lib
+cargo test -p fps-datapath --test lock_figures
 cargo test -p fps-tcp-own --test steady_rate
 cargo test -p fps-datapath
 python3 -I engine/fps-datapath/results/trn41/timeline.py bench/qa06/results/2026-11-29-fps-qa06/steady120 /tmp/out
@@ -391,3 +619,5 @@ cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --i
 |---|---|---|---|---|
 | 2026-11-29 | claude-t41a7c | claimed #774, round 1 | none | timeline, counters, tests, host commands |
 | 2026-11-29 | claude-round2 | round 2 (analysis, accept stall model, tooling) | local commit, not pushed | the lease had run out and could not be renewed: `claim` says not claimable, `takeover` was refused by the sandbox |
+| 2026-11-30 | claude-t41r3 | claimed #774, round 3 | 6307026c | change 1 (the addresses), then the lock figures; the Shared page notes hold the agent additions |
+| 2026-11-30 | claude-t41r3 | vetting fixes of round 3 | see PR #790 | stale text, README figures per contended call and the drift caveat, bucket 14 and 15, the 300 ms margin, the agent test of the `lk_*` keys and the lane lines, `accept` skips a stale handle |
