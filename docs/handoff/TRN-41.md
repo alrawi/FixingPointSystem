@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #774 |
 | Branch | `wp/TRN-41-r4` (round 4, change 2 of the decision of 2026-11-30; rounds 1 to 3 are merged) |
-| Pull request | #790 (round 3; rounds 1 and 2: #777) |
-| Status | ready for review (round 3: the session addresses without the stack lock, the lock wait and hold by caller, and the guest runs of 2026-11-30 in `engine/fps-datapath/results/trn41/guest-2026-11-30-r3/`; the package stays open: no cause is named to a part and the level is not sustained with margin) |
-| Progress | 100% (of round 3; the package is at 65%) |
-| Current holder | claude-t41r3 (card 7286608474 on #774) |
-| Last verified commit | 90096002 (CI green, 71 checks; the vetting fixes are the commit after it) |
+| Pull request | #793 (round 4, change 2; round 3: #790; rounds 1 and 2: #777) |
+| Status | ready for review (round 4, change 2: a pass sends without the stack lock; not measured on the guest; the package stays open) |
+| Progress | 100% (of round 4 change 2; the package is at 70%) |
+| Current holder | claude-t41r4 (card 7289630650 on #774) |
+| Last verified commit | cbaf7bd8 (CI green, 30 checks) |
 
 ## Goal
 
