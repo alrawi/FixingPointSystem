@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #774 |
 | Branch | `wp/TRN-41-r3` (rounds 1 and 2 are merged as PR #777 from `wp/TRN-41`) |
-| Pull request | round 3: see the session log (rounds 1 and 2: #777) |
-| Status | in progress (round 3: the session addresses without the stack lock, the lock wait and hold by caller, and the host test of the first change) |
-| Progress | 65% (round 3 of the package) |
+| Pull request | #790 (round 3; rounds 1 and 2: #777) |
+| Status | ready for review (round 3: the session addresses without the stack lock, the lock wait and hold by caller; the package stays open for the guest runs) |
+| Progress | 100% (of round 3; the package is at 65%) |
 | Current holder | claude-t41r3 (card 7286608474 on #774) |
-| Last verified commit | see the session log |
+| Last verified commit | 6a70fefb (CI green) |
 
 ## Goal
 
