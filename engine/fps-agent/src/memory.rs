@@ -27,6 +27,22 @@
 //! through `tracing` at the start and the end of every run, so a refusal is
 //! never silent in either mode.
 //!
+//! # Starts that are not live sides (bug 772)
+//!
+//! An open loop starts a session at its rate whether or not the earlier ones
+//! ended, and a start owns its task and session state before `connect` reaches
+//! the guard, and after a refusal while it waits out [`REFUSE_PAUSE`]. Three
+//! bounds cover them and the cost that grows under overload: at most
+//! [`PAUSE_SLOTS`] refusals of an open loop worker wait at once (a closed loop
+//! worker waits with every refusal, so that it does not restart one at once);
+//! every open loop worker may have open its rate share of the client share of
+//! the ceiling plus [`START_SLACK`] sessions, and the schedule drops the starts
+//! beyond that, which the report counts as refused (`held back`, bug 780;
+//! [`guard_workers`]); and the monitor thread refuses a side when the resident
+//! size of the process grew by the whole budget, whatever the count of live
+//! sides says ([`Guard::set_rss`]). The budget of the two processes of the kernel
+//! arm is [`shared_budget_of`], which leaves the kernel more than [`budget_of`].
+//!
 //! # Cost of a session side
 //!
 //! Measured on the local veth pair with the release build (`heaptrack` is not
@@ -61,7 +77,7 @@ use fps_runtime::transport::{
     BoxFuture, DatagramListener, DatagramSession, StreamListener, StreamSession, Transport,
 };
 use fps_runtime::{KernelTransport, Role, WorkerConfig};
-use fps_sched::Objective;
+use fps_sched::{CapPolicy, Objective};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::assemble::Sides;
@@ -77,6 +93,20 @@ pub const AF_XDP_SIDE_BYTES: u64 = 18 * 1024;
 /// How long a refused `connect` waits before it fails, so that a closed loop
 /// schedule that is over the ceiling does not retry without a pause.
 pub const REFUSE_PAUSE: Duration = Duration::from_millis(20);
+
+/// How many refused `connect` calls wait out [`REFUSE_PAUSE`] at once. A
+/// refused start still owns its task and its session state while it waits, and
+/// an open loop schedule refuses at its own rate, so the number that wait would
+/// be the rate times the pause (2,800 at 140,000 sessions/s, and more when the
+/// thread runs late) and none of them is a live side. Over this many, a refusal
+/// fails at once.
+pub const PAUSE_SLOTS: u64 = 256;
+
+/// Session starts above the ceiling that an open loop worker may have open:
+/// refusals that wait, and starts whose task the thread has not run yet.
+/// Neither is a live side, so the ceiling does not count them. Over this, the
+/// schedule defers the start and holds no task for it (bug 772).
+pub const START_SLACK: u64 = 2048;
 
 /// How often the monitor thread reads the available memory.
 pub const PROBE_INTERVAL: Duration = Duration::from_millis(10);
@@ -110,7 +140,9 @@ impl MemorySetting {
     /// when the available memory cannot be read in [`MemorySetting::Auto`].
     ///
     /// A process that runs one side only shares its host with the process of
-    /// the other side in the QA-06 kernel arm, so it takes half of the budget.
+    /// the other side in the QA-06 kernel arm, so it takes half of the budget
+    /// of [`shared_budget_of`], which leaves more of the memory to the kernel
+    /// than [`budget_of`] does.
     pub fn build(self, backend: BackendKind, sides: Sides) -> Option<Arc<Guard>> {
         let side_bytes = match backend {
             BackendKind::AfXdp => AF_XDP_SIDE_BYTES,
@@ -122,7 +154,12 @@ impl MemorySetting {
             Self::Auto => {
                 let available = available_bytes()?;
                 let share = if sides == Sides::Both { 1 } else { 2 };
-                (available, budget_of(available) / share)
+                let budget = if sides == Sides::Both {
+                    budget_of(available)
+                } else {
+                    shared_budget_of(available) / share
+                };
+                (available, budget)
             }
         };
         let mut limits = Limits::derive(available, budget, side_bytes);
@@ -139,6 +176,17 @@ impl MemorySetting {
 /// 2 to 20% under what a loaded run took, so a reserve of 1/16 was too thin.
 pub fn budget_of(available: u64) -> u64 {
     (available / 8 * 7).saturating_sub(256 * MIB)
+}
+
+/// The budget of the two processes of the kernel arm together: 3/4 of the
+/// available memory less 256 MiB. The kernel holds the socket of every live
+/// side outside the resident size of the process, and under overload the
+/// kernel's share was larger than the 4 KiB per side that a held session costs.
+/// With [`budget_of`] the two processes were OOM killed at 6.2 to 6.4 GB each
+/// of anonymous memory on a guest with 15.3 GB available (bug 772), 12.6 GB of
+/// the 13.1 GB that two halves of 7/8 allow.
+pub fn shared_budget_of(available: u64) -> u64 {
+    (available / 4 * 3).saturating_sub(256 * MIB)
 }
 
 /// Parses a size with an optional binary suffix (`k`, `m`, `g` with or
@@ -174,6 +222,9 @@ pub struct Limits {
     pub ceiling: u64,
     /// Available memory under which the pressure brake refuses.
     pub floor: u64,
+    /// The resident size of this process when the guard started, which is not
+    /// the cost of any session.
+    pub rss_base: u64,
     /// True when the budget is half of the automatic one, because the
     /// process runs one side only.
     pub halved: bool,
@@ -188,6 +239,7 @@ impl Limits {
             side_bytes,
             ceiling: (budget / side_bytes.max(1)).max(1),
             floor: (available / 16).max(256 * MIB).min(available / 4),
+            rss_base: rss_bytes().unwrap_or(0),
             halved: false,
         }
     }
@@ -200,6 +252,9 @@ pub enum Refusal {
     Ceiling,
     /// The available memory is under the floor.
     Pressure,
+    /// The resident size of this process grew by the whole budget, whatever
+    /// the count of live sides says.
+    Process,
 }
 
 /// The live session sides of one process and the refusals so far.
@@ -210,11 +265,19 @@ pub struct Guard {
     peak: AtomicU64,
     refused_ceiling: AtomicU64,
     refused_pressure: AtomicU64,
+    refused_process: AtomicU64,
     refused_accepts: AtomicU64,
     low_memory: AtomicBool,
     probes: AtomicU64,
     min_available: AtomicU64,
     unstarted: AtomicU64,
+    /// Starts that the open loop cap held back. The schedules count them here
+    /// through [`Guard::held_back_sink`].
+    held_back: Arc<AtomicU64>,
+    rss_growth: AtomicU64,
+    peak_rss_growth: AtomicU64,
+    parked: AtomicU64,
+    peak_parked: AtomicU64,
 }
 
 /// One admitted session side. It frees its place when it drops.
@@ -238,16 +301,23 @@ impl Guard {
             peak: AtomicU64::new(0),
             refused_ceiling: AtomicU64::new(0),
             refused_pressure: AtomicU64::new(0),
+            refused_process: AtomicU64::new(0),
             refused_accepts: AtomicU64::new(0),
             low_memory: AtomicBool::new(false),
             probes: AtomicU64::new(0),
             min_available: AtomicU64::new(u64::MAX),
             unstarted: AtomicU64::new(0),
+            held_back: Arc::new(AtomicU64::new(0)),
+            rss_growth: AtomicU64::new(0),
+            peak_rss_growth: AtomicU64::new(0),
+            parked: AtomicU64::new(0),
+            peak_parked: AtomicU64::new(0),
         }
     }
 
     /// Starts the thread that sets the pressure brake from `probe`, the
-    /// available memory in bytes. The thread ends when the guard drops.
+    /// available memory in bytes, and the process brake from the resident size
+    /// of this process. The thread ends when the guard drops.
     pub fn start_monitor(self: &Arc<Self>, probe: fn() -> Option<u64>) {
         let weak: Weak<Guard> = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
@@ -257,6 +327,9 @@ impl Guard {
                 let Some(guard) = weak.upgrade() else { return };
                 if let Some(available) = probe() {
                     guard.set_available(available);
+                }
+                if let Some(rss) = rss_bytes() {
+                    guard.set_rss(rss);
                 }
             });
         if let Err(e) = spawned {
@@ -270,6 +343,16 @@ impl Guard {
         self.min_available.fetch_min(available, Ordering::Relaxed);
         self.low_memory
             .store(available < self.limits.floor, Ordering::Relaxed);
+    }
+
+    /// Sets the process brake from the resident size of this process in bytes.
+    /// The brake is on when the size grew by the budget since the guard started:
+    /// the ceiling rests on a cost per side that was measured on held sessions,
+    /// and a session in flight under overload costs more.
+    pub fn set_rss(&self, rss: u64) {
+        let growth = rss.saturating_sub(self.limits.rss_base);
+        self.rss_growth.store(growth, Ordering::Relaxed);
+        self.peak_rss_growth.fetch_max(growth, Ordering::Relaxed);
     }
 
     /// Returns the limits.
@@ -287,6 +370,8 @@ impl Guard {
             Some((Refusal::Ceiling, &self.refused_ceiling))
         } else if live > 1 && self.low_memory.load(Ordering::Relaxed) {
             Some((Refusal::Pressure, &self.refused_pressure))
+        } else if live > 1 && self.rss_growth.load(Ordering::Relaxed) >= self.limits.budget {
+            Some((Refusal::Process, &self.refused_process))
         } else {
             None
         };
@@ -304,6 +389,27 @@ impl Guard {
         })
     }
 
+    /// Returns the counter that open loop schedules add the starts to that the
+    /// cap of their worker drops (`ScheduleConfig::skip_sink`). The report
+    /// counts them as refused.
+    pub fn held_back_sink(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.held_back)
+    }
+
+    /// Takes a place for a refused start that waits out [`REFUSE_PAUSE`], or
+    /// returns `None` when `limit` others wait already.
+    fn park(self: &Arc<Self>, limit: u64) -> Option<Parked> {
+        let n = self.parked.fetch_add(1, Ordering::Relaxed) + 1;
+        if n > limit {
+            self.parked.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        self.peak_parked.fetch_max(n, Ordering::Relaxed);
+        Some(Parked {
+            guard: Arc::clone(self),
+        })
+    }
+
     /// Returns the live session sides now.
     pub fn live(&self) -> u64 {
         self.live.load(Ordering::Relaxed)
@@ -316,11 +422,26 @@ impl Guard {
             peak_live: self.peak.load(Ordering::Relaxed),
             refused_ceiling: self.refused_ceiling.load(Ordering::Relaxed),
             refused_pressure: self.refused_pressure.load(Ordering::Relaxed),
+            refused_process: self.refused_process.load(Ordering::Relaxed),
             refused_accepts: self.refused_accepts.load(Ordering::Relaxed),
             probes: self.probes.load(Ordering::Relaxed),
             min_available: self.min_available.load(Ordering::Relaxed),
             unstarted: self.unstarted.load(Ordering::Relaxed),
+            held_back: self.held_back.load(Ordering::Relaxed),
+            peak_rss_growth: self.peak_rss_growth.load(Ordering::Relaxed),
+            peak_parked: self.peak_parked.load(Ordering::Relaxed),
         }
+    }
+}
+
+/// A place among the refused starts that wait. It frees the place when it drops.
+struct Parked {
+    guard: Arc<Guard>,
+}
+
+impl Drop for Parked {
+    fn drop(&mut self) {
+        self.guard.parked.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -333,8 +454,11 @@ pub struct MemoryReport {
     pub peak_live: u64,
     /// Sides refused at the ceiling.
     pub refused_ceiling: u64,
-    /// Sides refused by the pressure brake.
+    /// Sides refused by the pressure brake of the host.
     pub refused_pressure: u64,
+    /// Sides refused because the resident size of the process grew by the
+    /// budget.
+    pub refused_process: u64,
     /// Of the refused sides, those that a listener handed out.
     pub refused_accepts: u64,
     /// Reads of the available memory by the monitor thread.
@@ -343,12 +467,24 @@ pub struct MemoryReport {
     pub min_available: u64,
     /// Held sessions of a closed loop plan that the cap never started.
     pub unstarted: u64,
+    /// Starts of an open loop plan that the cap of the worker held back and
+    /// dropped, so the offered load did not run in full.
+    pub held_back: u64,
+    /// The most that the resident size of the process grew since the guard
+    /// started, as the monitor thread saw it.
+    pub peak_rss_growth: u64,
+    /// The most refused starts that waited at once.
+    pub peak_parked: u64,
 }
 
 impl MemoryReport {
     /// Returns every refused side.
     pub fn refused(&self) -> u64 {
-        self.refused_ceiling + self.refused_pressure + self.unstarted
+        self.refused_ceiling
+            + self.refused_pressure
+            + self.refused_process
+            + self.unstarted
+            + self.held_back
     }
 
     /// Returns the line that a run logs when its guard starts.
@@ -383,10 +519,51 @@ impl MemoryReport {
     pub fn cause_line(&self) -> Option<String> {
         (self.refused() > 0).then(|| {
             format!(
-                "memory guard: refused {} session sides, so the verdict is fail whatever the criteria say",
-                self.refused()
+                "memory guard: refused {} session sides ({}), so the verdict is fail whatever the criteria say",
+                self.refused(),
+                self.reasons()
             )
         })
+    }
+
+    /// Names each reason of a refusal with its count and the figure behind it.
+    fn reasons(&self) -> String {
+        let l = &self.limits;
+        let mut parts = Vec::new();
+        if self.refused_ceiling > 0 {
+            parts.push(format!(
+                "{} at the ceiling of {} live sides",
+                self.refused_ceiling, l.ceiling
+            ));
+        }
+        if self.refused_pressure > 0 {
+            parts.push(format!(
+                "{} because the host's available memory fell under {} MiB, to {} MiB",
+                self.refused_pressure,
+                l.floor / MIB,
+                self.min_available.min(u64::MAX / 2) / MIB
+            ));
+        }
+        if self.refused_process > 0 {
+            parts.push(format!(
+                "{} because the process grew by its budget of {} MiB",
+                self.refused_process,
+                l.budget / MIB
+            ));
+        }
+        if self.unstarted > 0 {
+            parts.push(format!(
+                "{} held sessions that the cap never started",
+                self.unstarted
+            ));
+        }
+        if self.held_back > 0 {
+            parts.push(format!(
+                "{} starts that the open loop cap held back",
+                self.held_back
+            ));
+        }
+        parts.join(", ")
     }
 
     /// Returns the operator line of the run.
@@ -394,7 +571,8 @@ impl MemoryReport {
         let l = &self.limits;
         format!(
             "memory guard: ceiling {} session sides of {} KiB (budget {} MiB of {} MiB available), \
-             peak live {}, refused {} (ceiling {}, memory pressure {}, of them accepts {}, never started {}), {} probes, least available {} MiB",
+             peak live {}, refused {} (ceiling {}, memory pressure {}, process memory {}, of them accepts {}, never started {}, held back by the open loop cap {}), {} probes, least available {} MiB, \
+             process grew {} MiB at most, refusals waiting {} at most",
             l.ceiling,
             l.side_bytes / 1024,
             l.budget / MIB,
@@ -403,10 +581,14 @@ impl MemoryReport {
             self.refused(),
             self.refused_ceiling,
             self.refused_pressure,
+            self.refused_process,
             self.refused_accepts,
             self.unstarted,
+            self.held_back,
             self.probes,
-            self.min_available.min(u64::MAX / 2) / MIB
+            self.min_available.min(u64::MAX / 2) / MIB,
+            self.peak_rss_growth / MIB,
+            self.peak_parked
         )
     }
 }
@@ -415,6 +597,7 @@ fn refusal_error(why: Refusal) -> io::Error {
     let text = match why {
         Refusal::Ceiling => "memory guard: the live sessions reached the ceiling of the budget",
         Refusal::Pressure => "memory guard: the host is out of available memory",
+        Refusal::Process => "memory guard: the process grew by the whole budget",
     };
     io::Error::new(io::ErrorKind::OutOfMemory, text)
 }
@@ -425,12 +608,27 @@ fn refusal_error(why: Refusal) -> io::Error {
 pub struct GuardedTransport {
     inner: Arc<dyn Transport>,
     guard: Arc<Guard>,
+    pause_limit: u64,
 }
 
 impl GuardedTransport {
     /// Wraps `inner`.
     pub fn new(inner: Arc<dyn Transport>, guard: Arc<Guard>) -> Self {
-        Self { inner, guard }
+        Self {
+            inner,
+            guard,
+            pause_limit: PAUSE_SLOTS,
+        }
+    }
+
+    /// Makes every refused `connect` wait out [`REFUSE_PAUSE`], with no limit
+    /// on how many wait at once. For the worker of a closed loop schedule: it
+    /// owns at most its cap of starts, which is within the ceiling that the
+    /// guard budgets, and a refusal that failed at once would be restarted at
+    /// once, so the worker would spin.
+    pub fn pause_every_refusal(mut self) -> Self {
+        self.pause_limit = u64::MAX;
+        self
     }
 }
 
@@ -447,7 +645,14 @@ impl Transport for GuardedTransport {
                     Ok(wrap(session, slot))
                 }
                 Err(why) => {
-                    tokio::time::sleep(REFUSE_PAUSE).await;
+                    // The pause is for a closed loop schedule that would
+                    // retry at once, and it holds the task of the start, so
+                    // an open loop worker lets only the first PAUSE_SLOTS
+                    // refusals wait. A closed loop worker bounds its own
+                    // starts and waits with every one of them.
+                    if let Some(_place) = self.guard.park(self.pause_limit) {
+                        tokio::time::sleep(REFUSE_PAUSE).await;
+                    }
                     Err(refusal_error(why))
                 }
             }
@@ -593,7 +798,41 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
         ceiling
     }
     .max(1);
+    // An open loop worker starts a session at its rate whether or not the
+    // earlier ones ended, and every start owns a task before it reaches the
+    // guard. The guard counts live sides, so it cannot bound the starts that
+    // wait for the thread or sleep out a refusal. Each worker may have open
+    // its share of the client share of the ceiling (`room`, half of it for a
+    // process that runs both sides) and the start slack. The schedule drops
+    // the starts beyond that and counts each one in the guard as refused: a
+    // deferred start would run late and let a level that did not carry its
+    // offered load pass (bug 780).
+    let rate = |w: &WorkerConfig| match &w.role {
+        Role::Client(c) => match c.schedule.objective {
+            Objective::SessionsPerSecond(r) if r > 0.0 => r,
+            _ => 0.0,
+        },
+        Role::Server(_) => 0.0,
+    };
+    let rate_total: f64 = workers.iter().map(|w| rate(w)).sum();
+    let open_total = room.saturating_add(START_SLACK);
     for worker in workers {
+        let r = rate(worker);
+        if r > 0.0 {
+            // The share of this worker, rounded up and at least one.
+            let share = ((open_total as f64) * r / rate_total).ceil().max(1.0);
+            let cap32 = if share >= f64::from(u32::MAX) {
+                u32::MAX
+            } else {
+                share as u32
+            };
+            if let Role::Client(c) = &mut worker.role {
+                c.schedule.max_concurrent =
+                    Some(c.schedule.max_concurrent.map_or(cap32, |m| m.min(cap32)));
+                c.schedule.cap_policy = CapPolicy::Skip;
+                c.schedule.skip_sink = Some(guard.held_back_sink());
+            }
+        }
         let n = ask(worker);
         if demand > room && n > 0 {
             let cap = (room * n / demand).max(1);
@@ -612,7 +851,12 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
                 Role::Server(s) => KernelTransport::new(ConnectConfig::default(), s.config.clone()),
             })
         });
-        worker.transport = Some(Arc::new(GuardedTransport::new(inner, Arc::clone(guard))));
+        let guarded = GuardedTransport::new(inner, Arc::clone(guard));
+        worker.transport = Some(Arc::new(if n > 0 {
+            guarded.pause_every_refusal()
+        } else {
+            guarded
+        }));
     }
 }
 
@@ -621,6 +865,18 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
 pub fn available_bytes() -> Option<u64> {
     let host = parse_meminfo_available(&fs::read_to_string("/proc/meminfo").ok()?)?;
     Some(cgroup_headroom().map_or(host, |h| h.min(host)))
+}
+
+/// Returns the resident size of this process in bytes, from `/proc/self/statm`.
+pub fn rss_bytes() -> Option<u64> {
+    parse_statm_rss(&fs::read_to_string("/proc/self/statm").ok()?)
+}
+
+/// Reads the resident pages of `/proc/self/statm` and returns them in bytes,
+/// at 4 KiB a page.
+pub fn parse_statm_rss(text: &str) -> Option<u64> {
+    let pages: u64 = text.split_whitespace().nth(1)?.parse().ok()?;
+    pages.checked_mul(4096)
 }
 
 /// Reads `MemAvailable` of `/proc/meminfo` in bytes.
@@ -715,14 +971,19 @@ mod tests {
         // MemAvailable of the 16 GiB guest is about 15.5 GiB.
         let available = 15 * 1024 * MIB + 512 * MIB;
         let afxdp = Limits::derive(available, budget_of(available), AF_XDP_SIDE_BYTES);
-        let kernel = Limits::derive(available, budget_of(available) / 2, KERNEL_SIDE_BYTES);
+        let kernel = Limits::derive(
+            available,
+            shared_budget_of(available) / 2,
+            KERNEL_SIDE_BYTES,
+        );
         // AF_XDP holds both sides in one process, so a held session takes two.
         assert!(
             (380_000..395_000).contains(&(afxdp.ceiling / 2)),
             "{afxdp:?}"
         );
-        // Each kernel arm process holds one side and takes half of the budget.
-        assert!((340_000..360_000).contains(&kernel.ceiling), "{kernel:?}");
+        // Each kernel arm process holds one side and takes half of the budget
+        // of both together (bug 772, 3/4 less 256 MiB): about 298,000 sides.
+        assert!((290_000..305_000).contains(&kernel.ceiling), "{kernel:?}");
     }
 
     #[test]
@@ -764,6 +1025,93 @@ mod tests {
         let _a = g.admit(false).unwrap();
         let _b = g.admit(false).unwrap();
         assert_eq!(g.report().refused_pressure, 1);
+    }
+
+    #[test]
+    fn the_process_brake_refuses_on_growth_by_the_budget_and_lets_one_side_through() {
+        let mut l = Limits::derive(1024 * MIB, 8 * MIB, 4096);
+        l.rss_base = 100 * MIB;
+        let g = Arc::new(Guard::new(l));
+        g.set_rss(100 * MIB + 8 * MIB - 1);
+        let a = g.admit(false).unwrap();
+        let _b = g.admit(false).unwrap();
+        g.set_rss(100 * MIB + 8 * MIB);
+        assert_eq!(g.admit(false).unwrap_err(), Refusal::Process);
+        assert_eq!(g.admit(true).unwrap_err(), Refusal::Process);
+        drop((a, _b));
+        // Nothing else live: one side passes, as under the pressure brake.
+        let _c = g.admit(false).unwrap();
+        // A size under the start of the guard is no growth.
+        g.set_rss(MIB);
+        let _d = g.admit(false).unwrap();
+        let r = g.report();
+        assert_eq!(
+            (r.refused_process, r.refused(), r.peak_rss_growth),
+            (2, 2, 8 * MIB)
+        );
+    }
+
+    #[test]
+    fn the_cause_line_names_every_reason_with_its_figure() {
+        let mut l = Limits::derive(1024 * MIB, 8 * MIB, 4096);
+        l.ceiling = 2;
+        let g = Arc::new(Guard::new(l));
+        let _a = g.admit(false).unwrap();
+        let _b = g.admit(false).unwrap();
+        assert_eq!(g.admit(false).unwrap_err(), Refusal::Ceiling);
+        drop(_b);
+        g.set_available(100 * MIB);
+        assert_eq!(g.admit(false).unwrap_err(), Refusal::Pressure);
+        let r = g.report();
+        let cause = r.cause_line().unwrap();
+        assert!(cause.contains("refused 2 session sides ("), "{cause}");
+        assert!(
+            cause.contains("1 at the ceiling of 2 live sides"),
+            "{cause}"
+        );
+        assert!(
+            cause.contains("available memory fell under 256 MiB, to 100 MiB"),
+            "{cause}"
+        );
+        assert!(cause.ends_with("so the verdict is fail whatever the criteria say"));
+        // The runner of QA-06 reads these parts of the end line.
+        let line = r.line();
+        assert!(line.contains("peak live 2, refused 2 ("), "{line}");
+        assert!(line.contains("least available 100 MiB"), "{line}");
+    }
+
+    #[test]
+    fn at_most_pause_slots_refusals_wait_at_once() {
+        let g = guard(1);
+        let places: Vec<_> = (0..PAUSE_SLOTS)
+            .map(|_| g.park(PAUSE_SLOTS).unwrap())
+            .collect();
+        assert!(g.park(PAUSE_SLOTS).is_none());
+        drop(places);
+        let _again = g.park(PAUSE_SLOTS).unwrap();
+        assert_eq!(g.report().peak_parked, PAUSE_SLOTS);
+    }
+
+    #[test]
+    fn two_processes_of_the_kernel_arm_leave_the_kernel_its_memory() {
+        // The guest of bug 772: 15.3 GB available, both processes killed at
+        // 6.2 to 6.4 GB each.
+        let available = 15 * 1024 * MIB + 300 * MIB;
+        let each = shared_budget_of(available) / 2;
+        assert!(each < 6200 * MIB, "{each}");
+        assert!(2 * each + available / 8 < available);
+        assert!(shared_budget_of(available) < budget_of(available));
+        assert_eq!(shared_budget_of(100 * MIB), 0);
+    }
+
+    #[test]
+    fn the_resident_size_reads_from_statm() {
+        assert_eq!(
+            parse_statm_rss("5000 1234 99 1 0 4000 0\n"),
+            Some(1234 * 4096)
+        );
+        assert_eq!(parse_statm_rss("5000"), None);
+        assert!(rss_bytes().unwrap() > 0);
     }
 
     #[tokio::test]
@@ -808,5 +1156,93 @@ mod tests {
         drop(held);
         assert_eq!(g.live(), 0, "the session value gave its place back");
         t.connect(src, dst).await.unwrap();
+    }
+
+    #[test]
+    fn starts_held_back_by_the_open_loop_cap_are_refused_with_their_own_reason() {
+        let g = guard(10);
+        // The schedules of the open loop workers add the starts that their
+        // cap drops to this counter.
+        let sink = g.held_back_sink();
+        sink.fetch_add(3, Ordering::Relaxed);
+        let r = g.report();
+        assert_eq!((r.held_back, r.refused()), (3, 3));
+        let line = r.line();
+        assert!(line.contains("peak live 0, refused 3 ("), "{line}");
+        assert!(line.contains("held back by the open loop cap 3)"), "{line}");
+        let cause = r.cause_line().unwrap();
+        assert!(
+            cause.contains("3 starts that the open loop cap held back"),
+            "{cause}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_loop_worker_waits_out_every_refusal_and_does_not_spin() {
+        use fps_runtime::transport::StreamSession as S;
+        use std::net::SocketAddr;
+
+        #[derive(Debug)]
+        struct Fake;
+        impl Transport for Fake {
+            fn connect(&self, _: std::net::IpAddr, _: SocketAddr) -> BoxFuture<'_, io::Result<S>> {
+                Box::pin(async {
+                    let (a, _b) = fps_io::memory::duplex(64);
+                    Ok(S::new(a, None, None))
+                })
+            }
+            fn listen(&self, _: &[SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            fn connect_datagram(
+                &self,
+                _: std::net::IpAddr,
+                _: SocketAddr,
+            ) -> io::Result<DatagramSession> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+            fn listen_datagram(&self, _: &[SocketAddr]) -> io::Result<Box<dyn DatagramListener>> {
+                Err(io::ErrorKind::Unsupported.into())
+            }
+        }
+
+        let (src, dst): (std::net::IpAddr, SocketAddr) =
+            ("10.0.0.1".parse().unwrap(), "10.0.0.2:80".parse().unwrap());
+        let refused_after = |t: Arc<GuardedTransport>, n: u64| async move {
+            let local = tokio::task::LocalSet::new();
+            let tasks: Vec<_> = (0..n)
+                .map(|_| {
+                    let t = Arc::clone(&t);
+                    local.spawn_local(async move {
+                        let at = std::time::Instant::now();
+                        let e = t.connect(src, dst).await.unwrap_err();
+                        assert_eq!(e.kind(), io::ErrorKind::OutOfMemory);
+                        at.elapsed()
+                    })
+                })
+                .collect();
+            local
+                .run_until(async move {
+                    let mut quick = 0;
+                    for task in tasks {
+                        quick += u64::from(task.await.unwrap() < REFUSE_PAUSE);
+                    }
+                    quick
+                })
+                .await
+        };
+        let n = PAUSE_SLOTS * 2;
+        // An open loop worker fails the refusals past the slots at once.
+        let g = guard(1);
+        let t = GuardedTransport::new(Arc::new(Fake), Arc::clone(&g));
+        let _held = t.connect(src, dst).await.unwrap();
+        let open = Arc::new(t);
+        assert!(refused_after(Arc::clone(&open), n).await > 0);
+        // A closed loop worker waits with every one of them.
+        let g = guard(1);
+        let t = GuardedTransport::new(Arc::new(Fake), Arc::clone(&g)).pause_every_refusal();
+        let _held = t.connect(src, dst).await.unwrap();
+        assert_eq!(refused_after(Arc::new(t), n).await, 0);
+        assert_eq!(g.report().peak_parked, n);
     }
 }

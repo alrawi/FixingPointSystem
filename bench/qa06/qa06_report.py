@@ -19,6 +19,8 @@ MEASURES: dict[str, tuple[str, str]] = {
     "concurrency": ("peak_concurrent", "sessions"),
     "tls": ("handshakes_per_s", "handshakes/s"),
 }
+# The benchmark of the 120 s run, whose ratio and verdict come from the levels held for 120 s.
+STEADY_BENCH = "session_rate"
 # A level of an offered load sustains it when it reaches this share of it.
 REACH = 0.90
 
@@ -67,54 +69,120 @@ def series_of(run: dict[str, Any]) -> str:
     return str(run.get("series", "vcpu"))
 
 
+def run_ok(run: dict[str, Any]) -> bool:
+    """A record counts as passed only when it passed, with no signal exit and no memory bound mark."""
+    return (
+        bool(run.get("passed")) and not run.get("memory_bound") and not bad_exits(run)
+    )
+
+
+def series_runs(
+    bench: str, runs: list[dict[str, Any]], series: str
+) -> list[dict[str, Any]]:
+    """The records of one benchmark in one row series.
+
+    The refined rungs and the levels that extend a ladder belong to the ladder
+    of the full series: they are levels of it, and each is repeated as often.
+    """
+    return [
+        r
+        for r in runs
+        if r["bench"] == bench
+        and (series_of(r) == series or (series == "vcpu" and series_of(r) == "refine"))
+    ]
+
+
+def level_table(
+    bench: str, runs: list[dict[str, Any]], series: str = "vcpu"
+) -> dict[float, dict[str, Any]]:
+    """What each level of a ladder did over its repeats.
+
+    `all_passed` says that the level passed in every repeat of the ladder, with no
+    signal exit and no memory bound mark in any of them. `any_passed` says that
+    one repeat did. The repeats of a ladder are the largest repeat number that its
+    records carry, so a rung that ran fewer repeats than the ladder is not passed
+    in every repeat.
+    """
+    mine = series_runs(bench, runs, series)
+    repeats = max((int(r.get("repeat", 1)) for r in mine), default=1)
+    table: dict[float, dict[str, Any]] = {}
+    for r in mine:
+        t = table.setdefault(
+            r["level"],
+            {"runs": [], "passed_repeats": set(), "spoiled": False, "values": []},
+        )
+        t["runs"].append(r)
+        if r.get("memory_bound") or bad_exits(r):
+            t["spoiled"] = True
+        if run_ok(r):
+            t["passed_repeats"].add(int(r.get("repeat", 1)))
+            t["values"].append(achieved(bench, r["metrics"]) or 0.0)
+    for t in table.values():
+        t["any_passed"] = bool(t["passed_repeats"])
+        t["all_passed"] = (
+            set(range(1, repeats + 1)) <= t["passed_repeats"] and not t["spoiled"]
+        )
+        t["repeats"] = repeats
+    return table
+
+
 def best_levels(
     bench: str, runs: list[dict[str, Any]], series: str = "vcpu"
 ) -> dict[str, Any]:
-    """The sustained and the peak measure of one benchmark over its levels.
+    """The compared level of one benchmark, the level that bounds it, and the range of the repeats.
 
-    `sustained` is the best passed level over all repeats. With repeats,
-    `repeat_sustained` has the best passed level of each repeat and `range` the
-    smallest and the largest of them. `failed_above` is the lowest level above
-    the sustained one that no run passed, and `bracketed` says whether it sits
-    within the distance that the benchmark names (QA-06 acceptance).
+    The compared level (`sustained_level`, with the measure `sustained`) is the
+    highest level that passed in every repeat, with no signal exit and no memory
+    bound mark at it in any repeat (throughput: the passed level with the most
+    Gbit/s, since more flows is not a harder level). `failed_above` is the lowest
+    level above it that did not pass in every repeat, and `bracketed` says whether
+    it sits within the distance that the benchmark names (QA-06 acceptance).
+    `repeat_sustained` and `range` hold the best passed measure of each repeat. That
+    range is shown and never compared. `none_passed_above` is the lowest level above
+    the compared one that no repeat passed. A session rate or concurrency ladder that
+    has none is still at its top (`top_of_ladder`): the cell is no limit of the
+    backend, and no ratio or verdict is drawn from it.
     """
-    sustained = 0.0
-    sustained_level: float | None = None
+    table = level_table(bench, runs, series)
+    mine = series_runs(bench, runs, series)
+    repeats = max((t["repeats"] for t in table.values()), default=1)
     peak = 0.0
     peak_level: float | None = None
     per_repeat: dict[int, float] = {}
-    passed_levels: set[float] = set()
-    levels: set[float] = set()
+    per_repeat_level: dict[int, float] = {}
     memory_bound_levels: set[float] = set()
-    for run in runs:
-        # The refined rungs sit between two levels of the full series. They decide
-        # the sustained and the failed level, and stay out of the repeat range.
-        refined = series == "vcpu" and series_of(run) == "refine"
-        if run["bench"] != bench or not (series_of(run) == series or refined):
-            continue
+    for run in mine:
         value = achieved(bench, run["metrics"]) or 0.0
-        levels.add(run["level"])
         rep = int(run.get("repeat", 1))
-        if not refined:
-            per_repeat.setdefault(rep, 0.0)
+        per_repeat.setdefault(rep, 0.0)
         if run.get("memory_bound"):
             memory_bound_levels.add(run["level"])
         if value > peak:
             peak, peak_level = value, run["level"]
-        if run["passed"]:
-            passed_levels.add(run["level"])
-            if not refined:
-                per_repeat[rep] = max(per_repeat[rep], value)
-            if value > sustained:
-                sustained, sustained_level = value, run["level"]
+        if run_ok(run) and value >= per_repeat[rep]:
+            per_repeat[rep] = value
+            per_repeat_level[rep] = max(per_repeat_level.get(rep, 0.0), run["level"])
+    everywhere = {lv: t for lv, t in table.items() if t["all_passed"]}
+    sustained_level: float | None = None
+    sustained = 0.0
+    if everywhere:
+        if bench == "throughput":
+            sustained_level = max(
+                everywhere, key=lambda lv: (min(everywhere[lv]["values"]), lv)
+            )
+        else:
+            sustained_level = max(everywhere)
+        sustained = min(everywhere[sustained_level]["values"])
     above = sorted(
-        v
-        for v in levels
-        if sustained_level is not None
-        and v > sustained_level
-        and v not in passed_levels
-    )
+        lv for lv, t in table.items()
+        if sustained_level is not None and lv > sustained_level and not t["all_passed"]
+    )  # fmt: skip
     failed_above = above[0] if above else None
+    none_passed = sorted(
+        lv for lv, t in table.items()
+        if sustained_level is not None and lv > sustained_level and not t["any_passed"]
+    )  # fmt: skip
+    none_passed_above = none_passed[0] if none_passed else None
     spec = defs.BENCHMARKS.get(bench)
     limit = spec.bracket if spec else 0.0
     bracketed = (
@@ -124,7 +192,7 @@ def best_levels(
             sustained_level and failed_above and failed_above <= limit * sustained_level
         )
     )
-    repeats = [per_repeat[k] for k in sorted(per_repeat)]
+    repeat_values = [per_repeat[k] for k in sorted(per_repeat)]
     gap = (
         (failed_above / sustained_level - 1.0)
         if sustained_level and failed_above
@@ -140,10 +208,49 @@ def best_levels(
         "sustained_level": sustained_level,
         "peak": peak,
         "peak_level": peak_level,
-        "repeat_sustained": repeats,
-        "range": [min(repeats), max(repeats)] if repeats else [0.0, 0.0],
+        "repeats": repeats,
+        "repeat_sustained": repeat_values,
+        "repeat_levels": [per_repeat_level.get(k) for k in sorted(per_repeat)],
+        "range": [min(repeat_values), max(repeat_values)]
+        if repeat_values
+        else [0.0, 0.0],
         "failed_above": failed_above,
+        "none_passed_above": none_passed_above,
+        "top_level": max(table) if table else None,
+        # Only the ladders that are extended (the ones with a bracket rule) have a top.
+        "top_of_ladder": bool(limit)
+        and sustained_level is not None
+        and none_passed_above is None,
         "bracketed": bracketed,
+    }
+
+
+def held_steady(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The level that a backend held for the whole steady run, or None.
+
+    The runs of the steady series are the attempts: the compared session rate
+    level first, then lower measured levels. The held level is the highest one
+    that passed. `attempts` lists every level that was tried, in order.
+    """
+    steady = [r for r in runs if series_of(r) == "steady"]
+    if not steady:
+        return None
+    attempts = [
+        {
+            "level": r["level"],
+            "passed": bool(run_ok(r)),
+            "achieved": achieved(r["bench"], r["metrics"]),
+            "failed_ratio": r["metrics"].get("failed_ratio"),
+            "steady_seconds": r["metrics"].get("steady_seconds"),
+        }
+        for r in steady
+    ]
+    held = [a for a in attempts if a["passed"]]
+    top = max(held, key=lambda a: a["level"]) if held else None
+    return {
+        "level": top["level"] if top else None,
+        "achieved": top["achieved"] if top else None,
+        "attempts": attempts,
     }
 
 
@@ -236,8 +343,23 @@ def _cell(best: dict[str, Any] | None, unit: str) -> str:
     """The best sustained level of a backend, marked when its limit was the memory of the guest."""
     if not best:
         return "not run"
+    if best.get("sustained_level") is None:
+        return "no level passed in every repeat"
     text = _fmt(best["sustained"], unit)
+    text += " (top of ladder)" if best.get("top_of_ladder") else ""
     return text + (" (memory bound)" if best.get("memory_bound") else "")
+
+
+def _ratio(row: dict[str, Any]) -> str:
+    """The ratio column: the ratio with its verdict, or n/a with the reason."""
+    ratio = row.get("af_xdp_over_kernel")
+    if ratio is None:
+        reason = row.get("no_verdict_reason")
+        return f"n/a ({reason})" if reason else "n/a"
+    basis = row.get("ratio_basis", "")
+    return f"{ratio:.2f} ({row['verdict']}" + (
+        f", {basis})" if basis != "compared level" else ")"
+    )
 
 
 def _range(best: dict[str, Any] | None, unit: str) -> str:
@@ -466,11 +588,56 @@ def pair_row(
         )
         row[f"{backend}_workers"] = workers
     if "kernel" in present and "af_xdp" in present:
-        k = row["kernel"]["sustained"]
-        a = row["af_xdp"]["sustained"]
-        row["af_xdp_over_kernel"] = (a / k) if k else None
-        row["verdict"] = verdict(k, a)
+        row.update(compare_backends(bench, series, row, present))
     return row
+
+
+# Why a row has no ratio and no verdict.
+NO_VERDICT_TOP = "top of ladder"
+NO_VERDICT_LEVEL = "no level passed in every repeat"
+NO_VERDICT_HELD = "no level held for 120 s"
+
+
+def compare_backends(
+    bench: str,
+    series: str,
+    row: dict[str, Any],
+    docs: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """The ratio and the verdict of AF_XDP against the kernel backend, or why there is none.
+
+    Both come from the compared levels (the highest level that passed in every
+    repeat). A backend whose cell is still the top of its ladder, or that has no
+    such level, gets neither. The session rate of the full series is the
+    exception: its ratio and its verdict come from the levels that the backends
+    held for 120 s (`held_steady`), and a backend with none has no verdict.
+    """
+    kernel, afxdp = row["kernel"], row["af_xdp"]
+    out: dict[str, Any] = {
+        "af_xdp_over_kernel": None,
+        "verdict": "n/a",
+        "no_verdict_reason": "",
+        "ratio_basis": "compared level",
+    }
+    if kernel["top_of_ladder"] or afxdp["top_of_ladder"]:
+        out["no_verdict_reason"] = NO_VERDICT_TOP
+        return out
+    if kernel["sustained_level"] is None or afxdp["sustained_level"] is None:
+        out["no_verdict_reason"] = NO_VERDICT_LEVEL
+        return out
+    k, a = kernel["sustained"], afxdp["sustained"]
+    if bench == STEADY_BENCH and series == "vcpu":
+        held = {b: held_steady(d["runs"]) for b, d in docs.items()}
+        out["held_120s"] = held
+        hk, ha = held.get("kernel"), held.get("af_xdp")
+        if not hk or not ha or hk["level"] is None or ha["level"] is None:
+            out["no_verdict_reason"] = NO_VERDICT_HELD
+            return out
+        k, a = hk["achieved"] or 0.0, ha["achieved"] or 0.0
+        out["ratio_basis"] = "levels held for 120 s"
+    out["af_xdp_over_kernel"] = (a / k) if k else None
+    out["verdict"] = verdict(k, a)
+    return out
 
 
 def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -503,6 +670,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
                 steady.append(
                     {
                         "backend": backend, "bench": r["bench"], "level": r["level"],
+                        "attempt": r.get("steady_attempt", 1),
                         "seconds_of_steady": r["metrics"].get("steady_seconds"),
                         "achieved": achieved(r["bench"], r["metrics"]),
                         "failed_ratio": r["metrics"].get("failed_ratio"),
@@ -519,6 +687,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "rows": rows,
         "one_worker_rows": one_worker,
         "steady": steady,
+        "held_120s": {b: held_steady(d["runs"]) for b, d in docs.items()},
         "connect_timeouts": {b: timeout_failures(d) for b, d in docs.items()},
         "suspects": {b: suspects(d) for b, d in docs.items()},
         "queues": queue_rows(docs),
@@ -557,8 +726,7 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
         unit = row["unit"]
         k = row.get("kernel")
         a = row.get("af_xdp")
-        ratio = row.get("af_xdp_over_kernel")
-        ratio_text = "n/a" if ratio is None else f"{ratio:.2f} ({row['verdict']})"
+        ratio_text = _ratio(row)
         lines.append(
             "| {b} | {u} | {k} | {a} | {r} | {t} | {kp} | {ap} |".format(
                 b=row["benchmark"],
@@ -573,12 +741,16 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
         )
     lines += [
         "",
-        "Range over the repeats of the ladder (best sustained level of each repeat) and the level that bounds it:",
+        (
+            "The compared level of a backend is the highest level that passed in every repeat, with no signal "
+            "exit and no memory bound mark at it in any repeat. The range is the best of any one repeat. It is "
+            "shown and never compared. A cell that is still the top of its ladder has no ratio and no verdict:"
+        ),
         "",
     ]
     lines += [
-        "| Benchmark | Backend | Repeats | Range | Sustained level | Lowest failed level above it | Gap | Bracketed |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Benchmark | Backend | Repeats | Range (best of one repeat) | Compared level | Lowest level above it that no repeat passed in full | Gap | Bracketed | Top of ladder |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for row in summ["rows"]:
         for backend in docs:
@@ -590,7 +762,7 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 f"| {row['benchmark']} | {backend} | {len(best['repeat_sustained'])} | "
                 f"{_fmt(rng[0], row['unit'])} to {_fmt(rng[1], row['unit'])} | {_level(best['sustained_level'])} | "
                 f"{_level(best['failed_above'])} | {_gap(best.get('gap_above'))} | "
-                f"{_bracket(best['bracketed'])} |"
+                f"{_bracket(best['bracketed'])} | {'YES' if best.get('top_of_ladder') else 'no'} |"
             )
     if summ.get("one_worker_rows"):
         lines += [
@@ -608,18 +780,31 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             unit = row["unit"]
             k = row.get("kernel")
             a = row.get("af_xdp")
-            ratio = row.get("af_xdp_over_kernel")
             lines.append(
                 f"| {row['benchmark']} | {unit} | {_cell(k, unit)} | "
                 f"{_cell(a, unit)} | "
-                f"{'n/a' if ratio is None else format(ratio, '.2f') + ' (' + row['verdict'] + ')'} | "
+                f"{_ratio(row)} | "
                 f"{_range(k, unit)} | {_range(a, unit)} |"
             )
     if summ.get("steady"):
         lines += ["", "## Steady load, one level for the whole run", ""]
+        for backend, held in (summ.get("held_120s") or {}).items():
+            if held is None:
+                lines.append(f"- {backend}: no 120 s run.")
+            elif held["level"] is None:
+                tried = ", ".join(f"{a['level']:,.0f}" for a in held["attempts"])
+                lines.append(
+                    f"- {backend}: **no level held for 120 s** (tried {tried}), so it has no session rate verdict."
+                )
+            else:
+                lines.append(
+                    f"- {backend}: **held {held['level']:,.0f} sessions/s for 120 s** (achieved "
+                    f"{_fmt(held['achieved'], 'x')}), after {len(held['attempts'])} level(s) tried."
+                )
+        lines.append("")
         for st in summ["steady"]:
             lines.append(
-                f"- {st['backend']} {st['bench']} {st['level']:g}: achieved {_fmt(st['achieved'], 'x')} "
+                f"- {st['backend']} {st['bench']} {st['level']:g} (attempt {st.get('attempt', 1)}): achieved {_fmt(st['achieved'], 'x')} "
                 f"over {_fmt(st['seconds_of_steady'], 'x')} s of steady phase, failed ratio "
                 f"{st['failed_ratio']}, passed {st['passed']}"
             )

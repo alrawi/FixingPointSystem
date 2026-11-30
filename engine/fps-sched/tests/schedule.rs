@@ -402,6 +402,23 @@ fn the_cap_skips_rate_arrivals_with_the_skip_policy() {
 }
 
 #[test]
+fn the_skip_sink_counts_what_the_skip_policy_drops() {
+    let profile =
+        LoadProfile::new(vec![Phase::new("steady", secs(1), Shape::Hold, 1.0, 1.0)]).unwrap();
+    let sink = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut cfg = ScheduleConfig::new(Objective::SessionsPerSecond(100.0), profile, 0);
+    cfg.arrival = Arrival::Constant;
+    cfg.max_concurrent = Some(10);
+    cfg.cap_policy = CapPolicy::Skip;
+    cfg.skip_sink = Some(std::sync::Arc::clone(&sink));
+    let mut sched = Schedule::new(cfg).unwrap();
+    let clock = ManualClock::new(secs(1));
+    assert_eq!(sched.drain(&clock, 0).count(), 10);
+    assert_eq!(sched.skipped(), 90);
+    assert_eq!(sink.load(std::sync::atomic::Ordering::Relaxed), 90);
+}
+
+#[test]
 fn the_cap_bounds_the_concurrency_target() {
     let profile =
         LoadProfile::new(vec![Phase::new("steady", secs(1), Shape::Hold, 1.0, 1.0)]).unwrap();

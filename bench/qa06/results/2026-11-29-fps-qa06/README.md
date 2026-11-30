@@ -39,3 +39,5 @@ This is the reading of record for the run of 2026-11-29. The vetting agent (Fabl
 - **Verdict.** The owner's rule C is not met on session rate. It is not a mixed result, so TRN-31 stays held. The next deciding run follows TRN-41, bug #772 and QA-06 round 4.
 
 `../2026-11-29-fps-qa06-pass1` is the first pass that the refine pass in this directory built on.
+
+- **The session rate row of `summary.md` is not the comparison of record.** It compares AF_XDP with a kernel level that is the top of its ladder (no limit) and is the best of any one repeat, so its "within 10%" is not a result. The kernel levels from 121,000 sessions per second up ended in killed agents (bug #772) and are in `../2026-11-29-fps-qa06-kernel-session-rate`. Use the comparison above, over 120 s.

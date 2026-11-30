@@ -27,6 +27,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,6 +70,12 @@ PRESETS: dict[str, dict[str, Any]] = {
 }
 MEMORY_LIMIT = re.compile(r"auto|off|\d+(\.\d+)?\s*([KMGT]i?B?)?", re.IGNORECASE)
 SUSTAIN_BENCH = "session_rate"
+# The 120 s run steps down to a lower measured level when it fails, until one holds or this
+# many more levels have failed (QA-06 round 4).
+STEADY_STEP_DOWN = 3
+# At most this many levels extend one ladder of one backend. A ladder still at its top after
+# them is marked as such. 1.1 ** 8 is 2.1 times the top rung.
+MAX_EXTENSIONS = 8
 # Seconds that a kernel level costs beyond its phases, and an AF_XDP level, for the estimate.
 START_KERNEL = 2
 START_AFXDP = 4
@@ -181,6 +188,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="the benchmarks that --refine refines",
     )
     p.add_argument(
+        "--max-extensions",
+        type=int,
+        default=MAX_EXTENSIONS,
+        metavar="N",
+        help=(
+            "a session_rate or concurrency ladder that a backend passes at its top rung is extended "
+            "upward in the same run, in steps of at most 10%%, until a level that no repeat passed; "
+            "at most N levels per ladder and backend (0 turns it off)"
+        ),
+    )
+    p.add_argument(
         "--memory-limit",
         default=None,
         metavar="auto|off|SIZE",
@@ -224,6 +242,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         p.error("--repeat must be at least 1")
     if args.sustain < 0:
         p.error("--sustain must be 0 or more")
+    if args.max_extensions < 0:
+        p.error("--max-extensions must be 0 or more")
     if args.refine is not None:
         unknown = [
             b
@@ -294,6 +314,10 @@ class Item:
     repeat: int
     workers: int
     timing: defs.Timing
+    # A level that extends a ladder upward (the run found its top rung passed).
+    extended: bool = False
+    # The attempt of a 120 s run: 1 at the compared level, then one per level stepped down to.
+    attempt: int = 1
 
     @property
     def stem(self) -> str:
@@ -315,6 +339,17 @@ class Item:
         return self.stem.removeprefix(f"{self.bench}-{self.level:g}").replace(".", "-")
 
 
+def repeats_of(args: argparse.Namespace, name: str) -> int:
+    """How often the full series of one benchmark runs: --repeat, or once outside --repeat-only."""
+    only = {n for n in args.repeat_only.split(",") if n}
+    unknown = only - set(defs.BENCHMARKS)
+    if unknown:
+        raise SystemExit(
+            f"qa06: --repeat-only names unknown benchmarks {sorted(unknown)}"
+        )
+    return int(args.repeat) if (not only or name in only) else 1
+
+
 def plan_items(
     args: argparse.Namespace,
     names: list[str],
@@ -330,15 +365,9 @@ def plan_items(
     does not fall on one repeat only. The steady run needs the best level of
     the ladder, so `steady_item` makes it when the ladder is done.
     """
-    only = {n for n in args.repeat_only.split(",") if n}
-    unknown = only - set(defs.BENCHMARKS)
-    if unknown:
-        raise SystemExit(
-            f"qa06: --repeat-only names unknown benchmarks {sorted(unknown)}"
-        )
     items: list[Item] = []
     for name in names:
-        times = args.repeat if (not only or name in only) else 1
+        times = repeats_of(args, name)
         for rep in range(1, times + 1):
             items += [Item("vcpu", name, v, rep, workers, timing) for v in ladder[name]]
     if args.one_worker:
@@ -352,18 +381,69 @@ def steady_item(
     runs: list[dict[str, Any]],
     timing: defs.Timing,
     workers: int,
+    tried: Sequence[float] = (),
 ) -> Item | None:
-    """The 120 s run at the best sustained session rate of this backend, or None."""
+    """The next 120 s run of this backend, or None.
+
+    The first is at the compared session rate level (the highest level that passed
+    in every repeat), or at --sustain-level. After a failure the next is the highest
+    measured level below the last one tried that passed in every repeat of the
+    ladder. None when there is no such level, so the backend has no steady level.
+    """
     if not args.sustain:
         return None
-    level = args.sustain_level
-    if level is None:
-        best = report.best_levels(SUSTAIN_BENCH, runs, "vcpu")["sustained_level"]
-        if best is None:
+    if not tried:
+        level = args.sustain_level
+        if level is None:
+            best = report.best_levels(SUSTAIN_BENCH, runs, "vcpu")["sustained_level"]
+            if best is None:
+                return None
+            level = float(best)
+    else:
+        below = [
+            lv
+            for lv, t in report.level_table(SUSTAIN_BENCH, runs, "vcpu").items()
+            if t["all_passed"] and lv < min(tried)
+        ]
+        if not below:
             return None
-        level = float(best)
+        level = max(below)
     long = defs.Timing(timing.ramp, args.sustain, timing.drain)
-    return Item("steady", SUSTAIN_BENCH, level, 1, workers, long)
+    return Item(
+        "steady", SUSTAIN_BENCH, level, 1, workers, long, attempt=len(tried) + 1
+    )
+
+
+def extension_items(
+    args: argparse.Namespace,
+    runs: list[dict[str, Any]],
+    targets: set[tuple[str, str]],
+    workers: int,
+    timing: defs.Timing,
+    counts: dict[tuple[str, str], int],
+) -> list[Item]:
+    """The repeats of the next level of the first ladder that a backend passes at its top, or [].
+
+    A ladder is extended while it has a compared level (passed in every repeat) and no
+    level above it that no repeat passed. The new level is at most 10% above the highest
+    level tried, and runs as often as the ladder does. `counts` holds the levels added
+    so far per ladder, and stops at --max-extensions.
+    """
+    for series, bench in sorted(targets):
+        key = (series, bench)
+        if counts.get(key, 0) >= args.max_extensions:
+            continue
+        best = report.best_levels(bench, runs, series)
+        if best["sustained_level"] is None or best["none_passed_above"] is not None:
+            continue
+        level = refine.next_rung(float(best["top_level"]))
+        counts[key] = counts.get(key, 0) + 1
+        w = 1 if series == "one_worker" else workers
+        return [
+            Item(series, bench, level, rep, w, timing, extended=True)
+            for rep in range(1, int(best["repeats"]) + 1)
+        ]
+    return []
 
 
 @dataclass
@@ -392,9 +472,11 @@ def backend_plan(
     carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.sustain))
     benches = [b for b in args.refine_benchmarks.split(",") if b]
     plans = refine.plan_backend({"runs": carried}, benches)
+    # The rungs are repeated as often as the ladder of their benchmark.
     items = [
-        Item("refine", p["bench"], rung, 1, workers, timing)
+        Item("refine", p["bench"], rung, rep, workers, timing)
         for p in plans
+        for rep in range(1, repeats_of(args, p["bench"]) + 1)
         for rung in p["rungs"]
     ]
     return BackendPlan(items, carried, prev["host"], plans)
@@ -676,29 +758,19 @@ def run_backend(
         host = hostinfo.host_info(args.client_if, args.server_if)
         if layout is not None and layout.use_namespaces:
             host.update(namespace_facts(layout))
-        queue = list(items)
-        steady_done = False
-        while queue or not steady_done:
-            if queue:
-                item = queue.pop(0)
-            else:
-                steady_done = True
-                maybe = steady_item(args, runs, timing, workers)
-                if maybe is None:
-                    if args.sustain:
-                        print(
-                            f"qa06: {backend} no sustained {SUSTAIN_BENCH} level, no steady run",
-                            flush=True,
-                        )
-                    break
-                item = maybe
+
+        def execute(item: Item) -> dict[str, Any]:
             bench = defs.BENCHMARKS[item.bench]
             plan = defs.build_plan(
                 bench, item.level, backend, args.client_if, args.server_if,
                 item.workers, vcpus, item.timing, tag=item.tag,
             )  # fmt: skip
-            print(f"qa06: {backend} {item.series} {item.stem}", flush=True)
+            note = " (extends the ladder)" if item.extended else ""
+            print(f"qa06: {backend} {item.series} {item.stem}{note}", flush=True)
             rec = run_level(args, layout, backend, bench, item, plan, workdir, modules)
+            rec["extended"] = item.extended
+            if item.series == "steady":
+                rec["steady_attempt"] = item.attempt
             runs.append(rec)
             m = rec["metrics"]
             print(
@@ -707,8 +779,47 @@ def run_backend(
                 f"{rec['error']}",
                 flush=True,
             )
-            if item.series == "steady":
+            return rec
+
+        for item in items:
+            execute(item)
+        # A ladder that the backend passes at its top rung goes on upward, in the same
+        # run, until a level that no repeat passed. A refining pass has no ladder to extend.
+        if args.refine is None and args.max_extensions:
+            targets = {
+                (i.series, i.bench)
+                for i in items
+                if i.series in ("vcpu", "one_worker")
+                and i.bench in refine.EXTEND_BENCHMARKS
+            }
+            counts: dict[tuple[str, str], int] = {}
+            while batch := extension_items(
+                args, runs, targets, workers, timing, counts
+            ):
+                for item in batch:
+                    execute(item)
+        # The 120 s run: at the compared level, then down the measured levels.
+        tried: list[float] = []
+        failures = 0
+        while (steady := steady_item(args, runs, timing, workers, tried)) is not None:
+            tried.append(steady.level)
+            if execute(steady)["passed"]:
                 break
+            failures += 1
+            if failures > STEADY_STEP_DOWN:
+                break
+        if args.sustain and not tried:
+            print(
+                f"qa06: {backend} no compared {SUSTAIN_BENCH} level, no steady run",
+                flush=True,
+            )
+        elif args.sustain and failures:
+            held = report.held_steady(runs)
+            print(
+                f"qa06: {backend} steady: tried {tried}, held "
+                f"{held['level'] if held and held['level'] is not None else 'no level'}",
+                flush=True,
+            )
     finally:
         if layout is not None:
             layout.teardown()
@@ -751,7 +862,7 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
         items = bp.items
         for p in bp.refinements or []:
             print(f"qa06: {backend} refine {refine.describe(p)}")
-        if args.refine is not None and not items:
+        if args.refine is not None and not items and not args.sustain:
             print(
                 f"qa06: {backend}: no rung to run, the backend keeps its first pass as it is"
             )
@@ -768,9 +879,10 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
                 i.bench == SUSTAIN_BENCH and i.series in ("vcpu", "refine")
                 for i in items
             ):
-                level = (
-                    -1.0
-                )  # the best sustained level of this backend, known at run time
+                level = -1.0  # the compared level of this backend, known at run time
+            elif level is None and args.refine is not None:
+                known = report.best_levels(SUSTAIN_BENCH, bp.carried, "vcpu")
+                level = known["sustained_level"]
             if level is not None:
                 shown = level if level > 0 else top
                 items.append(
@@ -794,7 +906,7 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
             seconds += expected
             worst += bound
             note = (
-                " (level = best sustained session_rate of this backend; the plan shows the top rung)"
+                " (level = the compared session_rate level of this backend; the plan shows the top rung)"
                 if item.series == "steady" and args.sustain_level is None
                 else ""
             )
@@ -811,6 +923,44 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
                     args.agent, path, modules, side, side_linger, args.memory_limit
                 )
                 print("  " + where + " ".join(argv))
+        extra_worst = 0
+        if args.refine is None and args.max_extensions:
+            cells = [
+                (name, 1 if series == "one_worker" else repeats_of(args, name))
+                for series in ("vcpu", "one_worker")
+                for name in refine.EXTEND_BENCHMARKS
+                if name in names and (series == "vcpu" or args.one_worker)
+            ]
+            one_level = estimate(
+                args, backend, Item("vcpu", "session_rate", 1, 1, workers, timing)
+            )[1]
+            for _name, reps in cells:
+                extra_worst += args.max_extensions * reps * one_level
+            print(
+                f"qa06: {backend}: a session_rate or concurrency ladder that this backend passes at its top rung "
+                f"is extended at run time in steps of 10%, up to {args.max_extensions} levels of {len(cells)} ladders, "
+                "each as often as the ladder; the figures here do not count them, and the worst case adds "
+                f"{format_duration(extra_worst)}"
+            )
+        if args.sustain:
+            step = estimate(
+                args,
+                backend,
+                Item(
+                    "steady",
+                    SUSTAIN_BENCH,
+                    1,
+                    1,
+                    workers,
+                    defs.Timing(timing.ramp, args.sustain, timing.drain),
+                ),
+            )
+            extra_worst += STEADY_STEP_DOWN * step[1]
+            print(
+                f"qa06: {backend}: when the 120 s run fails the runner steps down the measured levels, "
+                f"up to {STEADY_STEP_DOWN} more runs of about {step[0]} s each (worst case adds {STEADY_STEP_DOWN * step[1]} s)"
+            )
+        worst += extra_worst
         print(
             f"qa06: {backend}: {len(items)} levels, expected {format_duration(seconds)}"
         )
@@ -886,7 +1036,7 @@ def main(argv: list[str]) -> int:
             bp = backend_plan(args, backend, names, ladder, single, timing, workers)
             for p in bp.refinements or []:
                 print(f"qa06: {backend} refine {refine.describe(p)}", flush=True)
-            if args.refine is not None and not bp.items:
+            if args.refine is not None and not bp.items and not args.sustain:
                 # Nothing between the two levels: the first pass stands as it is.
                 runs, host = bp.carried, bp.host or {}
             else:
@@ -915,6 +1065,7 @@ def main(argv: list[str]) -> int:
                              "one_worker": args.one_worker, "sustain": args.sustain,
                              "preset": args.preset, "memory_limit": args.memory_limit,
                              "refine": str(args.refine) if args.refine else None,
+                             "max_extensions": args.max_extensions,
                              "server_linger": linger_of(args)},
                  "refinements": bp.refinements,
                  "provenance": {"argv": ["qa06.py", *argv], "commit": commit_of()}},

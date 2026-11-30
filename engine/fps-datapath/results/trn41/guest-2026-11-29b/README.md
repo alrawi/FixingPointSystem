@@ -10,7 +10,7 @@ These runs used commit f52d1fe2 (wp/TRN-41, with the coordinator's `stack lane` 
 | 600 s | 54,230,712 | 0 | 1,130 | 14,737 MiB | pass |
 
 - `trn41-120/`, `trn41-600/`: the `bench/qa06/run.sh` output directories. They hold the agent logs with `stack second` lines, the plans, and the per-second snapshots (`.jsonl.gz`).
-- `profile/`: `threads.sh` output for 420 s across the 120 s runs. It holds `threads.tsv` (per-thread CPU time and run-queue wait each second) and `perf-by-thread.txt`.
+- `profile/`: `threads.sh` output. `threads.tsv` (per-thread CPU time and run-queue wait each second) covers 105 s of one agent process (the first 120 s run), not repeat 3. `perf-by-thread.txt` is empty: perf ran without root against a root agent, so there is no perf split.
 - `t41-stat-*.txt`: `/proc/stat` before, between and after the runs, for steal time.
 - `t41-120.log`, `t41-600.log`: the runner's output.
 

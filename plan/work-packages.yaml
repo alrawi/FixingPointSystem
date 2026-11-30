@@ -2815,7 +2815,12 @@ work_packages:
       the level that its cell shows as sustained. And the compared level was the best of any repeat, where one
       pass of three is enough. Round 4 changes the runner for these. The package closes on the first full run
       after round 4 and bug #772 that meets every item in one published directory, whatever that run says about
-      TRN-31.
+      TRN-31. The vetting agent decided on 2026-11-29 (bug #772, PR #778) that a one side process takes half of
+      3/4 of the available memory less 256 MiB, which lowers the kernel arm's ceiling to about 285,000 sides per
+      process, below the 308,442 held sessions it reached on 2026-11-29 with memory to spare. Two conditions bind
+      the next deciding run. Bug #780 counts the starts that the open loop cap of the guard holds back as refused
+      before that run. And its concurrency clause is not read against a kernel level that the guard's own
+      ceiling bounded.
     deliverables:
       - Benchmark definitions for throughput, session rate, concurrency, and TLS.
     acceptance:
@@ -2829,6 +2834,7 @@ work_packages:
       - A ladder of session rate or concurrency that a backend passes at its top rung is extended upward in the same run, in steps of at most 10%, until the backend has a level that no repeat passed. A cell that is still the top of its ladder, in the rows with one worker too, is marked as such and carries no ratio and no verdict.
       - The 120 s run of each backend is at its compared session rate level. When it fails, the runner steps down the measured rungs until a level holds for 120 s or three more levels have failed. The summary shows the level that each backend held for 120 s, and the session rate ratio and verdict come from those levels. A backend with no such level has no verdict.
       - publish.py also publishes the agent logs of the levels that a refining pass carried from its first pass and the snapshot files of the 120 s runs, and it can join the records of one backend from two runs of the same commit into one document. The run of 2026-11-29 is published as interim with its first pass, its second pass, and the supplementary kernel ladder, and its README names bug 772 at every killed level and says that the session rate row of the summary is not the comparison of record.
+      - The run that TRN-31 is decided on runs after bug #780, and its concurrency comparison is not read against a kernel level that the kernel arm's own guard ceiling bounded. Either the run adds a kernel concurrency ladder with --memory-limit 6570MiB (the one side budget before bug #772), while AF_XDP and every session rate row stay at the default, or AF_XDP passes at least 277,598 held sessions (0.9 of 308,442) in every repeat. Kernel concurrency cells at the default guard that the ceiling bounded are published as memory bound, and a level of the extra ladder that ends from a signal is no result, so the second rule applies.
   - id: QA-07
     title: Gate 3 acceptance suite
     phase: 3
