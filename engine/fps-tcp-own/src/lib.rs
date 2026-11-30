@@ -89,6 +89,7 @@ pub mod clock;
 pub mod cubic;
 pub mod host;
 pub mod leases;
+pub mod lockstat;
 pub mod net;
 pub mod pools;
 pub mod profile;
@@ -100,11 +101,12 @@ pub mod wire;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fps_backend_afxdp::memory::frame_pair;
 use fps_backend_afxdp::FrameIo;
@@ -117,6 +119,10 @@ use crate::clock::{Clock, MonotonicClock};
 use host::{Host, HostCounters};
 pub use host::{HostSizes, HostState};
 pub use leases::{BoardError, Follower, LeaseBoard, Leases, Snapshot};
+use lockstat::{ns_since, LockLedger};
+pub use lockstat::{
+    LockBook, LockCaller, LockMax, LockStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
+};
 use net::{ETH_LEN, VLAN_TAG_LEN};
 pub use pools::{Blocks, HostSlice, PoolError, Pools, Tables};
 pub use profile::{OsProfile, ProfileError};
@@ -298,12 +304,16 @@ pub struct OwnStats {
     pub client_sizes: HostSizes,
     /// What the server host holds, as above.
     pub server_sizes: HostSizes,
-    /// Locks of the stack that found it taken (TRN-41).
+    /// Locks of the stack that found it taken (TRN-41), all callers.
     pub lock_contended: u64,
     /// The time that those calls waited, in nanoseconds.
     pub lock_wait_ns: u64,
-    /// The longest wait of one call, in nanoseconds.
+    /// The longest wait of one call since the stack began, in nanoseconds.
+    /// The longest wait of a second is in [`OwnStack::take_lock_maxima`].
     pub lock_wait_max_ns: u64,
+    /// The calls, waits, holds, and the histogram of the hold by kind of
+    /// caller (TRN-41).
+    pub locks: LockBook,
 }
 
 /// The two states of the hosts of an [`OwnStack`], by connection state
@@ -387,6 +397,9 @@ struct Inner {
     /// The number of connects so far, which picks the next pair of hosts.
     connects: u64,
     passes: u64,
+    /// Who waited for this lock and who held it (TRN-41). It lives inside the
+    /// lock, so the holder updates it with plain integers.
+    locks: LockLedger,
 }
 
 impl Inner {
@@ -503,29 +516,88 @@ struct Shared {
     work: Notify,
     clock: Arc<dyn Clock>,
     pumped: AtomicU64,
-    /// Calls of `lock` that found the lock taken, and the time they waited
-    /// for it, in nanoseconds of the wall clock (TRN-41). The lane thread, the
-    /// session tasks of the workers, and the accept tasks of the hub all take
-    /// this one lock, and a `std` mutex is not fair.
-    lock_contended: AtomicU64,
-    lock_wait_ns: AtomicU64,
-    lock_wait_max_ns: AtomicU64,
+}
+
+/// The lock of a stack, held by one caller. It notes the hold when it is
+/// dropped (TRN-41).
+struct Held<'a> {
+    guard: MutexGuard<'a, Inner>,
+    caller: LockCaller,
+    acquired: Instant,
+    timed: bool,
+}
+
+impl Deref for Held<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        &self.guard
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.guard
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        if self.timed {
+            let hold = ns_since(self.acquired);
+            self.guard.locks.held(self.caller, hold);
+        }
+    }
+}
+
+impl Held<'_> {
+    /// Leaves this hold out of the figures. The lane does so for a pass that
+    /// moved nothing, which holds the lock for well under a microsecond and
+    /// happens millions of times a second.
+    fn untimed(&mut self) {
+        self.timed = false;
+    }
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        match self.inner.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                let began = std::time::Instant::now();
-                let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                let waited = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
-                self.lock_contended.fetch_add(1, Ordering::Relaxed);
-                self.lock_wait_ns.fetch_add(waited, Ordering::Relaxed);
-                self.lock_wait_max_ns.fetch_max(waited, Ordering::Relaxed);
-                guard
+    /// Takes the lock for `caller`. The lane thread, the session tasks of the
+    /// workers, and the accept tasks of the hub all take this one lock, and a
+    /// `std` mutex is not fair, so the wait and the hold of each kind of
+    /// caller are counted (TRN-41).
+    fn lock(&self, caller: LockCaller) -> Held<'_> {
+        self.lock_from(caller, None)
+    }
+
+    /// Takes the lock for a pass of the lane thread that began at `began`,
+    /// which the lane read already. A lock that is free is taken at once, so
+    /// `began` stands for the moment of the acquisition and the call reads no
+    /// clock of its own.
+    fn lock_pass(&self, began: Instant) -> Held<'_> {
+        self.lock_from(LockCaller::Pass, Some(began))
+    }
+
+    fn lock_from(&self, caller: LockCaller, began: Option<Instant>) -> Held<'_> {
+        let (mut guard, acquired, waited) = match self.inner.try_lock() {
+            Ok(guard) => (guard, began.unwrap_or_else(Instant::now), None),
+            Err(std::sync::TryLockError::Poisoned(p)) => {
+                (p.into_inner(), began.unwrap_or_else(Instant::now), None)
             }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let began = began.unwrap_or_else(Instant::now);
+                let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                let acquired = Instant::now();
+                let waited = u64::try_from(acquired.saturating_duration_since(began).as_nanos())
+                    .unwrap_or(u64::MAX);
+                (guard, acquired, Some(waited))
+            }
+        };
+        guard
+            .locks
+            .acquired(caller, waited.is_some(), waited.unwrap_or(0));
+        Held {
+            guard,
+            caller,
+            acquired,
+            timed: true,
         }
     }
 
@@ -647,13 +719,11 @@ impl OwnStack {
                     leases,
                     connects: 0,
                     passes: 0,
+                    locks: LockLedger::default(),
                 }),
                 work: Notify::new(),
                 clock,
                 pumped: AtomicU64::new(0),
-                lock_contended: AtomicU64::new(0),
-                lock_wait_ns: AtomicU64::new(0),
-                lock_wait_max_ns: AtomicU64::new(0),
             }),
         })
     }
@@ -661,14 +731,26 @@ impl OwnStack {
     /// Runs the hosts until nothing moves and returns whether anything did.
     /// This is one poll of the poll mode driver.
     pub fn pump(&self) -> bool {
+        self.pump_timed(Instant::now())
+    }
+
+    /// Like [`OwnStack::pump`], for a lane thread that read the clock at
+    /// `began` just before the call: the wait for the lock is measured from
+    /// `began`, and a free lock costs no clock read. A pass that moved
+    /// something is timed as a hold of the lock (TRN-41).
+    pub fn pump_timed(&self, began: Instant) -> bool {
         self.shared.pumped.fetch_add(1, Ordering::Relaxed);
-        let mut inner = self.shared.lock();
-        inner.pump(&*self.shared.clock)
+        let mut inner = self.shared.lock_pass(began);
+        let moved = inner.pump(&*self.shared.clock);
+        if !moved {
+            inner.untimed();
+        }
+        moved
     }
 
     /// The counters of both hosts.
     pub fn counters(&self) -> OwnCounters {
-        let inner = self.shared.lock();
+        let inner = self.shared.lock(LockCaller::Monitor);
         OwnCounters {
             client: inner.client.host.counters,
             server: inner.server.host.counters,
@@ -707,7 +789,7 @@ impl Drop for AcceptGuard {
     fn drop(&mut self) {
         if let Some(ticket) = self.ticket.take() {
             self.shared
-                .lock()
+                .lock(LockCaller::Accept)
                 .endpoint(Side::Server)
                 .cancel_accept(self.port, ticket);
         }
@@ -720,7 +802,10 @@ impl OwnStack {
     /// A port may be listened on once at a time: listening again fails with
     /// `AddrInUse` until [`OwnStack::unlisten`] stopped the first listener.
     pub fn listen(&self, port: u16) -> io::Result<()> {
-        self.shared.lock().endpoint(Side::Server).listen(port)
+        self.shared
+            .lock(LockCaller::Accept)
+            .endpoint(Side::Server)
+            .listen(port)
     }
 
     /// Stops listening on `port` at the server host and frees the port, as
@@ -732,7 +817,7 @@ impl OwnStack {
     /// were accepted keep running. Returns `false` when the port was not
     /// listened on.
     pub fn unlisten(&self, port: u16) -> bool {
-        let mut inner = self.shared.lock();
+        let mut inner = self.shared.lock(LockCaller::Accept);
         let was = inner.endpoint(Side::Server).unlisten(port);
         self.shared.kick(&inner);
         was
@@ -778,7 +863,7 @@ impl OwnStack {
         async move {
             let now = stack.shared.now();
             let handle = {
-                let mut inner = stack.shared.lock();
+                let mut inner = stack.shared.lock(LockCaller::Connect);
                 let pair = match target {
                     Target::Next => inner.next_pair(),
                     Target::Addrs(local, remote) => Some((local, remote)),
@@ -812,7 +897,7 @@ impl OwnStack {
             let (handle, addrs) = handle;
             let session = stack.session(Side::Client, handle, addrs);
             std::future::poll_fn(|cx| {
-                let mut inner = stack.shared.lock();
+                let mut inner = stack.shared.lock(LockCaller::Connect);
                 match inner
                     .endpoint(Side::Client)
                     .connected(handle.0, handle.1, cx.waker())
@@ -837,7 +922,7 @@ impl OwnStack {
                 ticket: None,
             };
             let (handle, addrs) = std::future::poll_fn(|cx| {
-                let mut inner = stack.shared.lock();
+                let mut inner = stack.shared.lock(LockCaller::Accept);
                 let mut ticket = guard.ticket;
                 let result = inner
                     .endpoint(Side::Server)
@@ -847,11 +932,12 @@ impl OwnStack {
                     // The addresses are read in the lock that took the
                     // session off the queue, so the hub takes the lock of the
                     // stack once for an accepted session (TRN-41).
-                    Ok(Some(handle)) => match inner.endpoint(Side::Server).addrs(handle.0, handle.1)
-                    {
-                        Some(addrs) => Poll::Ready(Ok((handle, addrs))),
-                        None => Poll::Ready(Err(not_connected())),
-                    },
+                    Ok(Some(handle)) => {
+                        match inner.endpoint(Side::Server).addrs(handle.0, handle.1) {
+                            Some(addrs) => Poll::Ready(Ok((handle, addrs))),
+                            None => Poll::Ready(Err(not_connected())),
+                        }
+                    }
                     Ok(None) => Poll::Pending,
                     Err(error) => Poll::Ready(Err(error)),
                 }
@@ -868,9 +954,12 @@ impl OwnStack {
         async move {
             loop {
                 let (moved, blocked, wait) = {
-                    let mut inner = stack.shared.lock();
+                    let mut inner = stack.shared.lock_pass(Instant::now());
                     stack.shared.pumped.fetch_add(1, Ordering::Relaxed);
                     let moved = inner.pump(&*stack.shared.clock);
+                    if !moved {
+                        inner.untimed();
+                    }
                     let now = stack.shared.now();
                     let wait = inner
                         .next_deadline()
@@ -894,7 +983,8 @@ impl OwnStack {
 
     /// The counters of the pair.
     pub fn stats(&self) -> OwnStats {
-        let inner = self.shared.lock();
+        let inner = self.shared.lock(LockCaller::Monitor);
+        let locks = inner.locks.book();
         OwnStats {
             sockets_open: inner.client.host.sockets() + inner.server.host.sockets(),
             client_hosts: u64::from(inner.client_hosts.hosts()),
@@ -903,17 +993,27 @@ impl OwnStack {
             frames: inner.client.host.counters.frames_out + inner.server.host.counters.frames_out,
             client_sizes: inner.client.host.sizes(),
             server_sizes: inner.server.host.sizes(),
-            lock_contended: self.shared.lock_contended.load(Ordering::Relaxed),
-            lock_wait_ns: self.shared.lock_wait_ns.load(Ordering::Relaxed),
-            lock_wait_max_ns: self.shared.lock_wait_max_ns.load(Ordering::Relaxed),
+            lock_contended: locks.contended(),
+            lock_wait_ns: locks.wait_ns(),
+            lock_wait_max_ns: locks.wait_max_ns(),
+            locks,
         }
+    }
+
+    /// The longest wait and the longest hold of each kind of caller since
+    /// the last call, indexed as [`LOCK_CALLER_ALL`], and starts the next
+    /// second (TRN-41). One reader calls it once a second, so that the
+    /// maxima are those of the second of a line and not of the whole run.
+    /// A second reader would take the maxima of the first.
+    pub fn take_lock_maxima(&self) -> [LockMax; LOCK_CALLERS] {
+        self.shared.lock(LockCaller::Monitor).locks.take_second()
     }
 
     /// What both hosts hold now, with the connections counted by state. This
     /// takes the lock of the stack for one pass over the connection slots, so
     /// read it once a second at most.
     pub fn state(&self) -> OwnState {
-        let inner = self.shared.lock();
+        let inner = self.shared.lock(LockCaller::Monitor);
         OwnState {
             client: inner.client.host.state(),
             server: inner.server.host.state(),
@@ -988,7 +1088,7 @@ impl AsyncRead for OwnSession {
         let Some((id, gen)) = this.handle else {
             return Poll::Ready(Err(not_connected()));
         };
-        let mut inner = this.shared.lock();
+        let mut inner = this.shared.lock(LockCaller::Session);
         let slot = buf.initialize_unfilled();
         match inner.endpoint(this.side).read(id, gen, slot, cx.waker()) {
             Some(Ok(count)) => {
@@ -1012,7 +1112,7 @@ impl AsyncWrite for OwnSession {
         let Some((id, gen)) = this.handle else {
             return Poll::Ready(Err(not_connected()));
         };
-        let mut inner = this.shared.lock();
+        let mut inner = this.shared.lock(LockCaller::Session);
         match inner.endpoint(this.side).write(id, gen, data, cx.waker()) {
             Some(result) => {
                 this.shared.kick(&inner);
@@ -1031,7 +1131,7 @@ impl AsyncWrite for OwnSession {
         let Some((id, gen)) = this.handle else {
             return Poll::Ready(Err(not_connected()));
         };
-        let mut inner = this.shared.lock();
+        let mut inner = this.shared.lock(LockCaller::Session);
         let result = inner.endpoint(this.side).shutdown(id, gen);
         this.shared.kick(&inner);
         Poll::Ready(result)
@@ -1041,7 +1141,7 @@ impl AsyncWrite for OwnSession {
 impl SessionIo for OwnSession {
     fn abort(&mut self) {
         if let Some((id, gen)) = self.handle.take() {
-            let mut inner = self.shared.lock();
+            let mut inner = self.shared.lock(LockCaller::Session);
             inner.endpoint(self.side).abort(id, gen);
             self.shared.kick(&inner);
         }
@@ -1052,7 +1152,7 @@ impl Drop for OwnSession {
     fn drop(&mut self) {
         if let Some((id, gen)) = self.handle.take() {
             let now = self.shared.now();
-            let mut inner = self.shared.lock();
+            let mut inner = self.shared.lock(LockCaller::Session);
             inner.endpoint(self.side).drop_app(id, gen, now);
             self.shared.kick(&inner);
         }
@@ -1111,5 +1211,100 @@ mod tests {
         assert_eq!((cl, cp), (sp, sl));
         assert_eq!(cp.port(), 8080);
         assert!(cl.port() >= 10_000, "an ephemeral port, got {cl}");
+    }
+
+    /// TRN-41: a wait is charged to the caller that waited and a hold to the
+    /// caller that held, and the maxima of a second start again when read.
+    #[test]
+    fn a_wait_and_a_hold_are_charged_to_their_callers() {
+        let stack = OwnStack::default();
+        let before = stack.stats().locks;
+        let began = Instant::now();
+        let held = stack.shared.lock(LockCaller::Session);
+        let reader = stack.clone();
+        let wait = std::thread::spawn(move || reader.stats().locks);
+        std::thread::sleep(Duration::from_millis(30));
+        drop(held);
+        let seen = wait.join().expect("the reader finished");
+        assert!(began.elapsed() >= Duration::from_millis(30));
+        let _ = seen;
+
+        let after = stack.stats().locks;
+        let monitor = after.of(LockCaller::Monitor);
+        assert_eq!(
+            monitor.contended - before.of(LockCaller::Monitor).contended,
+            1
+        );
+        assert!(
+            monitor.wait_max_ns >= 20_000_000,
+            "the monitor waited about 30 ms, got {} ns",
+            monitor.wait_max_ns
+        );
+        let session = after.of(LockCaller::Session);
+        assert_eq!(session.holds, 1);
+        assert!(session.hold_max_ns >= 20_000_000);
+        assert_eq!(
+            session.hold_hist[HOLD_BUCKETS - 1],
+            1,
+            "30 ms is the last bucket"
+        );
+        assert_eq!(session.contended, 0, "the holder did not wait");
+
+        let second = stack.take_lock_maxima();
+        assert!(second[LockCaller::Monitor as usize].wait_ns >= 20_000_000);
+        assert!(second[LockCaller::Session as usize].hold_ns >= 20_000_000);
+        let again = stack.take_lock_maxima();
+        assert_eq!(again[LockCaller::Monitor as usize].wait_ns, 0);
+        assert_eq!(again[LockCaller::Session as usize].hold_ns, 0);
+        // The totals of the stack keep the longest ones.
+        assert!(stack.stats().lock_wait_max_ns >= 20_000_000);
+    }
+
+    /// TRN-41: the kinds of caller are told apart on a real handshake, a pass
+    /// that moved nothing is not timed, and the address calls take no lock.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_callers_of_a_handshake_are_counted_apart() {
+        let stack = OwnStack::default();
+        stack.listen(8080).expect("listen");
+        let driver = stack.clone();
+        let task = tokio::spawn(async move { driver.drive().await });
+        let (client, server) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(stack.connect(8080), stack.accept(8080))
+        })
+        .await
+        .expect("the handshake finishes");
+        let (client, server) = (client.expect("connect"), server.expect("accept"));
+        task.abort();
+        let _ = task.await;
+        // An empty pass is counted as a call and not timed.
+        let (calls, holds) = {
+            let b = stack.stats().locks;
+            (b.of(LockCaller::Pass).calls, b.of(LockCaller::Pass).holds)
+        };
+        assert!(!stack.pump(), "nothing is left to move");
+        let b = stack.stats().locks;
+        assert_eq!(b.of(LockCaller::Pass).calls, calls + 1);
+        assert_eq!(
+            b.of(LockCaller::Pass).holds,
+            holds,
+            "an empty pass is not timed"
+        );
+        assert!(holds > 0, "the passes that moved the handshake were timed");
+        assert!(b.of(LockCaller::Accept).calls >= 2, "listen and accept");
+        assert!(
+            b.of(LockCaller::Connect).calls >= 2,
+            "open and the poll of the handshake"
+        );
+        // The address calls add no call of any kind.
+        let total = |b: &LockBook| b.by_caller.iter().map(|s| s.calls).sum::<u64>();
+        let (before, monitor_before) = (total(&b), b.of(LockCaller::Monitor).calls);
+        let _ = (client.local_addr(), client.peer_addr());
+        let _ = (server.local_addr(), server.peer_addr());
+        let after = stack.stats().locks;
+        assert_eq!(
+            total(&after) - after.of(LockCaller::Monitor).calls,
+            before - monitor_before,
+            "no lock for the addresses"
+        );
     }
 }

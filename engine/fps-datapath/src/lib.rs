@@ -129,6 +129,9 @@ use fps_tcp_own::{
     Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnState, OwnStats,
     PoolError, Pools,
 };
+pub use fps_tcp_own::{
+    LockBook, LockCaller, LockMax, LockStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
+};
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
 use loopstat::LoopCounters;
@@ -570,7 +573,7 @@ fn run_lane(
             counters.read_thread();
         }
         let began = std::time::Instant::now();
-        if stack.pump() {
+        if stack.pump_timed(began) {
             counters.busy_pass(began);
             empty = 0;
         } else if empty < spin {
@@ -1227,7 +1230,33 @@ pub struct Monitor {
     lanes: Arc<Vec<Running>>,
 }
 
+/// What one lane did in the second since the last read of the maxima.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaneSecond {
+    /// The longest busy pass of the lane thread, in microseconds.
+    pub pass_max_us: u64,
+    /// The longest wait and hold of the lock of the stack by kind of caller,
+    /// indexed as [`fps_tcp_own::LOCK_CALLER_ALL`].
+    pub locks: [LockMax; LOCK_CALLERS],
+}
+
 impl Monitor {
+    /// The longest pass, the longest lock wait, and the longest lock hold of
+    /// each lane since the last call, which starts the next second (TRN-41).
+    /// One reader calls it once a second, which makes the maxima those of the
+    /// line that it prints and not of the run so far. A second reader takes
+    /// the maxima of the first.
+    #[must_use]
+    pub fn lock_maxima(&self) -> Vec<LaneSecond> {
+        self.lanes
+            .iter()
+            .map(|l| LaneSecond {
+                pass_max_us: l.loop_counters.take_pass_max_second(),
+                locks: l.stack.take_lock_maxima(),
+            })
+            .collect()
+    }
+
     /// The counters of every lane.
     #[must_use]
     pub fn stats(&self) -> Vec<LaneStats> {

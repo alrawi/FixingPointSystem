@@ -1243,7 +1243,9 @@ Repeat 3 shows how a fall starts. In snapshot 121 the live sessions of the clien
 | What an open loop beyond the capacity does | The accept queue of the stacks fills in a second, SYNs are dropped and retransmitted, the client gets resets, the goodput falls to 60 to 75% of the offered rate, and the fall lasts as long as the load unless the load ends |
 | Headroom at 90,000 per second | About 7% of the CPU of the guest, so a stall of the accept path of 0.3 s or more can start the fall |
 
-The CPU split by thread group is in `docs/handoff/TRN-41.md`. The counters that separate the candidates are in `HostCounters`, `LaneStats`, and `Monitor::states`. The tests `engine/fps-tcp-own/tests/steady_rate.rs` and `engine/fps-datapath/tests/threaded_rate.rs` run without root.
+Round 3 (the lock of a stack). A session keeps its local and peer address from `accept` and `connect`, so `OwnSession::local_addr` and `peer_addr` take no stack lock: the hub took the lock three times for an accepted session and takes it once. The stack counts its lock by caller (`LockCaller`: the lane pass, accept, connect, the calls of a session, the reads of the monitor): calls, contended calls, wait, hold, a histogram of the hold, and the longest wait and hold of each second (`Monitor::lock_maxima`, which resets them; `OwnStats::locks`, `LoopStats::busy_ns`). A lane pass that moves nothing is counted and not timed. The guest figures for the change and for `lane-spin-passes=32` are not in yet.
+
+The CPU split by thread group is in `docs/handoff/TRN-41.md`. The counters that separate the candidates are in `HostCounters`, `LaneStats`, `OwnStats::locks`, and `Monitor::states`. The tests `engine/fps-tcp-own/tests/steady_rate.rs` and `engine/fps-datapath/tests/threaded_rate.rs` run without root.
 
 ### Tests of TRN-38
 
