@@ -1,0 +1,4 @@
+   Compiling fps-sched v0.0.1 (/home/fps/fps/engine/fps-sched)
+   Compiling fps-runtime v0.0.1 (/home/fps/fps/engine/fps-runtime)
+   Compiling fps-agent v0.0.1 (/home/fps/fps/engine/fps-agent)
+    Finished `release` profile [optimized + debuginfo] target(s) in 53.64s

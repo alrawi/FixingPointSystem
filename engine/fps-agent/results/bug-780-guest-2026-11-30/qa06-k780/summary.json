@@ -1,0 +1,174 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 121000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 377416,
+      "peak_live": 418308,
+      "available_mib": 15129,
+      "least_available_mib": 2474,
+      "kib_per_side": 30.978895933140173,
+      "processes": {
+        "server": {
+          "peak_live": 209151,
+          "available_mib": 15129,
+          "least_available_mib": 2474,
+          "kib_per_side": 61.95868057049692
+        },
+        "client": {
+          "peak_live": 209157,
+          "available_mib": 15126,
+          "least_available_mib": 2475,
+          "kib_per_side": 61.93731981238974
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 127000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 637301,
+      "peak_live": 424088,
+      "available_mib": 15137,
+      "least_available_mib": 2435,
+      "kib_per_side": 30.670162796400746,
+      "processes": {
+        "server": {
+          "peak_live": 211828,
+          "available_mib": 15137,
+          "least_available_mib": 2435,
+          "kib_per_side": 61.402874029873296
+        },
+        "client": {
+          "peak_live": 212260,
+          "available_mib": 15137,
+          "least_available_mib": 2435,
+          "kib_per_side": 61.27790445679827
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 133000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 707150,
+      "peak_live": 422210,
+      "available_mib": 15137,
+      "least_available_mib": 2404,
+      "kib_per_side": 30.88176973543971,
+      "processes": {
+        "server": {
+          "peak_live": 210754,
+          "available_mib": 15137,
+          "least_available_mib": 2404,
+          "kib_per_side": 61.86640348463137
+        },
+        "client": {
+          "peak_live": 211456,
+          "available_mib": 15135,
+          "least_available_mib": 2404,
+          "kib_per_side": 61.65133171912833
+        }
+      }
+    },
+    {
+      "backend": "kernel",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 798493,
+      "peak_live": 431693,
+      "available_mib": 15149,
+      "least_available_mib": 2378,
+      "kib_per_side": 30.29352803960222,
+      "processes": {
+        "server": {
+          "peak_live": 215712,
+          "available_mib": 15149,
+          "least_available_mib": 2378,
+          "kib_per_side": 60.62483311081442
+        },
+        "client": {
+          "peak_live": 215981,
+          "available_mib": 15147,
+          "least_available_mib": 2379,
+          "kib_per_side": 60.53510262476792
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [
+    {
+      "benchmark": "session_rate",
+      "series": "vcpu",
+      "unit": "sessions/s",
+      "kernel": {
+        "memory_bound": false,
+        "memory_bound_levels": [
+          121000.0,
+          127000.0,
+          133000.0,
+          140000.0
+        ],
+        "gap_above": null,
+        "sustained": 0.0,
+        "sustained_level": null,
+        "peak": 76388.43126692662,
+        "peak_level": 133000.0,
+        "repeats": 1,
+        "repeat_sustained": [
+          0.0
+        ],
+        "repeat_levels": [
+          null
+        ],
+        "range": [
+          0.0,
+          0.0
+        ],
+        "failed_above": null,
+        "none_passed_above": null,
+        "top_level": 140000.0,
+        "top_of_ladder": false,
+        "bracketed": false
+      },
+      "kernel_workers": [
+        8
+      ],
+      "t1_target": 100000.0,
+      "t1_vcpus": 16,
+      "t1_source": "docs/spec/specification.md, Non-Functional Requirements, row T1 (AF_XDP, KVM or cloud VM, 16 vCPU), and decision 0014 Context",
+      "t1_note": "New sessions per second per agent",
+      "measured_vcpus": 8,
+      "kernel_pct_of_t1": 0.0
+    }
+  ],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {
+    "kernel": null
+  },
+  "connect_timeouts": {
+    "kernel": []
+  },
+  "suspects": {
+    "kernel": []
+  },
+  "queues": []
+}

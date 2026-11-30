@@ -1,0 +1,195 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 90000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 6699626,
+      "peak_live": 324669,
+      "available_mib": 14778,
+      "least_available_mib": 2055,
+      "kib_per_side": 40.12810585550206,
+      "processes": {
+        "both": {
+          "peak_live": 324669,
+          "available_mib": 14778,
+          "least_available_mib": 2055,
+          "kib_per_side": 40.12810585550206
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [
+    {
+      "benchmark": "session_rate",
+      "series": "vcpu",
+      "unit": "sessions/s",
+      "af_xdp": {
+        "memory_bound": false,
+        "memory_bound_levels": [
+          90000.0
+        ],
+        "gap_above": null,
+        "sustained": 0.0,
+        "sustained_level": null,
+        "peak": 24036.542726621978,
+        "peak_level": 90000.0,
+        "repeats": 1,
+        "repeat_sustained": [
+          0.0
+        ],
+        "repeat_levels": [
+          null
+        ],
+        "range": [
+          0.0,
+          0.0
+        ],
+        "failed_above": null,
+        "none_passed_above": null,
+        "top_level": 90000.0,
+        "top_of_ladder": false,
+        "bracketed": false
+      },
+      "af_xdp_workers": [
+        8
+      ],
+      "t1_target": 100000.0,
+      "t1_vcpus": 16,
+      "t1_source": "docs/spec/specification.md, Non-Functional Requirements, row T1 (AF_XDP, KVM or cloud VM, 16 vCPU), and decision 0014 Context",
+      "t1_note": "New sessions per second per agent",
+      "measured_vcpus": 8,
+      "af_xdp_pct_of_t1": 0.0
+    }
+  ],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {
+    "af_xdp": null
+  },
+  "connect_timeouts": {
+    "af_xdp": [
+      {
+        "bench": "session_rate",
+        "level": 90000.0,
+        "connect_timeout": 1200587,
+        "attempted": 10693707.0,
+        "share": 0.11227042222121851
+      }
+    ]
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "eth1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "eth2",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    }
+  ]
+}

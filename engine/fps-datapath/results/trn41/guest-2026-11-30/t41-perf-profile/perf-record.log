@@ -1,0 +1,2 @@
+[ perf record: Woken up 99 times to write data ]
+[ perf record: Captured and wrote 17.127 MB /tmp/t41-perf-profile/perf.data (167321 samples) ]
