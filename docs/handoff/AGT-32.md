@@ -4,9 +4,9 @@
 |---|---|
 | Issue | #786 |
 | Branch | `wp/AGT-32` |
-| Pull request | none yet |
-| Status | in progress |
-| Progress | 95% (4 of 5 plan steps, PR open) |
+| Pull request | #788 |
+| Status | ready for review |
+| Progress | 100% (5 of 5 plan steps) |
 | Current holder | claude-a32c01, lease until 2026-11-30T16:57:45Z |
 | Last verified commit | see the session log |
 
@@ -22,7 +22,7 @@ Add the figures that name the thread that falls behind in a forced AF_XDP run (a
 - [x] 2. Thread times of the hub and the workers from /proc/self/task.
 - [x] 3. Hub counters, lag, and busy time in transport.rs.
 - [x] 4. Flags and the settings line, with the equality test.
-- [ ] 5. Handoff (Host test, Shared page notes), Agent page, log entry, checks, PR, CI.
+- [x] 5. Handoff (Host test, Shared page notes), Agent page, log entry, checks, PR, CI.
 
 ## Done and verified
 
@@ -58,11 +58,11 @@ Commands and results (sandbox, 2 shared CPUs, `CARGO_BUILD_JOBS=1`):
 
 ## Remaining
 
-CI on the PR.
+The guest run of the Host test (the coordinator's).
 
 ## Next action
 
-Open the PR, poll CI.
+The coordinator runs the Host test and posts the result on PR #788.
 
 ## Blockers and open questions
 
@@ -195,10 +195,12 @@ Nothing. No module interface changes.
 - That the lag task and the per second read of `/proc/self/task` leave the lane CPU and the completed rate within 2%: that is acceptance item 4 on the guest.
 - The side of a worker of a plan worker numbered 39 or more (see Pitfalls).
 - `first_mover.py` was tested on synthetic lines and on lines of the format of the agent, not on a guest log.
-- CI: see the session log.
+- CI: all workflows of head 201bde1c green. `eng-capture` failed once in `fps-runtime/tests/capture.rs::a_capture_started_mid_run_holds_the_sampled_client_sessions` (tshark flags random payload bytes as a malformed IRC packet; `engine/fps-runtime/` is not in this branch) and passed on rerun of the failed job.
 
 ## Session log
 
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-11-30T15:28Z | claude-a32c01 | claim | 00c4a6c4 | claimed #786 |
+| 2026-11-30T16:25Z | claude-a32c01 | checkpoint | 201bde1c | PR #788 opened, all checks green after one rerun of `eng-capture` |
+| 2026-11-30T16:30Z | claude-a32c01 | review | see PR | ready for review |
