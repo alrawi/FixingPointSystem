@@ -923,23 +923,30 @@ impl OwnStack {
             };
             let (handle, addrs) = std::future::poll_fn(|cx| {
                 let mut inner = stack.shared.lock(LockCaller::Accept);
-                let mut ticket = guard.ticket;
-                let result = inner
-                    .endpoint(Side::Server)
-                    .accept(port, &mut ticket, cx.waker());
-                guard.ticket = ticket;
-                match result {
-                    // The addresses are read in the lock that took the
-                    // session off the queue, so the hub takes the lock of the
-                    // stack once for an accepted session (TRN-41).
-                    Ok(Some(handle)) => {
-                        match inner.endpoint(Side::Server).addrs(handle.0, handle.1) {
-                            Some(addrs) => Poll::Ready(Ok((handle, addrs))),
-                            None => Poll::Ready(Err(not_connected())),
+                loop {
+                    let mut ticket = guard.ticket;
+                    let result = inner
+                        .endpoint(Side::Server)
+                        .accept(port, &mut ticket, cx.waker());
+                    guard.ticket = ticket;
+                    match result {
+                        // The addresses are read in the lock that took the
+                        // session off the queue, so the hub takes the lock of
+                        // the stack once for an accepted session (TRN-41). A
+                        // handle whose addresses are gone is a connection
+                        // that was freed already: it is skipped and the next
+                        // one is taken, because an error here would end the
+                        // accept task of the lane in `Datapath::listen`.
+                        Ok(Some(handle)) => {
+                            if let Some(addrs) =
+                                inner.endpoint(Side::Server).addrs(handle.0, handle.1)
+                            {
+                                return Poll::Ready(Ok((handle, addrs)));
+                            }
                         }
+                        Ok(None) => return Poll::Pending,
+                        Err(error) => return Poll::Ready(Err(error)),
                     }
-                    Ok(None) => Poll::Pending,
-                    Err(error) => Poll::Ready(Err(error)),
                 }
             })
             .await?;
@@ -1211,6 +1218,21 @@ mod tests {
         assert_eq!((cl, cp), (sp, sl));
         assert_eq!(cp.port(), 8080);
         assert!(cl.port() >= 10_000, "an ephemeral port, got {cl}");
+
+        // The addresses survive the freeing of the connection: reset the
+        // server side under the lock, so that its slot is freed, and the
+        // session still answers with the addresses it read at accept.
+        let (id, gen) = server.handle.expect("the server session has a handle");
+        {
+            let mut inner = stack.shared.lock(LockCaller::Session);
+            inner.endpoint(Side::Server).abort(id, gen);
+            assert!(
+                inner.endpoint(Side::Server).addrs(id, gen).is_none(),
+                "the connection is freed, so its handle is stale"
+            );
+        }
+        assert_eq!(server.local_addr().expect("server local after free"), sl);
+        assert_eq!(server.peer_addr().expect("server peer after free"), sp);
     }
 
     /// TRN-41: a wait is charged to the caller that waited and a hold to the
@@ -1223,10 +1245,12 @@ mod tests {
         let held = stack.shared.lock(LockCaller::Session);
         let reader = stack.clone();
         let wait = std::thread::spawn(move || reader.stats().locks);
-        std::thread::sleep(Duration::from_millis(30));
+        // 300 ms and not 30: the asserts want 20 ms, and a loaded machine can
+        // delay the second thread by much more than 10 ms.
+        std::thread::sleep(Duration::from_millis(300));
         drop(held);
         let seen = wait.join().expect("the reader finished");
-        assert!(began.elapsed() >= Duration::from_millis(30));
+        assert!(began.elapsed() >= Duration::from_millis(300));
         let _ = seen;
 
         let after = stack.stats().locks;
@@ -1237,7 +1261,7 @@ mod tests {
         );
         assert!(
             monitor.wait_max_ns >= 20_000_000,
-            "the monitor waited about 30 ms, got {} ns",
+            "the monitor waited about 300 ms, got {} ns",
             monitor.wait_max_ns
         );
         let session = after.of(LockCaller::Session);
@@ -1246,7 +1270,7 @@ mod tests {
         assert_eq!(
             session.hold_hist[HOLD_BUCKETS - 1],
             1,
-            "30 ms is the last bucket"
+            "300 ms is the last bucket"
         );
         assert_eq!(session.contended, 0, "the holder did not wait");
 

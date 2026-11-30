@@ -67,8 +67,8 @@ impl LockCaller {
 
 /// The buckets of the histogram of the hold. Bucket 0 holds the calls that
 /// held the lock for less than 1 microsecond, bucket `k` from 1 to 14 holds
-/// from 2^(k-1) to less than 2^k microseconds, and bucket 15 holds 8,192
-/// microseconds or more.
+/// from 2^(k-1) to less than 2^k microseconds, and bucket 15 holds 16,384
+/// microseconds or more (bucket 14 is 8,192 to less than 16,384).
 pub const HOLD_BUCKETS: usize = 16;
 
 /// The bucket of a hold of `ns` nanoseconds.

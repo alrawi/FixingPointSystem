@@ -196,6 +196,118 @@ fn a_run_of_n_seconds_prints_n_stack_second_lines_and_each_carries_the_new_field
     assert!(get("hub_busy_ns") > 0.0);
 }
 
+/// The kinds of caller of the stack lock, and the figures of each (TRN-41).
+const LOCK_KINDS: &[&str] = &["pass", "accept", "connect", "session", "monitor"];
+const LOCK_FIGURES: &[&str] = &[
+    "calls",
+    "contended",
+    "wait_ns",
+    "holds",
+    "hold_ns",
+    "wait_max_ns",
+    "hold_max_ns",
+];
+
+/// The `lk_*` keys and the two figures of the pass that the stack second line
+/// carries for all lanes, and each `stack lock lane` line for its lane.
+fn lock_keys() -> Vec<String> {
+    let mut keys = vec!["pass_max_second_us".to_owned(), "lane_busy_ns".to_owned()];
+    for kind in LOCK_KINDS {
+        for figure in LOCK_FIGURES {
+            keys.push(format!("lk_{kind}_{figure}"));
+        }
+    }
+    for bucket in 0..16 {
+        keys.push(format!("lk_pass_hold_b{bucket}"));
+    }
+    keys
+}
+
+/// The `k v` pairs of a `stack lock lane N second T` line: the lane, the
+/// second, and the figures.
+type LaneLine = (u32, f64, Vec<(String, f64)>);
+
+fn lane_pairs(line: &str) -> LaneLine {
+    let rest = line
+        .strip_prefix("fps-agent: stack lock lane ")
+        .expect("a lane lock line");
+    let mut words = rest.split_whitespace();
+    let lane: u32 = words
+        .next()
+        .expect("a lane")
+        .parse()
+        .expect("a lane number");
+    assert_eq!(words.next(), Some("second"), "{line}");
+    let second: f64 = words.next().expect("a second").parse().expect("a number");
+    let mut out = Vec::new();
+    while let Some(k) = words.next() {
+        let v: f64 = words
+            .next()
+            .unwrap_or_else(|| panic!("{k} has no value in {line}"))
+            .parse()
+            .unwrap_or_else(|_| panic!("{k} is not a number in {line}"));
+        out.push((k.to_owned(), v));
+    }
+    (lane, second, out)
+}
+
+#[test]
+fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_line_a_second() {
+    const N: usize = 3;
+    let plan = plan_json(N as u32, "BACKEND_AF_XDP");
+    let log = run_on_memory(&options("lock-figures.json", &plan)).expect("the run");
+    let keys = lock_keys();
+    let lines = stack_lines(&log);
+    assert!(lines.len() >= N, "{log}");
+    for line in &lines {
+        let (_, kv) = pairs(line);
+        for k in &keys {
+            assert!(kv.iter().any(|(n, _)| n == k), "{k} is missing in {line}");
+        }
+    }
+    let lane_lines: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("fps-agent: stack lock lane "))
+        .collect();
+    // One lane ran, so exactly one lane line for each stack second line,
+    // at the same second, and no second twice.
+    assert_eq!(lane_lines.len(), lines.len(), "{log}");
+    for line in &lines {
+        let (second, kv) = pairs(line);
+        let lanes = kv.iter().find(|(n, _)| n == "lanes").map(|(_, v)| *v);
+        assert_eq!(lanes, Some(1.0), "{line}");
+        let of_second: Vec<LaneLine> = lane_lines
+            .iter()
+            .map(|l| lane_pairs(l))
+            .filter(|(_, s, _)| (*s - second).abs() < 0.0005)
+            .collect();
+        assert_eq!(
+            of_second.len(),
+            1,
+            "lane lines at second {second}: {}",
+            of_second.len()
+        );
+        let (lane, _, lane_kv) = &of_second[0];
+        assert_eq!(*lane, 0);
+        for k in &keys {
+            assert!(
+                lane_kv.iter().any(|(n, _)| n == k),
+                "{k} is missing in the lane line at second {second}"
+            );
+        }
+        // No key twice on the lane line.
+        let mut names: Vec<&str> = lane_kv.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), lane_kv.len());
+    }
+    // The lane ran passes, so the lane pass was called, and a stack lock lane
+    // line does not match the stack second pattern.
+    let (_, last) = pairs(lines[lines.len() - 1]);
+    let get = |k: &str| last.iter().find(|(n, _)| n == k).map(|(_, v)| *v).unwrap();
+    assert!(get("lk_pass_calls") > 0.0, "{}", lines[lines.len() - 1]);
+}
+
 #[test]
 fn the_log_names_the_settings_in_force_at_the_start() {
     let plan = plan_json(1, "BACKEND_AF_XDP");
