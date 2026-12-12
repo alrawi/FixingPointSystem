@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | `wp/TRN-41-r4` (round 4, change 2 of the decision of 2026-11-30; rounds 1 to 3 are merged) |
+| Branch | `wp/TRN-41-c3` (round 4, change 3, built on `wp/TRN-41-r4` at 53b53d87, PR #793, which is not merged yet; the coordinator retargets it to main after #793) |
 | Pull request | #793 (round 4, change 2; round 3: #790; rounds 1 and 2: #777) |
-| Status | ready for review (round 4, change 2: a pass sends without the stack lock; not measured on the guest; the package stays open) |
-| Progress | 100% (of round 4 change 2; the package is at 70%) |
-| Current holder | claude-t41r4 (card 7289630650 on #774) |
-| Last verified commit | cbaf7bd8 (CI green, 30 checks) |
+| Status | pushed, no pull request yet (round 4, change 3: a pass receives without the stack lock, and an empty pass takes none; not measured on the guest; the package stays open) |
+| Progress | 100% of the code of round 4 change 3 (the package is at 75%) |
+| Current holder | claude-c3a7f1 (card 7661554880 on #774) |
+| Last verified commit | 6eff3b42 (local checks only; no CI yet on this branch) |
 
 ## Goal
 
@@ -550,6 +550,131 @@ bench/qa06/run.sh /tmp/trn41-r4-c100k-3 --agent /tmp/trn41-c/target/release/fps-
 
 Return a `tar czf` of each directory. Compare per second over seconds 20 to 115, pair by pair (parent against change of the same pair): the expected effect (vetting agent) is `lk_pass_hold_ns` 3.48 to 2.8 to 3.0 s/s, the app waits (accept, connect, session) 5.87 to 4.0 to 4.7 s/s, hub busy 0.85 to 0.70 to 0.75, lane CPU within 2%. Read `lk_pass_calls` and `lk_pass_holds` knowing that they rise by design (above). If the app waits do not fall by a quarter, the send was not what the others waited for. Pass: verdict `pass`, `refused` 0, `handoff_dropped` 0, no signal exit, no overload event.
 
+## Round 4, change 3 of the decision of 2026-11-30: a pass receives without the stack lock, and an empty pass takes none
+
+Built on change 2 (`wp/TRN-41-r4`, 53b53d87, PR #793). Two commits for the code, so the coordinator can A/B the change alone against its parent `53b53d87`:
+
+| Commit | What | Behavior |
+|---|---|---|
+| `3cf09167` | the change, its tests, the three tests that had to learn that an empty pass takes no lock | changes |
+| `6eff3b42` | `OwnStats::pass_free`, the passes that took no lock | none |
+
+Parent against change: `53b53d87` against `3cf09167`. The counter is not in `3cf09167`, so the A/B costs no extra store. The agent lines that print `pass_free` (below) come with the head, `6eff3b42`.
+
+### The change
+
+- `engine/fps-tcp-own/src/lib.rs`. A pass is a loop of batches, as in change 2, and a batch is now: (1) the lane takes the frames of both links with no lock of the stack (`LinkLane::receive`: up to 16 batches of 64 frames of each link). The link is the splitter in the datapath, so the hooks (ARP and ND answers, DHCP, UDP), the neighbor cache, and the hand over of frames of other lanes run here. The splitter calls back only for frames of the hosts of this lane, and the callback copies each into a buffer of the lane (`RxBuf`, one `Vec<u8>` and the end of each frame, grown once and reused: no allocation per frame once warm). (2) It takes the stack lock only if the buffer holds a frame, or a call left work, or a timer is due, and then (`Inner::gather`) gives the frames to the hosts, fires timers, builds frames, and hands each host's queue to the lane. (3) It sends with the lock released, as in change 2. A pass for which (2) is false takes no lock and reads at most one clock (see below).
+- What "a call left work" and "a timer is due" read. `Shared::wake` (`Wake`) holds two atomics, `work` (dirty connections, or frames in the queue of a host) and `deadline` (the earlier of the two hosts' timer heaps, which may be stale). Every holder of the stack lock writes them in `Held::drop`, before the guard is released (`Inner::publish`, one load and a store only when the value changed), so they are those of the last unlock. That includes `drop_app`, which arms the FIN_WAIT_2 timer and marks nothing dirty, and the resets that `abort` and `unlisten` queue at once: they are why `work` also looks at the queue of each host and not only at the dirty list. A stale head of the heap makes one pass take the lock and pop it; it cannot loop, because `expire` pops every timer that is due. The pass reads the clock for the deadline only when a timer is armed (`Wake::needs_pass`).
+- `Pumped::deadline` (the sleep of `drive()`) comes from the same cache.
+- `OwnStats::pump_passes` counts the batches that took the lock, as it did, so it falls with the empty passes. `LockCaller::Pass` `calls` are the batches that took the lock. An empty pass is no call and no hold.
+- A diagnostic that read the clock at every receive. `SlowStartDiag::max_receive_gap_us` (the interop harness reads it, nothing in the stack does) was the largest gap between two `receive` readings of a host while a slow start ran. A host cannot read the clock for a pass that does not lock it, and measuring it only at the batches that lock gave 800,011 us against 3,216 us at the parent in the interop row "kernel receiver stops reading" (the gaps between frames, not between looks). The lane now measures the gap between its looks at the links from the instant that it already reads for each pass (`pump_timed(began)`; `LinkLane::look`) and gives the largest since the last batch to both hosts with the next batch (`SlowStartDiag::note_gap`). The same row now reads 1,228 to 2,417 us, the scale of the parent. The gap is still counted only while a slow start runs; a gap that began before the slow start became active can count at the batch that finds it active, as it could at the parent.
+
+### Tests without root (fail before, pass after)
+
+| Test | What it asks | Before (53b53d87) | After |
+|---|---|---|---|
+| `engine/fps-tcp-own/src/lib.rs` `a_pass_with_nothing_to_do_returns_while_the_lock_is_held` | holds the stack lock and calls `pump()` from another thread with nothing pending: it must return `false` within 3 s, take no lock, and be counted as free (`pass_free`, in the second commit) | the pass waits for the lock: `recv_timeout` of 3 s expires (checked by putting the parent's `lib.rs` back with only this test) | passes |
+| `engine/fps-tcp-own/tests/receive_outside_lock.rs` `a_receive_that_blocks_does_not_hold_the_stack_lock` | a link whose `recv_batch` waits at a gate, with a lane thread pumping: `stats()`, `counters()`, `state()`, and `listen()` return within 3 s; then a handshake finishes | "stats() waited for a receive that blocks" after 12 s (checked on the parent's `lib.rs`) | passes |
+| `lib.rs` `a_timer_armed_by_a_call_without_dirty_work_is_seen_when_due` | a connection in FIN_WAIT_2 whose session is dropped: the call leaves no work and the cache holds the timer; a pass takes no lock while it is not due; the clock passes `fin_wait2_us` and the next pass takes the lock and frees the connection; a server session dropped later leaves something for the next pass | does not compile before (it reads `Wake`); the behavior it guards is new | passes |
+
+Tests that had to change, with the reason (each says so in its text):
+
+- `lib.rs` `the_callers_of_a_handshake_are_counted_apart` asserted that an empty pass counts a call and no hold. An empty pass now counts none; it asserts that.
+- `engine/fps-tcp-own/tests/own.rs` `a_pump_pass_reads_the_clock_before_each_of_its_steps` (bug #732) asserted four clock reads for an idle `pump()`. An idle pass now reads none. The test asserts that, then starts a connect and asserts at least four reads for each batch that ran the hosts (`stats().pump_passes`), which is the invariant of bug #732 (the clock is read before each step of a batch).
+- `engine/fps-datapath/tests/memory.rs` (`ipv6_sessions_and_datagrams_complete_over_the_same_loop`) and `engine/fps-datapath/tests/udp_memory.rs` (`echo_sessions_complete_on_two_lanes_with_every_size_that_fits_a_frame`) read `udp_handled` right after the last answer and failed in 4 of 15 runs of `tests/memory.rs` and in 3 of 40 runs of `cargo test -p fps-datapath` with the change (`memory.rs` passed 25 of 25 at the parent; `udp_memory.rs` was not run at the parent). The splitter counts a datagram as handled after its hook delivered it, so the application can answer and the test can read the counter first; at the parent `stats()` waited for the pass of the lane, which holds the stack lock until the bump. The counters are 3 right after and 4 a moment later (`EARLY [4, 3] LATE [4, 4]` in 7 of 25 runs). Both tests now wait up to 5 s for the count. After that 60 runs of `cargo test -p fps-datapath` and 15 runs of the stack's lib, `own`, `api`, and the two lock tests passed with no failure. The same race exists for any reader of the splitter counters that expects them to be exact right after a delivery; none other is in the tree.
+- `engine/fps-datapath/tests/lock_figures.rs`: asserts `pass_free > 0` and `<= loop_passes` (second commit).
+
+Run: `cargo test -p fps-tcp-own -p fps-datapath -p fps-backend-afxdp -p fps-udp-own` passes, `cargo test -p fps-tcp` (interop with smol, the kernel interop rows, `lossy`, `bottleneck`, `own_workloads`, `netns`) passes in this sandbox (the netem rows skip: no `sch_netem`), `cargo test -p fps-agent --test stack_second` passes with the agent diff below applied. `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` are clean for the four crates.
+
+### The figure for passes that took no lock
+
+`OwnStats::pass_free` (`6eff3b42`): lane passes (`run()` calls) that took no lock at all, written by the pumping thread with a load and a store. A pass is free or has at least one call of `LockCaller::Pass`, so `loop_passes` is about `pass_free` plus the passes that locked. Per second, `pass_free` against `lane passes` is the share of passes that left the lock alone, and `lk_pass_calls` per second is the batches that took it.
+
+### Shared page notes: the exact additions to `fn stack_second` in `engine/fps-agent/src/run.rs` (do not edit in this PR; the coordinator applies them)
+
+It compiled and `cargo test -p fps-agent --test stack_second` passed with it applied (4 tests), and it was reverted. New fields: `pass_free` (total since the start over all lanes) on the `stack second` line, and `pass_free` for one lane on each `stack lock lane N` line. The diff is against 53b53d87 (it follows the `send_*` fields of change 2):
+
+```diff
+--- a/engine/fps-agent/src/run.rs
++++ b/engine/fps-agent/src/run.rs
+@@ -1263,6 +1263,8 @@ fn stack_second(
+         "send_max_ns",
+         second.iter().map(|l| l.send_max_ns).max().unwrap_or(0),
+     );
++    // TRN-41 round 4 change 3: the lane passes that took no stack lock.
++    put("pass_free", sum(&|s| s.stack.pass_free));
+     for c in fps_datapath::LOCK_CALLER_ALL {
+         let n = c.name();
+         let by = |f: &dyn Fn(&fps_datapath::LockStats) -> u64| {
+@@ -1347,14 +1349,15 @@ fn stack_second(
+         let _ = write!(
+             line,
+             "\nfps-agent: stack lock lane {i} second {:.3} pass_max_second_us {} lane_busy_ns {} \
+-             send_calls {} send_frames {} send_ns {} send_max_ns {}",
++             send_calls {} send_frames {} send_ns {} send_max_ns {} pass_free {}",
+             elapsed.as_secs_f64(),
+             l.pass_max_us,
+             s.lane_loop.busy_ns,
+             s.stack.send.sends,
+             s.stack.send.frames,
+             s.stack.send.ns,
+-            l.send_max_ns
++            l.send_max_ns,
++            s.stack.pass_free
+         );
+         for c in fps_datapath::LOCK_CALLER_ALL {
+             let (n, k, mx) = (c.name(), s.stack.locks.of(c), &l.locks[c as usize]);
+```
+
+The other Shared page notes are in the log entry: the Testing page line for the two new test files, and the Agent page rows for `pass_free`. The Transport page paragraph is in this PR.
+
+### Host test, round 4 change 3
+
+Where: the guest fps-qa06 as root (`bench/qa06/run.sh` calls `sudo -n`), one session, no agent flag. The parent and the change in two worktrees, with their build targets in the home directory of the guest and never in `/tmp` (a RAM tmpfs: the targets are large). `3cf09167` is the change alone and the arm of every pair; `6eff3b42` plus the agent diff above is a third arm that is run once, for `pass_free`. Build timeout 1800 s each (the parent and the change take about the time of change 2: a release build of `fps-agent`):
+
+```
+git worktree add ~/wt-trn41-p 53b53d87
+git worktree add ~/wt-trn41-c 3cf09167
+git worktree add ~/wt-trn41-h 6eff3b42
+git -C ~/wt-trn41-h apply /path/of/the/agent-diff.patch
+cargo build --release -p fps-agent --manifest-path ~/wt-trn41-p/Cargo.toml --target-dir ~/tgt-trn41-p
+cargo build --release -p fps-agent --manifest-path ~/wt-trn41-c/Cargo.toml --target-dir ~/tgt-trn41-c
+cargo build --release -p fps-agent --manifest-path ~/wt-trn41-h/Cargo.toml --target-dir ~/tgt-trn41-h
+```
+
+(The agent diff is the block above saved as a patch; the parent already prints the `send_*` fields and the `lk_*` lines. The comparison below reads `lk_*`, which both print.)
+
+Three alternating pairs of 120 s at 90,000, no flag, parent first (each about 2.5 minutes, timeout 450 s each, 18 minutes in all):
+
+```
+bench/qa06/run.sh ~/trn41-c3/p1 --agent ~/tgt-trn41-p/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/c1 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/p2 --agent ~/tgt-trn41-p/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/c2 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/p3 --agent ~/tgt-trn41-p/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/c3 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+```
+
+One run of 120 s of the head arm, for `pass_free` (about 2.5 minutes, timeout 450 s), and three runs of 60 s at 100,000 with the change alone (about 1.5 minutes each, timeout 300 s each):
+
+```
+bench/qa06/run.sh ~/trn41-c3/h1 --agent ~/tgt-trn41-h/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/c100k-1 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=100000 --steady 60 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/c100k-2 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=100000 --steady 60 --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/c100k-3 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=100000 --steady 60 --repeat 1 --max-extensions 0
+```
+
+The throughput row, once per agent and twice alternating, parent first (the default ladder of 16, 64, and 256 flows, one repeat; the AF_XDP arm only; about 5 minutes each, timeout 900 s each):
+
+```
+bench/qa06/run.sh ~/trn41-c3/tp-p1 --agent ~/tgt-trn41-p/release/fps-agent --backends af_xdp --benchmarks throughput --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/tp-c1 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks throughput --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/tp-p2 --agent ~/tgt-trn41-p/release/fps-agent --backends af_xdp --benchmarks throughput --repeat 1 --max-extensions 0
+bench/qa06/run.sh ~/trn41-c3/tp-c2 --agent ~/tgt-trn41-c/release/fps-agent --backends af_xdp --benchmarks throughput --repeat 1 --max-extensions 0
+```
+
+Return a `tar czf` of each directory. Compare per second over seconds 20 to 115, pair by pair (the parent against the change of the same pair): the calls, the contended calls, the wait, and the hold by caller, the session duration, and the time slices of a worker for a session (the G0 decision asks for the last two with every A/B). The expected effect (vetting agent, cumulative with change 2): `lk_pass_calls` 7.3M to under 0.6M a second; the hold of the passes (`lk_pass_hold_ns`) at most 2.0 s/s; the app waits (accept, connect, session) at most 3.0 s/s; `lk_pass_wait_ns` from 0.84 to under 0.2 s/s; hub busy at most 0.60; the throughput row within 3% of the parent. `lk_pass_calls` and `lk_pass_holds` fall by design (an empty pass is no call), `pump_passes` of the stack falls with them, and the lane passes (`loop_passes`) do not. If `lk_pass_calls` stays above 2M a second, passes still find work to take the lock for, and the figure to read is the dirty flag against the timers, which the head arm's `pass_free` (and the difference between `loop_passes` and `pass_free`) says. Pass: verdict `pass`, `refused` 0, `handoff_dropped` 0, no signal exit, no overload event, and the throughput row at or above 97% of the parent.
+
 ## Host test for the next run (after the agent change A)
 
 Do these on the guest as in "Host test" below, in the checkout of the branch with the agent change applied. The new elements: the profile runs under sudo (the agent is root), a long run to catch an event with the per thread series, and a perf run of its own.
@@ -726,3 +851,4 @@ cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --i
 | 2026-11-29 | claude-round2 | round 2 (analysis, accept stall model, tooling) | local commit, not pushed | the lease had run out and could not be renewed: `claim` says not claimable, `takeover` was refused by the sandbox |
 | 2026-11-30 | claude-t41r3 | claimed #774, round 3 | 6307026c | change 1 (the addresses), then the lock figures; the Shared page notes hold the agent additions |
 | 2026-11-30 | claude-t41r3 | vetting fixes of round 3 | see PR #790 | stale text, README figures per contended call and the drift caveat, bucket 14 and 15, the 300 ms margin, the agent test of the `lk_*` keys and the lane lines, `accept` skips a stale handle |
+| 2026-12-12 | claude-c3a7f1 | claimed #774, round 4 change 3 | 3cf09167, 6eff3b42 | a pass receives without the stack lock and an empty pass takes none; `pass_free`; the Shared page notes hold the agent addition; nothing run on the guest |
