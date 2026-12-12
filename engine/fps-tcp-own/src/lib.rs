@@ -317,6 +317,11 @@ pub struct OwnStats {
     pub locks: LockBook,
     /// The send that the lane does outside the lock (TRN-41).
     pub send: SendStats,
+    /// The passes of the lane that took no lock of the stack: no frame for a
+    /// host, no connection that awaited work, and no timer that was due
+    /// (TRN-41). The passes that did are the `calls` of `locks` for the
+    /// `Pass` caller, and `pump_passes` counts their batches.
+    pub pass_free: u64,
 }
 
 /// The time of the send of a pass, which runs with the stack lock released
@@ -758,6 +763,9 @@ struct Shared {
     wake: Wake,
     /// What the sends of the lane took (TRN-41).
     send: SendFigures,
+    /// The passes that took no lock of the stack. Only the pumping thread
+    /// writes it, so it adds with a load and a store and not an atomic add.
+    pass_free: AtomicU64,
     work: Notify,
     clock: Arc<dyn Clock>,
     pumped: AtomicU64,
@@ -975,6 +983,7 @@ impl OwnStack {
                     max_gap_us: 0,
                 }),
                 wake: Wake::new(),
+                pass_free: AtomicU64::new(0),
                 send: SendFigures::default(),
                 work: Notify::new(),
                 clock,
@@ -1076,6 +1085,7 @@ impl Pumper<'_> {
         let shared = self.shared;
         shared.pumped.fetch_add(1, Ordering::Relaxed);
         let mut moved = false;
+        let mut locked = false;
         let mut at = began;
         loop {
             self.links.look(at);
@@ -1083,6 +1093,7 @@ impl Pumper<'_> {
             // hooks run here.
             let received = self.links.receive();
             let built = if self.links.has_rx() || shared.wake.needs_pass(&*shared.clock) {
+                locked = true;
                 let mut inner = shared.lock_from(LockCaller::Pass, None);
                 let built = inner.gather(&mut self.links, &*shared.clock);
                 if built == 0 {
@@ -1103,12 +1114,17 @@ impl Pumper<'_> {
                 (0, [0, 0])
             };
             if bad != [0, 0] {
+                locked = true;
                 let mut inner = shared.lock_from(LockCaller::Pass, None);
                 inner.client.host.counters.bad_frames += bad[0];
                 inner.server.host.counters.bad_frames += bad[1];
                 inner.untimed();
             }
             if received + built + sent == 0 {
+                if !locked {
+                    let free = shared.pass_free.load(Ordering::Relaxed);
+                    shared.pass_free.store(free + 1, Ordering::Relaxed);
+                }
                 return Pumped {
                     moved,
                     blocked: self.links.blocked(),
@@ -1353,6 +1369,7 @@ impl OwnStack {
             lock_wait_max_ns: locks.wait_max_ns(),
             locks,
             send: self.shared.send.read(),
+            pass_free: self.shared.pass_free.load(Ordering::Relaxed),
         }
     }
 
@@ -1621,6 +1638,7 @@ mod tests {
             calls,
             "the pass took no lock"
         );
+        assert_eq!(stack.stats().pass_free, 1, "and it is counted as such");
     }
 
     /// TRN-41, round 4 change 3: what the pass reads without the lock is that
@@ -1676,8 +1694,10 @@ mod tests {
 
         // Not due: the pass moves nothing and takes no lock.
         let calls = stack.stats().locks.of(LockCaller::Pass).calls;
+        let free = stack.stats().pass_free;
         assert!(!stack.pump());
         assert_eq!(stack.stats().locks.of(LockCaller::Pass).calls, calls);
+        assert_eq!(stack.stats().pass_free, free + 1);
 
         // Due: the pass takes the lock, fires the timer, and frees the
         // connection.
@@ -1689,6 +1709,11 @@ mod tests {
             "the client connection is gone"
         );
         assert!(stack.stats().locks.of(LockCaller::Pass).calls > calls);
+        assert_eq!(
+            stack.stats().pass_free,
+            free + 1,
+            "the pass that took the lock is not a free one"
+        );
 
         // A reset that a call queued without marking anything dirty goes out
         // at the next pass: the server session has unread data when it drops.
@@ -1781,6 +1806,7 @@ mod tests {
             "an empty pass takes no lock"
         );
         assert_eq!(b.of(LockCaller::Pass).holds, holds);
+        assert!(stack.stats().pass_free >= 1, "it is counted as a free pass");
         assert!(holds > 0, "the passes that moved the handshake were timed");
         assert!(b.of(LockCaller::Accept).calls >= 2, "listen and accept");
         assert!(
