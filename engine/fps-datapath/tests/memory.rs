@@ -589,6 +589,16 @@ async fn ipv6_sessions_and_datagrams_complete_over_the_same_loop() {
     }
     tcp_server.await.unwrap();
     let _udp_listener = udp_server.await.unwrap();
+    // The lane counts a datagram as handled after its hook delivered it, and
+    // the application can answer and the test can read the counters in
+    // between: a read does not wait for the pass of the lane any more (TRN-41,
+    // the stack lock is not held while a pass receives). Wait for the count.
+    for _ in 0..500 {
+        if dp.stats().iter().all(|l| l.client.udp_handled >= 4) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     for (n, lane) in dp.stats().iter().enumerate() {
         assert!(lane.client.tcp > 0 && lane.server.tcp > 0, "lane {n}");
         assert_eq!(lane.client.udp_handled, 4, "lane {n}");

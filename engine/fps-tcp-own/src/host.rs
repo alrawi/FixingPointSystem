@@ -681,8 +681,10 @@ pub struct SlowStartDiag {
     pub delay_min_us: u32,
     /// The rounds whose ACK train a gap over 2 ms broke, up to the end.
     pub broken_rounds: u32,
-    /// The largest gap between two clock readings of `receive` while the
-    /// slow start ran, in microseconds.
+    /// The largest gap between two looks of the lane at the links while the
+    /// slow start ran, in microseconds. A look is one receive of a pass; the
+    /// lane keeps the gaps and gives the largest to the host with the frames
+    /// of its next batch under the lock ([`SlowStartDiag::note_gap`], TRN-41).
     pub max_receive_gap_us: u64,
     last_receive_us: Option<i64>,
 }
@@ -697,6 +699,17 @@ impl SlowStartDiag {
             }
         }
         self.last_receive_us = Some(now);
+    }
+
+    /// Notes the largest gap between two looks at the links that the lane saw
+    /// since its last batch under the lock (TRN-41). A pass that has nothing
+    /// for the hosts takes no lock, so the host cannot read the clock at every
+    /// look: the lane measures the gaps and gives the largest one here, and the
+    /// gap counts while a slow start runs, as in [`SlowStartDiag::note_receive`].
+    pub fn note_gap(&mut self, gap_us: u64) {
+        if self.active && self.ended.is_none() {
+            self.max_receive_gap_us = self.max_receive_gap_us.max(gap_us);
+        }
     }
 }
 
@@ -3131,6 +3144,24 @@ mod tests {
         assert_eq!(d.max_receive_gap_us, 3_000);
         d.ended = Some((30, SlowStartEnd::AckTrain));
         d.note_receive(90_000);
+        assert_eq!(d.max_receive_gap_us, 3_000, "the slow start is over");
+    }
+
+    /// TRN-41: the lane measures the gaps between its looks at the links and
+    /// gives the largest to the host with the next batch under the lock. The
+    /// gap counts only during a slow start, as the readings of `receive` did.
+    #[test]
+    fn the_largest_gap_between_looks_counts_only_during_slow_start() {
+        let mut d = SlowStartDiag::default();
+        d.note_gap(9_000);
+        assert_eq!(d.max_receive_gap_us, 0, "no slow start yet");
+        d.active = true;
+        d.note_gap(500);
+        d.note_gap(3_000);
+        d.note_gap(1_000);
+        assert_eq!(d.max_receive_gap_us, 3_000);
+        d.ended = Some((30, SlowStartEnd::AckTrain));
+        d.note_gap(90_000);
         assert_eq!(d.max_receive_gap_us, 3_000, "the slow start is over");
     }
 

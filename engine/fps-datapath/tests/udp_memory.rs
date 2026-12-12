@@ -97,6 +97,16 @@ async fn echo_sessions_complete_on_two_lanes_with_every_size_that_fits_a_frame()
         c.await.unwrap();
     }
     let _listener = server.await.unwrap();
+    // The lane counts a datagram as handled after its hook delivered it, and
+    // the application can answer and the test can read the counters in
+    // between: a read does not wait for the pass of the lane any more (TRN-41,
+    // the stack lock is not held while a pass receives). Wait for the count.
+    for _ in 0..500 {
+        if dp.stats().iter().all(|l| l.client.udp_handled >= 20) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     let stats = dp.stats();
     for (n, lane) in stats.iter().enumerate() {
         assert_eq!(lane.udp_client.tx_datagrams, 20, "lane {n}");

@@ -569,7 +569,11 @@ fn run_lane(
 ) {
     let mut empty = 0u32;
     // This thread is the pumping thread of the stack: it holds the links of
-    // the stack for its whole life, so a pass takes no second lock (TRN-41).
+    // the stack for its whole life, so a pass takes no second lock. A pass
+    // polls the links, hands frames of other lanes on, and runs the hooks with
+    // the stack lock free, and it takes that lock only for frames of its own
+    // hosts, for connections that a call left with work, and for a timer that
+    // is due (TRN-41).
     let mut pumper = stack.pumper();
     while !stop.load(Ordering::Acquire) {
         let n = passes.fetch_add(1, Ordering::Relaxed);

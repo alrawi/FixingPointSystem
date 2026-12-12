@@ -104,7 +104,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -384,20 +384,16 @@ struct Endpoint {
 }
 
 impl Endpoint {
-    /// Takes every waiting frame from `link` and processes it.
-    fn receive(&mut self, link: &mut dyn FrameIo, now: i64) -> usize {
+    /// Processes the frames that the lane took from the link without the
+    /// lock, and notes the largest gap between two looks of the lane at the
+    /// links since the last batch. Returns the number of frames processed.
+    fn ingest(&mut self, rx: &RxBuf, now: i64, gap_us: u64) -> usize {
         let host = &mut self.host;
-        host.counters.slow_start.note_receive(now);
-        let mut total = 0;
-        loop {
-            let taken = link
-                .recv_batch(BATCH, &mut |frame| host.input(frame, now))
-                .unwrap_or(0);
-            if taken == 0 {
-                return total;
-            }
-            total += taken;
+        host.counters.slow_start.note_gap(gap_us);
+        for frame in rx.frames() {
+            host.input(frame, now);
         }
+        rx.len()
     }
 
     /// Fires timers and builds the frames of dirty connections, then hands the
@@ -416,9 +412,71 @@ impl Endpoint {
     }
 }
 
+/// The frames that the lane took from a link for its own host, one after the
+/// other in one buffer, so that taking them allocates nothing once the buffer
+/// has grown (TRN-41).
+#[derive(Default)]
+struct RxBuf {
+    data: Vec<u8>,
+    /// The end of each frame in `data`.
+    ends: Vec<usize>,
+}
+
+impl RxBuf {
+    fn push(&mut self, frame: &[u8]) {
+        self.data.extend_from_slice(frame);
+        self.ends.push(self.data.len());
+    }
+
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.data.clear();
+        self.ends.clear();
+    }
+
+    fn frames(&self) -> impl Iterator<Item = &[u8]> {
+        let mut begin = 0;
+        self.ends.iter().map(move |&end| {
+            let frame = &self.data[begin..end];
+            begin = end;
+            frame
+        })
+    }
+}
+
+/// The most batches that one look at a link takes, so that a link that never
+/// runs dry does not keep the lane from sending and from giving the hosts
+/// their turn.
+const RX_BATCHES: usize = 16;
+
+/// Takes the frames that wait at `link` into `rx`. The link hands on the
+/// frames of other lanes and runs its hooks inside this call, and the stack
+/// lock is not held. Returns what the link counts as work: the frames that
+/// came off the queue and what its hooks did.
+fn take_frames(link: &mut dyn FrameIo, rx: &mut RxBuf) -> usize {
+    let mut total = 0;
+    for _ in 0..RX_BATCHES {
+        let taken = link
+            .recv_batch(BATCH, &mut |frame| rx.push(frame))
+            .unwrap_or(0);
+        if taken == 0 {
+            break;
+        }
+        total += taken;
+    }
+    total
+}
+
 /// The two links of a stack and the frames that wait for them (TRN-41). This
 /// is the second mutex of the stack: only the thread that pumps takes it, so
-/// a send that blocks holds up the next pass and nobody else.
+/// a send or a receive that blocks holds up the next pass and nobody else.
 struct LinkLane {
     client: Box<dyn FrameIo>,
     server: Box<dyn FrameIo>,
@@ -426,6 +484,17 @@ struct LinkLane {
     client_out: VecDeque<Vec<u8>>,
     /// The frames that the server host built, oldest first.
     server_out: VecDeque<Vec<u8>>,
+    /// The frames taken from the client link and not yet given to the host.
+    client_rx: RxBuf,
+    /// The frames taken from the server link and not yet given to the host.
+    server_rx: RxBuf,
+    /// When the lane last looked at the links.
+    last_look: Option<Instant>,
+    /// The largest gap between two looks since the last batch under the lock,
+    /// in microseconds. It is for the diagnostic of the slow start, which the
+    /// hosts could keep from the clock of every receive when every pass took
+    /// the lock, and cannot now ([`host::SlowStartDiag::note_gap`]).
+    max_gap_us: u64,
 }
 
 /// Sends the frames of `out` to `link` in batches and kicks the link when any
@@ -469,6 +538,28 @@ impl LinkLane {
     fn blocked(&self) -> bool {
         !self.client_out.is_empty() || !self.server_out.is_empty()
     }
+
+    /// Takes the waiting frames of both links, with no lock of the stack.
+    /// Returns the work that the links report.
+    fn receive(&mut self) -> usize {
+        take_frames(&mut *self.client, &mut self.client_rx)
+            + take_frames(&mut *self.server, &mut self.server_rx)
+    }
+
+    /// Notes a look at the links at `at`.
+    fn look(&mut self, at: Instant) {
+        if let Some(prev) = self.last_look {
+            let gap =
+                u64::try_from(at.saturating_duration_since(prev).as_micros()).unwrap_or(u64::MAX);
+            self.max_gap_us = self.max_gap_us.max(gap);
+        }
+        self.last_look = Some(at);
+    }
+
+    /// True when a frame came for one of the hosts.
+    fn has_rx(&self) -> bool {
+        !self.client_rx.is_empty() || !self.server_rx.is_empty()
+    }
 }
 
 struct Inner {
@@ -494,22 +585,29 @@ impl Inner {
         }
     }
 
-    /// One batch of a pass under the lock: takes the frames that wait at the
-    /// two links, fires timers, builds the frames of dirty connections, and
-    /// hands the frames of both hosts to the lane, which sends them after the
-    /// lock is released. Returns the amount of work done. The clock is read
-    /// again before every step: a call can run for milliseconds (an
-    /// unoptimized build takes 65 microseconds per segment) while frames go
-    /// out and their acknowledgments come back, and a time read once at the
-    /// start would stamp a segment and its acknowledgment with the same
-    /// instant. The round trip samples then read 1 microsecond, which poisons
-    /// the smallest round trip of HyStart (bug #732), and the pacing and the
-    /// timers of RACK run on a time that stands still.
+    /// One batch of a pass under the lock: gives the hosts the frames that the
+    /// lane took from the links, fires timers, builds the frames of dirty
+    /// connections, and hands the frames of both hosts to the lane, which
+    /// sends them after the lock is released. Returns the amount of work done.
+    /// The clock is read again before every step: a call can run for
+    /// milliseconds (an unoptimized build takes 65 microseconds per segment)
+    /// while frames go out and their acknowledgments come back, and a time
+    /// read once at the start would stamp a segment and its acknowledgment
+    /// with the same instant. The round trip samples then read 1 microsecond,
+    /// which poisons the smallest round trip of HyStart (bug #732), and the
+    /// pacing and the timers of RACK run on a time that stands still.
     fn gather(&mut self, links: &mut LinkLane, clock: &dyn Clock) -> usize {
         self.passes += 1;
-        self.client.receive(&mut *links.client, clock.now_micros())
-            + self.server.receive(&mut *links.server, clock.now_micros())
-            + self.client.build(clock.now_micros(), &mut links.client_out)
+        let gap = std::mem::take(&mut links.max_gap_us);
+        let work = self
+            .client
+            .ingest(&links.client_rx, clock.now_micros(), gap)
+            + self
+                .server
+                .ingest(&links.server_rx, clock.now_micros(), gap);
+        links.client_rx.clear();
+        links.server_rx.clear();
+        work + self.client.build(clock.now_micros(), &mut links.client_out)
             + self.server.build(clock.now_micros(), &mut links.server_out)
     }
 
@@ -567,6 +665,71 @@ impl Inner {
     fn has_dirty(&self) -> bool {
         self.client.host.has_dirty() || self.server.host.has_dirty()
     }
+
+    /// True when a pass has something to do for the hosts that no frame and no
+    /// timer tells it: connections that await work, and frames that a call
+    /// queued at once (the reset of an abort, say) without marking one.
+    fn has_work(&self) -> bool {
+        self.has_dirty()
+            || !self.client.host.out.queue.is_empty()
+            || !self.server.host.out.queue.is_empty()
+    }
+
+    /// Writes what a pass needs to know without the lock into `wake`. Every
+    /// holder does it before it releases the lock, so the cache is that of the
+    /// last unlock: a call that arms a timer and marks nothing dirty
+    /// (`drop_app` of a session in FIN_WAIT_2) is seen as well.
+    fn publish(&self, wake: &Wake) {
+        let work = self.has_work();
+        if wake.work.load(Ordering::Relaxed) != work {
+            wake.work.store(work, Ordering::Release);
+        }
+        let deadline = self.next_deadline().unwrap_or(NO_DEADLINE);
+        if wake.deadline.load(Ordering::Relaxed) != deadline {
+            wake.deadline.store(deadline, Ordering::Release);
+        }
+    }
+}
+
+/// The value of [`Wake::deadline`] when no timer is armed.
+const NO_DEADLINE: i64 = i64::MAX;
+
+/// What the pumping thread reads without the stack lock to decide whether a
+/// pass needs it (TRN-41). Both fields are written under the lock, by the
+/// holder, before it releases it ([`Inner::publish`]).
+struct Wake {
+    /// Set when a call left work for the hosts: dirty connections, or frames
+    /// in the queue of a host.
+    work: AtomicBool,
+    /// The earliest deadline of the timers of both hosts, which may be stale,
+    /// or [`NO_DEADLINE`].
+    deadline: AtomicI64,
+}
+
+impl Wake {
+    fn new() -> Self {
+        Self {
+            work: AtomicBool::new(false),
+            deadline: AtomicI64::new(NO_DEADLINE),
+        }
+    }
+
+    /// True when a pass must take the lock for the hosts: a call left work, or
+    /// a timer is due at `now`. Reads the clock only when a timer is armed.
+    fn needs_pass(&self, clock: &dyn Clock) -> bool {
+        if self.work.load(Ordering::Acquire) {
+            return true;
+        }
+        let deadline = self.deadline.load(Ordering::Acquire);
+        deadline != NO_DEADLINE && deadline <= clock.now_micros()
+    }
+
+    fn next_deadline(&self) -> Option<i64> {
+        match self.deadline.load(Ordering::Acquire) {
+            NO_DEADLINE => None,
+            d => Some(d),
+        }
+    }
 }
 
 /// Which hosts a connect uses.
@@ -591,6 +754,8 @@ struct Shared {
     /// The links, and the frames that wait for them. Only the pumping thread
     /// takes it (TRN-41).
     links: Mutex<LinkLane>,
+    /// What the pumping thread reads without the stack lock (TRN-41).
+    wake: Wake,
     /// What the sends of the lane took (TRN-41).
     send: SendFigures,
     work: Notify,
@@ -602,6 +767,7 @@ struct Shared {
 /// dropped (TRN-41).
 struct Held<'a> {
     guard: MutexGuard<'a, Inner>,
+    wake: &'a Wake,
     caller: LockCaller,
     acquired: Instant,
     timed: bool,
@@ -626,6 +792,9 @@ impl Drop for Held<'_> {
             let hold = ns_since(self.acquired);
             self.guard.locks.held(self.caller, hold);
         }
+        // The guard is released after this, so the cache that the pumping
+        // thread reads is that of the last holder.
+        self.guard.publish(self.wake);
     }
 }
 
@@ -670,6 +839,7 @@ impl Shared {
             .acquired(caller, waited.is_some(), waited.unwrap_or(0));
         Held {
             guard,
+            wake: &self.wake,
             caller,
             acquired,
             timed: true,
@@ -682,7 +852,7 @@ impl Shared {
 
     /// Wakes the driver when the last operation left work for it.
     fn kick(&self, inner: &Inner) {
-        if inner.has_dirty() {
+        if inner.has_work() {
             self.work.notify_one();
         }
     }
@@ -799,7 +969,12 @@ impl OwnStack {
                     server,
                     client_out: VecDeque::new(),
                     server_out: VecDeque::new(),
+                    client_rx: RxBuf::default(),
+                    server_rx: RxBuf::default(),
+                    last_look: None,
+                    max_gap_us: 0,
                 }),
+                wake: Wake::new(),
                 send: SendFigures::default(),
                 work: Notify::new(),
                 clock,
@@ -871,10 +1046,14 @@ struct Pumped {
 }
 
 /// The pumping thread of a stack, holding its links (TRN-41). A pass takes the
-/// stack lock to receive, to fire timers, and to build frames, and hands the
-/// frames of the pass to the links. It sends them, and kicks the link, with
-/// the stack lock released, and takes the lock again for the next batch, so a
-/// slow send holds up this thread and nobody else.
+/// frames of the links, hands the frames of other lanes on, and runs the hooks
+/// of the links with the stack lock free. It takes the stack lock only for
+/// frames of its own hosts, for connections that a call left with work, and
+/// for a timer that is due, and then only to run the hosts and to build
+/// frames. It sends them, and kicks the link, with the stack lock released,
+/// and takes the lock again for the next batch. A pass that has none of the
+/// three takes no lock at all, and a receive or a send that blocks holds up
+/// this thread and nobody else.
 pub struct Pumper<'a> {
     shared: &'a Shared,
     links: MutexGuard<'a, LinkLane>,
@@ -882,31 +1061,36 @@ pub struct Pumper<'a> {
 
 impl Pumper<'_> {
     /// One pass of the lane, with the meaning of [`OwnStack::pump_timed`].
+    /// `began`, which the lane read at the start of the pass, is the time of
+    /// the look at the links, from which the diagnostic of the slow start
+    /// takes the gap between two looks. It is not the start of a wait for the
+    /// lock: the pass may spend time at the links before it needs the lock,
+    /// and that time is neither a wait nor a hold.
     pub fn pump_timed(&mut self, began: Instant) -> bool {
-        self.run(Some(began), false).moved
+        self.run(began, false).moved
     }
 
     /// Runs batches until nothing moves. `deadline` asks for the next
-    /// deadline of the hosts, read under the lock of the last batch.
-    fn run(&mut self, mut began: Option<Instant>, deadline: bool) -> Pumped {
+    /// deadline of the hosts, read from the cache of the last unlock.
+    fn run(&mut self, began: Instant, deadline: bool) -> Pumped {
         let shared = self.shared;
         shared.pumped.fetch_add(1, Ordering::Relaxed);
         let mut moved = false;
+        let mut at = began;
         loop {
-            let (built, next) = {
-                let mut inner = shared.lock_from(LockCaller::Pass, began.take());
+            self.links.look(at);
+            // The links, with no lock: the frames of other lanes go on and the
+            // hooks run here.
+            let received = self.links.receive();
+            let built = if self.links.has_rx() || shared.wake.needs_pass(&*shared.clock) {
+                let mut inner = shared.lock_from(LockCaller::Pass, None);
                 let built = inner.gather(&mut self.links, &*shared.clock);
                 if built == 0 {
                     inner.untimed();
                 }
-                (
-                    built,
-                    if deadline {
-                        inner.next_deadline()
-                    } else {
-                        None
-                    },
-                )
+                built
+            } else {
+                0
             };
             // The stack lock is free from here: the send and its kick run
             // without it.
@@ -924,14 +1108,19 @@ impl Pumper<'_> {
                 inner.server.host.counters.bad_frames += bad[1];
                 inner.untimed();
             }
-            if built + sent == 0 {
+            if received + built + sent == 0 {
                 return Pumped {
                     moved,
                     blocked: self.links.blocked(),
-                    deadline: next,
+                    deadline: if deadline {
+                        shared.wake.next_deadline()
+                    } else {
+                        None
+                    },
                 };
             }
             moved = true;
+            at = Instant::now();
         }
     }
 }
@@ -1125,7 +1314,7 @@ impl OwnStack {
         async move {
             loop {
                 let (moved, blocked, wait) = {
-                    let pumped = stack.pumper().run(Some(Instant::now()), true);
+                    let pumped = stack.pumper().run(Instant::now(), true);
                     let now = stack.shared.now();
                     let wait = pumped
                         .deadline
@@ -1402,6 +1591,118 @@ mod tests {
         assert_eq!(server.peer_addr().expect("server peer after free"), sp);
     }
 
+    /// TRN-41, round 4 change 3: a pass that has no frame for a host, no
+    /// connection that awaits work, and no timer that is due takes no lock of
+    /// the stack. The test holds the lock and pumps from another thread: the
+    /// pass returns, and it counts no call of the lock.
+    #[test]
+    fn a_pass_with_nothing_to_do_returns_while_the_lock_is_held() {
+        let stack = OwnStack::default();
+        let calls = stack.stats().locks.of(LockCaller::Pass).calls;
+        let held = stack.shared.lock(LockCaller::Session);
+        let (done, answer) = mpsc::channel();
+        let pumped = std::thread::scope(|scope| {
+            let lane = stack.clone();
+            scope.spawn(move || {
+                let _ = done.send(lane.pump());
+            });
+            let got = answer.recv_timeout(Duration::from_secs(3));
+            // Release the lock before the scope joins, so a failure shows as
+            // the assertion below and not as a hang.
+            drop(held);
+            got
+        });
+        assert!(
+            !pumped.expect("the pass returned while the lock was held"),
+            "nothing moved"
+        );
+        assert_eq!(
+            stack.stats().locks.of(LockCaller::Pass).calls,
+            calls,
+            "the pass took no lock"
+        );
+    }
+
+    /// TRN-41, round 4 change 3: what the pass reads without the lock is that
+    /// of the last unlock. `drop_app` of a session in FIN_WAIT_2 arms a timer
+    /// and marks no connection dirty, an abort queues a reset at once, and the
+    /// pass must see both: the first when the timer is due and not before, the
+    /// second at the next pass.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_timer_armed_by_a_call_without_dirty_work_is_seen_when_due() {
+        let clock = Arc::new(crate::clock::ManualClock::new());
+        let stack = OwnStack::with_clock(OwnConfig::default(), clock.clone());
+        stack.listen(8080).expect("listen");
+        let connect = tokio::spawn({
+            let stack = stack.clone();
+            async move { stack.connect(8080).await }
+        });
+        let accept = tokio::spawn({
+            let stack = stack.clone();
+            async move { stack.accept(8080).await }
+        });
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+            stack.pump();
+        }
+        let mut client = connect.await.expect("task").expect("connect");
+        let server = accept.await.expect("task").expect("accept");
+
+        // The client closes its side: the FIN goes out and is acknowledged,
+        // so the client is in FIN_WAIT_2 and the server in CLOSE_WAIT.
+        std::future::poll_fn(|cx| Pin::new(&mut client).poll_shutdown(cx))
+            .await
+            .expect("shutdown");
+        for _ in 0..4 {
+            stack.pump();
+        }
+        assert_eq!(
+            stack.state().client.sizes.live,
+            1,
+            "the client connection waits for the FIN"
+        );
+
+        // The app lets go of the session: the timer of FIN_WAIT_2 is armed and
+        // nothing is marked dirty.
+        drop(client);
+        {
+            let inner = stack.shared.lock(LockCaller::Monitor);
+            assert!(!inner.has_work(), "the call left no work");
+            assert!(inner.next_deadline().is_some(), "the call armed a timer");
+        }
+        let armed = stack.shared.wake.next_deadline();
+        assert!(armed.is_some(), "the cache holds the timer");
+        assert!(!stack.shared.wake.work.load(Ordering::Acquire));
+
+        // Not due: the pass moves nothing and takes no lock.
+        let calls = stack.stats().locks.of(LockCaller::Pass).calls;
+        assert!(!stack.pump());
+        assert_eq!(stack.stats().locks.of(LockCaller::Pass).calls, calls);
+
+        // Due: the pass takes the lock, fires the timer, and frees the
+        // connection.
+        clock.advance_micros(OwnConfig::default().fin_wait2_us + 1);
+        assert!(stack.pump(), "the pass saw the timer that fell due");
+        assert_eq!(
+            stack.state().client.sizes.live,
+            0,
+            "the client connection is gone"
+        );
+        assert!(stack.stats().locks.of(LockCaller::Pass).calls > calls);
+
+        // A reset that a call queued without marking anything dirty goes out
+        // at the next pass: the server session has unread data when it drops.
+        let frames = stack.stats().frames;
+        drop(server);
+        assert!(
+            stack.shared.wake.work.load(Ordering::Acquire)
+                || stack.shared.wake.next_deadline().is_some(),
+            "the call left something for the pass"
+        );
+        stack.pump();
+        assert!(stack.stats().frames >= frames);
+    }
+
     /// TRN-41: a wait is charged to the caller that waited and a hold to the
     /// caller that held, and the maxima of a second start again when read.
     #[test]
@@ -1452,7 +1753,7 @@ mod tests {
     }
 
     /// TRN-41: the kinds of caller are told apart on a real handshake, a pass
-    /// that moved nothing is not timed, and the address calls take no lock.
+    /// that has nothing to do takes no lock, and the address calls take none.
     #[tokio::test(flavor = "current_thread")]
     async fn the_callers_of_a_handshake_are_counted_apart() {
         let stack = OwnStack::default();
@@ -1467,19 +1768,19 @@ mod tests {
         let (client, server) = (client.expect("connect"), server.expect("accept"));
         task.abort();
         let _ = task.await;
-        // An empty pass is counted as a call and not timed.
+        // An empty pass takes no lock, so it is neither a call nor a hold.
         let (calls, holds) = {
             let b = stack.stats().locks;
             (b.of(LockCaller::Pass).calls, b.of(LockCaller::Pass).holds)
         };
         assert!(!stack.pump(), "nothing is left to move");
         let b = stack.stats().locks;
-        assert_eq!(b.of(LockCaller::Pass).calls, calls + 1);
         assert_eq!(
-            b.of(LockCaller::Pass).holds,
-            holds,
-            "an empty pass is not timed"
+            b.of(LockCaller::Pass).calls,
+            calls,
+            "an empty pass takes no lock"
         );
+        assert_eq!(b.of(LockCaller::Pass).holds, holds);
         assert!(holds > 0, "the passes that moved the handshake were timed");
         assert!(b.of(LockCaller::Accept).calls >= 2, "listen and accept");
         assert!(

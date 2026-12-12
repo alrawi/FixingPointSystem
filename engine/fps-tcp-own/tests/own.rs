@@ -1467,15 +1467,39 @@ impl Clock for TickingClock {
 /// segment and its acknowledgment the same instant, so the round trip samples
 /// read 1 microsecond, the smallest round trip of HyStart became 1, and the
 /// slow start ran on past the queue (63 to 113 segments sent again where the
-/// kernel sends 7). The call reads the clock before every step of a pass.
-#[test]
-fn a_pump_pass_reads_the_clock_before_each_of_its_steps() {
+/// kernel sends 7). The call reads the clock before every step of a batch
+/// that runs the hosts: receive and transmit of the client and of the server.
+///
+/// TRN-41: a pass that has no frame, no dirty connection, and no timer that
+/// is due takes no lock and runs no host, so it reads no clock.
+#[tokio::test(flavor = "current_thread")]
+async fn a_pump_pass_reads_the_clock_before_each_of_its_steps() {
     let clock = Arc::new(TickingClock {
         micros: AtomicI64::new(0),
         reads: AtomicI64::new(0),
     });
     let stack = OwnStack::with_clock(OwnConfig::default(), clock.clone());
     assert!(!stack.pump(), "an idle stack has nothing to move");
-    // Receive and transmit of the client and of the server: four steps.
-    assert_eq!(clock.reads.load(Ordering::Relaxed), 4);
+    assert_eq!(
+        clock.reads.load(Ordering::Relaxed),
+        0,
+        "an empty pass runs no host and reads no clock"
+    );
+
+    // A connect leaves a SYN to build, so the next pass runs the hosts.
+    stack.listen(PORT).expect("listen");
+    let connect = tokio::spawn({
+        let stack = stack.clone();
+        async move { stack.connect(PORT).await }
+    });
+    tokio::task::yield_now().await;
+    assert!(stack.pump(), "the SYN and its answer moved");
+    let batches = stack.stats().pump_passes;
+    assert!(batches >= 1, "the pass ran the hosts");
+    assert!(
+        clock.reads.load(Ordering::Relaxed) >= 4 * i64::try_from(batches).expect("a count"),
+        "four reads for each batch that ran the hosts: {} reads, {batches} batches",
+        clock.reads.load(Ordering::Relaxed)
+    );
+    connect.abort();
 }
