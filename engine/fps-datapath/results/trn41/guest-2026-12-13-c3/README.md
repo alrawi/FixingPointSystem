@@ -49,7 +49,9 @@ With change 3 the lanes sleep 13–18% more often, and the workers wait 15–20%
 | parent | 2.04–2.08 | 8.4M–9.0M | 5,675–6,212 | 5.82–5.83 | 1.13–1.16 / 1.71–1.75 | 573–582 / 437–448 / 2358–2456 / 3754–3844 | 306–312 / 204–210 / 1743–1849 |
 | change 3, spin 352 | 1.34–1.36 | 11.7M–12.0M | 5,275–5,412 | 5.82 | 1.22–1.32 / 1.88–1.95 | 649–662 / 476–490 / 2780–3038 / 4212–5000 | 353–361 / 224–228 / 2120–2290 |
 
-With a larger spin budget the lanes sleep less often than the parent's and use the same CPU, yet the sessions are slower still (client mean +13%, p99 +17–24%), and the workers still wait about 15% longer on a run queue. Lane sleeps are not the cause; the cause is open.
+With a larger spin budget the lanes sleep less often than the parent's and use the same CPU, yet the sessions are slower still (client mean +13%, p99 +17–24%), and the workers still wait about 15% longer on a run queue. Lane sleeps are not the cause, and the first vetting's reading above was wrong.
+
+**Worker CPU.** From the same `stack second` lines (s20–115, the twelve runs of both sessions), the server and client workers used 15.6–16.4 µs of CPU per session with the parent and 17.1–17.5 µs with change 3 (+8 to 10%, at 256 and at 352 alike), while the hub used slightly less (0.20 against 0.21 s/s). For the session, connect and accept callers, the contended calls per call fell (0.141–0.145 to 0.117–0.120) and the wait per call stayed flat (1.8–2.0 µs both). The vetting reads this as a cost on the workers' side of the change; the likely site is `Inner::publish` (`engine/fps-tcp-own/src/lib.rs`), which every caller now runs at each unlock with the mutex held. The guest kernel (7.0.0-44-generic) runs lazy preemption. The vetting of 2026-12-13 keeps change 3 unmerged and brings it back unchanged after the default of `spin_passes` is settled (#799).
 
 ## Low seconds
 
