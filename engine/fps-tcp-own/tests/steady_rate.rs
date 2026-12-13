@@ -398,9 +398,9 @@ fn accept_stall_probe() {
 
 /// What an empty pass of a lane costs on memory ports: the lock, four clock
 /// reads, and the receive and transmit calls with nothing to do (346 ns in the
-/// sandbox of TRN-41 round 2). A lane thread spins `spin_passes` of them (256)
-/// after a busy pass before it sleeps, so one idle episode costs up to about
-/// 90 microseconds of CPU. On AF_XDP the receive call also reads the ring, so
+/// sandbox of TRN-41 round 2). A lane thread spins `spin_passes` of them (64 by
+/// default since TRN-41 round 4, step 2; 256 before) after a busy pass before it
+/// sleeps, so one idle episode costs up to about 22 microseconds of CPU. On AF_XDP the receive call also reads the ring, so
 /// this is a lower bound. Run: `cargo test --release -p fps-tcp-own --test
 /// steady_rate empty_pass_cost -- --ignored --nocapture`.
 #[test]

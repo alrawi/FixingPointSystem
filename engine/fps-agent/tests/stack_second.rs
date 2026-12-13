@@ -380,7 +380,7 @@ fn the_log_names_the_settings_in_force_at_the_start() {
         .unwrap_or_else(|| panic!("no settings line in {log}"));
     assert_eq!(
         line,
-        "fps-agent: stack settings lane_spin_passes 256 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
+        "fps-agent: stack settings lane_spin_passes 64 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
     );
     // It comes before the first stack line.
     let at = |needle: &str| log.find(needle).unwrap();
@@ -388,14 +388,14 @@ fn the_log_names_the_settings_in_force_at_the_start() {
 
     let mut opts = options("settings-flags.json", &plan);
     opts.tuning = Tuning {
-        lane_spin_passes: 32,
+        lane_spin_passes: 128,
         tcp_rto_ms: 1000,
         ..Tuning::default()
     };
     let log = run_on_memory(&opts).expect("the run with flags");
     assert!(
         log.contains(
-            "fps-agent: stack settings lane_spin_passes 32 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 1000 lanes 0 diagnostic 1"
+            "fps-agent: stack settings lane_spin_passes 128 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 1000 lanes 0 diagnostic 1"
         ),
         "{log}"
     );
@@ -405,7 +405,7 @@ fn the_log_names_the_settings_in_force_at_the_start() {
 fn a_flag_on_the_kernel_backend_is_refused() {
     let plan = plan_json(1, "BACKEND_KERNEL");
     let mut opts = options("kernel-flags.json", &plan);
-    opts.tuning.lane_spin_passes = 32;
+    opts.tuning.lane_spin_passes = 128;
     let e = run_on_memory(&opts).expect_err("a flag on the kernel backend");
     assert!(e.to_string().contains("AF_XDP backend"), "{e}");
 }

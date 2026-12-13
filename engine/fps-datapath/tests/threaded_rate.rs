@@ -53,7 +53,7 @@ fn probe() {
     // SPIN and SLEEP_US set the idle policy of the lane threads (TRN-41
     // round 2): the empty passes that a lane spins before it sleeps.
     let config = DatapathConfig {
-        spin_passes: u32::try_from(env("SPIN", 256)).unwrap_or(256),
+        spin_passes: u32::try_from(env("SPIN", 64)).unwrap_or(64),
         idle_sleep: Duration::from_micros(env("SLEEP_US", 30)),
         ..DatapathConfig::default()
     };
