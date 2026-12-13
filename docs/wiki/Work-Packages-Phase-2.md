@@ -1668,7 +1668,7 @@ Deliverables.
 Acceptance.
 
 - [ ] An agent test captures TCP sessions through StartCapture; a fake enrollment endpoint with another CA gets no token.
-- [ ] {'tests/mtls.rs a_certificate_that_the_controller_refuses_is_a_permanent_failure is stable': 'under TLS 1.3 a refused client certificate can surface as a closed connection instead of an alert, which the agent then treats as redialable (seen three times in CI on 2026-11-09; the coordinator made the test accept both outcomes). Make the agent classify a connection that the controller closes right after a handshake with a client certificate as a TLS failure, so the exit is permanent and immediate, and tighten the test again.'}
+- [ ] tests/mtls.rs a_certificate_that_the_controller_refuses_is_a_permanent_failure is stable: under TLS 1.3 a refused client certificate can surface as a closed connection instead of an alert, which the agent then treats as redialable (seen three times in CI on 2026-11-09; the coordinator made the test accept both outcomes). Make the agent classify a connection that the controller closes right after a handshake with a client certificate as a TLS failure, so the exit is permanent and immediate, and tighten the test again.
 
 ### AGT-11 Load WebAssembly extensions in the agent
 
@@ -2351,7 +2351,7 @@ Deliverables.
 
 Acceptance.
 
-- [ ] A controlled interleaving test (Authorize, Revoke, issue) fails on the old code and passes, Authorize refuses the replacement after Revoke, and the persisted state after a restart has no certificate for the revoked identity. Issue
+- [ ] A controlled interleaving test (Authorize, Revoke, issue) fails on the old code and passes, Authorize refuses the replacement after Revoke, and the persisted state after a restart has no certificate for the revoked identity. Issue #450 closes with the PR.
 
 ### CTL-44 A read-scoped download does not stop a capture
 
@@ -2368,7 +2368,7 @@ Deliverables.
 
 Acceptance.
 
-- [ ] Tests for read and run scope against an active and a stopped capture, asserting the exact number of StopCapture commands sent to the agents. Issue
+- [ ] Tests for read and run scope against an active and a stopped capture, asserting the exact number of StopCapture commands sent to the agents. Issue #452 closes with the PR.
 
 ### CTL-45 Numeric prerelease identifiers of any length
 
@@ -2385,7 +2385,7 @@ Deliverables.
 
 Acceptance.
 
-- [ ] The issue's cases and identifiers on both sides of the uint64 limit sort as SemVer 2.0.0 says. Issue
+- [ ] The issue's cases and identifiers on both sides of the uint64 limit sort as SemVer 2.0.0 says. Issue #453 closes with the PR.
 
 ### CTL-46 One property wording for realism metrics
 
@@ -3457,7 +3457,7 @@ Deliverables.
 
 Acceptance.
 
-- [ ] Tests with LF and CRLF around separators, escaped sensitive keys, nested arrays and objects, and secrets echoed elsewhere in the document leave no secret in any raw, decoded or base64 view of the output, and the issue's reproduction fails to find a password. Issue
+- [ ] Tests with LF and CRLF around separators, escaped sensitive keys, nested arrays and objects, and secrets echoed elsewhere in the document leave no secret in any raw, decoded or base64 view of the output, and the issue's reproduction fails to find a password. Issue #451 closes with the PR.
 
 ## IMG Appliance image
 
