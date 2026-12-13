@@ -1267,6 +1267,13 @@ fn stack_second(
         "send_max_ns",
         second.iter().map(|l| l.send_max_ns).max().unwrap_or(0),
     );
+    // TRN-41 round 4, change 3: the receive outside the lock, next to the send.
+    put("recv_calls", sum(&|s| s.stack.recv.recvs));
+    put("recv_ns", sum(&|s| s.stack.recv.ns));
+    put(
+        "recv_max_ns",
+        second.iter().map(|l| l.recv_max_ns).max().unwrap_or(0),
+    );
     // TRN-41 round 4 change 3: the lane passes that took no stack lock.
     put("pass_free", sum(&|s| s.stack.pass_free));
     for c in fps_datapath::LOCK_CALLER_ALL {
@@ -1353,7 +1360,8 @@ fn stack_second(
         let _ = write!(
             line,
             "\nfps-agent: stack lock lane {i} second {:.3} pass_max_second_us {} lane_busy_ns {} \
-             send_calls {} send_frames {} send_ns {} send_max_ns {} pass_free {}",
+             send_calls {} send_frames {} send_ns {} send_max_ns {} \
+             recv_calls {} recv_ns {} recv_max_ns {} pass_free {}",
             elapsed.as_secs_f64(),
             l.pass_max_us,
             s.lane_loop.busy_ns,
@@ -1361,6 +1369,9 @@ fn stack_second(
             s.stack.send.frames,
             s.stack.send.ns,
             l.send_max_ns,
+            s.stack.recv.recvs,
+            s.stack.recv.ns,
+            l.recv_max_ns,
             s.stack.pass_free
         );
         // TRN-41 round 4: the first event times of this stack in this second,

@@ -218,6 +218,9 @@ fn lock_keys() -> Vec<String> {
         "send_frames",
         "send_ns",
         "send_max_ns",
+        "recv_calls",
+        "recv_ns",
+        "recv_max_ns",
         "pass_free",
     ] {
         keys.push(send.to_owned());

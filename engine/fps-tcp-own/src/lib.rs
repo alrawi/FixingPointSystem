@@ -318,6 +318,9 @@ pub struct OwnStats {
     pub locks: LockBook,
     /// The send that the lane does outside the lock (TRN-41).
     pub send: SendStats,
+    /// The receive that the lane does outside the lock (TRN-41 round 4,
+    /// change 3).
+    pub recv: RecvStats,
     /// The passes of the lane that took no lock of the stack: no frame for a
     /// host, no connection that awaited work, and no timer that was due
     /// (TRN-41). The passes that did are the `calls` of `locks` for the
@@ -339,6 +342,49 @@ pub struct SendStats {
     pub ns: u64,
     /// The longest send since the stack began.
     pub max_ns: u64,
+}
+
+/// The time of the receive of a pass, which runs with the stack lock released
+/// (TRN-41 round 4, change 3): the look at both links, the frames of other
+/// lanes handed on, and the hooks of the links. It is the counterpart of
+/// [`SendStats`]. Only receives that brought work are counted and timed, so
+/// the empty passes read no clock for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecvStats {
+    /// Receives that brought work: frames off a queue, or what a hook did.
+    pub recvs: u64,
+    /// The time of those receives, in nanoseconds of the wall clock, from the
+    /// start of the look at the links to its end.
+    pub ns: u64,
+    /// The longest receive since the stack began.
+    pub max_ns: u64,
+}
+
+/// The receive figures, kept as the send figures are.
+#[derive(Default)]
+struct RecvFigures {
+    recvs: AtomicU64,
+    ns: AtomicU64,
+    max_ns: AtomicU64,
+    /// The longest receive since the last read of the maxima of the second.
+    second_max_ns: AtomicU64,
+}
+
+impl RecvFigures {
+    fn note(&self, ns: u64) {
+        self.recvs.fetch_add(1, Ordering::Relaxed);
+        self.ns.fetch_add(ns, Ordering::Relaxed);
+        self.max_ns.fetch_max(ns, Ordering::Relaxed);
+        self.second_max_ns.fetch_max(ns, Ordering::Relaxed);
+    }
+
+    fn read(&self) -> RecvStats {
+        RecvStats {
+            recvs: self.recvs.load(Ordering::Relaxed),
+            ns: self.ns.load(Ordering::Relaxed),
+            max_ns: self.max_ns.load(Ordering::Relaxed),
+        }
+    }
 }
 
 /// The send figures, kept in atomics because the lane thread writes them
@@ -834,6 +880,8 @@ struct Shared {
     wake: Wake,
     /// What the sends of the lane took (TRN-41).
     send: SendFigures,
+    /// What the receives of the lane took (TRN-41 round 4, change 3).
+    recv: RecvFigures,
     /// The passes that took no lock of the stack. Only the pumping thread
     /// writes it, so it adds with a load and a store and not an atomic add.
     pass_free: AtomicU64,
@@ -896,22 +944,16 @@ impl Shared {
     /// Takes the lock for `caller`. The lane thread, the session tasks of the
     /// workers, and the accept tasks of the hub all take this one lock, and a
     /// `std` mutex is not fair, so the wait and the hold of each kind of
-    /// caller are counted (TRN-41).
+    /// caller are counted (TRN-41). A wait is measured from the clock read
+    /// that finds the lock taken, and a hold from the one at the acquisition:
+    /// no caller passes an earlier instant, the pass of the lane included, as
+    /// the pass may spend time at the links before it needs the lock.
     fn lock(&self, caller: LockCaller) -> Held<'_> {
-        self.lock_from(caller, None)
-    }
-
-    /// `began`, for a pass of the lane thread, is the instant that the lane read
-    /// already. A lock that is free is taken at once, so `began` stands for the
-    /// moment of the acquisition and the call reads no clock of its own.
-    fn lock_from(&self, caller: LockCaller, began: Option<Instant>) -> Held<'_> {
         let (mut guard, acquired, waited) = match self.inner.try_lock() {
-            Ok(guard) => (guard, began.unwrap_or_else(Instant::now), None),
-            Err(std::sync::TryLockError::Poisoned(p)) => {
-                (p.into_inner(), began.unwrap_or_else(Instant::now), None)
-            }
+            Ok(guard) => (guard, Instant::now(), None),
+            Err(std::sync::TryLockError::Poisoned(p)) => (p.into_inner(), Instant::now(), None),
             Err(std::sync::TryLockError::WouldBlock) => {
-                let began = began.unwrap_or_else(Instant::now);
+                let began = Instant::now();
                 let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
                 let acquired = Instant::now();
                 let waited = u64::try_from(acquired.saturating_duration_since(began).as_nanos())
@@ -1072,6 +1114,7 @@ impl OwnStack {
                 wake: Wake::new(),
                 pass_free: AtomicU64::new(0),
                 send: SendFigures::default(),
+                recv: RecvFigures::default(),
                 work: Notify::new(),
                 clock,
                 pumped: AtomicU64::new(0),
@@ -1086,9 +1129,11 @@ impl OwnStack {
     }
 
     /// Like [`OwnStack::pump`], for a lane thread that read the clock at
-    /// `began` just before the call: the wait for the lock is measured from
-    /// `began`, and a free lock costs no clock read. A pass that moved
-    /// something is timed as a hold of the lock (TRN-41).
+    /// `began` just before the call: `began` is the time of the look at the
+    /// links (the diagnostic of the slow start takes the gap between two
+    /// looks from it, and the receive figures time from it), and not the start
+    /// of a wait for the lock. A batch that moved something is timed as a hold
+    /// of the lock (TRN-41).
     pub fn pump_timed(&self, began: Instant) -> bool {
         self.pumper().pump_timed(began)
     }
@@ -1179,9 +1224,14 @@ impl Pumper<'_> {
             // The links, with no lock: the frames of other lanes go on and the
             // hooks run here.
             let received = self.links.receive();
+            if received > 0 {
+                // `at` is the instant that the look began: no clock is read
+                // for a receive that brought nothing.
+                shared.recv.note(ns_since(at));
+            }
             let built = if self.links.has_rx() || shared.wake.needs_pass(&*shared.clock) {
                 locked = true;
-                let mut inner = shared.lock_from(LockCaller::Pass, None);
+                let mut inner = shared.lock(LockCaller::Pass);
                 let built = inner.gather(&mut self.links, &*shared.clock);
                 if built == 0 {
                     inner.untimed();
@@ -1202,7 +1252,7 @@ impl Pumper<'_> {
             };
             if bad != [0, 0] {
                 locked = true;
-                let mut inner = shared.lock_from(LockCaller::Pass, None);
+                let mut inner = shared.lock(LockCaller::Pass);
                 inner.client.host.counters.bad_frames += bad[0];
                 inner.server.host.counters.bad_frames += bad[1];
                 inner.untimed();
@@ -1456,6 +1506,7 @@ impl OwnStack {
             lock_wait_max_ns: locks.wait_max_ns(),
             locks,
             send: self.shared.send.read(),
+            recv: self.shared.recv.read(),
             pass_free: self.shared.pass_free.load(Ordering::Relaxed),
         }
     }
@@ -1487,6 +1538,13 @@ impl OwnStack {
     /// [`OwnStack::take_lock_maxima`], once a second, from one reader.
     pub fn take_send_max_ns(&self) -> u64 {
         self.shared.send.second_max_ns.swap(0, Ordering::Relaxed)
+    }
+
+    /// The longest receive of the lane since the last call, in nanoseconds,
+    /// which starts the next second (TRN-41 round 4). Read it with
+    /// [`OwnStack::take_lock_maxima`], once a second, from one reader.
+    pub fn take_recv_max_ns(&self) -> u64 {
+        self.shared.recv.second_max_ns.swap(0, Ordering::Relaxed)
     }
 
     /// What both hosts hold now, with the connections counted by state. This
@@ -1999,6 +2057,70 @@ mod tests {
         assert_eq!(publish_scans(&stack), scans, "no call scanned a host");
     }
 
+    /// TRN-41, round 4 change 3 (vetting): an abort and an unlisten queue a
+    /// reset at once and mark no connection dirty, so what tells the pass that
+    /// they left work is the queued frame. `has_work` sees it, and so does the
+    /// end of the hold. The calls go to the host directly, so that no `kick`
+    /// stands between them and the cache.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_abort_and_an_unlisten_leave_a_queued_reset_that_the_pass_is_told_of() {
+        let clock = Arc::new(crate::clock::ManualClock::new());
+        let (stack, client, mut server) = quiet_pair(&clock).await;
+        assert!(!cache(&stack).0);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut bytes = [0u8; 8];
+
+        // An abort of an established connection.
+        let (id, gen) = client.handle.expect("a handle");
+        {
+            let mut held = stack.shared.lock(LockCaller::Session);
+            held.endpoint(Side::Client).abort(id, gen);
+            assert!(!held.has_dirty(), "the abort marked nothing dirty");
+            assert!(held.has_work(), "and has_work sees the queued reset");
+            assert!(held.work_changed(), "as the flags of the host do");
+        }
+        assert!(cache(&stack).0, "the end of the hold told the pass");
+        assert!(
+            Pin::new(&mut server)
+                .poll_read(&mut cx, &mut ReadBuf::new(&mut bytes))
+                .is_pending(),
+            "the peer is not told yet"
+        );
+        assert!(stack.pump(), "the pass sent the reset");
+        while stack.pump() {}
+        let read = Pin::new(&mut server).poll_read(&mut cx, &mut ReadBuf::new(&mut bytes));
+        assert!(matches!(read, Poll::Ready(Err(_))), "the peer was reset");
+        assert!(!cache(&stack).0, "the pass cleared the work");
+
+        // An unlisten with a connection that waits in the queue.
+        stack.listen(8081).expect("listen");
+        let mut connecting = Box::pin(stack.connect(8081));
+        assert!(connecting.as_mut().poll(&mut cx).is_pending());
+        let mut waiting = None;
+        for _ in 0..8 {
+            stack.pump();
+            if waiting.is_none() {
+                if let Poll::Ready(session) = connecting.as_mut().poll(&mut cx) {
+                    waiting = Some(session.expect("connect"));
+                }
+            }
+        }
+        assert!(waiting.is_some(), "the handshake finished");
+        assert_eq!(stack.state().server.sizes.accept_queued, 1);
+        assert!(!cache(&stack).0);
+        {
+            let mut held = stack.shared.lock(LockCaller::Accept);
+            assert!(held.endpoint(Side::Server).unlisten(8081));
+            assert!(!held.has_dirty(), "the unlisten marked nothing dirty");
+            assert!(held.has_work(), "and has_work sees the queued reset");
+        }
+        assert!(cache(&stack).0, "the end of the hold told the pass");
+        assert!(stack.pump(), "the pass sent the reset");
+        while stack.pump() {}
+        assert!(!cache(&stack).0);
+        assert_eq!(cache(&stack), hosts_say(&stack));
+    }
+
     /// TRN-41: a wait is charged to the caller that waited and a hold to the
     /// caller that held, and the maxima of a second start again when read.
     #[test]
@@ -2078,6 +2200,16 @@ mod tests {
         );
         assert_eq!(b.of(LockCaller::Pass).holds, holds);
         assert!(stack.stats().pass_free >= 1, "it is counted as a free pass");
+        let recv = stack.stats().recv;
+        assert!(
+            recv.recvs > 0 && recv.ns > 0 && recv.max_ns > 0,
+            "the receives that brought frames were timed: {recv:?}"
+        );
+        assert!(recv.max_ns <= recv.ns);
+        assert!(
+            stack.take_recv_max_ns() > 0 && stack.take_recv_max_ns() == 0,
+            "the longest receive of a second is read once"
+        );
         assert!(holds > 0, "the passes that moved the handshake were timed");
         assert!(b.of(LockCaller::Accept).calls >= 2, "listen and accept");
         assert!(

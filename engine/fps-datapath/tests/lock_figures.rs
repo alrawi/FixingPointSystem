@@ -59,6 +59,11 @@ async fn the_maxima_are_of_a_second_and_the_callers_are_apart() {
     // The send outside the lock is a figure next to the hold (round 4).
     assert!(lane.stack.send.sends > 0 && lane.stack.send.frames > 0 && lane.stack.send.ns > 0);
     assert!(first[0].send_max_ns > 0);
+    // The receive outside the lock is one too (round 4, change 3): the lane
+    // took frames off its queues and the hooks ran, with no lock held.
+    assert!(lane.stack.recv.recvs > 0 && lane.stack.recv.ns > 0);
+    assert!(lane.stack.recv.max_ns > 0);
+    assert!(first[0].recv_max_ns > 0);
     // The passes that took no lock are counted (round 4, change 3): the lane
     // passes millions of times a second with nothing to do, and every pass is
     // a lane pass.

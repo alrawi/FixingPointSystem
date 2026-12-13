@@ -1486,20 +1486,26 @@ async fn a_pump_pass_reads_the_clock_before_each_of_its_steps() {
         "an empty pass runs no host and reads no clock"
     );
 
-    // A connect leaves a SYN to build, so the next pass runs the hosts.
+    // A connect leaves a SYN to build, so the next pass runs the hosts. The
+    // connect reads the clock itself, so the baseline is taken after it: only
+    // the reads of the pass are counted against the batches of the pass.
     stack.listen(PORT).expect("listen");
     let connect = tokio::spawn({
         let stack = stack.clone();
         async move { stack.connect(PORT).await }
     });
     tokio::task::yield_now().await;
+    let (reads_before, passes_before) = (
+        clock.reads.load(Ordering::Relaxed),
+        stack.stats().pump_passes,
+    );
     assert!(stack.pump(), "the SYN and its answer moved");
-    let batches = stack.stats().pump_passes;
+    let batches = i64::try_from(stack.stats().pump_passes - passes_before).expect("a count");
+    let reads = clock.reads.load(Ordering::Relaxed) - reads_before;
     assert!(batches >= 1, "the pass ran the hosts");
     assert!(
-        clock.reads.load(Ordering::Relaxed) >= 4 * i64::try_from(batches).expect("a count"),
-        "four reads for each batch that ran the hosts: {} reads, {batches} batches",
-        clock.reads.load(Ordering::Relaxed)
+        reads >= 4 * batches,
+        "four reads for each batch that ran the hosts: {reads} reads, {batches} batches"
     );
     connect.abort();
 }

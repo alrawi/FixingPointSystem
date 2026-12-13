@@ -126,8 +126,8 @@ use fps_tcp_own::clock::{Clock, MonotonicClock};
 use fps_tcp_own::host::HostCounters;
 use fps_tcp_own::net::Station;
 pub use fps_tcp_own::{
-    monotonic_us, LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
-    LOCK_CALLER_ALL,
+    monotonic_us, LockBook, LockCaller, LockMax, LockStats, RecvStats, SendStats, HOLD_BUCKETS,
+    LOCK_CALLERS, LOCK_CALLER_ALL,
 };
 use fps_tcp_own::{
     Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnState, OwnStats,
@@ -1249,6 +1249,9 @@ pub struct LaneSecond {
     /// The longest send of the lane, outside the lock, in nanoseconds
     /// (TRN-41).
     pub send_max_ns: u64,
+    /// The longest receive of the lane, outside the lock, in nanoseconds
+    /// (TRN-41 round 4, change 3).
+    pub recv_max_ns: u64,
     /// The time of the first busy pass above [`FIRST_PASS_US`] in the second,
     /// in microseconds of `CLOCK_MONOTONIC`; 0 means none in it (TRN-41 round
     /// 4).
@@ -1274,6 +1277,7 @@ impl Monitor {
                 pass_max_us: l.loop_counters.take_pass_max_second(),
                 locks: l.stack.take_lock_maxima(),
                 send_max_ns: l.stack.take_send_max_ns(),
+                recv_max_ns: l.stack.take_recv_max_ns(),
                 first_pass_us: l.loop_counters.take_first_pass_second(),
                 first_accept_queue_us: l.stack.take_first_accept_queue_us(),
             })
