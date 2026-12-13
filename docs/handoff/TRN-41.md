@@ -603,9 +603,9 @@ The second command needs sudo inside (it calls it itself), timeout 3600 s. Retur
 
 What the coordinator reads: per run, the `first_*` and `hub_first_lag_us` of the last `stack lock lane` and `stack second` lines (they never move once set), ordered on the clock (the same `CLOCK_MONOTONIC`; the line's `second` field is the time since the start of the run, and the agent start on the same clock is the first event time minus the line's second at which it first showed). The question each fall answers is which event came first (a long pass, a long hold, a long wait of which caller, an accept queue above 256, or a hub delay), whether steal rose in that second (`steal.tsv`: `steal` jiffies, 100 a second per vCPU), and whether the lane thread of that stack waited for a CPU (`lane_runq_wait_ns`). The 18 runs count against the bar of the earlier note: 18 runs at 100,000 without a fall before a change is said to remove one.
 
-### Not measured yet
+### Measured
 
-Nothing on the guest: the 18 runs, the figures of the lane thread in a fall, and the cost of the counters (expected to be a clock read only at a first event; nothing on the hot path).
+The 18 runs ran on 2026-12-13 (`engine/fps-datapath/results/trn41/guest-2026-12-13-s1/`): no fall, 0 failed, steal at most 8 jiffies a second. Every run spent its first event times in normal running (the times latch once a run), so the follow-up resets them each second with new thresholds (vetting of 2026-12-13). Not measured: the figures of the lane thread in a fall, and the cost of the counters (expected to be a clock read only at a first event).
 
 ## Host test for the next run (after the agent change A)
 
