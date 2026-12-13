@@ -1,0 +1,10 @@
+# SHA-256 of the guest's checksum lists (one line per raw file, as the runs wrote them, */modules/ left out)
+# and of the analysis outputs. Lists and outputs are on the guest in ~/ next to the run directories.
+3e8214c899263a1f9421831203bbf121fe979644410684b92ff468e1b7d16246  sums-trn41-s2.txt
+f447fba8bc609d7e3331be916884c35b7f514a403c9053eaff3e92f634f10c58  sums-trn41-s2-ladder-256.txt
+53fb5efed591a7349cf47d140545f632e074ffe78978c0132e9bd662f346ddee  sums-trn41-s2-ladder-32.txt
+e4ced338b47afac7c0a6cf8179a5242fecd200fe9321e34da3f119a0c7313904  sums-trn41-sweep.txt
+4c7adf93d831f440c2cc9858a73d0d22ec9923d20bca4f134819b1d6ef196f27  sums-trn41-s3.txt
+d9a193a9152325424aeefa4d74f10e612a4472ea79830ee435382fa75029c7cc  analyze-s2.out
+d97b3cc596fda941cafbdeb15042b833355f735cee45af8b892ac9f6b1193686  analyze-sweep.out
+00437dfc5aa0571d92b5fbbd89990b0a6fd5d325284d26e9ce33d1c2ce2b8478  analyze-s3.out
