@@ -53,55 +53,75 @@ def logrows(path):
     return rows
 
 def jrows(path):
+    """Aggregate jsonl lines: (counters by (metric, side), failed total, histograms by side)."""
     out = []
     for l in open(path):
         x = json.loads(l)
         if not x.get("aggregate"): continue
-        c = {}; h = {}
+        c = {}; h = {}; failed = 0
         for e in x["counters"]:
-            lb = e["labels"]
-            if lb.get("reason"): continue
-            c[(e["metric"], lb.get("side"))] = int(e.get("count", e.get("value", 0)) or 0)
+            lb = e["labels"]; v = int(e.get("count", e.get("value", 0)) or 0)
+            if e["metric"] == "sessions.failed":
+                failed += v  # every failed counter carries a reason label
+                continue
+            c[(e["metric"], lb.get("side"))] = v
         for e in x["histograms"]:
             h[e["labels"].get("side")] = e["hdrV2"]
-        out.append((c, h))
+        out.append((c, h, failed))
     return out
 
 def hsub(a, b):
     return {k: b.get(k, 0) - a.get(k, 0) for k in b}
+
+def per_second(J, side, i0, i1):
+    k = ("sessions.succeeded", side)
+    return [J[i + 1][0].get(k, 0) - J[i][0].get(k, 0) for i in range(i0, i1)]
 
 def one(log, jl, a, b):
     r = logrows(log); ts = sorted(r)
     a = min(ts, key=lambda t: abs(t - a)); b = min(ts, key=lambda t: abs(t - b)); dt = b - a
     R = lambda k: (r[b].get(k, 0) - r[a].get(k, 0)) / dt
     J = jrows(jl)
-    # jsonl lines are about one per second; align to the same window by index from the end of warm-up
+    # The jsonl has about one aggregate line a second and runs about one second behind the log's second.
     n = len(J); ja = min(a, n - 1); jb = min(b, n - 1)
-    rate = [(J[i + 1][0].get(("sessions.succeeded", "client"), 0) - J[i][0].get(("sessions.succeeded", "client"), 0)) for i in range(ja, jb)]
     done = (J[jb][0][("sessions.succeeded", "client")] - J[ja][0][("sessions.succeeded", "client")]) / max(jb - ja, 1)
-    fail = sum(J[-1][0].get(k, 0) for k in J[-1][0] if k[0] == "sessions.failed")
-    med = sorted(rate)[len(rate) // 2] if rate else 0
-    falls = sum(1 for x in rate if x < 0.9 * med)
     d = {}
     for side in ("client", "server"):
         try:
             d[side] = stats(hsub(hdr(J[ja][1][side]), hdr(J[jb][1][side])))
         except Exception as e:
             d[side] = str(e)
-    sess = done
+    # Seconds below 85% of the median completed rate, each side, from jsonl line 15 to 8 lines before the end.
+    # A client second at k/8 of the rate is a snapshot second: a client worker's snapshot arrived late and is
+    # counted in the next second. A fall shows on the server side too.
+    low = {}
+    for side in ("client", "server"):
+        v = per_second(J, side, 15, n - 8)
+        med = sorted(v)[len(v) // 2] if v else 0
+        low[side] = (sum(1 for x in v if x < 0.85 * med), sum(1 for x in v if x < 0.5 * med), sorted(v)[:5], med)
     return dict(win=(a, b), pass_hold=R("lk_pass_hold_ns") / 1e9, pass_wait=R("lk_pass_wait_ns") / 1e9,
-                pass_calls=R("lk_pass_calls") / 1e6, lock_wait=R("lock_wait_ns") / 1e9, hub_busy=R("hub_busy_ns") / 1e9,
+                pass_calls=R("lk_pass_calls") / 1e6, passes=R("passes") / 1e6, lane_cpu=R("lane_cpu_ns") / 1e9,
+                lock_wait=R("lock_wait_ns") / 1e9, contended=R("lock_contended") / 1e3, hub_busy=R("hub_busy_ns") / 1e9,
+                hub_slices=R("hub_slices") / max(done, 1),
                 send=R("send_ns") / 1e9 if "send_ns" in r[b] else None,
-                slices_per_sess=(R("sworker_slices") + R("cworker_slices")) / max(sess, 1),
-                done=done, falls=falls, minrate=min(rate) if rate else 0, failed=fail,
-                passmax=max(r[t].get("pass_max_second_us", 0) for t in ts if a <= t <= b), dur=d)
+                slices_per_sess=(R("sworker_slices") + R("cworker_slices")) / max(done, 1),
+                done=done, failed=J[-1][2], low=low,
+                by_kind={k: (R("lk_%s_wait_ns" % k) / 1e9, R("lk_%s_hold_ns" % k) / 1e9) for k in ("pass", "accept", "connect", "session", "monitor")},
+                passmax=max(r[t].get("pass_max_second_us", 0) for t in ts if a <= t <= b),
+                holdmax=max(r[t].get("lk_pass_hold_max_ns", 0) for t in ts if a <= t <= b), dur=d)
 
 def fmt(name, x):
-    s = "%-28s hold %.3f wait %.3f calls %.2fM lockwait %.2f hub %.2f sl/s %.2f done %.0f falls %d min %d fail %d pmax %d" % (
-        name, x["pass_hold"], x["pass_wait"], x["pass_calls"], x["lock_wait"], x["hub_busy"], x["slices_per_sess"], x["done"], x["falls"], x["minrate"], x["failed"], x["passmax"])
+    s = "%-34s hold %.3f wait %.3f calls %.2fM passes %.2fM lanecpu %.2f lockwait %.2f contended %.0fk hub %.2f send %s" % (
+        name, x["pass_hold"], x["pass_wait"], x["pass_calls"], x["passes"], x["lane_cpu"], x["lock_wait"], x["contended"], x["hub_busy"],
+        "%.3f" % x["send"] if x["send"] is not None else "n/a")
+    s += "\n   done %.0f failed %d worker slices/session %.2f hub slices/session %.4f longest pass %d us longest pass hold %d us" % (
+        x["done"], x["failed"], x["slices_per_sess"], x["hub_slices"], x["passmax"], x["holdmax"] // 1000)
+    s += "\n   wait/hold by kind " + " ".join("%s %.2f/%.2f" % (k, w, h) for k, (w, h) in x["by_kind"].items())
     for side in ("client", "server"):
         v = x["dur"][side]
         s += "\n   %s " % side + (("n %d mean %.0f p50 %d p99 %d p999 %d" % v) if isinstance(v, tuple) else str(v))
+        lo = x["low"][side]
+        s += "\n     %s seconds <85%% %d <50%% %d lowest %s median %d" % (side, lo[0], lo[1], lo[2], lo[3])
     return s
 
 root = sys.argv[1]
