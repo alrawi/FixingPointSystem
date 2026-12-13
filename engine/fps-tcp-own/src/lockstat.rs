@@ -18,7 +18,61 @@
 //! passes a second of a stack, and an empty pass holds the lock for well under
 //! a microsecond.
 
+use std::sync::OnceLock;
 use std::time::Instant;
+
+/// A pass, a hold, or a wait of the lock longer than this many microseconds is
+/// the first event of its kind (TRN-41, round 4, step 1).
+pub const FIRST_EVENT_US: u64 = 2_000;
+
+/// An accept queue longer than this many connections is the first event of
+/// its kind (TRN-41, round 4, step 1).
+pub const FIRST_ACCEPT_QUEUE: usize = 256;
+
+/// The time now in microseconds of `CLOCK_MONOTONIC`, never 0 (0 means "never"
+/// in the first event times). The eight stacks and the hub of an agent read
+/// the same clock, so their times compare. `Instant` is that clock on Linux,
+/// but std does not give its value, and this crate forbids `unsafe`: the first
+/// call reads the value that `Instant`'s `Debug` output carries on Linux
+/// (`tv_sec` and `tv_nsec`), or `/proc/uptime` where that has another shape,
+/// and every call after it adds the time that `Instant` counted since then.
+/// It is called when a first event happens, not on a hot path.
+#[must_use]
+pub fn monotonic_us() -> u64 {
+    static BASE: OnceLock<(Instant, u64)> = OnceLock::new();
+    let (at, base_us) = BASE.get_or_init(|| {
+        let at = Instant::now();
+        (at, read_monotonic_us(at).unwrap_or(0))
+    });
+    let since = u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX);
+    base_us.saturating_add(since).max(1)
+}
+
+/// The value of `at` on the clock, from the `Debug` form of `Instant` on Linux
+/// (`Instant { tv_sec: 512, tv_nsec: 34738021 }`), else from `/proc/uptime`.
+fn read_monotonic_us(at: Instant) -> Option<u64> {
+    let text = format!("{at:?}");
+    let field = |name: &str| -> Option<u64> {
+        let rest = text.split(name).nth(1)?.trim_start_matches([':', ' ']);
+        rest.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
+    };
+    if let (Some(sec), Some(nsec)) = (field("tv_sec"), field("tv_nsec")) {
+        return Some(sec.saturating_mul(1_000_000) + nsec / 1_000);
+    }
+    let up = std::fs::read_to_string("/proc/uptime").ok()?;
+    let secs: f64 = up.split_whitespace().next()?.parse().ok()?;
+    Some((secs * 1e6) as u64)
+}
+
+/// Sets a first event time once: a slot that holds a time keeps it.
+pub(crate) fn note_first(slot: &mut u64) {
+    if *slot == 0 {
+        *slot = monotonic_us();
+    }
+}
 
 /// The kinds of caller that take the lock of a stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +177,21 @@ pub struct LockMax {
 pub struct LockBook {
     /// Indexed by `LockCaller as usize`, see [`LOCK_CALLER_ALL`].
     pub by_caller: [LockStats; LOCK_CALLERS],
+    /// The first event times of the lock (TRN-41 round 4).
+    pub first: LockFirsts,
+}
+
+/// The times of the first events of the lock of one stack, in microseconds of
+/// `CLOCK_MONOTONIC` ([`monotonic_us`]). 0 means that the event did not happen.
+/// Each is set once, by the first event, and never moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LockFirsts {
+    /// The first hold of the lock by a pass of the lane above
+    /// [`FIRST_EVENT_US`].
+    pub pass_hold_us: u64,
+    /// The first wait above [`FIRST_EVENT_US`], by kind of caller, indexed as
+    /// [`LOCK_CALLER_ALL`].
+    pub wait_us: [u64; LOCK_CALLERS],
 }
 
 impl LockBook {
@@ -177,6 +246,9 @@ impl LockLedger {
             s.contended += 1;
             s.wait_ns += wait_ns;
             s.wait_max_ns = s.wait_max_ns.max(wait_ns);
+            if wait_ns > FIRST_EVENT_US * 1_000 {
+                note_first(&mut self.book.first.wait_us[i]);
+            }
             let m = &mut self.second[i];
             m.wait_ns = m.wait_ns.max(wait_ns);
         }
@@ -190,6 +262,9 @@ impl LockLedger {
         s.hold_ns += hold_ns;
         s.hold_max_ns = s.hold_max_ns.max(hold_ns);
         s.hold_hist[hold_bucket(hold_ns)] += 1;
+        if caller == LockCaller::Pass && hold_ns > FIRST_EVENT_US * 1_000 {
+            note_first(&mut self.book.first.pass_hold_us);
+        }
         let m = &mut self.second[i];
         m.hold_ns = m.hold_ns.max(hold_ns);
     }
@@ -222,6 +297,37 @@ mod tests {
         assert_eq!(hold_bucket(8_192_000), 14);
         assert_eq!(hold_bucket(16_384_000), 15);
         assert_eq!(hold_bucket(u64::MAX), HOLD_BUCKETS - 1);
+    }
+
+    #[test]
+    fn the_monotonic_clock_is_nonzero_and_does_not_go_back() {
+        let a = monotonic_us();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let b = monotonic_us();
+        assert!(a > 0 && b >= a + 2_000, "{a} {b}");
+    }
+
+    #[test]
+    fn a_first_event_time_is_set_once() {
+        let mut l = LockLedger::default();
+        l.held(LockCaller::Pass, 1_999_000);
+        l.held(LockCaller::Accept, 9_000_000);
+        l.acquired(LockCaller::Session, true, 2_000_000);
+        assert_eq!(l.book().first, LockFirsts::default(), "2 ms is not above");
+        l.held(LockCaller::Pass, 2_001_000);
+        let first = l.book().first.pass_hold_us;
+        assert!(first > 0);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        l.held(LockCaller::Pass, 50_000_000);
+        assert_eq!(
+            l.book().first.pass_hold_us,
+            first,
+            "later holds do not move it"
+        );
+        l.acquired(LockCaller::Connect, true, 2_500_000);
+        let f = l.book().first;
+        assert!(f.wait_us[LockCaller::Connect as usize] > 0);
+        assert_eq!(f.wait_us[LockCaller::Pass as usize], 0);
     }
 
     #[test]

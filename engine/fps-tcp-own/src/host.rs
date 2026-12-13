@@ -663,6 +663,10 @@ pub struct HostCounters {
     /// Timers that fired for TIME-WAIT or an orphan in FIN-WAIT-2, which
     /// closed the connection (TRN-41).
     pub holds_expired: u64,
+    /// The time, in microseconds of `CLOCK_MONOTONIC`, at which an accept
+    /// queue of this host first held more than `FIRST_ACCEPT_QUEUE` (256)
+    /// connections after a push; 0 means never (TRN-41 round 4). Set once.
+    pub first_accept_queue_us: u64,
 }
 
 /// A diagnostic of the first slow start of a host, for the TRN-34 row of
@@ -1803,6 +1807,9 @@ impl Host {
                 let listener = conn.listener;
                 if let Some(l) = self.listeners.get_mut(&listener) {
                     l.queue.push_back((id, gen));
+                    if l.queue.len() > super::lockstat::FIRST_ACCEPT_QUEUE {
+                        super::lockstat::note_first(&mut self.counters.first_accept_queue_us);
+                    }
                     if let Some((_, waker)) = l.waiters.pop_first() {
                         waker.wake();
                     }
@@ -1921,6 +1928,9 @@ impl Host {
                 let handle = (id, gen);
                 if let Some(l) = self.listeners.get_mut(&listener) {
                     l.queue.push_back(handle);
+                    if l.queue.len() > super::lockstat::FIRST_ACCEPT_QUEUE {
+                        super::lockstat::note_first(&mut self.counters.first_accept_queue_us);
+                    }
                     if let Some((_, waker)) = l.waiters.pop_first() {
                         waker.wake();
                     }

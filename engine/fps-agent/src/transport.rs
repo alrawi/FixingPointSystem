@@ -110,7 +110,14 @@ pub struct HubStats {
     reset_no_call: AtomicU64,
     queue_depth_max: AtomicU64,
     lag_max_us: AtomicU64,
+    /// The time of the first timer delay above [`FIRST_LAG_US`], in
+    /// microseconds of `CLOCK_MONOTONIC` (0: never). Set once.
+    first_lag_us: AtomicU64,
 }
+
+/// A timer delay of the hub above this many microseconds is its first slow
+/// event (TRN-41 round 4, step 1).
+pub const FIRST_LAG_US: u64 = 5_000;
 
 /// The hub figures of one second, from [`DatapathTransport::take_hub_figures`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -132,9 +139,26 @@ pub struct HubFigures {
     /// The time that the hub runtime spent in tasks, in nanoseconds, since the
     /// start.
     pub busy_ns: u64,
+    /// The time of the first timer delay above 5 ms, in microseconds of
+    /// `CLOCK_MONOTONIC`, which the stacks' first event times share (0:
+    /// never). It does not move once set (TRN-41 round 4).
+    pub first_lag_us: u64,
 }
 
 impl HubStats {
+    /// Notes a timer delay of `us` microseconds.
+    fn lag(&self, us: u64) {
+        self.lag_max_us.fetch_max(us, Ordering::Relaxed);
+        if us > FIRST_LAG_US && self.first_lag_us.load(Ordering::Relaxed) == 0 {
+            let _ = self.first_lag_us.compare_exchange(
+                0,
+                fps_datapath::monotonic_us(),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
+    }
+
     fn depth(&self, depth: usize) {
         self.queue_depth_max
             .fetch_max(depth as u64, Ordering::Relaxed);
@@ -161,7 +185,7 @@ async fn measure_lag(stats: Arc<HubStats>) {
         tokio::time::sleep(LAG_TICK).await;
         let late = began.elapsed().saturating_sub(LAG_TICK);
         let us = u64::try_from(late.as_micros()).unwrap_or(u64::MAX);
-        stats.lag_max_us.fetch_max(us, Ordering::Relaxed);
+        stats.lag(us);
     }
 }
 
@@ -793,6 +817,7 @@ impl DatapathTransport {
             reset_no_call: stats.reset_no_call.load(Ordering::Relaxed),
             queue_depth_max,
             lag_max_us,
+            first_lag_us: stats.first_lag_us.load(Ordering::Relaxed),
             busy_ns: u64::try_from(
                 self.inner
                     .handle
@@ -1287,6 +1312,51 @@ mod tests {
             stats.reset_no_call.load(Ordering::Relaxed),
             stats.queue_depth_max.load(Ordering::Relaxed),
         )
+    }
+
+    /// TRN-41 round 4: the first timer delay above 5 ms of the hub is noted
+    /// once, on the clock of the stacks' first event times.
+    #[test]
+    fn the_first_hub_timer_delay_above_5_ms_is_noted_once() {
+        let stats = HubStats::default();
+        stats.lag(5_000);
+        assert_eq!(
+            stats.first_lag_us.load(Ordering::Relaxed),
+            0,
+            "5 ms is not above"
+        );
+        let before = fps_datapath::monotonic_us();
+        stats.lag(6_000);
+        let first = stats.first_lag_us.load(Ordering::Relaxed);
+        assert!(first >= before);
+        std::thread::sleep(Duration::from_millis(2));
+        stats.lag(90_000);
+        assert_eq!(stats.first_lag_us.load(Ordering::Relaxed), first);
+        assert_eq!(stats.lag_max_us.load(Ordering::Relaxed), 90_000);
+    }
+
+    /// The same through the task that measures it: a task that blocks the
+    /// thread of the hub runtime for 30 ms delays its timer.
+    #[test]
+    fn a_task_that_blocks_the_hub_thread_sets_the_first_delay() {
+        let stats = Arc::new(HubStats::default());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            tokio::spawn(measure_lag(Arc::clone(&stats)));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(
+                stats.first_lag_us.load(Ordering::Relaxed),
+                0,
+                "no delay yet"
+            );
+            std::thread::sleep(Duration::from_millis(30));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
+        assert!(stats.first_lag_us.load(Ordering::Relaxed) > 0);
+        assert!(stats.lag_max_us.load(Ordering::Relaxed) >= 20_000);
     }
 
     #[test]

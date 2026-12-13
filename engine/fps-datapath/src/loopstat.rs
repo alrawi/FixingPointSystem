@@ -18,6 +18,10 @@ pub const SCHEDSTAT_EVERY: u64 = 4096; // a power of two, which the lane loop te
 /// A pass that takes longer than this many microseconds counts as slow.
 pub const SLOW_PASS_US: u64 = 1_000;
 
+/// A busy pass longer than this many microseconds is the first slow pass of
+/// the run (TRN-41 round 4, step 1).
+pub const FIRST_PASS_US: u64 = 2_000;
+
 /// The scheduler times of one thread, in nanoseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ThreadTimes {
@@ -73,6 +77,9 @@ pub struct LoopStats {
     pub busy_ns: u64,
     /// The times of the lane thread at its last read (zero until the first).
     pub thread: ThreadTimes,
+    /// The time of the first busy pass above [`FIRST_PASS_US`], in
+    /// microseconds of `CLOCK_MONOTONIC` (0: never). Set once (TRN-41 round 4).
+    pub first_pass_us: u64,
 }
 
 /// The atomics that the lane thread writes and the monitor reads.
@@ -85,6 +92,7 @@ pub(crate) struct LoopCounters {
     pub busy_ns: AtomicU64,
     /// The longest busy pass since the last read of the second.
     pass_max_us_second: AtomicU64,
+    first_pass_us: AtomicU64,
     cpu_ns: AtomicU64,
     runq_ns: AtomicU64,
     slices: AtomicU64,
@@ -101,6 +109,14 @@ impl LoopCounters {
         self.busy_ns.fetch_add(ns, Ordering::Relaxed);
         if us > SLOW_PASS_US {
             self.slow.fetch_add(1, Ordering::Relaxed);
+            if us > FIRST_PASS_US && self.first_pass_us.load(Ordering::Relaxed) == 0 {
+                let _ = self.first_pass_us.compare_exchange(
+                    0,
+                    fps_tcp_own::monotonic_us(),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
         }
     }
 
@@ -132,6 +148,7 @@ impl LoopCounters {
                 runq_wait_ns: self.runq_ns.load(Ordering::Relaxed),
                 slices: self.slices.load(Ordering::Relaxed),
             },
+            first_pass_us: self.first_pass_us.load(Ordering::Relaxed),
         }
     }
 }
@@ -158,6 +175,23 @@ mod tests {
         assert_eq!((s.passes, s.busy_passes, s.slow_passes), (10, 2, 1));
         assert!(s.pass_max_us >= 5_000);
         assert!(s.busy_ns >= 5_000_000, "the busy time adds up the passes");
+    }
+
+    #[test]
+    fn the_first_pass_above_2_ms_is_noted_once() {
+        let c = LoopCounters::default();
+        c.busy_pass(Instant::now() - std::time::Duration::from_micros(1_500));
+        assert_eq!(
+            c.snapshot(0).first_pass_us,
+            0,
+            "a pass of 1.5 ms is not above 2"
+        );
+        c.busy_pass(Instant::now() - std::time::Duration::from_millis(4));
+        let first = c.snapshot(0).first_pass_us;
+        assert!(first > 0);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        c.busy_pass(Instant::now() - std::time::Duration::from_millis(40));
+        assert_eq!(c.snapshot(0).first_pass_us, first, "later passes keep it");
     }
 
     #[test]

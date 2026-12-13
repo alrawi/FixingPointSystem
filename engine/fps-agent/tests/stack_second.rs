@@ -227,6 +227,29 @@ fn lock_keys() -> Vec<String> {
     keys
 }
 
+/// The keys that only a `stack lock lane` line carries (TRN-41 round 4, step
+/// 1): the first event times of the stack, in microseconds of CLOCK_MONOTONIC
+/// with 0 for never, and the CPU time, run queue wait, and slices of its lane
+/// thread.
+fn first_event_keys() -> Vec<String> {
+    let mut keys: Vec<String> = ["first_pass_us", "first_pass_hold_us"]
+        .iter()
+        .map(|k| (*k).to_owned())
+        .collect();
+    for kind in LOCK_KINDS {
+        keys.push(format!("first_wait_{kind}_us"));
+    }
+    for k in [
+        "first_accept_queue_us",
+        "lane_cpu_ns",
+        "lane_runq_wait_ns",
+        "lane_slices",
+    ] {
+        keys.push(k.to_owned());
+    }
+    keys
+}
+
 /// The `k v` pairs of a `stack lock lane N second T` line: the lane, the
 /// second, and the figures.
 type LaneLine = (u32, f64, Vec<(String, f64)>);
@@ -268,6 +291,10 @@ fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_lin
         for k in &keys {
             assert!(kv.iter().any(|(n, _)| n == k), "{k} is missing in {line}");
         }
+        assert!(
+            kv.iter().any(|(n, _)| n == "hub_first_lag_us"),
+            "the time of the first hub delay is missing in {line}"
+        );
     }
     let lane_lines: Vec<&str> = log
         .lines()
@@ -298,6 +325,13 @@ fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_lin
                 lane_kv.iter().any(|(n, _)| n == k),
                 "{k} is missing in the lane line at second {second}"
             );
+        }
+        for k in first_event_keys() {
+            let v = lane_kv.iter().find(|(n, _)| *n == k);
+            assert!(v.is_some(), "{k} is missing in the lane line at {second}");
+            // A first event time is 0 (never) or a time on the clock. Whether a
+            // run on a loaded machine had a long event is not asserted.
+            assert!(v.is_some_and(|(_, v)| *v >= 0.0), "{k}: {lane_kv:?}");
         }
         // No key twice on the lane line.
         let mut names: Vec<&str> = lane_kv.iter().map(|(n, _)| n.as_str()).collect();
