@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | `wp/TRN-41-r4` (round 4, change 2 of the decision of 2026-11-30; rounds 1 to 3 are merged) |
-| Pull request | #793 (round 4, change 2; round 3: #790; rounds 1 and 2: #777) |
-| Status | ready for review (round 4, change 2: a pass sends without the stack lock; measured on the guest on 2026-12-12, `engine/fps-datapath/results/trn41/guest-2026-12-12-r4/`, provisional until the raw files are committed; the package stays open) |
-| Progress | 100% (of round 4 change 2; the package is at 70%) |
-| Current holder | claude-t41r4 (card 7289630650 on #774) |
-| Last verified commit | cbaf7bd8 (CI green, 30 checks) |
+| Branch | none open (round 4: change 2 #793, step 1 #800 and #803, step 2 #802 and the change 3 records #808 are merged; change 3 #804 is closed unmerged, branch `wp/TRN-41-c3b` kept) |
+| Pull request | next: step 4 (lane timer slack); rounds 1 to 3: #777, #790 |
+| Status | round 4 step 4 ready to start (vetting of 2026-12-13 late); the closing run follows QA-06 runner round 5 |
+| Progress | the package is at 80% |
+| Current holder | none (coordinator) |
+| Last verified commit | c93c1106 (main) |
 
 ## Goal
 
@@ -426,6 +426,8 @@ How to read the figures once they exist (the three questions of the decision log
 
 ## Acceptance status
 
+This table is from rounds 2 and 3. From 2026-12-13 the open items are the closing conditions of 2026-12-13 in the plan (TRN-41 acceptance, the item that starts "Closing conditions of 2026-12-13"), and the cause item restated that day.
+
 | # | Item | Status | Evidence and what is open |
 |---|---|---|---|
 | 1 | The results hold the timeline and the cause; the test without root fails before the change and passes after it | **Open** | The timeline is in (round 1 and `event-r3.txt`). The cause is named as far as the data goes (section 4) and not to a part: the first stall is not identified. No change was made, so no test can fail before and pass after. The tests that exist pass before and after |
@@ -614,7 +616,7 @@ The 18 runs ran on 2026-12-13 (`engine/fps-datapath/results/trn41/guest-2026-12-
 The host test script now goes on after a run that does not pass the runner's bar (a fall is a result; noted in `failed-runs.txt`), keeps the steal sampler until it ends, and runs the 45,000 pairs. The pairs are twelve runs at 90,000 and 100,000 and six at 45,000.
 
 
-The change: `DatapathConfig::default().spin_passes` is 64 (it was 256; 32 in the first version of this PR, `9c0bfd95`). The agent tests that pinned 256 and the `stack settings` line of `Agent.md` follow in a second, coordinator style commit: with no flag the line reads `lane_spin_passes 32 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0`. Tests that used 32 as a flag value to differ from the default use 64 now. Not measured yet: the runs below.
+The change: `DatapathConfig::default().spin_passes` is 64 (it was 256; 32 in the first version of this PR, `9c0bfd95`). The agent tests that pinned 256 and the `stack settings` line of `Agent.md` follow in a second, coordinator style commit: with no flag the line reads `lane_spin_passes 64 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0`. Tests that used 32 as a flag value to differ from the default use 64 now. Not measured yet: the runs below.
 
 Tests without root: `fps-datapath` `tests/spin_default.rs` (memory ports). `the_default_is_64_spin_passes` and `an_idle_lane_sleeps_after_the_default_spin` fail at 256 and at 32 (an idle lane spins exactly `spin_passes` passes and has no busy pass) and pass at 64. The second runs an idle lane until it slept 50 times and reads the loop stats after `stop`: the passes spun are `passes - busy_passes - sleeps`, which is 32 for each run of empty passes. `a_set_spin_is_the_number_of_passes_before_the_sleep` shows that a set value (7) is the number of passes before the sleep.
 
@@ -1002,6 +1004,17 @@ cargo test -p fps-tcp-own --test steady_rate
 cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --ignored --nocapture
 ```
 
+## Round 4: the ladder at 64, the post-merge session, and step 4 (2026-12-13, provisional until the raw files land)
+
+Results: `engine/fps-datapath/results/trn41/guest-2026-12-13-l64/README.md`.
+
+- **Ladder at main (spin 64), 3 × 60 s per level, 105,000 to 140,000:** all 18 runs held, 0 failed, 0 refused, hub `reset_queue_full` 0, server lowest second at or above 99.3% of offered. No overload up to 140,000 on the guest.
+- **Low rate 5,000:** client p50 348 to 349 µs at 64 against 204 to 205 at 256 (`d0934edd`); server p50 174 to 176 against 60; client p99 lower at 64. 64 stays (vetting). The cost is the length of a lane sleep: about 86 µs for `idle_sleep` 30 and about 55 µs for 1, the 55 being the default 50 µs timer slack plus the wake up.
+- **Throughput row:** within 1%.
+- **Diagnostic `lane-idle-sleep-us=1` at 90,000:** client p50 6.6 to 7.6% lower in all three pairs, p99 within 5% in two; pair 3 of main had a tail episode (p99.9 30 ms) that goes into the cause statement.
+- **Step 4 (next):** each lane thread sets its timer slack (`PR_SET_TIMERSLACK`, 1 ns by default, a new `DatapathConfig` setting, the flag `lane-timer-slack-ns`), `LoopStats` gains the slack read back and the measured sleep time, and one session sweeps `idle_sleep` 30, 10 and 3 against main at 5,000, 45,000, 90,000 and 100,000 with an R arm at 256 at 5,000. The rule is the plan item that starts "Step 4 is one pull request".
+- **Dropped:** steps 5 and 6 of the order (conditional on the closing run), the overload-step run at `f52d1fe2`.
+
 ## Decisions taken in this package
 
 - Counters by state cost one pass over the slots, so `OwnStats` (read by the memory guard probe about 100 times a second) carries only sizes, and the counts by state are a separate call.
@@ -1025,3 +1038,4 @@ cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --i
 | 2026-12-13 | claude-219443 | claimed #774, round 4 step 2 | 9c0bfd95 | the spin default 32 (TRN commit), the agent tests and the settings line, the host test |
 | 2026-12-13 | coordinator | step 2 amended to 64 and measured | 7959d3af | the sweep picked 64; the formal A/B passed every session clause; the vetting merges 64 |
 | 2026-12-13 | claude-4a1f7c | claimed #774, first event times per second (the follow-up to round 4 step 1) | see the PR | the lease of claude-219443 (PR #802, held by the coordinator) was expired, and `claim` took the card without `takeover` |
+| 2026-12-13 | coordinator | ladder at 64 and the post-merge session read; vetting: 64 stays, step 4 (timer slack), closing conditions | c93c1106 | #804 closed unmerged |
