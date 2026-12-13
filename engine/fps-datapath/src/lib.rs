@@ -125,13 +125,13 @@ use fps_hosts::{DhcpError, DhcpHosts, Responder, SliceError};
 use fps_tcp_own::clock::{Clock, MonotonicClock};
 use fps_tcp_own::host::HostCounters;
 use fps_tcp_own::net::Station;
+pub use fps_tcp_own::{
+    monotonic_us, LockBook, LockCaller, LockFirsts, LockMax, LockStats, SendStats, HOLD_BUCKETS,
+    LOCK_CALLERS, LOCK_CALLER_ALL,
+};
 use fps_tcp_own::{
     Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnState, OwnStats,
     PoolError, Pools,
-};
-pub use fps_tcp_own::{
-    LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
-    LOCK_CALLER_ALL,
 };
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
@@ -141,7 +141,7 @@ use tokio::task::JoinHandle as TaskHandle;
 
 pub use classify::{classify, Class, Frame, Tagging};
 pub use dhcp::DhcpSettings;
-pub use loopstat::{parse_schedstat, thread_times, LoopStats, ThreadTimes};
+pub use loopstat::{parse_schedstat, thread_times, LoopStats, ThreadTimes, FIRST_PASS_US};
 pub use neighbor::{NeighborConfig, Route};
 pub use split::{
     FrameCounters, FrameHook, HookOutcome, Hooks, Replies, SharedCounters, Splitter, Unsupported,

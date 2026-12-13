@@ -120,10 +120,11 @@ use crate::clock::{Clock, MonotonicClock};
 use host::{Host, HostCounters};
 pub use host::{HostSizes, HostState};
 pub use leases::{BoardError, Follower, LeaseBoard, Leases, Snapshot};
-use lockstat::{ns_since, LockLedger};
 pub use lockstat::{
-    LockBook, LockCaller, LockMax, LockStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
+    monotonic_us, LockBook, LockCaller, LockFirsts, LockMax, LockStats, FIRST_ACCEPT_QUEUE,
+    FIRST_EVENT_US, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
 };
+use lockstat::{ns_since, LockLedger};
 use net::{ETH_LEN, VLAN_TAG_LEN};
 pub use pools::{Blocks, HostSlice, PoolError, Pools, Tables};
 pub use profile::{OsProfile, ProfileError};
@@ -1497,5 +1498,114 @@ mod tests {
             before - monitor_before,
             "no lock for the addresses"
         );
+    }
+
+    /// TRN-41 round 4: a pass that holds the lock for more than 2 ms sets the
+    /// time of the first long hold, and later holds do not move it.
+    #[test]
+    fn the_first_long_pass_hold_is_noted_once() {
+        let stack = OwnStack::default();
+        {
+            let _short = stack.shared.lock(LockCaller::Pass);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert_eq!(stack.stats().locks.first.pass_hold_us, 0, "a short hold");
+        {
+            // Another caller's long hold is not a pass.
+            let _held = stack.shared.lock(LockCaller::Session);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(stack.stats().locks.first.pass_hold_us, 0, "not a pass");
+        let before = monotonic_us();
+        {
+            let _long = stack.shared.lock(LockCaller::Pass);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let first = stack.stats().locks.first.pass_hold_us;
+        assert!(first >= before, "{first} is on the clock of monotonic_us");
+        {
+            let _later = stack.shared.lock(LockCaller::Pass);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        assert_eq!(stack.stats().locks.first.pass_hold_us, first);
+    }
+
+    /// TRN-41 round 4: a wait above 2 ms is noted for its kind of caller.
+    #[test]
+    fn the_first_long_wait_is_noted_for_its_caller() {
+        let stack = OwnStack::default();
+        let held = stack.shared.lock(LockCaller::Session);
+        let reader = stack.clone();
+        let wait = std::thread::spawn(move || {
+            let _ = reader.stats();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+        wait.join().expect("the reader finished");
+        let f = stack.stats().locks.first;
+        assert!(f.wait_us[LockCaller::Monitor as usize] > 0);
+        assert_eq!(f.wait_us[LockCaller::Pass as usize], 0);
+        assert_eq!(f.pass_hold_us, 0);
+    }
+
+    /// TRN-41 round 4: an accept queue above 256 sets its time at the server
+    /// host, and a queue below does not.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_accept_queue_above_256_notes_its_time() {
+        let stack = OwnStack::default();
+        stack.listen(9090).expect("listen");
+        let driver = stack.clone();
+        let task = tokio::spawn(async move { driver.drive().await });
+        let connect_n = |n: usize| {
+            let stack = stack.clone();
+            async move {
+                let all = (0..n).map(|_| stack.connect(9090));
+                let done = tokio::time::timeout(
+                    Duration::from_secs(60),
+                    futures_lite_join(all.collect::<Vec<_>>()),
+                )
+                .await
+                .expect("the handshakes finish");
+                done.into_iter()
+                    .map(|r| r.expect("connect"))
+                    .collect::<Vec<_>>()
+            }
+        };
+        let mut held = connect_n(FIRST_ACCEPT_QUEUE).await;
+        assert_eq!(stack.counters().server.first_accept_queue_us, 0, "256");
+        held.extend(connect_n(5).await);
+        let first = stack.counters().server.first_accept_queue_us;
+        assert!(first > 0, "257 queued connections");
+        held.extend(connect_n(5).await);
+        assert_eq!(stack.counters().server.first_accept_queue_us, first);
+        assert_eq!(stack.counters().client.first_accept_queue_us, 0);
+        task.abort();
+        let _ = task.await;
+    }
+
+    /// Polls the futures together on the current task.
+    async fn futures_lite_join<F: Future>(fs: Vec<F>) -> Vec<F::Output> {
+        let mut out = Vec::new();
+        let mut pinned: Vec<_> = fs.into_iter().map(Box::pin).collect();
+        let mut done: Vec<Option<F::Output>> = (0..pinned.len()).map(|_| None).collect();
+        std::future::poll_fn(|cx| {
+            let mut left = false;
+            for (f, d) in pinned.iter_mut().zip(done.iter_mut()) {
+                if d.is_none() {
+                    match f.as_mut().poll(cx) {
+                        std::task::Poll::Ready(v) => *d = Some(v),
+                        std::task::Poll::Pending => left = true,
+                    }
+                }
+            }
+            if left {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
+        out.extend(done.into_iter().flatten());
+        out
     }
 }
