@@ -555,6 +555,21 @@ async fn dns_scenarios_complete_over_ipv6_in_memory() {
     in_memory(Pools::sized_v6("fd00:1::/64", 4, "fd00:2::/64", 4, None).unwrap()).await;
 }
 
+/// Waits, for at most 3 seconds, until `done` holds, and returns whether it
+/// does. The lane thread counts a frame after the session that carried it has
+/// seen its data, so a test that reads the counters of the lane right after
+/// its sessions finished waits for them to settle.
+fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    done()
+}
+
 async fn in_memory(pools: Pools) {
     let (client, server) = frame_pair(512, 1600);
     let lane = Lane {
@@ -567,7 +582,26 @@ async fn in_memory(pools: Pools) {
     let out = run_dns(&dp, &pools, reps, None).await;
     assert!(out.failures.is_empty(), "{:#?}", out.failures);
     assert_eq!((out.udp_flows, out.tcp_flows), (7 * reps, reps));
+    // The flows are done when their sessions are, and the lane counts the last
+    // frames of a flow after that: wait, bounded, for the counters that the
+    // asserts below compare to settle, as `memory.rs` does for the splitters.
+    let settled = wait_until(|| {
+        let lane = dp.stats().remove(0);
+        let (c, s) = (&lane.udp_client, &lane.udp_server);
+        lane.client.udp_handled == 7 * reps
+            && lane.server.udp_handled == 7 * reps
+            && c.tx_datagrams == 7 * reps
+            && s.tx_datagrams == 7 * reps
+            && c.rx_delivered == 7 * reps
+            && s.rx_delivered == 7 * reps
+            && s.rx_accepted == 7 * reps
+            && c.sessions_open == 0
+            && s.sessions_open == 0
+            && lane.client.tcp > 0
+            && lane.server.tcp > 0
+    });
     let lane = dp.stats().remove(0);
+    assert!(settled, "the counters did not settle: {lane:#?}");
     let (c, s) = (&lane.udp_client, &lane.udp_server);
     // One query and one response per UDP flow, and nothing lost or refused.
     assert_eq!((c.tx_datagrams, s.tx_datagrams), (7 * reps, 7 * reps));
