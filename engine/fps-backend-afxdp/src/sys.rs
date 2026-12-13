@@ -143,6 +143,57 @@ pub fn monotonic_us() -> u64 {
         .max(1)
 }
 
+/// Sets the timer slack of the calling thread to `ns` nanoseconds
+/// (`PR_SET_TIMERSLACK`). The kernel may end a sleep of the thread up to the
+/// slack late, so it can merge wake ups; the default of a thread is 50 µs. A
+/// slack of 0 would make the kernel restore the default of the process, so
+/// this call refuses it: a caller that wants the thread left as it is does
+/// not call (TRN-41 round 4, step 4).
+///
+/// # Errors
+///
+/// Returns `InvalidInput` for 0 or a slack that does not fit an
+/// `unsigned long`, and the error of `prctl` otherwise.
+pub fn set_timer_slack_ns(ns: u64) -> io::Result<()> {
+    let arg = libc::c_ulong::try_from(ns)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timer slack out of range"))?;
+    // SAFETY: `PR_SET_TIMERSLACK` takes one `unsigned long` by value and
+    // changes only the calling thread; the unused arguments are 0.
+    cvt(unsafe {
+        libc::prctl(
+            libc::PR_SET_TIMERSLACK,
+            arg,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    })
+    .map(drop)
+}
+
+/// The timer slack of the calling thread in nanoseconds
+/// (`PR_GET_TIMERSLACK`).
+///
+/// # Errors
+///
+/// Returns the error of `prctl`.
+pub fn timer_slack_ns() -> io::Result<u64> {
+    // SAFETY: `PR_GET_TIMERSLACK` takes no argument and returns the slack of
+    // the calling thread; the unused arguments are 0.
+    let slack = cvt(unsafe {
+        libc::prctl(
+            libc::PR_GET_TIMERSLACK,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    })?;
+    Ok(u64::try_from(slack).unwrap_or(0))
+}
+
 /// The page size of the system.
 pub(crate) fn page_size() -> u32 {
     // SAFETY: `sysconf` reads a system constant and has no preconditions.
@@ -928,6 +979,26 @@ mod tests {
         assert!(needs_wakeup(3));
         assert!(!needs_wakeup(0));
         assert!(!needs_wakeup(2));
+    }
+
+    #[test]
+    fn a_thread_sets_and_reads_back_its_timer_slack() {
+        let t = std::thread::spawn(|| {
+            let before = timer_slack_ns().unwrap();
+            set_timer_slack_ns(1).unwrap();
+            let one = timer_slack_ns().unwrap();
+            set_timer_slack_ns(7_000).unwrap();
+            let seven = timer_slack_ns().unwrap();
+            let zero = set_timer_slack_ns(0).unwrap_err().kind();
+            (before, one, seven, zero, timer_slack_ns().unwrap())
+        });
+        let (before, one, seven, zero, after) = t.join().unwrap();
+        assert!(before > 0);
+        assert_eq!((one, seven), (1, 7_000));
+        assert_eq!(zero, io::ErrorKind::InvalidInput);
+        assert_eq!(after, 7_000, "a refused 0 leaves the slack");
+        // Only the thread that set it changed.
+        assert_eq!(timer_slack_ns().unwrap(), before);
     }
 
     #[test]

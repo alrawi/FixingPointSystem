@@ -3,12 +3,12 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | none open (round 4: change 2 #793, step 1 #800 and #803, step 2 #802 and the change 3 records #808 are merged; change 3 #804 is closed unmerged, branch `wp/TRN-41-c3b` kept) |
-| Pull request | next: step 4 (lane timer slack); rounds 1 to 3: #777, #790 |
-| Status | round 4 step 4 ready to start (vetting of 2026-12-13 late); the closing run follows QA-06 runner round 5 |
+| Branch | `wp/TRN-41-s4` (round 4 step 4, open); before it (round 4: change 2 #793, step 1 #800 and #803, step 2 #802 and the change 3 records #808 are merged; change 3 #804 is closed unmerged, branch `wp/TRN-41-c3b` kept) |
+| Pull request | step 4 (lane timer slack): see the session log; rounds 1 to 3: #777, #790 |
+| Status | round 4 step 4 built (PR open, CI then review); the guest session of step 4 is the coordinator's; the closing run follows QA-06 runner round 5 |
 | Progress | the package is at 80% |
-| Current holder | none (coordinator) |
-| Last verified commit | c93c1106 (main) |
+| Current holder | claude-t41s4 (step 4 PR), then the coordinator for the session |
+| Last verified commit | 15b6b4c0 (main), the step 4 head on `wp/TRN-41-s4` |
 
 ## Goal
 
@@ -1015,6 +1015,28 @@ Results: `engine/fps-datapath/results/trn41/guest-2026-12-13-l64/README.md`.
 - **Step 4 (next):** each lane thread sets its timer slack (`PR_SET_TIMERSLACK`, 1 ns by default, a new `DatapathConfig` setting, the flag `lane-timer-slack-ns`), `LoopStats` gains the slack read back and the measured sleep time, and one session sweeps `idle_sleep` 30, 10 and 3 against main at 5,000, 45,000, 90,000 and 100,000 with an R arm at 256 at 5,000. The rule is the plan item that starts "Step 4 is one pull request".
 - **Dropped:** steps 5 and 6 of the order (conditional on the closing run), the overload-step run at `f52d1fe2`.
 
+## Round 4, step 4: the lane timer slack and the measured sleep
+
+The contract is the plan item of TRN-41 that starts "Step 4 is one pull request" (with the method item that starts "From 2026-12-13 a change of behavior"). Branch `wp/TRN-41-s4` from `15b6b4c0`. Two commits in one pull request.
+
+**TRN commit** (`engine/fps-backend-afxdp`, `engine/fps-datapath`):
+
+- `fps_backend_afxdp::set_timer_slack_ns(ns)` and `timer_slack_ns()` in the `sys` module (`prctl` `PR_SET_TIMERSLACK` and `PR_GET_TIMERSLACK`, the crate's pattern: `cvt`, a `SAFETY` comment on each block, a unit test `a_thread_sets_and_reads_back_its_timer_slack`). The setter refuses 0, because the kernel reads 0 as "back to the default of the process". `deny.toml` and the dependencies are unchanged (`libc` was already a dependency).
+- `DatapathConfig::lane_timer_slack_ns`, 1 by default, 0 leaves the thread as it is. `run_lane` sets it first thing and reads it back.
+- `LoopStats::timer_slack_ns` (read back by the lane thread) and `LoopStats::sleep_ns` (the total measured time of the idle sleeps: `Instant`, which is `CLOCK_MONOTONIC` on Linux, read before and after each sleep). `sleep_ns / sleeps` is the length of one sleep.
+- `idle_sleep` stays 30 µs and `spin_passes` stays 64.
+- Test without root on memory ports: `engine/fps-datapath/tests/timer_slack.rs`. `a_lane_thread_runs_with_a_timer_slack_of_1_ns` reads `/proc/<tid>/timerslack_ns` of the lane thread (found by its name) and uses no new API, so it ran unchanged against `15b6b4c0`, where it **fails**: `left: 50000, right: 1`. After the change it passes. Three more tests: the default is 1 and the lane reads it back with `sleep_ns >= sleeps * 30,000`; 0 leaves the slack that the thread inherits; a set value (2,500) is the slack of the thread.
+
+**Coordinator style commit** (`engine/fps-agent`, `docs/wiki/Agent.md`, one line of `bench/qa06/qa06.py`):
+
+- Flag `--lane-timer-slack-ns N` (0 to 10,000,000, default 1), `Tuning::lane_timer_slack_ns`.
+- Settings line with no flag: `fps-agent: stack settings lane_spin_passes 64 lane_idle_sleep_us 30 lane_timer_slack_ns 1 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0`.
+- `stack second` line: `sleep_ns` after `sleeps` (total over the lanes). Each `stack lock lane N second T` line ends with `lane_sleeps S lane_sleep_ns NS lane_timer_slack_ns K`. The lane summary at the end of the run: `... sleeps S sleep_ns NS timer_slack_ns K pass_max_us ...`.
+- `bench/qa06/qa06.py` `AGENT_FLAGS` accepts `lane-timer-slack-ns` (so `--agent-flag lane-timer-slack-ns=0` gives the arm with the old slack, if the coordinator wants it). No other bench change.
+- Agent tests: `main.rs` (the flag sets its one field, the range), `backend.rs` (the default is 1, the flag changes only that field, the settings line), `tests/stack_second.rs` (`the_lines_carry_the_measured_sleep_and_the_timer_slack_of_the_lane`: with no flag the lane line reads `lane_timer_slack_ns 1`, with 2,500 it reads 2,500, and `sleep_ns` is at least 30 µs a sleep).
+
+On the sandbox host (not the guest; no session was run) an idle agent lane measured `sleep_ns / sleeps` of about 50 µs with slack 1 (`sleeps 58634 sleep_ns 2933186573` in the memory run of `fps-agent` tests): the timer slack is gone from the length, and the rest is the wake up on this host. The guest session (arms A, B, B10, B3, R; the rule in the plan item) is the coordinator's.
+
 ## Decisions taken in this package
 
 - Counters by state cost one pass over the slots, so `OwnStats` (read by the memory guard probe about 100 times a second) carries only sizes, and the counts by state are a separate call.
@@ -1039,3 +1061,4 @@ Results: `engine/fps-datapath/results/trn41/guest-2026-12-13-l64/README.md`.
 | 2026-12-13 | coordinator | step 2 amended to 64 and measured | 7959d3af | the sweep picked 64; the formal A/B passed every session clause; the vetting merges 64 |
 | 2026-12-13 | claude-4a1f7c | claimed #774, first event times per second (the follow-up to round 4 step 1) | see the PR | the lease of claude-219443 (PR #802, held by the coordinator) was expired, and `claim` took the card without `takeover` |
 | 2026-12-13 | coordinator | ladder at 64 and the post-merge session read; vetting: 64 stays, step 4 (timer slack), closing conditions | c93c1106 | #804 closed unmerged |
+| 2026-12-13 | claude-t41s4 | claimed #774, round 4 step 4 | see the PR | lane timer slack (TRN commit, test fails before), the flag, the lines, the Agent page, the qa06 flag |
