@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | `wp/TRN-41-c3b` (round 4, change 3b part 1, on change 3 with main merged in at d0934edd; change 3 itself is `wp/TRN-41-c3`) |
-| Pull request | PR of this branch (round 4, change 3b part 1, open for the three arm guest session; change 3: #798, on hold; change 2: #793, merged 2026-12-13; round 3: #790; rounds 1 and 2: #777) |
-| Status | round 4 change 3b part 1 is pushed with its tests and waits for the three arm guest session (Host test, round 4 change 3b part 1); change 3 itself is on hold by the vetting of 2026-12-13 (PR #798, round 4, change 3: a pass receives without the stack lock, and an empty pass takes none; measured on the guest on 2026-12-13, `engine/fps-datapath/results/trn41/guest-2026-12-13-c3/`: the lock targets are met and the client p99 is 7% and 9% above the parent in two of three pairs; a diagnostic with a larger spin budget made the sessions slower still, so the cause is open; the package stays open) |
+| Branch | `wp/TRN-41-c3b` (round 4, change 3 with the vetting fixes, on main at d0934edd; 3b part 1 is dropped and reverted; change 3 itself was `wp/TRN-41-c3`) |
+| Pull request | #804 (round 4, change 3: a lane pass receives without the stack lock, with vetting fixes; awaits the step 3 session; change 3: #798, to close as superseded; change 2: #793, merged 2026-12-13; round 3: #790; rounds 1 and 2: #777) |
+| Status | round 4 change 3 with the vetting fixes is pushed and awaits the step 3 session (main at spin 64, this head, this head at `lane-spin-passes 128`; rule in `plan/work-packages.yaml` on PR #805). The three arm session of 2026-12-13 showed 3b part 1 equal to change 3 on every figure, so it is reverted here (`5d52358c`; `ceca4c9a` stays in history). Change 3 at main was inside the bars only formally and was measured against the wrong parent (main is now at 64). The next suspect for the worker cost is a cache line (record in the section on 3b part 1); the package stays open |
 | Progress | 100% of the code of round 4 change 3 (the package is at 75%) |
-| Current holder | claude-9b2e4d (card 7672790960 on #774) |
+| Current holder | claude-7c41b2 (card 7674976198 on #774) |
 | Last verified commit | 05e51b80 (CI green) |
 
 ## Goal
@@ -765,43 +765,55 @@ bench/qa06/run.sh ~/trn41-c3/tp-c2 --agent ~/tgt-trn41-c/release/fps-agent --bac
 
 Return a `tar czf` of each directory. Compare per second over seconds 20 to 115, pair by pair (the parent against the change of the same pair): the calls, the contended calls, the wait, and the hold by caller, the session duration, and the time slices of a worker for a session (the G0 decision asks for the last two with every A/B). The expected effect (vetting agent, cumulative with change 2): `lk_pass_calls` 7.3M to under 0.6M a second; the hold of the passes (`lk_pass_hold_ns`) at most 2.0 s/s; the app waits (accept, connect, session) at most 3.0 s/s; `lk_pass_wait_ns` from 0.84 to under 0.2 s/s; hub busy at most 0.60; the throughput row within 3% of the parent. `lk_pass_calls` and `lk_pass_holds` fall by design (an empty pass is no call), `pump_passes` of the stack falls with them, and the lane passes (`loop_passes`) do not. If `lk_pass_calls` stays above 2M a second, passes still find work to take the lock for, and the figure to read is the dirty flag against the timers, which the head arm's `pass_free` (and the difference between `loop_passes` and `pass_free`) says. Pass: verdict `pass`, `refused` 0, `handoff_dropped` 0, no signal exit, no overload event, and the throughput row at or above 97% of the parent.
 
-## Round 4, change 3b, part 1: callers other than the pass publish only what their call changed
+## Round 4, change 3, with the vetting fixes (PR #804, `wp/TRN-41-c3b`): 3b part 1 is dropped
 
-Built on change 3 (`wp/TRN-41-c3`, PR #798, on hold) with main merged in. Branch `wp/TRN-41-c3b`; PR "Round 4, change 3b part 1", which stays open for the three arm guest session below and is not for merging before it. The commits, in order, so the coordinator can A/B each step:
+This branch is the change 3 pull request. It was built for a three arm guest session on change 3b part 1 (callers other than the pass publish only what their call changed). The session ran on 2026-12-13, and the vetting of the same day (`docs/wiki/log/2026-12-13T1545-decision-trn-41-step-3-session-rule.md` on PR #805, plan text in `plan/work-packages.yaml` there) decided: **3b part 1 had no measured effect and is dropped; this branch keeps the merge of main, the vetting fixes and the test helpers, and becomes the change 3 pull request.** It awaits the step 3 session (main at spin 64, this head, this head with `lane-spin-passes 128`; the rule is in the plan). Change 3 merges through it when that session passes, and PR #798 closes as superseded.
+
+### The null result
+
+The three arms were main at 256 (`d0934edd`), change 3 merged with main (`86683898`) and 3b part 1 (`ceca4c9a`), three rounds of 120 s at 90,000 each. 3b part 1 equalled change 3 on every figure, including the worker CPU per session: 17.4 to 17.6 us against 16.4 for main (change 3 alone: 17.1 to 17.5). The scan in `Inner::publish` is therefore not where the worker cost of change 3 sits.
+
+### The commits
 
 | Commit | What | Behavior |
 |---|---|---|
-| `86683898` | merge of main (#800, #803, #796, #797, #799, #801) into change 3. No code conflict: only this handoff, `Agent.md` and `Transport.md` conflicted, and both sides are kept (change 3's `pass_free` and main's first event times on the lane line) | none: this is **arm B, change 3 at main** |
-| `ceca4c9a` | 3b part 1, the one change of behavior, with its tests | changes |
+| `86683898` | merge of main (#800, #803, #796, #797, #799, #801) into change 3: change 3 at main | none |
+| `ceca4c9a` | 3b part 1, the stack code and its three publish tests. Stays in history | reverted by `5d52358c` |
 | `da824498` | the vetting fixes of change 3 (below), the receive time figure | none in the stack; two lines more on the agent's lines |
-| the head | this handoff, the log entry, the Transport paragraph | none: **arm C** |
+| `5d52358c` | revert of `ceca4c9a`: `Inner::publish` runs at every unlock again, as in change 3. The test helpers (`open_pair`, `quiet_pair`, `cache`, `hosts_say`) stay for the reset test | back to change 3 |
+| `69ee9154` | `kick` stores `wake.work` before it notifies, with a test that fails before | drive mode hazard only |
+| the head | the field offset test, this handoff, the log entry, the Transport paragraph | none |
 
-Arm A is main at `d0934edd`, the second parent of `86683898` (if main has moved since, arm A is still `d0934edd`, so that B and A differ by change 3 alone).
+### The next suspect: a cache line shared by `wake` and the per pass fields
 
-### The change (`ceca4c9a`)
+If not `publish`, the next suspect is a cache line that callers write and the pumping thread writes at every pass. Recorded only: **no layout change is made.** `shared_field_offsets_are_printed` in `engine/fps-tcp-own/src/lib.rs` prints the offsets (`cargo test -p fps-tcp-own --lib shared_field_offsets -- --nocapture`). Offsets from the start of `Shared` (size 3944, align 8; the `Arc` allocation is 16 byte aligned, so `Shared` starts at 0, 16, 32 or 48 mod 64, and the run showed 32):
 
-The vetting of 2026-12-13 (`docs/wiki/log/2026-12-13T0730-decision-trn-41-change-3-held-round-4-order.md`, `engine/fps-datapath/results/trn41/guest-2026-12-13-c3/README.md`): the worker CPU per session rose from 15.6-16.4 to 17.1-17.5 us (+8 to 10%) with change 3, while the contended calls per call fell, and the likely site is `Inner::publish`, which every caller ran at each unlock with the mutex held. It scans both hosts (`has_dirty`, the two out queues, the two timer heaps of each). A guess, not measured: the part that costs is reading the lines of the other side's host, which another thread wrote last; the host test below is what tests it.
-
-- `engine/fps-tcp-own/src/lib.rs`: `Held::drop` calls the full `Inner::publish` only for `LockCaller::Pass`: the pass recomputes `work` and `deadline` from the hosts at its own release, as before, and spends the change flags. Every other caller calls `Inner::publish_changes`: `work` is set when the call marked a connection dirty or queued a frame, `deadline` is lowered when the call armed a timer earlier than the cached one. It never clears `work` and never raises `deadline`. A call that reached no host (`stats`, `state`, `counters`, the address calls) reads and writes nothing.
-- `Inner::touched` records which hosts `Inner::endpoint` handed out in this hold (two bits), so the end of the call reads the flags of those hosts only, and those lines are the ones the call just used.
-- `engine/fps-tcp-own/src/host.rs`: `Host::marked` (set by `mark_dirty`), `Out::pushed` (set where a frame is queued), and `TimerHeap`, a wrapper of the two timer heaps that notes the earliest deadline pushed (`push`, `peek`, `pop`, `len` as before). `Host::take_changes` returns and resets them (`Changes { work, earliest }`); `Host::work_changed` reads them without resetting.
-- `kick` reads the same flags (it scanned both hosts with `has_work` at every session call that returned ready), and stores `wake.work` **before** it notifies the driver (the vetting fix "drive mode hazard": the notification used to come before the release of the lock, so a driver woken at once read the cache of an earlier unlock, found no work, and slept). It is in this commit because `kick` moved to the flags here.
-- No lost wake up, by construction: a call that leaves work or an earlier timer writes it before the guard is released, and only a pass clears `work` or raises `deadline`, from the hosts, under the lock. The cache is always equal to the hosts' own view at an unlock (`work` and the earliest heap entry, stale entries included): the new tests assert it after each call.
-
-### Tests without root (fail before, pass after)
-
-| Test (`engine/fps-tcp-own/src/lib.rs`) | What it asks | Before |
+| Field | Offset | Written by |
 |---|---|---|
-| `a_session_call_that_changes_nothing_scans_no_host` | after a handshake: a `poll_read` that is pending on each side, `stats()`, and `state()` leave the scan counter (`Inner::publish_scans`, `cfg(test)`, counts the full recomputations) and the cache as they were; a write and a pass raise the counter | does not compile before (the counter); at change 3 every one of those calls scanned |
-| `a_call_that_marks_a_connection_dirty_sets_work_without_a_scan` | a write straight to the host, with no `kick` after it, sets `work` at the end of the hold and scans nothing; the pass clears it | the scan sets it too; the counter fails |
-| `a_call_that_arms_an_earlier_timer_lowers_the_deadline` | three sessions in FIN_WAIT_2 dropped at 6 s, 2 s (the test clock is moved back), and 10 s: the deadline goes from none to 16 s, falls to 12 s, and stays at 12 s; the cache equals the hosts' view and no call scans | the counter fails |
+| `clock` | 0 | not written (an `Arc`) |
+| `inner` (the stack mutex, with both hosts) | 16 | every caller |
+| `links` (the lane's mutex) | 3584 | the pumping thread |
+| `links.last_look` (16 bytes) | 3752 | the pumping thread, every pass |
+| `links.max_gap_us` | 3800 | the pumping thread, when a gap is the largest so far |
+| `wake.deadline` | 3808 | every holder of the lock, when it changed |
+| `wake.work` | 3816 | every holder of the lock, when it changed; the pass clears it |
+| `pass_free` | 3896 | the pumping thread, every free pass |
+| `work` (the `Notify`, 32 bytes) | 3904 | callers (notify) and the driver |
+| `pumped` | 3936 | every batch |
 
-I broke the code on purpose to check the tests: with the `deadline` branch of `publish_changes` disabled the third test fails, and with the `work` branch disabled the second fails. The existing timer and wake tests (`a_timer_armed_by_a_call_without_dirty_work_is_seen_when_due`, `a_pass_with_nothing_to_do_returns_while_the_lock_is_held`) pass unchanged.
+Finding, by line (64 bytes):
 
-### The vetting fixes of change 3 (`da824498`), each small
+- `wake.work` and `wake.deadline` are 8 bytes apart and share a line at every start.
+- `links.max_gap_us` (3800) shares the line of `wake` at starts 0, 16 and 48 mod 64, and sits on the line before it at 32 (the run). It is written only when a gap exceeds the largest so far, so rarely in steady running.
+- `links.last_look`, written at every pass, is 56 bytes before `wake.deadline` and 64 before `wake.work` (the end of its 16 bytes is at 3768): never on their line.
+- `pass_free` is 80 bytes after `wake.work` and `pumped` 120: never on their line.
+- `clock` is 3.8 kB away.
+- So `wake.work` shares a line with none of `clock`, `last_look`, `pass_free` and `pumped`, and with `max_gap_us` only at three of the four starts. The suspect as worded is not supported by the addresses. The `Notify` that callers write (`notify_one` on a session call that left work) and the driver waits on (3904 to 3936) shares a line with `pumped` at starts 0, 16 and 48 and with `pass_free` at starts 16, 32 and 48, and the pumping thread writes those two at every pass: that line is the candidate that this record does not exclude. Testing it needs the `Notify` or the counters on a line of their own, which is a change of layout and is not made here.
 
-- `kick` stores `wake.work` before it notifies (in `ceca4c9a`, see above).
-- `an_abort_and_an_unlisten_leave_a_queued_reset_that_the_pass_is_told_of`: an abort and an unlisten queue a reset and mark nothing dirty (`has_dirty` is false), `has_work` sees the frame, and the end of the hold publishes it; the peer is reset by the next pass. The older timer test's last block takes the dirty path.
+### The vetting fixes of change 3 (`da824498`, `69ee9154`), each small
+
+- `kick` stores `wake.work` before it notifies the driver, only when it is false (`69ee9154`, on change 3's code, where `kick` still reads `has_work()`). The stack lock is held when `kick` runs and `Inner::publish` writes the cache when the guard is released, after the notify, so in drive mode a driver woken at once could read `wake.work` unset and sleep with the work lost. Test `kick_stores_work_before_it_notifies_and_before_the_hold_ends`: it holds the lock, marks work through the host (a write), asserts the cache is still unset, calls `kick`, and asserts `wake.work` is set before the guard drops; a kick with nothing to do stores nothing. Checked on the code without the fix (`5d52358c` with the test added): it fails at "kick stored work before the guard dropped"; with the fix it passes.
+- `an_abort_and_an_unlisten_leave_a_queued_reset_that_the_pass_is_told_of`: an abort and an unlisten queue a reset and mark nothing dirty (`has_dirty` is false), `has_work` sees the frame, and the end of the hold publishes it; the peer is reset by the next pass (its `work_changed` assert depended on 3b part 1 and is gone). The older timer test's last block takes the dirty path.
 - The time of the receive outside the lock, next to the send (the plan's deliverable): `OwnStats::recv` (`RecvStats`: `recvs`, `ns`, `max_ns`), `OwnStack::take_recv_max_ns`, and on the agent `recv_calls`, `recv_ns`, `recv_max_ns` on the `stack second` line and each `stack lock lane` line (`LaneSecond::recv_max_ns`). Only a look that brought work is timed, from the instant the lane already reads for the pass, so an empty pass reads no clock. Tests: `lib.rs` `the_callers_of_a_handshake_are_counted_apart`, `tests/lock_figures.rs`, and the key list of `fps-agent/tests/stack_second.rs`.
 - `tests/own.rs` `a_pump_pass_reads_the_clock_before_each_of_its_steps` (bug #732) takes its baseline of clock reads and of passes after the connect, so the connect's own read is not counted against the batches.
 - `fps-datapath/tests/dns_scenarios.rs` `in_memory` waits, bounded to 3 s, for the lane counters it compares to settle, as `memory.rs` does.
@@ -811,36 +823,6 @@ I broke the code on purpose to check the tests: with the `deadline` branch of `p
 ### Not run, and the flakes of this sandbox
 
 Nothing ran on the guest. `cargo test` of `fps-tcp-own`, `fps-datapath`, `fps-backend-afxdp`, and `fps-agent` passes here, with these exceptions that are not the change's: `datapath_run` (`strike_conn_churn...`, `the_lanes_follow...`, `the_http1_and_dns_modules...`) failed in some runs while other workers loaded the two CPUs, with the succeeded count behind the attempted one (the counters race that `dns_scenarios.rs` had), and passed 6 of 6 and 5 of 5 on a quiet machine; main at `d0934edd` failed `the_lanes_follow_the_workers_of_the_plan` in 1 of 5 runs here as well. `tests/tls.rs` `a_client_process_and_a_server_process_with_one_seed_trust_each_other` fails when it is run twice within a minute (it listens on the fixed port 18856, which the kernel holds in TIME_WAIT) and passes after a pause.
-
-### Host test, round 4 change 3b part 1: three arms, three rounds
-
-Where: the guest fps-qa06 (`bench/qa06/run.sh` calls `sudo -n`), one session, no agent flag. Checkouts and build targets on the guest's disk (`~/tgt-<name>`), never `/tmp` (a RAM tmpfs). Build timeout 1800 s each:
-
-```
-git worktree add ~/wt-trn41-main d0934edd
-git worktree add ~/wt-trn41-c3m 86683898
-git worktree add ~/wt-trn41-3b1 <head of wp/TRN-41-c3b>
-cargo build --release -p fps-agent --manifest-path ~/wt-trn41-main/Cargo.toml --target-dir ~/tgt-main
-cargo build --release -p fps-agent --manifest-path ~/wt-trn41-c3m/Cargo.toml --target-dir ~/tgt-c3m
-cargo build --release -p fps-agent --manifest-path ~/wt-trn41-3b1/Cargo.toml --target-dir ~/tgt-3b1
-```
-
-Arms: A = main (`~/tgt-main`), B = change 3 at main (`~/tgt-c3m`, the merge commit), C = 3b part 1 (`~/tgt-3b1`, the head). Three rounds of 120 s at 90,000, the order rotated (A B C, B C A, C A B), `--max-extensions 0`, no agent flag. The steal sampler runs in a second shell (nine runs with the warm up and pauses take about 30 minutes; sampler 2400 s, timeout 2500 s), then the nine runs (timeout 450 s each; 3600 s in all if run as one script):
-
-```
-engine/fps-datapath/results/trn41/steal.sh ~/trn41-3b1/steal.tsv 2400
-bench/qa06/run.sh ~/trn41-3b1/r1-A --agent ~/tgt-main/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r1-B --agent ~/tgt-c3m/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r1-C --agent ~/tgt-3b1/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r2-B --agent ~/tgt-c3m/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r2-C --agent ~/tgt-3b1/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r2-A --agent ~/tgt-main/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r3-C --agent ~/tgt-3b1/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r3-A --agent ~/tgt-main/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-bench/qa06/run.sh ~/trn41-3b1/r3-B --agent ~/tgt-c3m/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=90000 --steady 120 --repeat 1 --max-extensions 0
-```
-
-Return a `tar czf` of `~/trn41-3b1` and of the three build logs. Judge by the method item of the plan, against main (arm A), per round: the client p50 and p99 of the session duration not above main's by more than 5% in two of three rounds, the completed rate equal, and the hold of the pass (`lk_pass_hold_ns`, seconds 20 to 115) not above main's. The attribution: arm B against arm A re-measures change 3 at the current main (the guest session of 2026-12-13 found its client p99 7 and 9% above change 2 in two of three pairs); arm C against arm B is 3b part 1 alone. Read besides the worker CPU per session (the CPU of the server and client workers over their sessions, seconds 20 to 115, as in the README of `guest-2026-12-13-c3/`: 15.6 to 16.4 us at the parent and 17.1 to 17.5 with change 3), the app waits, the lane sleeps, and `recv_ns` against `lane_busy_ns` for arms B and C (arm A has no `recv_*` or `pass_free`). If C is inside the bars and B is not, 3b part 1 removes the regression, and the package returns to the vetting agent for a merge of change 3 with it. If C is no better than B, the cost is not `publish`, and part 2 (the pass takes the lock for work alone only after a few free passes) is the next read, each part alone.
 
 ## Host test for the next run (after the agent change A)
 
@@ -1021,3 +1003,4 @@ cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --i
 | 2026-12-12 | claude-c3a7f1 | claimed #774, round 4 change 3 | 3cf09167, 6eff3b42 | a pass receives without the stack lock and an empty pass takes none; `pass_free`; the Shared page notes hold the agent addition; nothing run on the guest |
 | 2026-12-13 | claude-4a1f7c | claimed #774, first event times per second (the follow-up to round 4 step 1) | see the PR | the lease of claude-219443 (PR #802, held by the coordinator) was expired, and `claim` took the card without `takeover` |
 | 2026-12-13 | claude-9b2e4d | claimed #774, round 4 change 3b part 1 | 86683898, ceca4c9a, da824498 | merged main into change 3 (arm B), publish only what a call changed, the vetting fixes of change 3; the lease of claude-4a1f7c had expired and `claim` took the card; nothing run on the guest |
+| 2026-12-13 | claude-7c41b2 | claimed #774, round 4 change 3 (PR #804) after the vetting of 2026-12-13 | 5d52358c, 69ee9154 | reverted 3b part 1, the kick fix with a test that fails before it, the field offsets of `Shared` recorded; the lease of claude-9b2e4d had expired and `claim` took the card; nothing run on the guest |

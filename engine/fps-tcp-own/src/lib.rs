@@ -1892,6 +1892,56 @@ mod tests {
         }
     }
 
+    /// TRN-41, round 4 change 3 (vetting): records where the fields that the
+    /// pumping thread writes each pass and the fields that other threads write
+    /// (the `Wake` cache) sit in `Shared`, to see whether they share a 64 byte
+    /// line. It prints the offsets from the start of `Shared` and the line
+    /// each falls on (run with `--nocapture`) and changes no layout.
+    #[test]
+    fn shared_field_offsets_are_printed() {
+        let stack = OwnStack::default();
+        let shared = &*stack.shared;
+        let base = std::ptr::from_ref(shared) as usize;
+        let off = |addr: usize| addr - base;
+        let links = shared.links.lock().unwrap_or_else(PoisonError::into_inner);
+        let fields: [(&str, usize); 10] = [
+            ("wake.work", std::ptr::from_ref(&shared.wake.work) as usize),
+            (
+                "wake.deadline",
+                std::ptr::from_ref(&shared.wake.deadline) as usize,
+            ),
+            ("clock", std::ptr::from_ref(&shared.clock) as usize),
+            ("inner (mutex)", std::ptr::from_ref(&shared.inner) as usize),
+            ("links (mutex)", std::ptr::from_ref(&shared.links) as usize),
+            ("pumped", std::ptr::from_ref(&shared.pumped) as usize),
+            ("pass_free", std::ptr::from_ref(&shared.pass_free) as usize),
+            ("work (Notify)", std::ptr::from_ref(&shared.work) as usize),
+            (
+                "links.last_look",
+                std::ptr::from_ref(&links.last_look) as usize,
+            ),
+            (
+                "links.max_gap_us",
+                std::ptr::from_ref(&links.max_gap_us) as usize,
+            ),
+        ];
+        println!(
+            "Shared: size {}, align {}, at {base:#x} (base mod 64 = {})",
+            std::mem::size_of::<Shared>(),
+            std::mem::align_of::<Shared>(),
+            base % 64
+        );
+        for (name, addr) in fields {
+            println!(
+                "  {name:<18} offset {:>4}  address {addr:#x}  line (as allocated) {:#x}  line (if Shared were 64 aligned) {}",
+                off(addr),
+                addr / 64,
+                off(addr) / 64
+            );
+            assert!(off(addr) < std::mem::size_of::<Shared>());
+        }
+    }
+
     /// TRN-41, round 4 change 3 (vetting): an abort and an unlisten queue a
     /// reset at once and mark no connection dirty, so what tells the pass that
     /// they left work is the queued frame. `has_work` sees it, and so does the
