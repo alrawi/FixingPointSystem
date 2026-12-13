@@ -233,6 +233,31 @@ fn lock_keys() -> Vec<String> {
     keys
 }
 
+/// The keys that only a `stack lock lane` line carries (TRN-41 round 4, step
+/// 1): the first event times of the stack in the second of the line, in
+/// microseconds of CLOCK_MONOTONIC with 0 for none in that second (they reset
+/// each second, as the lk_*_max figures do), and the CPU time, run queue wait,
+/// and slices of its lane thread. The CPU, run queue wait, and slices are
+/// totals and not first event times.
+fn first_event_keys() -> Vec<String> {
+    let mut keys: Vec<String> = ["first_pass_us", "first_pass_hold_us"]
+        .iter()
+        .map(|k| (*k).to_owned())
+        .collect();
+    for kind in LOCK_KINDS {
+        keys.push(format!("first_wait_{kind}_us"));
+    }
+    for k in [
+        "first_accept_queue_us",
+        "lane_cpu_ns",
+        "lane_runq_wait_ns",
+        "lane_slices",
+    ] {
+        keys.push(k.to_owned());
+    }
+    keys
+}
+
 /// The `k v` pairs of a `stack lock lane N second T` line: the lane, the
 /// second, and the figures.
 type LaneLine = (u32, f64, Vec<(String, f64)>);
@@ -274,6 +299,10 @@ fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_lin
         for k in &keys {
             assert!(kv.iter().any(|(n, _)| n == k), "{k} is missing in {line}");
         }
+        assert!(
+            kv.iter().any(|(n, _)| n == "hub_first_lag_us"),
+            "the time of the first hub delay is missing in {line}"
+        );
     }
     let lane_lines: Vec<&str> = log
         .lines()
@@ -282,8 +311,22 @@ fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_lin
     // One lane ran, so exactly one lane line for each stack second line,
     // at the same second, and no second twice.
     assert_eq!(lane_lines.len(), lines.len(), "{log}");
+    // A first event time is of its own second: a value that two lines share
+    // would be a time that latched and was not reset, so the nonzero values
+    // of one key rise from line to line.
+    let mut last_time: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    let mut last_hub = 0.0;
     for line in &lines {
         let (second, kv) = pairs(line);
+        if let Some((_, t)) = kv.iter().find(|(n, _)| n == "hub_first_lag_us") {
+            if *t > 0.0 {
+                assert!(
+                    *t > last_hub,
+                    "hub_first_lag_us did not reset: {last_hub} {t}"
+                );
+                last_hub = *t;
+            }
+        }
         let lanes = kv.iter().find(|(n, _)| n == "lanes").map(|(_, v)| *v);
         assert_eq!(lanes, Some(1.0), "{line}");
         let of_second: Vec<LaneLine> = lane_lines
@@ -304,6 +347,21 @@ fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_lin
                 lane_kv.iter().any(|(n, _)| n == k),
                 "{k} is missing in the lane line at second {second}"
             );
+        }
+        for k in first_event_keys() {
+            let v = lane_kv.iter().find(|(n, _)| *n == k);
+            assert!(v.is_some(), "{k} is missing in the lane line at {second}");
+            // A first event time is 0 (none in the second) or a time on the
+            // clock. Whether a run on a loaded machine had a long event in a
+            // second is not asserted.
+            assert!(v.is_some_and(|(_, v)| *v >= 0.0), "{k}: {lane_kv:?}");
+            if k.starts_with("first_") {
+                let t = v.map_or(0.0, |(_, v)| *v);
+                if t > 0.0 {
+                    let before = last_time.insert(k.clone(), t).unwrap_or(0.0);
+                    assert!(t > before, "{k} did not reset: {before} then {t}");
+                }
+            }
         }
         // No key twice on the lane line.
         let mut names: Vec<&str> = lane_kv.iter().map(|(n, _)| n.as_str()).collect();

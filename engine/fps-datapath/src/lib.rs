@@ -125,13 +125,13 @@ use fps_hosts::{DhcpError, DhcpHosts, Responder, SliceError};
 use fps_tcp_own::clock::{Clock, MonotonicClock};
 use fps_tcp_own::host::HostCounters;
 use fps_tcp_own::net::Station;
+pub use fps_tcp_own::{
+    monotonic_us, LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
+    LOCK_CALLER_ALL,
+};
 use fps_tcp_own::{
     Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnState, OwnStats,
     PoolError, Pools,
-};
-pub use fps_tcp_own::{
-    LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
-    LOCK_CALLER_ALL,
 };
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
@@ -141,7 +141,7 @@ use tokio::task::JoinHandle as TaskHandle;
 
 pub use classify::{classify, Class, Frame, Tagging};
 pub use dhcp::DhcpSettings;
-pub use loopstat::{parse_schedstat, thread_times, LoopStats, ThreadTimes};
+pub use loopstat::{parse_schedstat, thread_times, LoopStats, ThreadTimes, FIRST_PASS_US};
 pub use neighbor::{NeighborConfig, Route};
 pub use split::{
     FrameCounters, FrameHook, HookOutcome, Hooks, Replies, SharedCounters, Splitter, Unsupported,
@@ -1249,11 +1249,20 @@ pub struct LaneSecond {
     /// The longest send of the lane, outside the lock, in nanoseconds
     /// (TRN-41).
     pub send_max_ns: u64,
+    /// The time of the first busy pass above [`FIRST_PASS_US`] in the second,
+    /// in microseconds of `CLOCK_MONOTONIC`; 0 means none in it (TRN-41 round
+    /// 4).
+    pub first_pass_us: u64,
+    /// The time at which the accept queue of a listener of the stack first
+    /// held more than [`fps_tcp_own::FIRST_ACCEPT_QUEUE`] connections in the
+    /// second, on the same clock; 0 means none in it.
+    pub first_accept_queue_us: u64,
 }
 
 impl Monitor {
     /// The longest pass, the longest lock wait, and the longest lock hold of
-    /// each lane since the last call, which starts the next second (TRN-41).
+    /// each lane since the last call, with the first event times of the
+    /// second, which starts the next second (TRN-41).
     /// One reader calls it once a second, which makes the maxima those of the
     /// line that it prints and not of the run so far. A second reader takes
     /// the maxima of the first.
@@ -1265,6 +1274,8 @@ impl Monitor {
                 pass_max_us: l.loop_counters.take_pass_max_second(),
                 locks: l.stack.take_lock_maxima(),
                 send_max_ns: l.stack.take_send_max_ns(),
+                first_pass_us: l.loop_counters.take_first_pass_second(),
+                first_accept_queue_us: l.stack.take_first_accept_queue_us(),
             })
             .collect()
     }

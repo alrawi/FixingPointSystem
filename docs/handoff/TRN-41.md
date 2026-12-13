@@ -552,6 +552,94 @@ bench/qa06/run.sh /tmp/trn41-r4-c100k-3 --agent /tmp/trn41-c/target/release/fps-
 
 Return a `tar czf` of each directory. Compare per second over seconds 20 to 115, pair by pair (parent against change of the same pair): the expected effect (vetting agent) is `lk_pass_hold_ns` 3.48 to 2.8 to 3.0 s/s, the app waits (accept, connect, session) 5.87 to 4.0 to 4.7 s/s, hub busy 0.85 to 0.70 to 0.75, lane CPU within 2%. Read `lk_pass_calls` and `lk_pass_holds` knowing that they rise by design (above). If the app waits do not fall by a quarter, the send was not what the others waited for. Pass: verdict `pass`, `refused` 0, `handoff_dropped` 0, no signal exit, no overload event.
 
+## Round 4, step 1: first event times
+
+Step 1 of the order of 2026-12-13 (`2026-12-13T0730-decision-trn-41-change-3-held-round-4-order.md`): one commit with no change of behavior, then 18 runs of 60 s at 100,000 at that head. Branch `wp/TRN-41-fe`, from `66db97fa` (main with change 2, #793; change 3 is not in it).
+
+| Commit | What | Behavior |
+|---|---|---|
+| the TRN commit | `engine/fps-tcp-own` (`lockstat.rs`, `host.rs`, `lib.rs`) and `engine/fps-datapath/src/loopstat.rs`: the first event times | none |
+| the agent commit | `fn stack_second`, `HubStats` in `engine/fps-agent/src/transport.rs`, `tests/stack_second.rs`, `docs/wiki/Agent.md` (outside workstream TRN, allowed by the coordinator in this PR) | none |
+| the host test commit | `results/trn41/steal.sh`, this section, the log entry, the Transport paragraph | none |
+
+### What is recorded
+
+All times are microseconds of `CLOCK_MONOTONIC`, 0 means never, each is set once and never moves, so the eight stacks and the hub compare.
+
+| Figure | Where | Line |
+|---|---|---|
+| first busy pass above 2 ms | `LoopCounters::first_pass_us`, set in `busy_pass` | `first_pass_us` on `stack lock lane N` |
+| first hold of a pass above 2 ms | `LockLedger::held` (caller `Pass`, under the lock) | `first_pass_hold_us` |
+| first wait above 2 ms of each caller | `LockLedger::acquired` | `first_wait_pass_us`, `_accept_`, `_connect_`, `_session_`, `_monitor_` |
+| first accept queue above 256 | `HostCounters::first_accept_queue_us` of the server host, after a push to a listener's queue (that listener's queue, not the sum over listeners) | `first_accept_queue_us` |
+| hub first timer delay above 5 ms | `HubStats::lag` in `measure_lag` | `hub_first_lag_us` on `stack second` |
+| lane thread CPU, run queue wait, slices | the existing `LoopStats::thread` (`/proc/thread-self/schedstat`, every 4,096 passes), now per lane | `lane_cpu_ns`, `lane_runq_wait_ns`, `lane_slices` on `stack lock lane N` |
+
+The clock: `fps_tcp_own::monotonic_us()`. The crate forbids `unsafe`, and std does not give the value of an `Instant`, so the first call reads it from the `Debug` form of `Instant` on Linux (`tv_sec`, `tv_nsec`), or `/proc/uptime` where that has another shape, and later calls add the time of `Instant`. It is called only when a first event happens. A first event costs one extra check on the path that already measured the hold, the wait, or the pass; the hold and wait fields sit in the lock ledger under the lock, the lane's first pass is a relaxed atomic compare-exchange.
+
+### Tests without root (fail before, pass after; before the change they do not compile, the fields do not exist)
+
+- `fps-tcp-own` `lockstat::tests::a_first_event_time_is_set_once`, `tests::the_first_long_pass_hold_is_noted_once` (a sleeping holder of 5 ms sets the time, a 0.2 ms hold, a long hold of another caller do not, later holds do not move it), `tests::the_first_long_wait_is_noted_for_its_caller`, `tests::an_accept_queue_above_256_notes_its_time` (256 queued connections note nothing, the 257th does, once), `lockstat::tests::the_monotonic_clock_is_nonzero_and_does_not_go_back`.
+- `fps-datapath` `loopstat::tests::the_first_pass_above_2_ms_is_noted_once`.
+- `fps-agent` `transport::tests::the_first_hub_timer_delay_above_5_ms_is_noted_once`, `a_task_that_blocks_the_hub_thread_sets_the_first_delay`; `tests/stack_second.rs` checks the new keys on the lane line and `hub_first_lag_us` on the stack second line. `tests/host/first_mover.py` reads generic key value pairs of `stack second` lines and ignores the lane lines, so it needs no change.
+
+### Host test, round 4 step 1: 18 runs of 60 s at 100,000 at this head
+
+Where: the guest fps-qa06 (`bench/qa06/run.sh` calls `sudo -n`). Keep the checkout and the build target on the guest's disk, never `/tmp` (a RAM tmpfs).
+
+```
+git worktree add ~/w-trn41-s1 <head of the PR>
+cargo build --release -p fps-agent --manifest-path ~/w-trn41-s1/Cargo.toml --target-dir ~/tgt-trn41-s1
+```
+
+Build timeout 1800 s. Steal time: `bench/qa06/run.sh` reports the steal of a run as one figure (`/proc/stat` before and after), which cannot place a long event in a second. `engine/fps-datapath/results/trn41/steal.sh` reads `/proc/stat` and `/proc/uptime` once a second without root and writes a TSV (all vCPUs and each vCPU, with the uptime in microseconds so a second matches the first event times). Start it in a second shell, then the run; 18 runs of 60 s with the warm up and the pauses take about 35 minutes, so give the sampler 3000 s (timeout 3100 s):
+
+```
+engine/fps-datapath/results/trn41/steal.sh ~/trn41-s1/steal.tsv 3000
+bench/qa06/run.sh ~/trn41-s1/run --agent ~/tgt-trn41-s1/release/fps-agent --backends af_xdp --benchmarks session_rate --levels session_rate=100000 --steady 60 --repeat 18 --max-extensions 0
+```
+
+The second command needs sudo inside (it calls it itself), timeout 3600 s. Return `tar czf` of `~/trn41-s1` (the agent logs `af_xdp/session_rate-100000.rN.both.log`, the plans, `*.jsonl.gz`, the `fps-bench/v1` documents, `steal.tsv`). Pass: no `refused` in the guard line, `handoff_dropped` 0, no signal exit; a fall is a result.
+
+What the coordinator reads: per run, the `first_*` and `hub_first_lag_us` of the last `stack lock lane` and `stack second` lines (they never move once set), ordered on the clock (the same `CLOCK_MONOTONIC`; the line's `second` field is the time since the start of the run, and the agent start on the same clock is the first event time minus the line's second at which it first showed). The question each fall answers is which event came first (a long pass, a long hold, a long wait of which caller, an accept queue above 256, or a hub delay), whether steal rose in that second (`steal.tsv`: `steal` jiffies, 100 a second per vCPU), and whether the lane thread of that stack waited for a CPU (`lane_runq_wait_ns`). The 18 runs count against the bar of the earlier note: 18 runs at 100,000 without a fall before a change is said to remove one.
+
+### Measured
+
+The 18 runs ran on 2026-12-13 (`engine/fps-datapath/results/trn41/guest-2026-12-13-s1/`): no fall, 0 failed, steal at most 8 jiffies a second. Every run spent its first event times in normal running (the times latch once a run), so the follow-up resets them each second with new thresholds (vetting of 2026-12-13). Not measured: the figures of the lane thread in a fall, and the cost of the counters (expected to be a clock read only at a first event).
+
+## Round 4: first event times per second
+
+The follow-up to step 1 that the vetting of 2026-12-13 asked for (`2026-12-13T1000-decision-trn-41-step-1-read-step-2-spin-default.md`, and the deliverable "Vetting of 2026-12-13 after step 1 (#800)" in `plan/work-packages.yaml`). Branch `wp/TRN-41-fa`, from `9e11f867` (main with step 1, #800, and the plan, #801). No change of behavior, and no guest run of its own: the step 2 run reads the lines. Two commits: the TRN paths (with this section, the log entry, and the Transport paragraph), and the agent commit (`fn stack_second`, `HubStats`, `tests/stack_second.rs`, `docs/wiki/Agent.md`; outside workstream TRN). The TRN commit alone does not build `fps-agent`, which reads the fields that moved; the agent commit restores it, so the two go in one pull request.
+
+| Item | Before (step 1) | Now |
+|---|---|---|
+| Reset | set once a run, never moved | taken and reset by the per-second reader, like the `lk_*_max_ns` maxima; 0 means none in that second |
+| First busy pass | above 2 ms | above 16 ms (`FIRST_PASS_US`) |
+| First hold of the lock by a pass | above 2 ms | above 4 ms (`FIRST_PASS_HOLD_US`) |
+| First wait of each kind of caller | above 2 ms | above 2 ms, one constant for all kinds (`FIRST_WAIT_US`, `engine/fps-tcp-own/src/lockstat.rs`); the coordinator sets it later from the raw logs |
+| Hub timer delay | above 5 ms | above 10 ms (`FIRST_LAG_US`) |
+| Accept queue | above 256 at a host | above 256 in the queue of one listener (not the sum over listeners) |
+| Clock | `Debug` form of `Instant`, then `/proc/uptime` | `clock_gettime(CLOCK_MONOTONIC)` in `fps_backend_afxdp::sys::monotonic_us`, re-exported as `fps_backend_afxdp::monotonic_us`; `fps_tcp_own::monotonic_us` calls it (the one module with `unsafe` that `fps-tcp-own` already depends on through the crate) |
+
+### Where each time lives now
+
+- The lock: `LockMax` (the per-second record of a kind of caller) has `first_wait_us` and `first_hold_us` next to `wait_ns` and `hold_ns`. `LockLedger::acquired` and `held` set them with `note_first` under the lock, and `take_second` (`OwnStack::take_lock_maxima`) takes them with the maxima. `LockBook::first` and `LockFirsts` are gone (they were the latched copy).
+- The accept queue: `Host::first_accept_queue_us` is a private field and not a counter any more, because a counter is cumulative and this one resets. `OwnStack::take_first_accept_queue_us` takes the server host's.
+- The lane's pass: `LoopCounters::take_first_pass_second` (a `swap(0)` of the atomic). `LoopStats::first_pass_us` is gone.
+- `Monitor::lock_maxima` returns them in `LaneSecond` (`first_pass_us`, `first_accept_queue_us`, and the lock times inside `locks`). The hub: `HubStats::take` returns the first delay with the two maxima, so `HubFigures::first_lag_us` is that of the second.
+- A reader that takes them takes them away from the next reader, as with the maxima: one reader, once a second (`fn stack_second`). The keys of the agent lines are the same as in step 1.
+
+### Tests without root
+
+- `fps-backend-afxdp` `sys::tests::the_monotonic_clock_is_in_microseconds_and_agrees_with_instant`: not 0, not going back, 20 ms of sleep is 20,000 to within the window of two `Instant` reads (the difference cannot exceed the window and is at least the sleep), so the unit is microseconds.
+- Per-second reset: `lockstat::tests::the_first_event_times_reset_each_second` (an event of second 1 is reported by the read of second 1, not by the read of second 2, and a new event of the next second is reported), `loopstat::tests::the_first_long_pass_resets_each_second`, `transport::tests::the_first_hub_delay_resets_each_second`. `tests/stack_second.rs` requires the nonzero values of each first event key to rise from line to line, which a latched time would fail.
+- Thresholds at their new values: `lockstat::tests::a_hold_above_4_ms_and_a_wait_above_2_ms_note_their_time` (given nanoseconds: 4.000 ms and 1.999 ms do not, 4.001 ms and 2.001 ms do, only a pass sets the hold time), `loopstat::tests::the_first_pass_above_16_ms_is_noted_once_in_a_second` (15.999 and 16.000 ms do not, 16.001 does), `transport::tests::the_first_hub_timer_delay_above_10_ms_is_noted_once_in_a_second` (9,999 and 10,000 us do not, 10,001 does), `tests::an_accept_queue_above_256_notes_its_time` (two listeners with 200 each is no event, 256 in one is none, the 257th is, and it resets when taken).
+- The two assertions that depended on the scheduler are fixed. "a short hold" in `the_first_long_pass_hold_is_noted_once` (a 0.2 ms sleep could overshoot) is gone from the test of the real lock, which now asserts only what a sleep guarantees (a hold of at least 6 ms, a Session hold is not a pass, a second read finds 0 because the first took it); the edge of the threshold is tested on the ledger with given nanoseconds. "no delay yet" in `a_task_that_blocks_the_hub_thread_sets_the_first_delay` (a timer that was 10 ms late for any reason broke it) is gone; the test records the clock before the task starts and asserts that the block set a time not before it and a delay of at least 20 ms.
+
+### Not measured
+
+No run. The cost is that of step 1 (a clock read at a first event; the read is now a `clock_gettime`, which is a vDSO call) plus one `swap` of an atomic and one extra Monitor lock call (`take_first_accept_queue_us`) a second per lane.
+
 ## Round 4, change 3 of the decision of 2026-11-30: a pass receives without the stack lock, and an empty pass takes none
 
 Built on change 2 (`wp/TRN-41-r4`, 53b53d87, PR #793). Two commits for the code, so the coordinator can A/B the change alone against its parent `53b53d87`:
@@ -854,3 +942,4 @@ cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --i
 | 2026-11-30 | claude-t41r3 | claimed #774, round 3 | 6307026c | change 1 (the addresses), then the lock figures; the Shared page notes hold the agent additions |
 | 2026-11-30 | claude-t41r3 | vetting fixes of round 3 | see PR #790 | stale text, README figures per contended call and the drift caveat, bucket 14 and 15, the 300 ms margin, the agent test of the `lk_*` keys and the lane lines, `accept` skips a stale handle |
 | 2026-12-12 | claude-c3a7f1 | claimed #774, round 4 change 3 | 3cf09167, 6eff3b42 | a pass receives without the stack lock and an empty pass takes none; `pass_free`; the Shared page notes hold the agent addition; nothing run on the guest |
+| 2026-12-13 | claude-4a1f7c | claimed #774, first event times per second (the follow-up to round 4 step 1) | see the PR | the lease of claude-219443 (PR #802, held by the coordinator) was expired, and `claim` took the card without `takeover` |

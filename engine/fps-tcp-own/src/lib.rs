@@ -120,10 +120,11 @@ use crate::clock::{Clock, MonotonicClock};
 use host::{Host, HostCounters};
 pub use host::{HostSizes, HostState};
 pub use leases::{BoardError, Follower, LeaseBoard, Leases, Snapshot};
-use lockstat::{ns_since, LockLedger};
 pub use lockstat::{
-    LockBook, LockCaller, LockMax, LockStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
+    monotonic_us, LockBook, LockCaller, LockMax, LockStats, FIRST_ACCEPT_QUEUE, FIRST_PASS_HOLD_US,
+    FIRST_WAIT_US, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
 };
+use lockstat::{ns_since, LockLedger};
 use net::{ETH_LEN, VLAN_TAG_LEN};
 pub use pools::{Blocks, HostSlice, PoolError, Pools, Tables};
 pub use profile::{OsProfile, ProfileError};
@@ -1382,6 +1383,19 @@ impl OwnStack {
         self.shared.lock(LockCaller::Monitor).locks.take_second()
     }
 
+    /// The time, in microseconds of `CLOCK_MONOTONIC`, at which the accept
+    /// queue of a listener of the server host first held more than
+    /// [`FIRST_ACCEPT_QUEUE`] connections since the last call (0: none), which
+    /// starts the next second. Read it with [`OwnStack::take_lock_maxima`],
+    /// once a second, from one reader.
+    pub fn take_first_accept_queue_us(&self) -> u64 {
+        self.shared
+            .lock(LockCaller::Monitor)
+            .server
+            .host
+            .take_first_accept_queue_us()
+    }
+
     /// The longest send of the lane since the last call, in nanoseconds, which
     /// starts the next second (TRN-41). Read it with
     /// [`OwnStack::take_lock_maxima`], once a second, from one reader.
@@ -1824,5 +1838,134 @@ mod tests {
             before - monitor_before,
             "no lock for the addresses"
         );
+    }
+
+    /// TRN-41 round 4: a pass that holds the lock for more than 4 ms sets the
+    /// time of the first long hold of its second, and the read of the second
+    /// takes it. Only positive facts are asserted against the real lock: a
+    /// sleep lasts at least its time, and a test that asserted "no event" after
+    /// a short sleep would depend on the scheduler (the thresholds themselves
+    /// are tested on the ledger with given nanoseconds, in `lockstat`).
+    #[test]
+    fn the_first_long_pass_hold_is_noted_and_taken_each_second() {
+        let stack = OwnStack::default();
+        let pass = LockCaller::Pass as usize;
+        let before = monotonic_us();
+        {
+            // Another caller's long hold is not a pass.
+            let _held = stack.shared.lock(LockCaller::Session);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+        assert_eq!(
+            stack.take_lock_maxima()[pass].first_hold_us,
+            0,
+            "not a pass"
+        );
+        {
+            let _long = stack.shared.lock(LockCaller::Pass);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+        let first = stack.take_lock_maxima()[pass].first_hold_us;
+        assert!(first >= before, "{first} is on the clock of monotonic_us");
+        // The time was taken with the second: nothing is left for the next.
+        assert_eq!(stack.take_lock_maxima()[pass].first_hold_us, 0);
+        {
+            let _later = stack.shared.lock(LockCaller::Pass);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+        assert!(stack.take_lock_maxima()[pass].first_hold_us >= first);
+    }
+
+    /// TRN-41 round 4: a wait above 2 ms is noted for its kind of caller, in
+    /// the second of the wait.
+    #[test]
+    fn the_first_long_wait_is_noted_for_its_caller() {
+        let stack = OwnStack::default();
+        let held = stack.shared.lock(LockCaller::Session);
+        let reader = stack.clone();
+        let wait = std::thread::spawn(move || {
+            let _ = reader.stats();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+        wait.join().expect("the reader finished");
+        let m = stack.take_lock_maxima();
+        assert!(m[LockCaller::Monitor as usize].first_wait_us > 0);
+        assert_eq!(m[LockCaller::Pass as usize].first_wait_us, 0);
+        assert_eq!(m[LockCaller::Pass as usize].first_hold_us, 0);
+        let next = stack.take_lock_maxima();
+        assert_eq!(next[LockCaller::Monitor as usize].first_wait_us, 0, "taken");
+    }
+
+    /// TRN-41 round 4: an accept queue of one listener above 256 sets its time
+    /// at the server host, a queue of 256 does not, and the sum over listeners
+    /// does not count. The time resets when it is taken.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_accept_queue_above_256_notes_its_time() {
+        let stack = OwnStack::default();
+        stack.listen(9090).expect("listen");
+        stack.listen(9091).expect("listen");
+        let driver = stack.clone();
+        let task = tokio::spawn(async move { driver.drive().await });
+        let connect_n = |port: u16, n: usize| {
+            let stack = stack.clone();
+            async move {
+                let all = (0..n).map(|_| stack.connect(port));
+                let done = tokio::time::timeout(
+                    Duration::from_secs(60),
+                    futures_lite_join(all.collect::<Vec<_>>()),
+                )
+                .await
+                .expect("the handshakes finish");
+                done.into_iter()
+                    .map(|r| r.expect("connect"))
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(FIRST_ACCEPT_QUEUE, 256);
+        // 400 queued connections in all, 200 of each listener: no event.
+        let mut held = connect_n(9090, 200).await;
+        held.extend(connect_n(9091, 200).await);
+        assert_eq!(stack.take_first_accept_queue_us(), 0, "per listener");
+        // 256 of one listener: no event; the 257th: the event.
+        held.extend(connect_n(9090, 56).await);
+        assert_eq!(stack.take_first_accept_queue_us(), 0, "256");
+        let before = monotonic_us();
+        held.extend(connect_n(9090, 1).await);
+        let first = stack.take_first_accept_queue_us();
+        assert!(first >= before, "257 queued connections");
+        // Taken: the second is over. A queue that stays above 256 is an event
+        // of the next second at its next push.
+        assert_eq!(stack.take_first_accept_queue_us(), 0);
+        held.extend(connect_n(9090, 1).await);
+        assert!(stack.take_first_accept_queue_us() >= first);
+        task.abort();
+        let _ = task.await;
+    }
+
+    /// Polls the futures together on the current task.
+    async fn futures_lite_join<F: Future>(fs: Vec<F>) -> Vec<F::Output> {
+        let mut out = Vec::new();
+        let mut pinned: Vec<_> = fs.into_iter().map(Box::pin).collect();
+        let mut done: Vec<Option<F::Output>> = (0..pinned.len()).map(|_| None).collect();
+        std::future::poll_fn(|cx| {
+            let mut left = false;
+            for (f, d) in pinned.iter_mut().zip(done.iter_mut()) {
+                if d.is_none() {
+                    match f.as_mut().poll(cx) {
+                        std::task::Poll::Ready(v) => *d = Some(v),
+                        std::task::Poll::Pending => left = true,
+                    }
+                }
+            }
+            if left {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
+        out.extend(done.into_iter().flatten());
+        out
     }
 }

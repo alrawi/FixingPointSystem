@@ -1,6 +1,6 @@
-# TRN-41 round 4, change 2, on the guest, 2026-12-12 (provisional)
+# TRN-41 round 4, change 2, on the guest, 2026-12-12
 
-**Provisional.** The raw run directories and build logs are not in this commit: the laptop's sign-in was stale when they were to be copied out of the guest. They are on the guest's disk in `~/res-r4/` (a second copy in `~/res-r4-copy/`), with the binaries in `~/tgt-r4b` and `~/tgt-r4c`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it, so the later commit can be checked as the same data. The raw files land, and the figures are recomputed, before the A/B of the next change is submitted.
+The raw run directories (`trn41-*`) and the build logs (`r4-build-*.log`) are here. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest; the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both, or against the copy kept on the guest (`~/res-r4/`). The figures of this README are `analyze.out`, which `analyze.py` gives on these files once the jsonl is unzipped.
 
 These are fps-qa06 runs with forced AF_XDP, 8 workers, the memory guard at its default, `--max-extensions 0` and no agent flag, all in one guest session (`run.sh`):
 
