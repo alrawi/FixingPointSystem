@@ -213,7 +213,13 @@ const LOCK_FIGURES: &[&str] = &[
 /// `stack lock lane` line for its lane.
 fn lock_keys() -> Vec<String> {
     let mut keys = vec!["pass_max_second_us".to_owned(), "lane_busy_ns".to_owned()];
-    for send in ["send_calls", "send_frames", "send_ns", "send_max_ns"] {
+    for send in [
+        "send_calls",
+        "send_frames",
+        "send_ns",
+        "send_max_ns",
+        "pass_free",
+    ] {
         keys.push(send.to_owned());
     }
     for kind in LOCK_KINDS {

@@ -1263,6 +1263,8 @@ fn stack_second(
         "send_max_ns",
         second.iter().map(|l| l.send_max_ns).max().unwrap_or(0),
     );
+    // TRN-41 round 4 change 3: the lane passes that took no stack lock.
+    put("pass_free", sum(&|s| s.stack.pass_free));
     for c in fps_datapath::LOCK_CALLER_ALL {
         let n = c.name();
         let by = |f: &dyn Fn(&fps_datapath::LockStats) -> u64| {
@@ -1347,14 +1349,15 @@ fn stack_second(
         let _ = write!(
             line,
             "\nfps-agent: stack lock lane {i} second {:.3} pass_max_second_us {} lane_busy_ns {} \
-             send_calls {} send_frames {} send_ns {} send_max_ns {}",
+             send_calls {} send_frames {} send_ns {} send_max_ns {} pass_free {}",
             elapsed.as_secs_f64(),
             l.pass_max_us,
             s.lane_loop.busy_ns,
             s.stack.send.sends,
             s.stack.send.frames,
             s.stack.send.ns,
-            l.send_max_ns
+            l.send_max_ns,
+            s.stack.pass_free
         );
         for c in fps_datapath::LOCK_CALLER_ALL {
             let (n, k, mx) = (c.name(), s.stack.locks.of(c), &l.locks[c as usize]);
