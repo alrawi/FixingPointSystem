@@ -2,8 +2,12 @@
 //! The timer slack of a lane thread (TRN-41 round 4, step 4): each lane thread
 //! sets its timer slack to `DatapathConfig::lane_timer_slack_ns` (1 ns by
 //! default) when it starts, so a sleep of `idle_sleep` is not stretched by the
-//! default slack of 50 µs. No root: the lane runs on memory ports, and a
-//! process may read the timer slack of its own threads in `/proc`.
+//! default slack of 50 µs. No root: the lane runs on memory ports, and the
+//! lane thread reads its own slack back (`PR_GET_TIMERSLACK`) into
+//! `LoopStats::timer_slack_ns`. A thread may read its own
+//! `/proc/<tid>/timerslack_ns`; the file of another thread needs
+//! `CAP_SYS_NICE`, so the tests read it only where it is readable, as a cross
+//! check of the read back.
 
 use std::time::{Duration, Instant};
 
@@ -31,13 +35,15 @@ fn thread_id(name: &str) -> Option<String> {
         .map(|task| task.file_name().to_string_lossy().into_owned())
 }
 
-/// The timer slack of the thread `tid` of this process, in nanoseconds.
-fn slack_of(tid: &str) -> u64 {
+/// The timer slack of the thread `tid` of this process, in nanoseconds, or
+/// `None` where the file cannot be read (another thread without
+/// `CAP_SYS_NICE`).
+fn slack_of(tid: &str) -> Option<u64> {
     std::fs::read_to_string(format!("/proc/{tid}/timerslack_ns"))
-        .unwrap()
+        .ok()?
         .trim()
         .parse()
-        .unwrap()
+        .ok()
 }
 
 /// Starts one idle lane whose thread is called `name0` and waits until it has
@@ -69,7 +75,14 @@ fn a_lane_thread_runs_with_a_timer_slack_of_1_ns() {
     let slack = slack_of(&tid);
     let reports = dp.stop();
     assert!(reports.iter().all(|r| !r.panicked));
-    assert_eq!(slack, 1, "the timer slack of the lane thread");
+    let l = reports[0].stats.lane_loop;
+    assert_eq!(
+        l.timer_slack_ns, 1,
+        "the timer slack of the lane thread: {l:?}"
+    );
+    if let Some(slack) = slack {
+        assert_eq!(slack, 1, "the timer slack of the lane thread in /proc");
+    }
 }
 
 #[test]
@@ -90,8 +103,9 @@ fn the_default_slack_is_1_ns_and_the_lane_reads_it_back() {
 
 #[test]
 fn a_slack_of_0_leaves_the_thread_as_it_is() {
-    // A thread inherits the timer slack of the thread that spawned it.
-    let inherited = slack_of(&thread_id_of_self());
+    // A thread inherits the timer slack of the thread that spawned it, and a
+    // thread may read its own file.
+    let inherited = slack_of(&thread_id_of_self()).expect("the own slack");
     let config = DatapathConfig {
         name: "slack-zero".to_owned(),
         lane_timer_slack_ns: 0,
@@ -100,8 +114,10 @@ fn a_slack_of_0_leaves_the_thread_as_it_is() {
     let (dp, tid) = idle(config, 5);
     let slack = slack_of(&tid);
     let reports = dp.stop();
-    assert_eq!(slack, inherited);
     assert_eq!(reports[0].stats.lane_loop.timer_slack_ns, inherited);
+    if let Some(slack) = slack {
+        assert_eq!(slack, inherited);
+    }
 }
 
 #[test]
@@ -114,8 +130,10 @@ fn a_set_slack_is_the_slack_of_the_lane_thread() {
     let (dp, tid) = idle(config, 5);
     let slack = slack_of(&tid);
     let reports = dp.stop();
-    assert_eq!(slack, 2_500);
     assert_eq!(reports[0].stats.lane_loop.timer_slack_ns, 2_500);
+    if let Some(slack) = slack {
+        assert_eq!(slack, 2_500);
+    }
 }
 
 /// The thread id of the calling thread.
