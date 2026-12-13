@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | `wp/TRN-41-c3` (round 4, change 3, built on `wp/TRN-41-r4` at 53b53d87, PR #793, which is not merged yet; the coordinator retargets it to main after #793) |
-| Pull request | #793 (round 4, change 2; round 3: #790; rounds 1 and 2: #777) |
+| Branch | `wp/TRN-41-c3` (round 4, change 3, built on change 2 at 53b53d87; main merged in after #793) |
+| Pull request | #798 (round 4, change 3; change 2: #793, merged 2026-12-13; round 3: #790; rounds 1 and 2: #777) |
 | Status | pushed, no pull request yet (round 4, change 3: a pass receives without the stack lock, and an empty pass takes none; not measured on the guest; the package stays open) |
 | Progress | 100% of the code of round 4 change 3 (the package is at 75%) |
 | Current holder | claude-c3a7f1 (card 7661554880 on #774) |
@@ -521,11 +521,13 @@ index 221cb000..08870ce7 100644
 Where: the guest fps-qa06 as root (`bench/qa06/run.sh` calls `sudo -n`), one session, no agent flag. Parent and change in two worktrees, so a build does not replace the other. The agent diff above (which the coordinator applies) is needed for the send figures and only for them; the A/B itself reads the existing `lk_*` lines. Build timeout 1800 s each:
 
 ```
-git worktree add /tmp/trn41-p 13a872c9
-git worktree add /tmp/trn41-c df5229d4
-cargo build --release -p fps-agent --manifest-path /tmp/trn41-p/Cargo.toml --target-dir /tmp/trn41-p/target
-cargo build --release -p fps-agent --manifest-path /tmp/trn41-c/Cargo.toml --target-dir /tmp/trn41-c/target
+git worktree add ~/w-trn41-p 13a872c9
+git worktree add ~/w-trn41-c df5229d4
+cargo build --release -p fps-agent --manifest-path ~/w-trn41-p/Cargo.toml --target-dir ~/tgt-trn41-p
+cargo build --release -p fps-agent --manifest-path ~/w-trn41-c/Cargo.toml --target-dir ~/tgt-trn41-c
 ```
+
+Keep worktrees and build targets on the guest's disk: `/tmp` on fps-qa06 is a RAM tmpfs of 7.9 GB, and a shutdown loses it (the first A/B of this change was lost that way). The A/B ran on 2026-12-12 with targets in `~/tgt-r4b` and `~/tgt-r4c` (`results/trn41/guest-2026-12-12-r4/run.sh`).
 
 (The parent has the lock figures of round 3, so it prints the same lines. For the `send_*` fields build the head `a0f7c94c` with the agent diff and run it as a third arm.)
 

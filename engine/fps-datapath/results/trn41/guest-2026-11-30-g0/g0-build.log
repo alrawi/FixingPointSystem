@@ -1,0 +1,5 @@
+   Compiling fps-tcp-own v0.0.1 (/home/fps/fps/engine/fps-tcp-own)
+   Compiling fps-udp-own v0.0.1 (/home/fps/fps/engine/fps-udp-own)
+   Compiling fps-datapath v0.0.1 (/home/fps/fps/engine/fps-datapath)
+   Compiling fps-agent v0.0.1 (/home/fps/fps/engine/fps-agent)
+    Finished `release` profile [optimized + debuginfo] target(s) in 54.70s
