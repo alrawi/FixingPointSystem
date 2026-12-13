@@ -150,6 +150,7 @@ def utc_now() -> str:
 AGENT_FLAGS = (
     "lane-spin-passes",
     "lane-idle-sleep-us",
+    "lane-timer-slack-ns",
     "tcp-backlog",
     "tcp-rto-ms",
     "lanes",

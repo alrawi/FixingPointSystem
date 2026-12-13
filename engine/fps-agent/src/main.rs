@@ -7,8 +7,8 @@
 //!   prints them, one fact per line.
 //! - `fps-agent run --plan FILE --modules DIR [--side both|client|server]
 //!   [--linger SECONDS]` (and, for a measurement on the AF_XDP backend,
-//!   `--lane-spin-passes N`, `--lane-idle-sleep-us N`, `--tcp-backlog N`,
-//!   `--tcp-rto-ms N`, `--lanes N`, each with today's value as its default,
+//!   `--lane-spin-passes N`, `--lane-idle-sleep-us N`,
+//!   `--lane-timer-slack-ns N`, `--tcp-backlog N`, `--tcp-rto-ms N`, `--lanes N`, each with today's value as its default,
 //!   see [`fps_agent::backend::Tuning`]) runs a plan without a controller and prints one
 //!   counter snapshot per second as JSON lines. It exits with
 //!   [`EXIT_PASS`] when every criterion holds, [`EXIT_FAIL`] when one fails,
@@ -45,7 +45,7 @@ use fps_backend_afxdp::BackendKind;
 
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
-                      [--lane-spin-passes N] [--lane-idle-sleep-us N] [--tcp-backlog N] [--tcp-rto-ms N] [--lanes N]   (settings for measurement, AF_XDP only)
+                      [--lane-spin-passes N] [--lane-idle-sleep-us N] [--lane-timer-slack-ns N] [--tcp-backlog N] [--tcp-rto-ms N] [--lanes N]   (settings for measurement, AF_XDP only)
        fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] [--memory-limit auto|off|SIZE]
                           [--module-trust-store FILE] [--dev-modules]
                           [--cert-dir DIR [--tls-ca FILE] [--tls-ca-sha256 HEX] [--enroll-address HOST:PORT]
@@ -451,6 +451,9 @@ fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--lane-idle-sleep-us" => {
                 tuning.lane_idle_sleep_us = number(flag, value, 0, 1_000_000)?;
             }
+            "--lane-timer-slack-ns" => {
+                tuning.lane_timer_slack_ns = number(flag, value, 0, 10_000_000)?;
+            }
             "--tcp-backlog" => tuning.tcp_backlog = number(flag, value, 1, 1_000_000)?,
             "--tcp-rto-ms" => tuning.tcp_rto_ms = number(flag, value, 1, 60_000)?,
             "--lanes" => tuning.lanes = number(flag, value, 0, 256)?,
@@ -649,6 +652,16 @@ mod tests {
                 ..base.clone()
             }
         );
+        let t = run_args(&["--lane-timer-slack-ns", "50000"])
+            .unwrap()
+            .tuning;
+        assert_eq!(
+            t,
+            fps_agent::backend::Tuning {
+                lane_timer_slack_ns: 50000,
+                ..base.clone()
+            }
+        );
         let t = run_args(&["--tcp-backlog", "16384"]).unwrap().tuning;
         assert_eq!(
             t,
@@ -673,7 +686,7 @@ mod tests {
                 ..base.clone()
             }
         );
-        // All five together, in any order, next to the old flags.
+        // All six together, in any order, next to the old flags.
         let t = run_args(&[
             "--lanes",
             "6",
@@ -687,6 +700,8 @@ mod tests {
             "8192",
             "--lane-idle-sleep-us",
             "0",
+            "--lane-timer-slack-ns",
+            "0",
         ])
         .unwrap()
         .tuning;
@@ -695,6 +710,7 @@ mod tests {
             fps_agent::backend::Tuning {
                 lane_spin_passes: 0,
                 lane_idle_sleep_us: 0,
+                lane_timer_slack_ns: 0,
                 tcp_backlog: 8192,
                 tcp_rto_ms: 1000,
                 lanes: 6,
@@ -709,6 +725,8 @@ mod tests {
             ("--lane-spin-passes", "many"),
             ("--lane-spin-passes", "4294967296"),
             ("--lane-idle-sleep-us", "1.5"),
+            ("--lane-timer-slack-ns", "-1"),
+            ("--lane-timer-slack-ns", "10000001"),
             ("--tcp-backlog", "0"),
             ("--tcp-rto-ms", "0"),
             ("--tcp-rto-ms", "61000"),

@@ -1071,14 +1071,16 @@ pub fn run_with_backend(
         let (l, c, v) = (&s.lane_loop, &s.client_host, &s.server_host);
         writeln!(
             log,
-            "fps-agent: stack lane {n} busy_passes {} sleeps {} pass_max_us {} slow_passes {} \
-             thread_cpu_ns {} thread_runq_wait_ns {} syn_retransmits {} synack_retransmits {} \
+            "fps-agent: stack lane {n} busy_passes {} sleeps {} sleep_ns {} timer_slack_ns {} \
+             pass_max_us {} slow_passes {} thread_cpu_ns {} thread_runq_wait_ns {} syn_retransmits {} synack_retransmits {} \
              syn_dropped_backlog {} resets_sent {} aborted {} retransmits {} port_wraps {} \
              port_conflicts {} port_exhausted {} time_wait_reused {} timers_stale {} holds_expired {} \
              client_timer_heap {} client_table {} server_timer_heap {} server_table {} \
              lock_contended {} lock_wait_ns {} lock_wait_max_ns {}",
             l.busy_passes,
             l.sleeps,
+            l.sleep_ns,
+            l.timer_slack_ns,
             l.pass_max_us,
             l.slow_passes,
             l.thread.cpu_ns,
@@ -1175,6 +1177,9 @@ fn stack_second(
     put("passes", sum(&|s| s.lane_loop.passes));
     put("busy_passes", sum(&|s| s.lane_loop.busy_passes));
     put("sleeps", sum(&|s| s.lane_loop.sleeps));
+    // TRN-41 round 4, step 4: the measured time of those sleeps (the clock
+    // read around each sleep), so `sleep_ns / sleeps` is the length of one.
+    put("sleep_ns", sum(&|s| s.lane_loop.sleep_ns));
     put(
         "pass_max_us",
         stats
@@ -1386,6 +1391,13 @@ fn stack_second(
             line,
             " first_accept_queue_us {} lane_cpu_ns {} lane_runq_wait_ns {} lane_slices {}",
             l.first_accept_queue_us, t.cpu_ns, t.runq_wait_ns, t.slices
+        );
+        // TRN-41 round 4, step 4: the sleeps of this lane, their measured time
+        // (totals since the start), and the timer slack its thread read back.
+        let _ = write!(
+            line,
+            " lane_sleeps {} lane_sleep_ns {} lane_timer_slack_ns {}",
+            s.lane_loop.sleeps, s.lane_loop.sleep_ns, s.lane_loop.timer_slack_ns
         );
         for c in fps_datapath::LOCK_CALLER_ALL {
             let (n, k, mx) = (c.name(), s.stack.locks.of(c), &l.locks[c as usize]);
