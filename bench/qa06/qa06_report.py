@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import qa06_defs as defs
+import qa06_parse as parse
 
 FORMAT = "fps-bench/v1"
 SUITE = "qa06-kvm"
@@ -19,10 +20,13 @@ MEASURES: dict[str, tuple[str, str]] = {
     "concurrency": ("peak_concurrent", "sessions"),
     "tls": ("handshakes_per_s", "handshakes/s"),
 }
-# The benchmark of the 120 s run, whose ratio and verdict come from the levels held for 120 s.
+# The benchmark of the hold runs, whose ratio and verdict come from the levels held in them.
 STEADY_BENCH = "session_rate"
 # A level of an offered load sustains it when it reaches this share of it.
 REACH = 0.90
+# A level whose client started less than this share of the planned sessions is marked
+# offer bound: the client could not offer the level (QA-06 round 5).
+OFFER_SHARE = 0.97
 
 
 def achieved(bench: str, metrics: dict[str, float | None]) -> float | None:
@@ -73,6 +77,55 @@ def run_ok(run: dict[str, Any]) -> bool:
     """A record counts as passed only when it passed, with no signal exit and no memory bound mark."""
     return (
         bool(run.get("passed")) and not run.get("memory_bound") and not bad_exits(run)
+    )
+
+
+def offer(planned: float | None, started: float | None) -> dict[str, Any]:
+    """The share of the planned sessions that the client started, and the offer bound mark."""
+    share = (started / planned) if planned and started is not None else None
+    return {
+        "planned_sessions": planned,
+        "offered_share": share,
+        "offer_bound": share is not None and share < OFFER_SHARE,
+    }
+
+
+def hold_event(run: dict[str, Any], backend: str) -> str:
+    """Why a hold run is not held (an overload event of TRN-41), or "" when it is.
+
+    A run is not held when the server side completed below 90% of the offered rate
+    in three seconds in a row of the steady phase (`server_seconds`, from the
+    snapshot files), or, on AF_XDP, when a stack second line counts a SYN dropped at
+    a full backlog (`stack_totals`). A run with no second of the server side read is
+    not held either, because nothing shows that it held.
+    """
+    reasons = []
+    srv = run.get("server_seconds") or {}
+    if not srv.get("seconds"):
+        reasons.append("no second of the server side in the steady phase")
+    elif srv.get("longest", 0) >= parse.LOW_RUN:
+        reasons.append(
+            f"{srv['longest']} seconds in a row of the steady phase completed below "
+            f"{100 * parse.LOW_SHARE:.0f}% of the offered rate on the server side"
+        )
+    drops = int((run.get("stack_totals") or {}).get("syn_dropped_backlog", 0))
+    if backend == "af_xdp" and drops > 0:
+        at = run.get("syn_drop_second")
+        reasons.append(
+            f"a stack second line counts {drops} SYN(s) dropped at a full backlog"
+            + ("" if at is None else f" (first at second {at:g})")
+        )
+    return "; ".join(reasons)
+
+
+def overload_passed(run: dict[str, Any]) -> bool:
+    """A run with the overload step passes when it returned, ended well, and no guard refused."""
+    check = run.get("overload_step") or {}
+    return (
+        bool(check.get("returned"))
+        and not run.get("memory_bound")
+        and not bad_exits(run)
+        and not run.get("error")
     )
 
 
@@ -225,26 +278,76 @@ def best_levels(
     }
 
 
-def held_steady(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The level that a backend held for the whole steady run, or None.
+def hold_row(r: dict[str, Any]) -> dict[str, Any]:
+    """What the summary lists for one hold run."""
+    srv = r.get("server_seconds") or {}
+    totals = r.get("stack_totals") or {}
+    return {
+        "hold": int(r.get("hold_run", 1)),
+        # A record from before round 5 is the one 120 s run of its level.
+        "hold_seconds": r.get("hold_seconds", None if "hold_runs" in r else 120),
+        "passed": bool(run_ok(r)),
+        "achieved": achieved(r["bench"], r["metrics"]),
+        "failed_ratio": r["metrics"].get("failed_ratio"),
+        "steady_seconds": r["metrics"].get("steady_seconds"),
+        "seconds_read": srv.get("seconds"),
+        "below_90": srv.get("below"),
+        "longest_below_90": srv.get("longest"),
+        "hub_reset_queue_full": totals.get("hub_reset_queue_full"),
+        "syn_dropped_backlog": totals.get("syn_dropped_backlog"),
+        "overload_event": r.get("overload_event", ""),
+        "offered_share": r.get("offered_share"),
+        "offer_bound": bool(r.get("offer_bound")),
+    }
 
-    The runs of the steady series are the attempts: the compared session rate
-    level first, then lower measured levels. The held level is the highest one
-    that passed. `attempts` lists every level that was tried, in order.
+
+def held_steady(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The level that a backend held in its hold runs, or None when it made none.
+
+    The runs of the steady series are the hold runs: at the compared session rate
+    level first (three of 120 s and one of 600 s with the preset trn31), then at
+    lower measured levels after a run that was not held. A level is held when every
+    planned hold run at it ran and passed (`hold_runs`, 1 for a record from before
+    round 5). The held level is the highest one, and its `achieved` rate is the rate
+    over all its steady seconds. `attempts` lists every level that was tried, in
+    order, with its runs.
     """
     steady = [r for r in runs if series_of(r) == "steady"]
     if not steady:
         return None
-    attempts = [
-        {
-            "level": r["level"],
-            "passed": bool(run_ok(r)),
-            "achieved": achieved(r["bench"], r["metrics"]),
-            "failed_ratio": r["metrics"].get("failed_ratio"),
-            "steady_seconds": r["metrics"].get("steady_seconds"),
-        }
-        for r in steady
-    ]
+    groups: dict[tuple[int, float], list[dict[str, Any]]] = {}
+    for r in steady:
+        groups.setdefault((int(r.get("steady_attempt", 1)), r["level"]), []).append(r)
+    attempts: list[dict[str, Any]] = []
+    for (attempt, level), rs in groups.items():
+        planned = int(rs[0].get("hold_runs", 1))
+        rows = [hold_row(r) for r in rs]
+        passed = len(rs) >= planned and all(row["passed"] for row in rows)
+        weights = [
+            (row["achieved"] or 0.0, row["steady_seconds"] or 0.0) for row in rows
+        ]
+        seconds = sum(w for _, w in weights)
+        attempts.append(
+            {
+                "level": level,
+                "attempt": attempt,
+                "passed": passed,
+                "planned_runs": planned,
+                "achieved": (sum(a * w for a, w in weights) / seconds)
+                if seconds
+                else rows[0]["achieved"],
+                "failed_ratio": max(
+                    (
+                        row["failed_ratio"]
+                        for row in rows
+                        if row["failed_ratio"] is not None
+                    ),
+                    default=None,
+                ),
+                "steady_seconds": seconds,
+                "runs": rows,
+            }
+        )
     held = [a for a in attempts if a["passed"]]
     top = max(held, key=lambda a: a["level"]) if held else None
     return {
@@ -333,6 +436,10 @@ def _gap(v: float | None) -> str:
 
 def _n(v: float | None) -> str:
     return "n/a" if v is None else f"{v:,.0f}"
+
+
+def _share(v: float | None) -> str:
+    return "n/a" if v is None else f"{100 * v:.1f}%"
 
 
 def _bracket(v: bool | None) -> str:
@@ -595,7 +702,7 @@ def pair_row(
 # Why a row has no ratio and no verdict.
 NO_VERDICT_TOP = "top of ladder"
 NO_VERDICT_LEVEL = "no level passed in every repeat"
-NO_VERDICT_HELD = "no level held for 120 s"
+NO_VERDICT_HELD = "no level held in its hold runs"
 
 
 def compare_backends(
@@ -610,7 +717,7 @@ def compare_backends(
     repeat). A backend whose cell is still the top of its ladder, or that has no
     such level, gets neither. The session rate of the full series is the
     exception: its ratio and its verdict come from the levels that the backends
-    held for 120 s (`held_steady`), and a backend with none has no verdict.
+    held in their hold runs (`held_steady`), and a backend with none has no verdict.
     """
     kernel, afxdp = row["kernel"], row["af_xdp"]
     out: dict[str, Any] = {
@@ -634,9 +741,59 @@ def compare_backends(
             out["no_verdict_reason"] = NO_VERDICT_HELD
             return out
         k, a = hk["achieved"] or 0.0, ha["achieved"] or 0.0
-        out["ratio_basis"] = "levels held for 120 s"
+        out["ratio_basis"] = "held levels"
     out["af_xdp_over_kernel"] = (a / k) if k else None
     out["verdict"] = verdict(k, a)
+    return out
+
+
+def offer_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """For every level of an offered rate, the share of the planned sessions that the client started."""
+    return [
+        {
+            "backend": backend,
+            "tag": level_tag(r),
+            "bench": r["bench"],
+            "level": r["level"],
+            "series": series_of(r),
+            "repeat": int(r.get("repeat", 1)),
+            "planned_sessions": r.get("planned_sessions"),
+            "offered_share": r.get("offered_share"),
+            "offer_bound": bool(r.get("offer_bound")),
+        }
+        for backend, doc in docs.items()
+        for r in doc["runs"]
+        if r.get("planned_sessions")
+    ]
+
+
+def overload_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The runs with the overload step of TRN-41 and whether each returned."""
+    out = []
+    for backend, doc in docs.items():
+        for r in doc["runs"]:
+            if series_of(r) != "overload":
+                continue
+            check = r.get("overload_step") or {}
+            out.append(
+                {
+                    "backend": backend,
+                    "level": r["level"],
+                    "returned": bool(check.get("returned")),
+                    "checked_seconds": check.get("checked"),
+                    "low_seconds": check.get("low", []),
+                    "min_share": check.get("min_share"),
+                    "reason": check.get("reason", ""),
+                    "memory_bound": bool(r.get("memory_bound")),
+                    "hub_reset_queue_full": (r.get("stack_totals") or {}).get(
+                        "hub_reset_queue_full"
+                    ),
+                    "syn_dropped_backlog": (r.get("stack_totals") or {}).get(
+                        "syn_dropped_backlog"
+                    ),
+                    "passed": bool(r.get("passed")),
+                }
+            )
     return out
 
 
@@ -666,6 +823,8 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "one_worker_rows": [],
             "steady": [],
             "held_120s": {},
+            "offer": [],
+            "overload": [],
             "connect_timeouts": {},
             "suspects": {},
             "queues": [],
@@ -700,9 +859,8 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
                         "backend": backend, "bench": r["bench"], "level": r["level"],
                         "attempt": r.get("steady_attempt", 1),
                         "seconds_of_steady": r["metrics"].get("steady_seconds"),
-                        "achieved": achieved(r["bench"], r["metrics"]),
-                        "failed_ratio": r["metrics"].get("failed_ratio"),
                         "passed": r["passed"],
+                        **hold_row(r),
                     }
                 )  # fmt: skip
     mem = memory_rows(docs)
@@ -716,6 +874,8 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "one_worker_rows": one_worker,
         "steady": steady,
         "held_120s": {b: held_steady(d["runs"]) for b, d in docs.items()},
+        "offer": offer_rows(docs),
+        "overload": overload_rows(docs),
         "connect_timeouts": {b: timeout_failures(d) for b, d in docs.items()},
         "suspects": {b: suspects(d) for b, d in docs.items()},
         "queues": queue_rows(docs),
@@ -832,27 +992,102 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 f"{_range(k, unit)} | {_range(a, unit)} |"
             )
     if summ.get("steady"):
-        lines += ["", "## Steady load, one level for the whole run", ""]
+        lines += [
+            "",
+            "## Hold runs at the compared session rate level",
+            "",
+            (
+                "Each backend runs its compared session rate level in every planned hold run (three of 120 s "
+                "and one of 600 s with the preset trn31) and stops a level at its first run that is not held. "
+                "A run is not held when the server side completed below 90% of the offered rate in three "
+                "seconds in a row of the steady phase (read from the snapshot files), or on AF_XDP when a "
+                "stack second line counts a SYN dropped at a full backlog. The runner then steps down the "
+                "measured levels."
+            ),
+            "",
+        ]
         for backend, held in (summ.get("held_120s") or {}).items():
             if held is None:
-                lines.append(f"- {backend}: no 120 s run.")
+                lines.append(f"- {backend}: no hold run.")
             elif held["level"] is None:
                 tried = ", ".join(f"{a['level']:,.0f}" for a in held["attempts"])
                 lines.append(
-                    f"- {backend}: **no level held for 120 s** (tried {tried}), so it has no session rate verdict."
+                    f"- {backend}: **no level held in its hold runs** (tried {tried}), so it has no session rate verdict."
                 )
             else:
-                lines.append(
-                    f"- {backend}: **held {held['level']:,.0f} sessions/s for 120 s** (achieved "
-                    f"{_fmt(held['achieved'], 'x')}), after {len(held['attempts'])} level(s) tried."
+                top = next(
+                    a
+                    for a in held["attempts"]
+                    if a["level"] == held["level"] and a["passed"]
                 )
-        lines.append("")
+                runs_text = ", ".join(
+                    f"{r['hold_seconds'] or '?'} s" for r in top["runs"]
+                )
+                lines.append(
+                    f"- {backend}: **held {held['level']:,.0f} sessions/s** in {len(top['runs'])} run(s) "
+                    f"({runs_text}; achieved {_fmt(held['achieved'], 'x')} over its steady seconds), after "
+                    f"{len(held['attempts'])} level(s) tried."
+                )
+        lines += [
+            "",
+            "| Backend | Level | Attempt | Run | Seconds | Achieved | Failed ratio | Seconds below 90% | Longest row | Hub resets at a full queue | SYNs dropped at a full backlog | Started of planned | Held |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        ]
         for st in summ["steady"]:
+            share = st.get("offered_share")
             lines.append(
-                f"- {st['backend']} {st['bench']} {st['level']:g} (attempt {st.get('attempt', 1)}): achieved {_fmt(st['achieved'], 'x')} "
-                f"over {_fmt(st['seconds_of_steady'], 'x')} s of steady phase, failed ratio "
-                f"{st['failed_ratio']}, passed {st['passed']}"
+                f"| {st['backend']} | {st['level']:,.0f} | {st.get('attempt', 1)} | {st.get('hold', 1)} | "
+                f"{st.get('hold_seconds') or _fmt(st['seconds_of_steady'], 'x')} | {_fmt(st['achieved'], 'x')} | "
+                f"{st['failed_ratio']} | {_n(st.get('below_90'))} | {_n(st.get('longest_below_90'))} | "
+                f"{_n(st.get('hub_reset_queue_full'))} | {_n(st.get('syn_dropped_backlog'))} | "
+                f"{_share(share)}{' (offer bound)' if st.get('offer_bound') else ''} | "
+                f"{'yes' if st['passed'] else 'NO'}{': ' + st['overload_event'] if st.get('overload_event') else ''} |"
             )
+    if summ.get("overload"):
+        lines += [
+            "",
+            "## Overload step",
+            "",
+            (
+                f"The level for {defs.OVERLOAD_BEFORE} s, {defs.OVERLOAD_FACTOR:g} times the level for "
+                f"{defs.OVERLOAD_STEP} s, and the level for {defs.OVERLOAD_AFTER} s more, as phases of the plan. "
+                f"The run returns when every second from {defs.OVERLOAD_RECOVER} s after the end of the step to "
+                "the end of the load completes at least 90% of the level on the server side, and no guard refuses "
+                "a session."
+            ),
+            "",
+        ]
+        for ov in summ["overload"]:
+            low = ", ".join(f"{x:g}" for x in ov["low_seconds"]) or "none"
+            lines.append(
+                f"- {ov['backend']} {ov['level']:,.0f}: **{'returned' if ov['returned'] else 'DID NOT RETURN'}**, "
+                f"{_n(ov['checked_seconds'])} seconds checked, seconds below 90% at {low} s after the step, "
+                f"least share {_share(ov['min_share'])}, hub resets at a full queue {_n(ov['hub_reset_queue_full'])}, "
+                f"SYNs dropped at a full backlog {_n(ov['syn_dropped_backlog'])}"
+                + (", memory bound" if ov["memory_bound"] else "")
+                + (f" ({ov['reason']})" if ov["reason"] else "")
+            )
+    if summ.get("offer"):
+        bound = [o for o in summ["offer"] if o["offer_bound"]]
+        lines += [
+            "",
+            "## Offered load",
+            "",
+            (
+                f"The share of the planned sessions that the client started, for every level of an offered rate. "
+                f"A level below {100 * OFFER_SHARE:.0f}% is marked offer bound: the client could not offer it."
+            ),
+            "",
+            "| Backend | Level | Planned sessions | Started of planned | Offer bound |",
+            "|---|---|---|---|---|",
+        ]
+        for o in summ["offer"]:
+            lines.append(
+                f"| {o['backend']} | {o['tag']} | {_n(o['planned_sessions'])} | {_share(o['offered_share'])} | "
+                f"{'OFFER BOUND' if o['offer_bound'] else 'no'} |"
+            )
+        if not bound:
+            lines += ["", "No level is offer bound."]
     lines += ["", "Targets quoted from:", ""]
     seen: set[str] = set()
     for row in summ["rows"]:

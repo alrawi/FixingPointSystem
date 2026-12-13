@@ -18,8 +18,10 @@ kernel.json and af_xdp.json.
 
 The agent logs of every level are published under logs/<backend>/, including the
 levels that a refining pass carried from its first pass (it finds them in the
-`carried_from` directory of the record, or in any given OUTDIR). The 120 s runs
-also go to steady120/<backend>/ with their plan and their snapshot lines, gzipped.
+`carried_from` directory of the record, or in any given OUTDIR). The hold runs (three
+of 120 s and one of 600 s with the preset trn31, or the one 120 s run of a run from
+before round 5) also go to hold/<backend>/, and the runs with the overload step to
+overload/<backend>/, each with its plan and its snapshot lines, gzipped.
 
 It commits nothing. A smoke run and a diagnostic run (agent flags, AGT-32) are refused.
 """
@@ -41,7 +43,10 @@ import qa06_defs as defs
 import qa06_report as report
 
 BACKEND_FILES = {"kernel": "kernel.json", "af_xdp": "af_xdp.json"}
-STEADY_DIR = "steady120"
+# The folders of the runs whose snapshot lines are published, by series.
+HOLD_DIR = "hold"
+OVERLOAD_DIR = "overload"
+SNAPSHOT_DIRS = {"steady": HOLD_DIR, "overload": OVERLOAD_DIR}
 # The facts of the guest that two documents of one backend must share to be joined.
 SAME_HOST_KEYS = ("hostname", "vcpus", "kernel", "memory_gib")
 MAC = re.compile(
@@ -79,13 +84,18 @@ def strip_document(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_key(r: dict[str, Any]) -> tuple[Any, ...]:
-    """What identifies a level of a result document: series, benchmark, level, repeat, workers."""
+    """What identifies a record of a result document.
+
+    Series, benchmark, level, repeat, workers, and the number of a hold run: the
+    hold runs of one level differ only in it.
+    """
     return (
         r.get("series", "vcpu"),
         r["bench"],
         r["level"],
         int(r.get("repeat", 1)),
         r.get("workers"),
+        int(r.get("hold_run", 1)),
     )
 
 
@@ -255,7 +265,18 @@ def caveats(
     for backend, held in (summ.get("held_120s") or {}).items():
         if held is not None and held["level"] is None:
             out.append(
-                f"{backend}: no level held for 120 s, so it has no session rate verdict."
+                f"{backend}: no level held in its hold runs, so it has no session rate verdict."
+            )
+    for o in summ.get("offer", []):
+        if o["offer_bound"]:
+            out.append(
+                f"{o['backend']} {o['tag']} is offer bound: the client started "
+                f"{100 * (o['offered_share'] or 0):.1f}% of the planned sessions."
+            )
+    for ov in summ.get("overload", []):
+        if not ov["returned"]:
+            out.append(
+                f"{ov['backend']}: the run with the overload step at {ov['level']:,.0f} did not return."
             )
     for name in missing or []:
         out.append(f"Agent log not found among the given directories: {name}.")
@@ -320,7 +341,8 @@ def readme(
         "- `kernel.json`, `af_xdp.json`: the fps-bench/v1 documents, with every MAC address removed.",
         "- `summary.md`, `summary.json`: the two backends against each other and against tier T1.",
         "- `logs/<backend>/`: the agent logs of every level (server and client side of the kernel arm), the levels that a refining pass carried from its first pass included.",
-        f"- `{STEADY_DIR}/<backend>/`: the 120 s runs, with their plans, their agent logs and their snapshot lines (`.jsonl.gz`).",
+        f"- `{HOLD_DIR}/<backend>/`: the hold runs at the compared session rate level, with their plans, their agent logs and their snapshot lines (`.jsonl.gz`).",
+        f"- `{OVERLOAD_DIR}/<backend>/`: the runs with the overload step, if any, in the same form.",
         "",
     ]
     return "\n".join(lines)
@@ -392,9 +414,10 @@ def publish(
                 text = log.read_text(encoding="utf-8", errors="replace")
                 put(dest / "logs" / backend / log.name, strip_text(text))
         # The levels of the records: a refining pass carries records whose logs are
-        # in the directory of its first pass. The 120 s runs go to their own folder too.
+        # in the directory of its first pass. The hold runs and the runs with the
+        # overload step go to folders of their own too, with their snapshot lines.
         for run in docs[backend]["runs"]:
-            steady = report.series_of(run) == "steady"
+            kept = SNAPSHOT_DIRS.get(report.series_of(run))
             for side, (jsonl, log) in (run.get("files") or {}).items():
                 src = find_file(log, backend, run, dirs)
                 if src is None:
@@ -402,9 +425,9 @@ def publish(
                     continue
                 text = strip_text(src.read_text(encoding="utf-8", errors="replace"))
                 put(dest / "logs" / backend / log, text)
-                if not steady:
+                if kept is None:
                     continue
-                folder = dest / STEADY_DIR / backend
+                folder = dest / kept / backend
                 put(folder / log, text)
                 snap = find_file(jsonl, backend, run, dirs)
                 if snap is None:

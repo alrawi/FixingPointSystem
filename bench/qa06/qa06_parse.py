@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,15 @@ VERDICT = re.compile(r"fps-agent: verdict (?P<verdict>\w+)")
 # once a second. The keys are whatever the agent adds, so they are read as pairs.
 STACK = re.compile(r"fps-agent: stack second (?P<rest>.*)")
 STACK_PAIR = re.compile(r"([a-z][a-z0-9_]*) (-?\d+(?:\.\d+)?)")
+# Keys of the stack second line that are totals since the start (run.rs, transport.rs):
+# the SYNs that the server host dropped at a full backlog, and the sessions that the
+# hub reset because the queue of their call was full. The largest value over the
+# lines is the count of the run.
+STACK_TOTALS = ("syn_dropped_backlog", "hub_reset_queue_full")
+# The share of the offered rate below which a second of the steady phase is low, and
+# the low seconds in a row that make an overload event (QA-06 round 5, TRN-41).
+LOW_SHARE = 0.90
+LOW_RUN = 3
 
 
 @dataclass
@@ -68,6 +78,10 @@ class AgentLog:
     # The lines themselves stay in the agent log that is published.
     stack_seconds: int = 0
     stack_last: dict[str, float] = field(default_factory=dict)
+    # The largest value of each key of STACK_TOTALS over the stack second lines, and
+    # the second of the first line that counts a SYN dropped at a full backlog.
+    stack_totals: dict[str, int] = field(default_factory=dict)
+    syn_drop_second: float | None = None
 
     def xdp_modes(self) -> dict[str, str]:
         """The reported `xdp_driver_mode` of each port, by port name."""
@@ -173,6 +187,15 @@ def parse_log(text: str) -> AgentLog:
             )
             for key, value in STACK_PAIR.findall(rest[1] if len(rest) > 1 else ""):
                 log.stack_last[key] = float(value)
+            for key in STACK_TOTALS:
+                if key in log.stack_last:
+                    n = int(log.stack_last[key])
+                    log.stack_totals[key] = max(log.stack_totals.get(key, 0), n)
+            if (
+                log.syn_drop_second is None
+                and log.stack_last.get("syn_dropped_backlog", 0) > 0
+            ):
+                log.syn_drop_second = log.stack_last.get("second")
         elif (m := GUARD.search(line)) is not None:
             log.memory_guard.append(m["text"].strip())
         elif "warning:" in line:
@@ -383,3 +406,116 @@ def level_metrics(snaps: list[Snapshot]) -> dict[str, float | None]:
         result["gbps"] = (tx + rx) * 8 / 1e9
     result["handshakes_per_s"] = rate(window, "tls.handshakes", side)
     return result
+
+
+def phase_span(snaps: list[Snapshot], phase: str) -> tuple[float, float] | None:
+    """The times of the first and the last snapshot labelled with a phase, or None."""
+    times = [s.time for s in snaps if s.phase == phase]
+    return (times[0], times[-1]) if times else None
+
+
+def second_rates(
+    snaps: list[Snapshot], metric: str, side: str, span: tuple[float, float]
+) -> list[tuple[float, float]]:
+    """The increase per second of a counter between each two snapshots in a row.
+
+    Both snapshots of a pair lie in `span` (wall clock times, with 10 ms for the
+    jitter of the snapshot clock). The span comes from the phases of the client
+    side, so the server process of the kernel arm, which starts first and labels
+    its snapshots by its own clock, is read over the seconds of the client's load.
+    Each entry is the time of the first snapshot of the pair and the rate. The
+    agent writes one snapshot a second, so each entry is one second.
+    """
+    lo, hi = span[0] - 0.01, span[1] + 0.01
+    out: list[tuple[float, float]] = []
+    key = (metric, side)
+    for a, b in pairwise(snaps):
+        if a.time < lo or b.time > hi:
+            continue
+        gap = b.time - a.time
+        if gap <= 0:
+            continue
+        out.append(
+            (a.time, (b.counters.get(key, 0.0) - a.counters.get(key, 0.0)) / gap)
+        )
+    return out
+
+
+def low_seconds(
+    rates: list[float], offered: float, share: float = LOW_SHARE
+) -> tuple[int, int]:
+    """How many seconds completed below `share` of the offered rate, and the longest row of them."""
+    count = longest = row = 0
+    for r in rates:
+        if r < share * offered:
+            count += 1
+            row += 1
+            longest = max(longest, row)
+        else:
+            row = 0
+    return count, longest
+
+
+def server_seconds(
+    server: list[Snapshot], client: list[Snapshot], offered: float
+) -> dict[str, Any]:
+    """The seconds of the steady phase that the server side completed, against the offered rate.
+
+    The steady phase is the one of the client snapshots (`client`; on AF_XDP both
+    lists are the one file). `seconds` is how many seconds were read (0 when there is
+    no steady phase or the snapshots carry no server side), `below` how many completed
+    below 90% of the offered rate, `longest` the longest row of them, and `event`
+    whether a row reached three seconds.
+    """
+    span = phase_span(client, "steady")
+    has_server = any(("sessions.succeeded", "server") in s.counters for s in server)
+    rates = (
+        [r for _, r in second_rates(server, "sessions.succeeded", "server", span)]
+        if span and has_server
+        else []
+    )
+    below, longest = low_seconds(rates, offered)
+    return {
+        "seconds": len(rates),
+        "below": below,
+        "longest": longest,
+        "event": longest >= LOW_RUN,
+        "min_share": (min(rates) / offered) if rates and offered else None,
+    }
+
+
+def overload_check(
+    server: list[Snapshot],
+    client: list[Snapshot],
+    level: float,
+    recover: float,
+    after: str = "recovery",
+    step: str = "step",
+) -> dict[str, Any]:
+    """Whether a run with the overload step returned (TRN-41).
+
+    The step ends at the first client snapshot of the phase `after`, and the load at
+    its last one. Every second from `recover` seconds after the end of the step (half
+    a second earlier, for the jitter of the snapshot clock) to the end of the load must
+    complete at least 90% of the level on the server side. `low` lists the offsets from
+    the end of the step of the seconds below it. A run with no second to check did not
+    return.
+    """
+    span = phase_span(client, after)
+    if span is None or phase_span(client, step) is None:
+        return {"returned": False, "checked": 0, "low": [], "min_share": None,
+                "reason": f"no snapshot of the phases {step!r} and {after!r}"}  # fmt: skip
+    start = span[0]
+    rates = [
+        (t - start, r)
+        for t, r in second_rates(server, "sessions.succeeded", "server", span)
+        if t - start >= recover - 0.5
+    ]
+    low = [round(off, 1) for off, r in rates if r < LOW_SHARE * level]
+    return {
+        "returned": bool(rates) and not low,
+        "checked": len(rates),
+        "low": low,
+        "min_share": (min(r for _, r in rates) / level) if rates and level else None,
+        "reason": "" if rates else "no second of the server side to check",
+    }
