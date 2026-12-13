@@ -1,6 +1,6 @@
 # TRN-41 round 4, change 3, on the guest, 2026-12-13 (provisional)
 
-**Provisional.** The raw run directories and build logs are not in this commit: the laptop's sign-in was stale again when they were to be copied out of the guest. They are on the guest's disk in `~/res-c3/` (a second copy in `~/res-c3-copy/`), with the binaries in `~/tgt-trn41-{p,c,h}`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it. The raw files land before this README's figures are relied on for the next change.
+**Provisional.** The raw run directories and build logs (`c3-build-c.log`, `c3-build-h.log`; the parent binary is the build of 53b53d87 of 2026-11-30, `../guest-2026-12-12-r4/r4-build-head.log`) are not in this commit: the laptop's sign-in was stale again when they were to be copied out of the guest. They are on the guest's disk in `~/res-c3/` (a second copy in `~/res-c3-copy/`), with the binaries in `~/tgt-trn41-{p,c,h}`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it. The raw files land before this README's figures are relied on for the next change.
 
 These are fps-qa06 runs with forced AF_XDP, 8 workers, the memory guard at its default, `--max-extensions 0` and no agent flag, all in one guest session (the script is in the handoff's Host test of change 3; the runs began about 04:55 UTC, after a first start at 03:35 UTC stopped because `cargo` was not on the path of the build):
 
@@ -10,7 +10,7 @@ These are fps-qa06 runs with forced AF_XDP, 8 workers, the memory guard at its d
 - `c-100k`: change 3 alone, 3×60 s at 100,000;
 - `tp-p-1, tp-c-1, tp-p-2, tp-c-2`: the throughput row (default ladder), alternating, parent first.
 
-Every run passed with 0 failed sessions. `analyze.py` (the script of `../guest-2026-12-12-r4/`) computes every figure; `analyze.out` is its output. Lock figures are per second over seconds 20 to 115 of a 120 s run (15 to 58 of a 60 s run), session durations in µs from the jsonl histograms over the same window.
+Every run passed with 0 failed sessions. `analyze.py` (the script of `../guest-2026-12-12-r4/`) computes the figures of the session-rate runs; `analyze.out` is its output (it prints `ZeroDivisionError` for the twelve throughput logs, which have no session window). The throughput figures are the best level of each run's `summary.md`; `pass_free` and the figures of the lane table below are read from the same `stack second` lines over the same window. Lock figures are per second over seconds 20 to 115 of a 120 s run (15 to 58 of a 60 s run), session durations in µs from the jsonl histograms over the same window.
 
 ## The three pairs at 90,000
 
@@ -25,7 +25,22 @@ Every run passed with 0 failed sessions. `analyze.py` (the script of `../guest-2
 
 **The lock figures meet the expectations of the plan:** pass lock calls fall from 9.3M–9.5M to 0.44M–0.45M a second (expected under 0.6M), the pass hold from 1.97–2.02 to 1.33–1.34 s/s (expected at most 2.0), the pass wait from 0.23–0.25 to 0.12 (expected under 0.2), and the hub's busy time from 0.57–0.59 to 0.49–0.50 (expected at most 0.60). The app waits are 2.69–2.75 against 2.70–2.81 (expected at most 3.0): they did not fall, and the session wait rose a little (1.63–1.71 to 1.74–1.78). The lane makes 11.4M–11.6M passes a second against 8.8M–9.0M, as an empty pass is now cheap.
 
-**The sessions are slower.** In all three pairs the client mean is 5–6% longer (562–565 to 590–596 µs), the client p50 3–5% longer, the server mean 9–11% and the server p50 4–7% longer, and the client p99 longer by 3–9%. The client p99.9 is mixed (pair 3: 3870 to 3858). The completed rate is the same. By the method item, which judges a change by its session durations and not by the lock figures, change 3 does not improve the sessions; it makes them slower by a few percent while it takes the lock off the empty passes.
+**The sessions are slower.** In all three pairs the client mean is 5–6% longer (562–565 to 590–596 µs), the client p50 2–4% longer, the server mean 9–11% and the server p50 4–7% longer, and the client p99 longer by 3–9%. The client p99.9 is mixed (pair 3: 3870 to 3858). The completed rate is the same. **The method item's bar is tripped:** the client p99 is above the parent by 7.2%, 9.4% and 3.3%, more than 5% in pairs 1 and 2 (`plan/work-packages.yaml`, TRN-41 method item). The client p50 (+4.3%, +2.1%, +3.7%), the completed rate and the pass hold stay inside their bars. The vetting of 2026-12-13 holds the change; see the lane table below.
+
+## The lane: sleeps and run queues
+
+Read from the `stack second` lines, seconds 20 to 115:
+
+| Run | Lane sleeps/s | Busy passes | Lane run-queue wait | Lane CPU | Server worker run-queue wait | Client worker run-queue wait | Hub run-queue wait |
+|---|---|---|---|---|---|---|---|
+| p-1 | 6,372 | 0.31M | 1.594 | 5.841 | 1.114 | 1.690 | 0.298 |
+| c-1 | 7,223 | 0.32M | 1.707 | 5.677 | 1.315 | 1.870 | 0.286 |
+| p-2 | 6,152 | 0.30M | 1.616 | 5.840 | 1.114 | 1.709 | 0.294 |
+| c-2 | 7,176 | 0.31M | 1.726 | 5.665 | 1.281 | 1.846 | 0.276 |
+| p-3 | 6,029 | 0.31M | 1.646 | 5.811 | 1.135 | 1.712 | 0.292 |
+| c-3 | 7,089 | 0.32M | 1.707 | 5.684 | 1.356 | 1.906 | 0.293 |
+
+With change 3 the lanes sleep 13–18% more often, and the workers wait 15–20% longer on a run queue (server) and 9–11% (client). The spin budget counts passes (`engine/fps-datapath/src/lib.rs`, 256 by default), and an empty pass is now cheaper, so the lane spins for less time before it sleeps; a sleeping lane is away from its queues, and its wake-ups contend with the workers for the 8 vCPU. This is the vetting's reading and is checked by a diagnostic run with `--agent-flag lane-spin-passes=352` (results to follow).
 
 ## Low seconds
 
@@ -48,4 +63,4 @@ The three runs of 60 s with change 3 alone completed 100,031–100,324 sessions 
 | tp-p-2 | parent | 23.23 |
 | tp-c-2 | change 3 | 23.37 |
 
-Change 3's mean is 0.9% below the parent's (expected within 3%).
+Change 3's mean is 0.9% below the parent's (expected within 3%), on two runs an arm (−2.3% and +0.6% by pair).
