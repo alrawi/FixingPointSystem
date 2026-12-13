@@ -1118,7 +1118,7 @@ def test_preset_trn31_plan_and_dry_run(
     assert (
         args.backends == "kernel,af_xdp"
         and args.repeat == 3
-        and args.sustain == 120
+        and args.hold == (120, 120, 120, 600)
         and args.one_worker
     )
     assert len(items) == 3 + 3 + 18 + 5 + 15 + 5 + 3 + 5
@@ -1142,7 +1142,8 @@ def test_preset_trn31_plan_and_dry_run(
         == 0
     )
     printed = capsys.readouterr().out
-    assert "kernel: 58 levels" in printed and "af_xdp: 58 levels" in printed
+    # Four hold runs per backend, and the AF_XDP session rate ladder runs to 140,000.
+    assert "kernel: 61 levels" in printed and "af_xdp: 73 levels" in printed
     assert "expected total" in printed and "worst case" in printed
     assert "--memory-limit auto" in printed and "steady 120 s" in printed
     assert "--linger 40" in printed
@@ -1854,7 +1855,7 @@ def test_the_session_rate_verdict_comes_from_the_levels_held_for_120_s() -> None
     assert (
         row["kernel"]["sustained_level"] == row["af_xdp"]["sustained_level"] == 100_000
     )
-    assert row["ratio_basis"] == "levels held for 120 s"
+    assert row["ratio_basis"] == "held levels"
     assert (
         row["af_xdp_over_kernel"] == pytest.approx(0.9)
         and row["verdict"] == "within 10%"
@@ -1869,24 +1870,24 @@ def test_the_session_rate_verdict_comes_from_the_levels_held_for_120_s() -> None
     ]
     text = report.render_markdown({"kernel": kernel, "af_xdp": afxdp}, summ)
     assert (
-        "held 90,000 sessions/s for 120 s" in text
-        and "0.90 (within 10%, levels held for 120 s)" in text
+        "held 90,000 sessions/s** in 1 run(s) (120 s;" in text
+        and "0.90 (within 10%, held levels)" in text
     )
     # A backend with no level that holds has no verdict, and a run without a 120 s run has none either.
     failing = doc_of("af_xdp", [steady_run("af_xdp", 100_000, 33_000, ratio=0.6)])
     none = report.summary({"kernel": kernel, "af_xdp": failing})
     assert (
         none["rows"][0]["verdict"] == "n/a"
-        and none["rows"][0]["no_verdict_reason"] == "no level held for 120 s"
+        and none["rows"][0]["no_verdict_reason"] == "no level held in its hold runs"
     )
     assert none["held_120s"]["af_xdp"]["level"] is None
-    assert "no level held for 120 s" in report.render_markdown(
+    assert "no level held in its hold runs" in report.render_markdown(
         {"kernel": kernel, "af_xdp": failing}, none
     )
     bare = report.summary(
         {"kernel": doc_of("kernel", []), "af_xdp": doc_of("af_xdp", [])}
     )
-    assert bare["rows"][0]["no_verdict_reason"] == "no level held for 120 s"
+    assert bare["rows"][0]["no_verdict_reason"] == "no level held in its hold runs"
 
 
 def test_the_steady_run_steps_down_the_levels_that_every_repeat_passed(
@@ -1924,6 +1925,7 @@ def line(seq, t, phase, n, final=False):
         {{"metric": "sessions.attempted", "labels": {{"side": "client"}}, "count": str(ok + (failed if final else 0))}},
         {{"metric": "sessions.succeeded", "labels": {{"side": "client"}}, "count": str(ok)}},
         {{"metric": "sessions.failed", "labels": {{"side": "client", "reason": "connect_timeout"}}, "count": str(failed if final else 0)}},
+        {{"metric": "sessions.succeeded", "labels": {{"side": "server"}}, "count": str(ok)}},
     ]
     return json.dumps({{"sequence": str(seq), "time": "2026-11-28T10:00:%02d.000000000Z" % t,
                        "phase": phase, "isFinal": final, "counters": counters}})
@@ -2083,7 +2085,9 @@ def test_dry_run_says_what_extension_and_step_down_add(
         "is extended at run time in steps of 10%, up to 8 levels of 4 ladders"
         in printed
     )
-    assert "steps down the measured levels, up to 3 more runs" in printed
+    assert (
+        "steps down the measured levels, up to 3 more levels of up to 4 runs" in printed
+    )
     capsys.readouterr()
     assert (
         qa06.main(
@@ -2133,8 +2137,8 @@ def test_summary_of_the_1129_run_reads_with_the_new_rules() -> None:
     )
     text = report.render_markdown(docs, summ)
     assert (
-        "no level held for 120 s" in text
-        and "held 100,000 sessions/s for 120 s" in text
+        "no level held in its hold runs" in text
+        and "held 100,000 sessions/s** in 1 run(s) (120 s;" in text
     )
     # The supplementary kernel ladder, joined, brackets the kernel limit.
     supp = json.loads((KERNEL_RATE_OF_1129 / "kernel.json").read_text(encoding="utf-8"))
@@ -2243,7 +2247,7 @@ def write_outdir(
                 (out / backend / jsonl).write_text(
                     f'{{"side": "{side}", "mac": "{MAC_A}"}}\n', encoding="utf-8"
                 )
-        if "carried_from" not in r and r.get("series") == "steady":
+        if "carried_from" not in r and r.get("series") in ("steady", "overload"):
             stem = r["files"]["both"][1].removesuffix(".both.log")
             (out / backend / f"{stem}.plan.json").write_text(
                 '{"plan": true}\n', encoding="utf-8"
@@ -2292,7 +2296,7 @@ def test_publish_carries_the_logs_of_a_first_pass_and_the_120_s_run(
     assert (dest / "logs" / "af_xdp" / "session_rate-90000.both.log").read_text(
         encoding="utf-8"
     ) == ("agent both 90,000 mac xx:xx:xx:xx:xx:xx\n".replace("90,000", "90000"))
-    folder = dest / publish.STEADY_DIR / "af_xdp"
+    folder = dest / publish.HOLD_DIR / "af_xdp"
     assert sorted(p.name for p in folder.iterdir()) == [
         "session_rate-90000.steady120.both.jsonl.gz", "session_rate-90000.steady120.both.log",
         "session_rate-90000.steady120.plan.json",
@@ -2302,7 +2306,7 @@ def test_publish_carries_the_logs_of_a_first_pass_and_the_120_s_run(
     ).decode()
     assert "xx:xx:xx:xx:xx:xx" in snap and MAC_A not in snap
     readme = (dest / "README.md").read_text(encoding="utf-8")
-    assert "steady120/" in readme and "not found" not in readme
+    assert "hold/" in readme and "not found" not in readme
     # When the first pass is gone, the level is named in the README and nothing is invented.
     shutil.rmtree(first)
     gone = tmp_path / "gone"
@@ -2504,3 +2508,460 @@ def test_runner_passes_agent_flags_and_marks_the_run_diagnostic(tmp_path: Path) 
     assert doc["diagnostic"] is False and doc["options"]["agent_flags"] == {}
     logs = "".join(p.read_text(encoding="utf-8") for p in plain.rglob("*.log"))
     assert "--lane-spin-passes" not in logs
+
+
+# ---- round 5: hold runs, overload events, offered load, overload step --------------------
+
+
+def second_lines(
+    server: list[float],
+    phases: list[str] | None = None,
+    client: list[float] | None = None,
+    start: int = 0,
+) -> list[parse.Snapshot]:
+    """Snapshots one second apart whose server side completes `server[i]` in second i.
+
+    Snapshot i (time `start + i`) carries the totals of the seconds before it and the
+    phase `phases[i]` (steady by default), so the pair (i, i + 1) is second i.
+    """
+    phases = phases or ["steady"] * (len(server) + 1)
+    client = client if client is not None else server
+    lines = []
+    srv = cli = 0.0
+    for i, phase in enumerate(phases):
+        counters = [
+            {"metric": "sessions.attempted", "labels": {"side": "client"}, "count": str(int(cli))},
+            {"metric": "sessions.succeeded", "labels": {"side": "client"}, "count": str(int(cli))},
+            {"metric": "sessions.succeeded", "labels": {"side": "server"}, "count": str(int(srv))},
+        ]  # fmt: skip
+        t = start + i
+        lines.append(
+            json.dumps(
+                {
+                    "sequence": str(i + 1),
+                    "time": f"2026-12-13T10:{t // 60:02d}:{t % 60:02d}.000000000Z",
+                    "phase": phase,
+                    "counters": counters,
+                }
+            )
+        )
+        if i < len(server):
+            srv += server[i]
+            cli += client[i]
+    return parse.parse_snapshots("\n".join(lines) + "\n")
+
+
+def test_three_low_seconds_in_a_row_are_an_overload_event_and_two_are_not() -> None:
+    level = 1000.0
+    two = [1000.0] * 10 + [800.0, 899.0] + [1000.0] * 10 + [500.0] + [1000.0] * 5
+    srv = parse.server_seconds(second_lines(two), second_lines(two), level)
+    assert srv["seconds"] == len(two) and srv["below"] == 3 and srv["longest"] == 2
+    assert srv["event"] is False
+    three = [1000.0] * 10 + [800.0, 899.0, 700.0] + [1000.0] * 10
+    srv3 = parse.server_seconds(second_lines(three), second_lines(three), level)
+    assert srv3["below"] == 3 and srv3["longest"] == 3 and srv3["event"] is True
+    # 90% itself is not low.
+    assert parse.low_seconds([900.0, 900.0, 900.0], level) == (0, 0)
+    # The seconds of the ramp and the drain do not count.
+    phases = ["ramp_up"] * 4 + ["steady"] * 6 + ["drain"] * 3
+    ramp = [0.0, 100.0, 200.0, 300.0] + [1000.0] * 5 + [0.0, 0.0, 0.0]
+    snaps = second_lines(ramp, phases)
+    srv4 = parse.server_seconds(snaps, snaps, level)
+    assert srv4["seconds"] == 5 and srv4["below"] == 0
+
+
+def hold_record(
+    server: list[float], level: float = 1000.0, **extra: Any
+) -> dict[str, Any]:
+    snaps = second_lines(server)
+    run = steady_run("af_xdp", level, level)
+    run["server_seconds"] = parse.server_seconds(snaps, snaps, level)
+    run.update(extra)
+    return run
+
+
+def test_a_hold_run_with_three_low_seconds_in_a_row_is_not_held() -> None:
+    held = hold_record([1000.0] * 20 + [100.0, 100.0] + [1000.0] * 20)
+    assert report.hold_event(held, "af_xdp") == ""
+    event = report.hold_event(
+        hold_record([1000.0] * 20 + [100.0] * 3 + [1000.0] * 20), "af_xdp"
+    )
+    assert "3 seconds in a row" in event and "server side" in event
+    # A run with no second of the server side shows nothing that held.
+    assert "no second of the server side" in report.hold_event(
+        steady_run("kernel", 1, 1), "kernel"
+    )
+
+
+def test_a_syn_dropped_at_a_full_backlog_marks_an_af_xdp_run_not_held() -> None:
+    log = parse.parse_log(
+        "fps-agent: stack second 1.000 lanes 2 hub_reset_queue_full 0 syn_dropped_backlog 0\n"
+        "fps-agent: stack second 2.001 lanes 2 hub_reset_queue_full 4 syn_dropped_backlog 3\n"
+        "fps-agent: stack second 3.000 lanes 2 hub_reset_queue_full 4 syn_dropped_backlog 3\n"
+    )
+    assert log.stack_seconds == 3
+    assert log.stack_totals == {"hub_reset_queue_full": 4, "syn_dropped_backlog": 3}
+    assert log.syn_drop_second == pytest.approx(2.001)
+    good = [1000.0] * 30
+    run = hold_record(
+        good, stack_totals=log.stack_totals, syn_drop_second=log.syn_drop_second
+    )
+    event = report.hold_event(run, "af_xdp")
+    assert "3 SYN(s) dropped at a full backlog" in event and "second 2.001" in event
+    # Hub resets alone are listed, and do not make a run not held.
+    resets = hold_record(
+        good, stack_totals={"hub_reset_queue_full": 9, "syn_dropped_backlog": 0}
+    )
+    assert report.hold_event(resets, "af_xdp") == ""
+    assert report.hold_row(resets)["hub_reset_queue_full"] == 9
+
+
+def test_offer_bound_marks_a_level_whose_client_started_below_97_percent() -> None:
+    plan = defs.build_plan(
+        defs.BENCHMARKS["session_rate"], 1000, "af_xdp", "eth1", "eth2", 2, 2,
+        defs.Timing(3, 120, 2),
+    )  # fmt: skip
+    planned = defs.planned_sessions(plan)
+    assert planned is not None and planned == pytest.approx(1000 * (1.5 + 120 + 1))
+    assert report.offer(planned, 0.97 * planned)["offer_bound"] is False
+    low = report.offer(planned, 0.96 * planned)
+    assert low["offer_bound"] is True and low["offered_share"] == pytest.approx(0.96)
+    assert (
+        report.offer(None, 10)["offer_bound"] is False
+    )  # a closed loop has no plan of sessions
+    conc = defs.build_plan(
+        defs.BENCHMARKS["concurrency"],
+        1000,
+        "af_xdp",
+        "eth1",
+        "eth2",
+        2,
+        2,
+        defs.Timing(),
+    )
+    assert defs.planned_sessions(conc) is None
+    runs = [dict(steady_run("af_xdp", 1000, 1000), **low)]
+    doc = report.result_document("af_xdp", fake_host(), runs, "t", "t")
+    summ = report.summary({"af_xdp": doc})
+    assert summ["offer"][0]["offer_bound"] is True
+    assert "OFFER BOUND" in report.render_markdown({"af_xdp": doc}, summ)
+
+
+def test_overload_step_phases_and_the_check_from_15_s_after_the_step() -> None:
+    timing = defs.overload_timing(defs.Timing(3, 10, 2))
+    assert timing.steady == 92
+    plan = defs.build_plan(
+        defs.BENCHMARKS["session_rate"], 1000, "af_xdp", "eth1", "eth2", 2, 2,
+        timing, overload=True,
+    )  # fmt: skip
+    phases = plan["load"]["phases"]
+    assert [(p["name"], p["duration"], p.get("startFraction"), p.get("endFraction")) for p in phases] == [
+        ("ramp_up", "3s", None, 1), ("steady", "30s", 1, 1), ("step", "2s", 1.25, 1.25),
+        ("recovery", "60s", 1, 1), ("drain", "2s", 1, 0),
+    ]  # fmt: skip
+    assert defs.planned_sessions(plan) == pytest.approx(
+        1000 * (1.5 + 30 + 2.5 + 60 + 1)
+    )
+    # Snapshot i is labelled with the phase at elapsed i: steady 0..29, step 30..31, recovery 32..91.
+    names = ["steady"] * 30 + ["step"] * 2 + ["recovery"] * 60 + ["drain"]
+    level = 1000.0
+
+    def check(dips: dict[int, float]) -> dict[str, Any]:
+        rates = [
+            dips.get(i, 1250.0 if 30 <= i < 32 else level)
+            for i in range(len(names) - 1)
+        ]
+        snaps = second_lines(rates, names)
+        return parse.overload_check(snaps, snaps, level, defs.OVERLOAD_RECOVER)
+
+    calm = check({})
+    # The seconds that start 15 s or more after the end of the step (snapshot 32), up to
+    # the last snapshot of the recovery phase: 47 to 90.
+    assert calm["returned"] is True and calm["checked"] == 44
+    # Seconds below 90% in the first 15 s after the step are allowed.
+    assert check({32: 0.0, 40: 0.0, 46: 500.0})["returned"] is True
+    late = check({47: 899.0})
+    assert late["returned"] is False and late["low"] == [15.0]
+    assert check({90: 100.0})["returned"] is False
+    none = parse.overload_check(
+        second_lines([level] * 5), second_lines([level] * 5), level, 15
+    )
+    assert none["returned"] is False and "no snapshot" in none["reason"]
+
+
+def test_the_af_xdp_session_rate_ladder_reaches_140000_before_extensions(
+    tmp_path: Path,
+) -> None:
+    args = qa06.parse_args([str(tmp_path)])
+    assert qa06.ladders(args, "af_xdp")["session_rate"][-1] == 140_000
+    assert qa06.ladders(args, "kernel")["session_rate"][-1] == 100_000
+    rungs = qa06.ladders(args, "af_xdp")["session_rate"]
+    assert all(b / a - 1 <= 0.2 for a, b in pairwise(rungs))
+    pinned = qa06.parse_args([str(tmp_path), "--levels", "session_rate=1000,2000"])
+    assert qa06.ladders(pinned, "af_xdp")["session_rate"] == (1000, 2000)
+
+
+def test_the_runner_accepts_the_lane_timer_slack_flag(tmp_path: Path) -> None:
+    args = qa06.parse_args(
+        [str(tmp_path), "--backends", "af_xdp", "--agent-flag", "lane-timer-slack-ns=1"]
+    )
+    assert args.agent_flags == {"lane-timer-slack-ns": "1"}
+    argv = qa06.agent_argv(
+        Path("a"), Path("p"), Path("m"), "both", 2, None, args.agent_flags
+    )
+    assert argv[-2:] == ["--lane-timer-slack-ns", "1"]
+
+
+def test_sustain_takes_the_hold_runs(tmp_path: Path) -> None:
+    assert qa06.parse_args([str(tmp_path), "--sustain", "120,600"]).hold == (120, 600)
+    assert qa06.parse_args([str(tmp_path), "--sustain", "0"]).hold == ()
+    assert qa06.parse_args([str(tmp_path), "--sustain", "120"]).hold == (120,)
+    with pytest.raises(SystemExit):
+        qa06.parse_args([str(tmp_path), "--sustain", "120,x"])
+    with pytest.raises(SystemExit):
+        qa06.parse_args([str(tmp_path), "--benchmarks", "none"])
+    args = qa06.parse_args([str(tmp_path), "--preset", "trn31"])
+    first = qa06.Item(
+        "steady", "session_rate", 70_000, 1, 8, defs.Timing(3, 120, 2), hold_runs=4
+    )
+    items = qa06.hold_items(args, first)
+    assert [(i.timing.steady, i.hold, i.stem) for i in items] == [
+        (120, 1, "session_rate-70000.steady120"), (120, 2, "session_rate-70000.steady120.h2"),
+        (120, 3, "session_rate-70000.steady120.h3"), (600, 4, "session_rate-70000.steady600.h4"),
+    ]  # fmt: skip
+    assert len({i.tag for i in items}) == 4
+
+
+FAKE_HOLD_AGENT = """#!/usr/bin/env python3
+import datetime, json, sys
+args = sys.argv[1:]
+plan = json.load(open(args[args.index("--plan") + 1]))
+cfg = json.load(open({cfg!r}))
+level = plan["load"]["objectiveValue"]
+run_id = plan["runId"]
+def pick(name, default):
+    for key, value in cfg.get(name, {{}}).items():
+        if run_id.endswith(key):
+            return value
+    return default
+dips = set(pick("dips", []))
+share = pick("share", 1.0)
+syn = pick("syn", 0)
+timeline = []
+for ph in plan["load"]["phases"]:
+    n = int(ph["duration"].rstrip("s"))
+    a, b = ph.get("startFraction", 0), ph.get("endFraction", 0)
+    for i in range(n):
+        f = a if ph["shape"] == "PHASE_SHAPE_HOLD" else a + (b - a) * (i + 0.5) / n
+        timeline.append((ph["name"], level * f))
+t0 = datetime.datetime(2026, 12, 13, 10, 0, 0)
+cli = srv = 0.0
+rows = []
+for i in range(len(timeline) + 1):
+    phase = timeline[i][0] if i < len(timeline) else "drain"
+    counters = [
+        {{"metric": "sessions.attempted", "labels": {{"side": "client"}}, "count": str(int(cli * share))}},
+        {{"metric": "sessions.succeeded", "labels": {{"side": "client"}}, "count": str(int(cli * share))}},
+        {{"metric": "sessions.failed", "labels": {{"side": "client", "reason": "a"}}, "count": "0"}},
+        {{"metric": "sessions.succeeded", "labels": {{"side": "server"}}, "count": str(int(srv * share))}},
+    ]
+    t = (t0 + datetime.timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+    rows.append(json.dumps({{"sequence": str(i + 1), "time": t, "phase": phase,
+                            "isFinal": i == len(timeline), "counters": counters}}))
+    if i < len(timeline):
+        cli += timeline[i][1]
+        srv += timeline[i][1] * (0.5 if i in dips else 1.0)
+sys.stdout.write("\\n".join(rows) + "\\n")
+for s in range(1, 4):
+    sys.stderr.write("fps-agent: stack second %d.000 lanes 1 hub_reset_queue_full %d syn_dropped_backlog %d\\n"
+                     % (s, 2 * s, syn if s == 3 else 0))
+sys.stderr.write("fps-agent: verdict pass\\n")
+"""
+
+
+def run_hold(tmp_path: Path, cfg: dict[str, Any], *extra: str) -> dict[str, Any]:
+    conf = tmp_path / "hold.json"
+    conf.write_text(json.dumps(cfg), encoding="utf-8")
+    agent = tmp_path / "hold-agent"
+    agent.write_text(FAKE_HOLD_AGENT.format(cfg=str(conf)), encoding="utf-8")
+    agent.chmod(agent.stat().st_mode | stat.S_IXUSR)
+    out = tmp_path / "out"
+    qa06.main([str(out), "--agent", str(agent), "--no-net", "--workers", "2", "--backends", "af_xdp",
+               "--benchmarks", "session_rate", "--max-extensions", "0", "--steady", "4", *extra])  # fmt: skip
+    doc: dict[str, Any] = json.loads((out / "af_xdp.json").read_text(encoding="utf-8"))
+    return doc
+
+
+def holds(doc: dict[str, Any]) -> list[tuple[float, int, int, bool]]:
+    return [
+        (r["level"], r["steady_attempt"], r["hold_run"], r["passed"])
+        for r in doc["runs"]
+        if r["series"] == "steady"
+    ]
+
+
+LADDER = ("--levels", "session_rate=1000,2000", "--sustain", "120,120,120,600")
+
+
+def test_the_hold_runs_hold_a_level_in_three_runs_of_120_s_and_one_of_600_s(
+    tmp_path: Path,
+) -> None:
+    # Two low seconds in a row, twice, still hold.
+    doc = run_hold(tmp_path, {"dips": {"2000-steady120-h2": [10, 11, 20, 21]}}, *LADDER)
+    assert holds(doc) == [
+        (2000, 1, 1, True),
+        (2000, 1, 2, True),
+        (2000, 1, 3, True),
+        (2000, 1, 4, True),
+    ]
+    runs = [r for r in doc["runs"] if r["series"] == "steady"]
+    assert [r["hold_seconds"] for r in runs] == [120, 120, 120, 600]
+    assert (
+        runs[1]["server_seconds"]["below"] == 4
+        and runs[1]["server_seconds"]["longest"] == 2
+    )
+    assert runs[0]["stack_totals"] == {
+        "hub_reset_queue_full": 6,
+        "syn_dropped_backlog": 0,
+    }
+    held = report.held_steady(doc["runs"])
+    assert (
+        held is not None
+        and held["level"] == 2000
+        and held["attempts"][0]["planned_runs"] == 4
+    )
+    summ = report.summary({"af_xdp": doc})
+    text = report.render_markdown({"af_xdp": doc}, summ)
+    assert "held 2,000 sessions/s** in 4 run(s) (120 s, 120 s, 120 s, 600 s" in text
+    assert (
+        "| af_xdp | 2,000 | 1 | 2 | 120 | 2,000 | 0.0 | 4 | 2 | 6 | 0 | 100.0% | yes |"
+        in text
+    )
+
+
+def test_a_level_stops_at_its_first_run_that_is_not_held_and_steps_down(
+    tmp_path: Path,
+) -> None:
+    sub = tmp_path / "low"
+    sub.mkdir()
+    doc = run_hold(sub, {"dips": {"2000-steady120-h2": [10, 11, 12]}}, *LADDER)
+    assert holds(doc) == [
+        (2000, 1, 1, True), (2000, 1, 2, False),
+        (1000, 2, 1, True), (1000, 2, 2, True), (1000, 2, 3, True), (1000, 2, 4, True),
+    ]  # fmt: skip
+    bad = next(r for r in doc["runs"] if r["series"] == "steady" and not r["passed"])
+    assert "3 seconds in a row" in bad["overload_event"]
+    held = report.held_steady(doc["runs"])
+    assert held is not None and held["level"] == 1000
+    assert [a["passed"] for a in held["attempts"]] == [False, True]
+    # A SYN dropped at a full backlog in the run of 600 s stops the level there.
+    sub = tmp_path / "syn"
+    sub.mkdir()
+    doc = run_hold(sub, {"syn": {"2000-steady600-h4": 1}}, *LADDER)
+    assert holds(doc)[:4] == [
+        (2000, 1, 1, True),
+        (2000, 1, 2, True),
+        (2000, 1, 3, True),
+        (2000, 1, 4, False),
+    ]
+    assert report.held_steady(doc["runs"])["level"] == 1000  # type: ignore[index]
+
+
+def test_the_runner_marks_offer_bound_levels_and_runs_the_overload_step(
+    tmp_path: Path,
+) -> None:
+    cfg = {"share": {"session_rate-1000": 0.9}, "dips": {"2000-overload": [40, 41]}}
+    doc = run_hold(tmp_path, cfg, *LADDER, "--overload-step")
+    ladder = {r["level"]: r for r in doc["runs"] if r["series"] == "vcpu"}
+    assert ladder[1000]["offer_bound"] is True and ladder[2000]["offer_bound"] is False
+    assert ladder[1000]["offered_share"] == pytest.approx(0.9, abs=0.01)
+    over = [r for r in doc["runs"] if r["series"] == "overload"]
+    assert len(over) == 1 and over[0]["level"] == 2000 and over[0]["passed"] is True
+    assert over[0]["files"]["both"][0] == "session_rate-2000.overload.both.jsonl"
+    plan = json.loads(
+        (
+            tmp_path / "out" / "af_xdp" / "session_rate-2000.overload.plan.json"
+        ).read_text()
+    )
+    assert [p["name"] for p in plan["load"]["phases"]] == [
+        "ramp_up",
+        "steady",
+        "step",
+        "recovery",
+        "drain",
+    ]
+    summ = report.summary({"af_xdp": doc})
+    assert summ["overload"][0]["returned"] is True
+    assert "returned" in report.render_markdown({"af_xdp": doc}, summ)
+    # A low second 15 s after the step: the run did not return.
+    sub = tmp_path / "late"
+    sub.mkdir()
+    late = run_hold(
+        sub, {"dips": {"2000-overload": [3 + 32 + 16]}}, *LADDER, "--overload-step"
+    )
+    ov = next(r for r in late["runs"] if r["series"] == "overload")
+    assert ov["passed"] is False and ov["overload_step"]["low"] == [16.0]
+    # With no ladder and no hold run, the overload step runs at --sustain-level.
+    sub = tmp_path / "only"
+    sub.mkdir()
+    only = run_hold(sub, {}, "--benchmarks", "none", "--sustain", "0", "--sustain-level", "1500",
+                    "--overload-step")  # fmt: skip
+    assert [(r["series"], r["level"]) for r in only["runs"]] == [("overload", 1500)]
+
+
+def test_publish_publishes_the_hold_runs_and_the_overload_step(tmp_path: Path) -> None:
+    runs = [
+        with_files(dict(steady_run("af_xdp", 90_000, 90_000), hold_run=n, hold_runs=4), stem)
+        for n, stem in enumerate(
+            ["session_rate-90000.steady120", "session_rate-90000.steady120.h2",
+             "session_rate-90000.steady120.h3", "session_rate-90000.steady600.h4"], 1)
+    ]  # fmt: skip
+    over = with_files(
+        make_run("session_rate", 90_000, "af_xdp", 90_000),
+        "session_rate-90000.overload",
+    )
+    over.update(
+        series="overload", overload_step={"returned": True, "checked": 45, "low": []}
+    )
+    out = write_outdir(tmp_path, "run", "af_xdp", [*runs, over])
+    dest = tmp_path / "res"
+    assert publish.main([str(out), str(dest)]) == 0
+    hold = sorted(p.name for p in (dest / publish.HOLD_DIR / "af_xdp").iterdir())
+    assert "session_rate-90000.steady600.h4.both.jsonl.gz" in hold and len(hold) == 12
+    assert sorted(p.name for p in (dest / publish.OVERLOAD_DIR / "af_xdp").iterdir()) == [
+        "session_rate-90000.overload.both.jsonl.gz", "session_rate-90000.overload.both.log",
+        "session_rate-90000.overload.plan.json",
+    ]  # fmt: skip
+    readme = (dest / "README.md").read_text(encoding="utf-8")
+    assert "hold/" in readme and "overload/" in readme
+
+
+def test_the_1129_af_xdp_run_holds_an_overload_event_by_the_round_5_rule() -> None:
+    folder = HERE / "results" / "2026-11-29-fps-qa06" / "steady120"
+    snaps = parse.parse_snapshots(
+        gzip.decompress(
+            (
+                folder / "af_xdp" / "session_rate-90000.steady120.both.jsonl.gz"
+            ).read_bytes()
+        ).decode()
+    )
+    srv = parse.server_seconds(snaps, snaps, 90_000)
+    assert srv["event"] is True and srv["longest"] >= 3 and srv["seconds"] >= 118
+    # The kernel arm reads the server process over the steady seconds of the client.
+    client = parse.parse_snapshots(
+        gzip.decompress(
+            (
+                folder / "kernel" / "session_rate-100000.steady120.client.jsonl.gz"
+            ).read_bytes()
+        ).decode()
+    )
+    server = parse.parse_snapshots(
+        gzip.decompress(
+            (
+                folder / "kernel" / "session_rate-100000.steady120.server.jsonl.gz"
+            ).read_bytes()
+        ).decode()
+    )
+    ksrv = parse.server_seconds(server, client, 100_000)
+    assert ksrv["seconds"] >= 118 and ksrv["event"] is False
+    assert parse.server_seconds(client, client, 100_000)["seconds"] == 0

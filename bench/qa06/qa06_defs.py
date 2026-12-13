@@ -105,6 +105,12 @@ class Benchmark:
     params: dict[str, Any] = field(default_factory=dict)
     # Seconds that a held session sleeps is the run length, see `hold_ms`.
     holds: bool = False
+    # The ladder of the full series of one backend, where it differs from `levels`.
+    backend_levels: dict[str, tuple[float, ...]] = field(default_factory=dict)
+
+    def levels_of(self, backend: str) -> tuple[float, ...]:
+        """The ladder of the full series of one backend, before any extension."""
+        return self.backend_levels.get(backend, self.levels)
 
 
 BENCHMARKS: dict[str, Benchmark] = {
@@ -125,6 +131,22 @@ BENCHMARKS: dict[str, Benchmark] = {
         scenario="tiny",
         kind="rate",
         levels=(50_000, 60_000, 70_000, 80_000, 90_000, 100_000),
+        # No level up to 140,000 fell at main on 2026-12-13 (TRN-41), so the AF_XDP
+        # ladder reaches 140,000 before it is extended (QA-06 round 5).
+        backend_levels={
+            "af_xdp": (
+                50_000,
+                60_000,
+                70_000,
+                80_000,
+                90_000,
+                100_000,
+                110_000,
+                120_000,
+                130_000,
+                140_000,
+            ),
+        },
         one_worker_levels=(5_000, 10_000, 15_000, 20_000, 25_000),
         bracket=1.2,
         smoke_levels=(100,),
@@ -168,6 +190,87 @@ class Timing:
 
     def total(self) -> int:
         return self.ramp + self.steady + self.drain
+
+
+# The overload step of TRN-41 (QA-06 round 5): the level for 30 s, 1.25 times the
+# level for 2 s, and the level for 60 s more, as phases of the plan. From 15 s after
+# the end of the step to the end of the load every second must complete at least
+# 90% of the level on the server side.
+OVERLOAD_BEFORE = 30
+OVERLOAD_STEP = 2
+OVERLOAD_FACTOR = 1.25
+OVERLOAD_AFTER = 60
+OVERLOAD_RECOVER = 15
+OVERLOAD_PHASES = ("steady", "step", "recovery")
+
+
+def load_phases(timing: Timing, overload: bool = False) -> list[dict[str, Any]]:
+    """The load phases of a level: ramp, steady and drain, or with the overload step."""
+    ramp = {
+        "name": "ramp_up",
+        "duration": f"{timing.ramp}s",
+        "shape": "PHASE_SHAPE_LINEAR",
+        "endFraction": 1,
+    }
+    drain = {
+        "name": "drain",
+        "duration": f"{timing.drain}s",
+        "shape": "PHASE_SHAPE_LINEAR",
+        "startFraction": 1,
+        "endFraction": 0,
+    }
+
+    def hold(name: str, seconds: int, fraction: float) -> dict[str, Any]:
+        return {
+            "name": name,
+            "duration": f"{seconds}s",
+            "shape": "PHASE_SHAPE_HOLD",
+            "startFraction": fraction,
+            "endFraction": fraction,
+        }
+
+    if not overload:
+        return [ramp, hold("steady", timing.steady, 1), drain]
+    before, step, after = OVERLOAD_PHASES
+    return [
+        ramp,
+        hold(before, OVERLOAD_BEFORE, 1),
+        hold(step, OVERLOAD_STEP, OVERLOAD_FACTOR),
+        hold(after, OVERLOAD_AFTER, 1),
+        drain,
+    ]
+
+
+def overload_timing(timing: Timing) -> Timing:
+    """The timing of a run with the overload step: its load phases as one steady length."""
+    return Timing(
+        timing.ramp, OVERLOAD_BEFORE + OVERLOAD_STEP + OVERLOAD_AFTER, timing.drain
+    )
+
+
+def _seconds(text: str) -> float:
+    return float(text.removesuffix("s"))
+
+
+def planned_sessions(plan: dict[str, Any]) -> float | None:
+    """The sessions that a plan of an offered rate asks the client to start, or None.
+
+    The integral of the offered rate over the load phases: a hold phase keeps its
+    start fraction, a linear phase moves from its start to its end fraction.
+    """
+    load = plan["load"]
+    if load["objective"] != "LOAD_OBJECTIVE_SESSIONS_PER_SECOND":
+        return None
+    total = 0.0
+    for ph in load["phases"]:
+        start = float(ph.get("startFraction", 0))
+        end = float(ph.get("endFraction", 0))
+        seconds = _seconds(ph["duration"])
+        if ph.get("shape") == "PHASE_SHAPE_HOLD":
+            total += start * seconds
+        else:
+            total += (start + end) / 2 * seconds
+    return total * float(load["objectiveValue"])
 
 
 def tree_digest(directory: Path) -> str:
@@ -234,8 +337,13 @@ def build_plan(
     seed: int = 4206,
     client_hosts: int = 2048,
     tag: str = "",
+    overload: bool = False,
 ) -> dict[str, Any]:
-    """Builds the plan of one level, in the proto3 JSON mapping the agent reads."""
+    """Builds the plan of one level, in the proto3 JSON mapping the agent reads.
+
+    `overload` writes the overload step of TRN-41 into the phases, with `timing`
+    giving the ramp and the drain.
+    """
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend!r}")
     if workers < 1:
@@ -270,28 +378,7 @@ def build_plan(
             plan_worker["workerId"] = i
         worker_plans.append(plan_worker)
         offset += count
-    phases = [
-        {
-            "name": "ramp_up",
-            "duration": f"{timing.ramp}s",
-            "shape": "PHASE_SHAPE_LINEAR",
-            "endFraction": 1,
-        },
-        {
-            "name": "steady",
-            "duration": f"{timing.steady}s",
-            "shape": "PHASE_SHAPE_HOLD",
-            "startFraction": 1,
-            "endFraction": 1,
-        },
-        {
-            "name": "drain",
-            "duration": f"{timing.drain}s",
-            "shape": "PHASE_SHAPE_LINEAR",
-            "startFraction": 1,
-            "endFraction": 0,
-        },
-    ]
+    phases = load_phases(timing, overload)
     objective = (
         "LOAD_OBJECTIVE_CONCURRENT_SESSIONS"
         if concurrent
@@ -397,8 +484,10 @@ def stage_modules(out: Path) -> Path:
 
 
 # The kinds of row a run produces. "vcpu" is one worker per vCPU (or --workers),
-# "one_worker" the ladders of their own, "steady" the long run of the best level.
-SERIES = ("vcpu", "one_worker", "steady")
+# "one_worker" the ladders of their own, "steady" the hold runs at the compared level
+# (three of 120 s and one of 600 s with the preset trn31), and "overload" the run with
+# the overload step of TRN-41.
+SERIES = ("vcpu", "one_worker", "steady", "overload")
 
 # `fps-agent run` ends a client CLIENT_GRACE after its load phases (run.rs), and a
 # client side lingers 2 s. A server that must still listen for the last late
