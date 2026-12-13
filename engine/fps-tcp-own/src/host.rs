@@ -663,10 +663,6 @@ pub struct HostCounters {
     /// Timers that fired for TIME-WAIT or an orphan in FIN-WAIT-2, which
     /// closed the connection (TRN-41).
     pub holds_expired: u64,
-    /// The time, in microseconds of `CLOCK_MONOTONIC`, at which an accept
-    /// queue of this host first held more than `FIRST_ACCEPT_QUEUE` (256)
-    /// connections after a push; 0 means never (TRN-41 round 4). Set once.
-    pub first_accept_queue_us: u64,
 }
 
 /// A diagnostic of the first slow start of a host, for the TRN-34 row of
@@ -842,6 +838,13 @@ pub struct Host {
     pub out: Out,
     /// The counters of the host.
     pub counters: HostCounters,
+    /// The time, in microseconds of `CLOCK_MONOTONIC`, at which the accept
+    /// queue of a listener of this host first held more than
+    /// `FIRST_ACCEPT_QUEUE` (256) connections after a push, in the second
+    /// that the reader has not taken yet; 0 means none in it (TRN-41 round 4).
+    /// It is not a counter: [`Host::take_first_accept_queue_us`] reads it and
+    /// resets it, once a second.
+    first_accept_queue_us: u64,
 }
 
 /// The mixing function of the initial sequence number, splitmix64.
@@ -878,7 +881,14 @@ impl Host {
                 style: Style::DEFAULT,
             },
             counters: HostCounters::default(),
+            first_accept_queue_us: 0,
         }
+    }
+
+    /// The time of the first accept queue above `FIRST_ACCEPT_QUEUE` of one
+    /// listener since the last call (0: none), which starts the next second.
+    pub fn take_first_accept_queue_us(&mut self) -> u64 {
+        std::mem::take(&mut self.first_accept_queue_us)
     }
 
     /// Gives the host the operating system profile `profile` (TRN-28), which
@@ -1808,7 +1818,7 @@ impl Host {
                 if let Some(l) = self.listeners.get_mut(&listener) {
                     l.queue.push_back((id, gen));
                     if l.queue.len() > super::lockstat::FIRST_ACCEPT_QUEUE {
-                        super::lockstat::note_first(&mut self.counters.first_accept_queue_us);
+                        super::lockstat::note_first(&mut self.first_accept_queue_us);
                     }
                     if let Some((_, waker)) = l.waiters.pop_first() {
                         waker.wake();
@@ -1929,7 +1939,7 @@ impl Host {
                 if let Some(l) = self.listeners.get_mut(&listener) {
                     l.queue.push_back(handle);
                     if l.queue.len() > super::lockstat::FIRST_ACCEPT_QUEUE {
-                        super::lockstat::note_first(&mut self.counters.first_accept_queue_us);
+                        super::lockstat::note_first(&mut self.first_accept_queue_us);
                     }
                     if let Some((_, waker)) = l.waiters.pop_first() {
                         waker.wake();

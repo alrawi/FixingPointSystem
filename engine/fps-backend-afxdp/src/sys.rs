@@ -120,6 +120,29 @@ fn cvt(ret: libc::c_int) -> io::Result<libc::c_int> {
     }
 }
 
+/// The time now in microseconds of `CLOCK_MONOTONIC`, never 0 (a caller can
+/// keep 0 for "never"). It is the clock that `std::time::Instant` reads on
+/// Linux, so a time read here compares with the traces of the kernel and with
+/// the same call in another thread of the process.
+#[must_use]
+pub fn monotonic_us() -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable `timespec` that outlives the call, and
+    // `CLOCK_MONOTONIC` is a clock that every Linux kernel has.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    if rc != 0 {
+        return 1;
+    }
+    let sec = u64::try_from(ts.tv_sec).unwrap_or(0);
+    let nsec = u64::try_from(ts.tv_nsec).unwrap_or(0);
+    sec.saturating_mul(1_000_000)
+        .saturating_add(nsec / 1_000)
+        .max(1)
+}
+
 /// The page size of the system.
 pub(crate) fn page_size() -> u32 {
     // SAFETY: `sysconf` reads a system constant and has no preconditions.
@@ -870,6 +893,33 @@ mod tests {
             if_nametoindex("a\0b").unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    /// TRN-41: the clock is in microseconds, is not 0, does not go back, and
+    /// advances with `Instant`, which reads the same clock.
+    #[test]
+    fn the_monotonic_clock_is_in_microseconds_and_agrees_with_instant() {
+        let began = std::time::Instant::now();
+        let a = monotonic_us();
+        assert!(a > 0);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let b = monotonic_us();
+        let window = u64::try_from(began.elapsed().as_micros()).unwrap();
+        assert!(b >= a, "{a} {b}");
+        let moved = b - a;
+        // A sleep lasts at least its time, so 20 ms are 20,000 us and not 20
+        // or 20,000,000. Both reads lie inside the window of `Instant`, which
+        // bounds the difference from above (1 ms for the rounding of each).
+        assert!(moved >= 20_000, "{moved} us is not in microseconds");
+        assert!(
+            moved <= window + 1_000,
+            "{moved} us in a window of {window}"
+        );
+        // From below, the reads sit close to the ends of the window. The
+        // tolerance is wide so that a loaded machine does not fail it.
+        assert!(window - moved.min(window) < 250_000, "{moved} of {window}");
+        let c = monotonic_us();
+        assert!(c >= b);
     }
 
     #[test]
