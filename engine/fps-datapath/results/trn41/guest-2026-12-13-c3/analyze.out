@@ -1,0 +1,82 @@
+c3-c-1/session_rate-90000          hold 1.331 wait 0.117 calls 0.44M passes 11.51M lanecpu 5.68 lockwait 2.82 contended 208k hub 0.49 send 1.277
+   done 89905 failed 0 worker slices/session 2.98 hub slices/session 0.3670 longest pass 5996 us longest pass hold 2644 us
+   wait/hold by kind pass 0.12/1.33 accept 0.31/0.02 connect 0.65/0.04 session 1.75/0.11 monitor 0.00/0.00
+   client n 8541021 mean 593 p50 440 p99 2554 p999 4064
+     client seconds <85% 0 <50% 0 lowest [78425, 78458, 78480, 78612, 78619] median 90030
+   server n 8552185 mean 331 p50 211 p99 1923 p999 3212
+     server seconds <85% 0 <50% 0 lowest [89353, 89416, 89443, 89475, 89502] median 90056
+c3-c-100k/session_rate-100000      hold 1.472 wait 0.111 calls 0.42M passes 10.40M lanecpu 5.66 lockwait 3.27 contended 214k hub 0.55 send 1.324
+   done 100031 failed 0 worker slices/session 2.98 hub slices/session 0.3377 longest pass 4947 us longest pass hold 3337 us
+   wait/hold by kind pass 0.11/1.47 accept 0.35/0.02 connect 0.78/0.04 session 2.02/0.11 monitor 0.00/0.00
+   client n 4301328 mean 664 p50 497 p99 2926 p999 4964
+     client seconds <85% 6 <50% 2 lowest [37641, 37852, 50009, 62313, 74587] median 99995
+   server n 4301290 mean 369 p50 238 p99 2198 p999 3766
+     server seconds <85% 0 <50% 0 lowest [99326, 99545, 99598, 99603, 99647] median 100029
+c3-c-100k/session_rate-100000.r2   hold 1.461 wait 0.105 calls 0.41M passes 10.35M lanecpu 5.68 lockwait 3.22 contended 210k hub 0.55 send 1.287
+   done 100031 failed 0 worker slices/session 3.06 hub slices/session 0.3428 longest pass 5940 us longest pass hold 2831 us
+   wait/hold by kind pass 0.10/1.46 accept 0.35/0.02 connect 0.78/0.04 session 1.99/0.11 monitor 0.00/0.00
+   client n 4301312 mean 656 p50 487 p99 2916 p999 4796
+     client seconds <85% 0 <50% 0 lowest [86991, 87128, 87416, 87420, 87709] median 100083
+   server n 4301281 mean 364 p50 235 p99 2202 p999 3676
+     server seconds <85% 0 <50% 0 lowest [99373, 99556, 99597, 99633, 99649] median 100031
+c3-c-100k/session_rate-100000.r3   hold 1.479 wait 0.113 calls 0.42M passes 10.24M lanecpu 5.66 lockwait 3.29 contended 212k hub 0.56 send 1.325
+   done 100324 failed 0 worker slices/session 2.98 hub slices/session 0.3347 longest pass 5663 us longest pass hold 3108 us
+   wait/hold by kind pass 0.11/1.48 accept 0.35/0.02 connect 0.79/0.04 session 2.03/0.11 monitor 0.00/0.00
+   client n 4313916 mean 673 p50 499 p99 3024 p999 5392
+     client seconds <85% 3 <50% 1 lowest [50003, 62495, 74523, 87475, 87481] median 100150
+   server n 4301318 mean 373 p50 238 p99 2244 p999 3928
+     server seconds <85% 0 <50% 0 lowest [99435, 99546, 99601, 99653, 99654] median 99987
+c3-c-2/session_rate-90000          hold 1.340 wait 0.117 calls 0.44M passes 11.58M lanecpu 5.66 lockwait 2.81 contended 207k hub 0.49 send 1.255
+   done 90023 failed 0 worker slices/session 3.04 hub slices/session 0.3717 longest pass 5897 us longest pass hold 3008 us
+   wait/hold by kind pass 0.12/1.34 accept 0.30/0.02 connect 0.65/0.03 session 1.74/0.10 monitor 0.00/0.00
+   client n 8552157 mean 596 p50 438 p99 2648 p999 4304
+     client seconds <85% 4 <50% 0 lowest [67195, 67413, 67423, 67607, 78329] median 90019
+   server n 8552123 mean 333 p50 210 p99 1982 p999 3350
+     server seconds <85% 0 <50% 0 lowest [89333, 89390, 89393, 89419, 89438] median 90073
+c3-c-3/session_rate-90000          hold 1.337 wait 0.118 calls 0.45M passes 11.36M lanecpu 5.68 lockwait 2.86 contended 209k hub 0.50 send 1.313
+   done 90023 failed 0 worker slices/session 2.91 hub slices/session 0.3603 longest pass 4700 us longest pass hold 3334 us
+   wait/hold by kind pass 0.12/1.34 accept 0.31/0.02 connect 0.66/0.04 session 1.78/0.11 monitor 0.00/0.00
+   client n 8552207 mean 590 p50 445 p99 2470 p999 3858
+     client seconds <85% 15 <50% 1 lowest [33600, 45346, 45367, 56075, 56249] median 90116
+   server n 8552190 mean 329 p50 213 p99 1869 p999 3082
+     server seconds <85% 0 <50% 0 lowest [89370, 89409, 89446, 89473, 89487] median 90059
+c3-h/session_rate-90000            hold 1.343 wait 0.115 calls 0.44M passes 10.99M lanecpu 5.71 lockwait 2.86 contended 207k hub 0.50 send 1.273
+   done 89905 failed 0 worker slices/session 2.99 hub slices/session 0.3662 longest pass 5478 us longest pass hold 3835 us
+   wait/hold by kind pass 0.12/1.34 accept 0.31/0.02 connect 0.66/0.04 session 1.77/0.11 monitor 0.00/0.00
+   client n 8540980 mean 596 p50 444 p99 2564 p999 4132
+     client seconds <85% 9 <50% 2 lowest [22586, 44913, 45281, 55931, 56306] median 90091
+   server n 8552190 mean 332 p50 212 p99 1937 p999 3254
+     server seconds <85% 0 <50% 0 lowest [89321, 89409, 89426, 89458, 89474] median 90040
+c3-p-1/session_rate-90000          hold 1.967 wait 0.229 calls 9.45M passes 8.95M lanecpu 5.84 lockwait 2.93 contended 285k hub 0.57 send 1.058
+   done 90142 failed 0 worker slices/session 3.14 hub slices/session 0.3634 longest pass 5985 us longest pass hold 3229 us
+   wait/hold by kind pass 0.23/1.97 accept 0.41/0.02 connect 0.66/0.03 session 1.63/0.08 monitor 0.00/0.00
+   client n 8563513 mean 562 p50 422 p99 2382 p999 3818
+     client seconds <85% 10 <50% 1 lowest [22326, 45092, 56186, 56468, 67062] median 90073
+   server n 8552155 mean 299 p50 197 p99 1771 p999 3186
+     server seconds <85% 0 <50% 0 lowest [89263, 89394, 89432, 89450, 89499] median 90044
+c3-p-2/session_rate-90000          hold 1.987 wait 0.227 calls 9.27M passes 8.78M lanecpu 5.84 lockwait 2.96 contended 280k hub 0.58 send 1.067
+   done 89906 failed 0 worker slices/session 3.14 hub slices/session 0.3631 longest pass 6161 us longest pass hold 3778 us
+   wait/hold by kind pass 0.23/1.99 accept 0.41/0.02 connect 0.67/0.03 session 1.65/0.08 monitor 0.00/0.00
+   client n 8541050 mean 565 p50 429 p99 2420 p999 3814
+     client seconds <85% 5 <50% 0 lowest [56428, 56572, 67250, 67348, 67800] median 90027
+   server n 8552191 mean 303 p50 201 p99 1817 p999 3238
+     server seconds <85% 0 <50% 0 lowest [89262, 89369, 89453, 89458, 89534] median 90058
+c3-p-3/session_rate-90000          hold 2.021 wait 0.248 calls 9.32M passes 8.82M lanecpu 5.81 lockwait 3.06 contended 292k hub 0.59 send 1.110
+   done 90379 failed 0 worker slices/session 3.11 hub slices/session 0.3604 longest pass 10082 us longest pass hold 2629 us
+   wait/hold by kind pass 0.25/2.02 accept 0.42/0.02 connect 0.68/0.03 session 1.71/0.09 monitor 0.00/0.00
+   client n 8585965 mean 563 p50 429 p99 2390 p999 3870
+     client seconds <85% 13 <50% 3 lowest [33541, 33583, 33859, 55917, 56138] median 90087
+   server n 8552245 mean 302 p50 202 p99 1792 p999 3224
+     server seconds <85% 0 <50% 0 lowest [89357, 89413, 89445, 89492, 89511] median 90052
+/home/fps/res-c3/c3-tp-c-1 /home/fps/res-c3/c3-tp-c-1/af_xdp/throughput-16.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-c-1 /home/fps/res-c3/c3-tp-c-1/af_xdp/throughput-256.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-c-1 /home/fps/res-c3/c3-tp-c-1/af_xdp/throughput-64.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-c-2 /home/fps/res-c3/c3-tp-c-2/af_xdp/throughput-16.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-c-2 /home/fps/res-c3/c3-tp-c-2/af_xdp/throughput-256.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-c-2 /home/fps/res-c3/c3-tp-c-2/af_xdp/throughput-64.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-p-1 /home/fps/res-c3/c3-tp-p-1/af_xdp/throughput-16.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-p-1 /home/fps/res-c3/c3-tp-p-1/af_xdp/throughput-256.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-p-1 /home/fps/res-c3/c3-tp-p-1/af_xdp/throughput-64.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-p-2 /home/fps/res-c3/c3-tp-p-2/af_xdp/throughput-16.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-p-2 /home/fps/res-c3/c3-tp-p-2/af_xdp/throughput-256.both.log ERR ZeroDivisionError('division by zero')
+/home/fps/res-c3/c3-tp-p-2 /home/fps/res-c3/c3-tp-p-2/af_xdp/throughput-64.both.log ERR ZeroDivisionError('division by zero')
