@@ -901,9 +901,16 @@ impl Shared {
         self.clock.now_micros()
     }
 
-    /// Wakes the driver when the last operation left work for it.
+    /// Wakes the driver when the last operation left work for it. The caller
+    /// holds the lock and [`Inner::publish`] runs when it releases it, after
+    /// this notify, so `work` is stored first (only when it is not set, so
+    /// that a shared line is not written for nothing): a driver that the
+    /// notify wakes must not read it unset and go back to sleep.
     fn kick(&self, inner: &Inner) {
         if inner.has_work() {
+            if !self.wake.work.load(Ordering::Relaxed) {
+                self.wake.work.store(true, Ordering::Release);
+            }
             self.work.notify_one();
         }
     }
@@ -1846,6 +1853,43 @@ mod tests {
     fn hosts_say(stack: &OwnStack) -> (bool, Option<i64>) {
         let inner = stack.shared.lock(LockCaller::Monitor);
         (inner.has_work(), inner.next_deadline())
+    }
+
+    /// TRN-41, round 4 change 3 (vetting): `kick` runs with the lock held,
+    /// and the cache is written by the end of the hold, which comes after the
+    /// notify. A driver that the notify wakes and that reads `Wake::work`
+    /// before the hold ends would find it unset and go back to sleep with the
+    /// work lost. `kick` stores `work` before it notifies, under `has_work()`.
+    #[tokio::test(flavor = "current_thread")]
+    async fn kick_stores_work_before_it_notifies_and_before_the_hold_ends() {
+        let clock = Arc::new(crate::clock::ManualClock::new());
+        let (stack, client, _server) = quiet_pair(&clock).await;
+        assert!(!cache(&stack).0);
+        let cx = Context::from_waker(std::task::Waker::noop());
+        let (id, gen) = client.handle.expect("a handle");
+        {
+            let mut held = stack.shared.lock(LockCaller::Session);
+            let wrote = held
+                .endpoint(Side::Client)
+                .write(id, gen, b"hello", cx.waker());
+            assert!(matches!(wrote, Some(Ok(5))), "{wrote:?}");
+            assert!(held.has_work(), "the write left work");
+            assert!(!cache(&stack).0, "nothing wrote the cache yet");
+            stack.shared.kick(&held);
+            assert!(
+                cache(&stack).0,
+                "kick stored work before the guard dropped, so a driver it wakes sees it"
+            );
+        }
+        // A kick with nothing to do stores nothing.
+        while stack.pump() {}
+        assert!(!cache(&stack).0);
+        {
+            let held = stack.shared.lock(LockCaller::Session);
+            assert!(!held.has_work());
+            stack.shared.kick(&held);
+            assert!(!cache(&stack).0, "no work, no store");
+        }
     }
 
     /// TRN-41, round 4 change 3 (vetting): an abort and an unlisten queue a
