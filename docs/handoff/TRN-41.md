@@ -607,6 +607,43 @@ What the coordinator reads: per run, the `first_*` and `hub_first_lag_us` of the
 
 The 18 runs ran on 2026-12-13 (`engine/fps-datapath/results/trn41/guest-2026-12-13-s1/`): no fall, 0 failed, steal at most 8 jiffies a second. Every run spent its first event times in normal running (the times latch once a run), so the follow-up resets them each second with new thresholds (vetting of 2026-12-13). Not measured: the figures of the lane thread in a fall, and the cost of the counters (expected to be a clock read only at a first event).
 
+### Round 4, step 2: spin_passes 32
+
+The change: `DatapathConfig::default().spin_passes` is 32 (it was 256), one commit (`9c0bfd95`). The agent tests that pinned 256 and the `stack settings` line of `Agent.md` follow in a second, coordinator style commit: with no flag the line reads `lane_spin_passes 32 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0`. Tests that used 32 as a flag value to differ from the default use 64 now. Not measured yet: the runs below.
+
+Tests without root: `fps-datapath` `tests/spin_default.rs` (memory ports). `the_default_is_32_spin_passes` and `an_idle_lane_sleeps_after_the_default_spin` fail at 256 (checked: left 256, right 32, and the idle lane spun more than 32 passes) and pass at 32. The second runs an idle lane until it slept 50 times and reads the loop stats after `stop`: the passes spun are `passes - busy_passes - sleeps`, which is 32 for each run of empty passes. `a_set_spin_is_the_number_of_passes_before_the_sleep` shows that a set value (7) is the number of passes before the sleep.
+
+#### Host test, round 4 step 2
+
+Where: the guest fps-qa06, one session for both arms, no agent flag on either arm (so the settings line of both reads `diagnostic 0`), `steal.sh` running for the whole session. `engine/fps-datapath/results/trn41/ab_spin.sh` does the sequence as one argv and starts and stops `steal.sh` itself. Build targets on the guest disk, never `/tmp`:
+
+```
+git worktree add ~/w-trn41-s2-parent a77f02e4
+git worktree add ~/w-trn41-s2-head <head of the PR>
+cargo build --release -p fps-agent --manifest-path ~/w-trn41-s2-parent/Cargo.toml --target-dir ~/tgt-trn41-s2-parent
+cargo build --release -p fps-agent --manifest-path ~/w-trn41-s2-head/Cargo.toml --target-dir ~/tgt-trn41-s2-head
+```
+
+The parent is `a77f02e4`, the head of `origin/main` that this branch is based on (change 2 and step 1). Build timeout 1800 s each. The head differs from the parent in the constant, the tests and the docs.
+
+```
+engine/fps-datapath/results/trn41/ab_spin.sh pairs ~/tgt-trn41-s2-parent/release/fps-agent ~/tgt-trn41-s2-head/release/fps-agent ~/trn41-s2/pairs
+```
+
+Needs sudo inside (run.sh calls it), timeout 6000 s (18 runs of 60 or 120 s with the warm ups, about 1 hour 15 minutes; the sampler runs 4,200 s). It runs three pairs of 120 s at 90,000 and three pairs of 60 s at 100,000, in the order 90k pair 1, 100k pair 1, 90k pair 2, 100k pair 2, 90k pair 3, 100k pair 3. The arms alternate: pairs 1 and 3 run the parent first, pair 2 the head first. Every run has `--max-extensions 0` (the plan names it for the ladder only; here it keeps each run at its stated length).
+
+Then the winner (by the rule below) gets the ladder:
+
+```
+engine/fps-datapath/results/trn41/ab_spin.sh ladder <agent of the winner> ~/trn41-s2/ladder
+```
+
+3 runs of 60 s at each of 105,000, 110,000, 115,000 and 120,000 with `--max-extensions 0`, timeout 4000 s (the sampler runs 2,400 s). Return `tar czf` of `~/trn41-s2` (logs, plans, `*.jsonl.gz`, documents, `steal.tsv` of each stage).
+
+Decision rule (`plan/work-packages.yaml`, TRN-41): 32 becomes the default when the client median and 99th percentile are not above 256 by more than 5% in two of three pairs, the completed rate is not lower by more than 3%, no run at 100,000 falls, and the hub stays below 0.60 s a second at 90,000 in all three pairs. When the sessions are better but the hub is at 0.60 or above, it returns to the vetting agent. Otherwise 256 stays (this pull request is not merged) and step 3 runs against main. The hold bar does not apply to this step. The first level of the ladder where two of three runs fall gives the overload of the cause item.
+
+Pass of each run: no `refused` in the guard line, `handoff_dropped` 0, no signal exit. A fall is a result.
+
 ## Host test for the next run (after the agent change A)
 
 Do these on the guest as in "Host test" below, in the checkout of the branch with the agent change applied. The new elements: the profile runs under sudo (the agent is root), a long run to catch an event with the per thread series, and a perf run of its own.
@@ -783,3 +820,4 @@ cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --i
 | 2026-11-29 | claude-round2 | round 2 (analysis, accept stall model, tooling) | local commit, not pushed | the lease had run out and could not be renewed: `claim` says not claimable, `takeover` was refused by the sandbox |
 | 2026-11-30 | claude-t41r3 | claimed #774, round 3 | 6307026c | change 1 (the addresses), then the lock figures; the Shared page notes hold the agent additions |
 | 2026-11-30 | claude-t41r3 | vetting fixes of round 3 | see PR #790 | stale text, README figures per contended call and the drift caveat, bucket 14 and 15, the 300 ms margin, the agent test of the `lk_*` keys and the lane lines, `accept` skips a stale handle |
+| 2026-12-13 | claude-219443 | claimed #774, round 4 step 2 | 9c0bfd95 | the spin default 32 (TRN commit), the agent tests and the settings line, the host test; not measured |
