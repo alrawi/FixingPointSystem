@@ -1085,9 +1085,8 @@ def dry_run(args: argparse.Namespace, names: list[str],
                 )  # fmt: skip
                 items += hold_items(args, first)
         if args.overload_step:
-            level = args.overload_level or (
-                args.sustain_level if not args.hold else None
-            )
+            # The held level is known at run time; --sustain-level is the first level tried.
+            level = args.overload_level or args.sustain_level
             items.append(
                 Item(
                     "overload",
@@ -1113,10 +1112,8 @@ def dry_run(args: argparse.Namespace, names: list[str],
                 " (level = the compared session_rate level of this backend; the plan shows the top rung)"
                 if item.series == "steady" and args.sustain_level is None
                 else (
-                    " (level = the level this backend holds; the plan shows the top rung)"
-                    if item.series == "overload"
-                    and args.overload_level is None
-                    and (args.hold or args.sustain_level is None)
+                    " (level = the level this backend holds, known at run time)"
+                    if item.series == "overload" and args.overload_level is None
                     else ""
                 )
             )
@@ -1152,12 +1149,13 @@ def dry_run(args: argparse.Namespace, names: list[str],
             )[1]
             for _name, reps in cells:
                 extra_worst += args.max_extensions * reps * one_level
-            print(
-                f"qa06: {backend}: a session_rate or concurrency ladder that this backend passes at its top rung "
-                f"is extended at run time in steps of 10%, up to {args.max_extensions} levels of {len(cells)} ladders, "
-                "each as often as the ladder; the figures here do not count them, and the worst case adds "
-                f"{format_duration(extra_worst)}"
-            )
+            if cells:
+                print(
+                    f"qa06: {backend}: a session_rate or concurrency ladder that this backend passes at its top rung "
+                    f"is extended at run time in steps of 10%, up to {args.max_extensions} levels of {len(cells)} ladders, "
+                    "each as often as the ladder; the figures here do not count them, and the worst case adds "
+                    f"{format_duration(extra_worst)}"
+                )
         if args.hold:
             step = [
                 estimate(
