@@ -65,4 +65,4 @@ pub use port::{open_port, OpenedPort, PortInfo};
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use queue::{AfXdpQueue, QueueInfo};
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub use sys::{KernelStats, XdpMode};
+pub use sys::{monotonic_us, KernelStats, XdpMode};
