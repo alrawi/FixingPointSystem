@@ -1208,6 +1208,10 @@ fn stack_second(
     put("hub_queue_depth_max", h.queue_depth_max);
     put("hub_lag_max_us", h.lag_max_us);
     put("hub_busy_ns", h.busy_ns);
+    // TRN-41 round 4, step 1: the time of the first timer delay above 5 ms,
+    // in microseconds of CLOCK_MONOTONIC (0: never), as the lanes' first
+    // event times on the `stack lock lane` lines.
+    put("hub_first_lag_us", h.first_lag_us);
     put("syn_retransmits", sum(&|s| s.client_host.syn_retransmits));
     put(
         "synack_retransmits",
@@ -1355,6 +1359,29 @@ fn stack_second(
             s.stack.send.frames,
             s.stack.send.ns,
             l.send_max_ns
+        );
+        // TRN-41 round 4, step 1: the first event times of this stack, in
+        // microseconds of CLOCK_MONOTONIC (0: never), and the CPU time, run
+        // queue wait, and time slices of its lane thread.
+        let first = &s.stack.locks.first;
+        let _ = write!(
+            line,
+            " first_pass_us {} first_pass_hold_us {}",
+            s.lane_loop.first_pass_us, first.pass_hold_us
+        );
+        for c in fps_datapath::LOCK_CALLER_ALL {
+            let _ = write!(
+                line,
+                " first_wait_{}_us {}",
+                c.name(),
+                first.wait_us[c as usize]
+            );
+        }
+        let t = &s.lane_loop.thread;
+        let _ = write!(
+            line,
+            " first_accept_queue_us {} lane_cpu_ns {} lane_runq_wait_ns {} lane_slices {}",
+            s.server_host.first_accept_queue_us, t.cpu_ns, t.runq_wait_ns, t.slices
         );
         for c in fps_datapath::LOCK_CALLER_ALL {
             let (n, k, mx) = (c.name(), s.stack.locks.of(c), &l.locks[c as usize]);
