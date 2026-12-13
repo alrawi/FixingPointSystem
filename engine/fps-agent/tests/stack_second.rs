@@ -208,10 +208,14 @@ const LOCK_FIGURES: &[&str] = &[
     "hold_max_ns",
 ];
 
-/// The `lk_*` keys and the two figures of the pass that the stack second line
-/// carries for all lanes, and each `stack lock lane` line for its lane.
+/// The `lk_*` keys, the two figures of the pass and the four send figures
+/// (TRN-41 round 4) that the stack second line carries for all lanes, and each
+/// `stack lock lane` line for its lane.
 fn lock_keys() -> Vec<String> {
     let mut keys = vec!["pass_max_second_us".to_owned(), "lane_busy_ns".to_owned()];
+    for send in ["send_calls", "send_frames", "send_ns", "send_max_ns"] {
+        keys.push(send.to_owned());
+    }
     for kind in LOCK_KINDS {
         for figure in LOCK_FIGURES {
             keys.push(format!("lk_{kind}_{figure}"));

@@ -130,7 +130,8 @@ use fps_tcp_own::{
     PoolError, Pools,
 };
 pub use fps_tcp_own::{
-    LockBook, LockCaller, LockMax, LockStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
+    LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
+    LOCK_CALLER_ALL,
 };
 use fps_udp_own::UdpArm;
 pub use fps_udp_own::{UdpConfig, UdpListener, UdpSession, UdpStats};
@@ -567,13 +568,16 @@ fn run_lane(
     sleep: Duration,
 ) {
     let mut empty = 0u32;
+    // This thread is the pumping thread of the stack: it holds the links of
+    // the stack for its whole life, so a pass takes no second lock (TRN-41).
+    let mut pumper = stack.pumper();
     while !stop.load(Ordering::Acquire) {
         let n = passes.fetch_add(1, Ordering::Relaxed);
         if n & (loopstat::SCHEDSTAT_EVERY - 1) == 0 {
             counters.read_thread();
         }
         let began = std::time::Instant::now();
-        if stack.pump_timed(began) {
+        if pumper.pump_timed(began) {
             counters.busy_pass(began);
             empty = 0;
         } else if empty < spin {
@@ -1238,6 +1242,9 @@ pub struct LaneSecond {
     /// The longest wait and hold of the lock of the stack by kind of caller,
     /// indexed as [`fps_tcp_own::LOCK_CALLER_ALL`].
     pub locks: [LockMax; LOCK_CALLERS],
+    /// The longest send of the lane, outside the lock, in nanoseconds
+    /// (TRN-41).
+    pub send_max_ns: u64,
 }
 
 impl Monitor {
@@ -1253,6 +1260,7 @@ impl Monitor {
             .map(|l| LaneSecond {
                 pass_max_us: l.loop_counters.take_pass_max_second(),
                 locks: l.stack.take_lock_maxima(),
+                send_max_ns: l.stack.take_send_max_ns(),
             })
             .collect()
     }

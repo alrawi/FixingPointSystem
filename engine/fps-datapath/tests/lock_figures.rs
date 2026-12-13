@@ -56,6 +56,9 @@ async fn the_maxima_are_of_a_second_and_the_callers_are_apart() {
     assert!(book.of(LockCaller::Connect).calls >= 100);
     assert!(book.of(LockCaller::Session).calls > 0);
     assert!(lane.lane_loop.busy_ns > 0);
+    // The send outside the lock is a figure next to the hold (round 4).
+    assert!(lane.stack.send.sends > 0 && lane.stack.send.frames > 0 && lane.stack.send.ns > 0);
+    assert!(first[0].send_max_ns > 0);
     assert!(
         book.of(LockCaller::Pass).hold_ns + book.of(LockCaller::Pass).wait_ns
             <= lane.lane_loop.busy_ns + lane.lane_loop.busy_ns / 2,

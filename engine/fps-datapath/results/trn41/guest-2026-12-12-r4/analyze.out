@@ -1,0 +1,70 @@
+trn41-ab2-b-1/session_rate-90000   hold 3.258 wait 0.748 calls 7.94M passes 7.94M lanecpu 5.67 lockwait 6.10 contended 314k hub 0.81 send n/a
+   done 90023 failed 0 worker slices/session 3.04 hub slices/session 0.2944 longest pass 7370 us longest pass hold 4072 us
+   wait/hold by kind pass 0.75/3.26 accept 0.66/0.02 connect 1.17/0.03 session 3.52/0.09 monitor 0.00/0.00
+   client n 8552197 mean 636 p50 497 p99 2544 p999 4528
+     client seconds <85% 0 <50% 0 lowest [78492, 79091, 89343, 89446, 89453] median 90047
+   server n 8552145 mean 367 p50 256 p99 1951 p999 3686
+     server seconds <85% 0 <50% 0 lowest [89368, 89432, 89440, 89470, 89482] median 90066
+trn41-ab2-b-2/session_rate-90000   hold 3.365 wait 0.823 calls 7.46M passes 7.46M lanecpu 5.62 lockwait 6.47 contended 322k hub 0.83 send n/a
+   done 90023 failed 0 worker slices/session 3.04 hub slices/session 0.2852 longest pass 3910 us longest pass hold 3860 us
+   wait/hold by kind pass 0.82/3.37 accept 0.68/0.02 connect 1.23/0.03 session 3.73/0.10 monitor 0.00/0.00
+   client n 8552163 mean 646 p50 515 p99 2584 p999 4042
+     client seconds <85% 0 <50% 0 lowest [78722, 78783, 79073, 79101, 89371] median 90030
+   server n 8552180 mean 375 p50 268 p99 1990 p999 3644
+     server seconds <85% 0 <50% 0 lowest [89346, 89407, 89444, 89475, 89478] median 90050
+trn41-ab2-b-3/session_rate-90000   hold 3.327 wait 0.773 calls 7.62M passes 7.62M lanecpu 5.65 lockwait 6.32 contended 318k hub 0.83 send n/a
+   done 90023 failed 0 worker slices/session 3.02 hub slices/session 0.2863 longest pass 3940 us longest pass hold 2539 us
+   wait/hold by kind pass 0.77/3.33 accept 0.67/0.02 connect 1.21/0.03 session 3.66/0.09 monitor 0.00/0.00
+   client n 8552207 mean 643 p50 515 p99 2532 p999 4002
+     client seconds <85% 1 <50% 0 lowest [67975, 78698, 79176, 79507, 89396] median 90029
+   server n 8552212 mean 374 p50 266 p99 1963 p999 3604
+     server seconds <85% 0 <50% 0 lowest [89370, 89380, 89448, 89502, 89510] median 90054
+trn41-ab2-c-1/session_rate-90000   hold 1.965 wait 0.229 calls 9.20M passes 8.71M lanecpu 5.84 lockwait 2.95 contended 287k hub 0.57 send n/a
+   done 90143 failed 0 worker slices/session 3.12 hub slices/session 0.3625 longest pass 10101 us longest pass hold 4470 us
+   wait/hold by kind pass 0.23/1.97 accept 0.41/0.02 connect 0.67/0.03 session 1.65/0.08 monitor 0.00/0.00
+   client n 8563583 mean 588 p50 426 p99 2672 p999 8180
+     client seconds <85% 14 <50% 4 lowest [22329, 22467, 44879, 45010, 45051] median 90101
+   server n 8552218 mean 318 p50 199 p99 1989 p999 5000
+     server seconds <85% 0 <50% 0 lowest [89336, 89341, 89417, 89463, 89495] median 90061
+trn41-ab2-c-100k/session_rate-100000 hold 2.169 wait 0.267 calls 8.31M passes 7.81M lanecpu 5.76 lockwait 3.58 contended 309k hub 0.66 send n/a
+   done 100032 failed 0 worker slices/session 2.92 hub slices/session 0.3210 longest pass 8273 us longest pass hold 2517 us
+   wait/hold by kind pass 0.27/2.17 accept 0.47/0.02 connect 0.80/0.03 session 2.03/0.10 monitor 0.00/0.00
+   client n 4301362 mean 649 p50 493 p99 2792 p999 5340
+     client seconds <85% 2 <50% 0 lowest [62359, 75358, 87013, 87443, 87597] median 100103
+   server n 4301317 mean 344 p50 231 p99 2072 p999 3802
+     server seconds <85% 0 <50% 0 lowest [99403, 99516, 99589, 99620, 99621] median 100040
+trn41-ab2-c-100k/session_rate-100000.r2 hold 2.151 wait 0.255 calls 8.42M passes 7.92M lanecpu 5.77 lockwait 3.54 contended 303k hub 0.66 send n/a
+   done 100031 failed 0 worker slices/session 2.94 hub slices/session 0.3241 longest pass 7788 us longest pass hold 2858 us
+   wait/hold by kind pass 0.26/2.15 accept 0.47/0.02 connect 0.80/0.03 session 2.02/0.10 monitor 0.00/0.00
+   client n 4301347 mean 638 p50 494 p99 2698 p999 4152
+     client seconds <85% 4 <50% 1 lowest [49863, 62379, 62600, 75147, 87178] median 100075
+   server n 4301270 mean 340 p50 231 p99 2019 p999 3494
+     server seconds <85% 0 <50% 0 lowest [99348, 99458, 99536, 99551, 99558] median 100074
+trn41-ab2-c-100k/session_rate-100000.r3 hold 2.230 wait 0.310 calls 8.03M passes 7.52M lanecpu 5.70 lockwait 3.81 contended 326k hub 0.69 send n/a
+   done 100032 failed 0 worker slices/session 2.88 hub slices/session 0.3130 longest pass 6749 us longest pass hold 4062 us
+   wait/hold by kind pass 0.31/2.23 accept 0.50/0.02 connect 0.84/0.04 session 2.17/0.11 monitor 0.00/0.00
+   client n 4301356 mean 655 p50 511 p99 2714 p999 4192
+     client seconds <85% 1 <50% 0 lowest [75031, 87071, 87294, 87508, 99329] median 100125
+   server n 4301283 mean 348 p50 239 p99 1999 p999 3540
+     server seconds <85% 0 <50% 0 lowest [99354, 99528, 99574, 99589, 99611] median 100060
+trn41-ab2-c-2/session_rate-90000   hold 1.978 wait 0.242 calls 9.26M passes 8.76M lanecpu 5.83 lockwait 3.02 contended 298k hub 0.58 send n/a
+   done 90023 failed 0 worker slices/session 3.12 hub slices/session 0.3624 longest pass 6767 us longest pass hold 2822 us
+   wait/hold by kind pass 0.24/1.98 accept 0.41/0.02 connect 0.67/0.03 session 1.69/0.09 monitor 0.00/0.00
+   client n 8552205 mean 560 p50 426 p99 2390 p999 3780
+     client seconds <85% 0 <50% 0 lowest [78302, 78409, 78473, 78477, 78478] median 90100
+   server n 8552161 mean 300 p50 199 p99 1807 p999 3204
+     server seconds <85% 0 <50% 0 lowest [89336, 89452, 89455, 89498, 89500] median 90067
+trn41-ab2-c-3/session_rate-90000   hold 1.964 wait 0.225 calls 9.41M passes 8.91M lanecpu 5.84 lockwait 2.94 contended 291k hub 0.57 send n/a
+   done 90024 failed 0 worker slices/session 3.14 hub slices/session 0.3636 longest pass 5755 us longest pass hold 3311 us
+   wait/hold by kind pass 0.23/1.96 accept 0.40/0.02 connect 0.66/0.03 session 1.65/0.09 monitor 0.00/0.00
+   client n 8552302 mean 555 p50 422 p99 2362 p999 3728
+     client seconds <85% 0 <50% 0 lowest [78436, 78487, 78521, 78546, 78633] median 90067
+   server n 8552172 mean 298 p50 198 p99 1793 p999 3178
+     server seconds <85% 0 <50% 0 lowest [89302, 89394, 89449, 89452, 89546] median 90066
+trn41-r4-head-120/session_rate-90000 hold 1.990 wait 0.235 calls 9.36M passes 8.86M lanecpu 5.82 lockwait 3.00 contended 285k hub 0.58 send 1.071
+   done 90024 failed 0 worker slices/session 3.11 hub slices/session 0.3586 longest pass 20722 us longest pass hold 4372 us
+   wait/hold by kind pass 0.23/1.99 accept 0.41/0.02 connect 0.68/0.03 session 1.67/0.09 monitor 0.00/0.00
+   client n 8552239 mean 598 p50 432 p99 2644 p999 9144
+     client seconds <85% 0 <50% 0 lowest [78677, 78815, 78892, 79078, 79377] median 90040
+   server n 8552251 mean 324 p50 202 p99 1957 p999 5036
+     server seconds <85% 0 <50% 0 lowest [89330, 89435, 89470, 89489, 89491] median 90048
