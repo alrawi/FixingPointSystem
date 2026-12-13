@@ -55,7 +55,10 @@ fn an_idle_lane_sleeps_after_the_default_spin() {
     // and every later empty pass slept.
     assert_eq!(busy, 0, "an idle lane had busy passes");
     assert_eq!(spins, spin, "spun {spins} of {spin}");
-    assert_eq!(spin, 64, "the default lane spins 64 empty passes before it sleeps");
+    assert_eq!(
+        spin, 64,
+        "the default lane spins 64 empty passes before it sleeps"
+    );
 }
 
 #[test]
