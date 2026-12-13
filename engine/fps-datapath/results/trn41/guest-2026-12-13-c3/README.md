@@ -40,7 +40,16 @@ Read from the `stack second` lines, seconds 20 to 115:
 | p-3 | 6,029 | 0.31M | 1.646 | 5.811 | 1.135 | 1.712 | 0.292 |
 | c-3 | 7,089 | 0.32M | 1.707 | 5.684 | 1.356 | 1.906 | 0.293 |
 
-With change 3 the lanes sleep 13–18% more often, and the workers wait 15–20% longer on a run queue (server) and 9–11% (client). The spin budget counts passes (`engine/fps-datapath/src/lib.rs`, 256 by default), and an empty pass is now cheaper, so the lane spins for less time before it sleeps; a sleeping lane is away from its queues, and its wake-ups contend with the workers for the 8 vCPU. This is the vetting's reading and is checked by a diagnostic run with `--agent-flag lane-spin-passes=352` (results to follow).
+With change 3 the lanes sleep 13–18% more often, and the workers wait 15–20% longer on a run queue (server) and 9–11% (client). The spin budget counts passes (`engine/fps-datapath/src/lib.rs`, 256 by default), and an empty pass is now cheaper, so the lane spins for less time before it sleeps; a sleeping lane is away from its queues, and its wake-ups contend with the workers for the 8 vCPU. This was the vetting's first reading. A diagnostic run refutes it:
+
+**Diagnostic, not a result** (a second guest session, 06:27–07:00 UTC, three alternating pairs of 120 s at 90,000, the parent with no flag against change 3 with `--agent-flag lane-spin-passes=352`, 0 failed; results on the guest in `~/res-c3s/`):
+
+| Arm | Pass hold | Lane passes | Lane sleeps/s | Lane CPU | Server / client worker run-queue wait | Client mean / p50 / p99 / p99.9 | Server mean / p50 / p99 |
+|---|---|---|---|---|---|---|---|
+| parent | 2.04–2.08 | 8.4M–9.0M | 5,675–6,212 | 5.82–5.83 | 1.13–1.16 / 1.71–1.75 | 573–582 / 437–448 / 2358–2456 / 3754–3844 | 306–312 / 204–210 / 1743–1849 |
+| change 3, spin 352 | 1.34–1.36 | 11.7M–12.0M | 5,275–5,412 | 5.82 | 1.22–1.32 / 1.88–1.95 | 649–662 / 476–490 / 2780–3038 / 4212–5000 | 353–361 / 224–228 / 2120–2290 |
+
+With a larger spin budget the lanes sleep less often than the parent's and use the same CPU, yet the sessions are slower still (client mean +13%, p99 +17–24%), and the workers still wait about 15% longer on a run queue. Lane sleeps are not the cause; the cause is open.
 
 ## Low seconds
 

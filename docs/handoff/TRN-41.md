@@ -5,7 +5,7 @@
 | Issue | #774 |
 | Branch | `wp/TRN-41-c3` (round 4, change 3, built on change 2 at 53b53d87; main merged in after #793) |
 | Pull request | #798 (round 4, change 3; change 2: #793, merged 2026-12-13; round 3: #790; rounds 1 and 2: #777) |
-| Status | on hold by the vetting of 2026-12-13 (PR #798, round 4, change 3: a pass receives without the stack lock, and an empty pass takes none; measured on the guest on 2026-12-13, `engine/fps-datapath/results/trn41/guest-2026-12-13-c3/`: the lock targets are met and the client p99 is 7% and 9% above the parent in two of three pairs; next a change 3b, a spin budget in time; the package stays open) |
+| Status | on hold by the vetting of 2026-12-13 (PR #798, round 4, change 3: a pass receives without the stack lock, and an empty pass takes none; measured on the guest on 2026-12-13, `engine/fps-datapath/results/trn41/guest-2026-12-13-c3/`: the lock targets are met and the client p99 is 7% and 9% above the parent in two of three pairs; a diagnostic with a larger spin budget made the sessions slower still, so the cause is open; the package stays open) |
 | Progress | 100% of the code of round 4 change 3 (the package is at 75%) |
 | Current holder | claude-c3a7f1 (card 7661554880 on #774) |
 | Last verified commit | 05e51b80 (CI green) |
