@@ -314,7 +314,7 @@ pub struct DatapathConfig {
     pub own: OwnConfig,
     /// How long a connect may take before it fails.
     pub connect_timeout: Duration,
-    /// Empty passes that a lane thread spins before it sleeps (32 by default;
+    /// Empty passes that a lane thread spins before it sleeps (64 by default;
     /// it was 256 before TRN-41 round 4, step 2).
     pub spin_passes: u32,
     /// How long a lane thread sleeps after the spin. This bounds the added
@@ -359,14 +359,14 @@ pub struct DatapathConfig {
 }
 
 impl Default for DatapathConfig {
-    /// The default stack, a connect timeout of 10 seconds, 32 spin passes (TRN-41 round 4),
+    /// The default stack, a connect timeout of 10 seconds, 64 spin passes (TRN-41 round 4),
     /// a sleep of 30 microseconds, the name `fps-dp`, no hooks, the default
     /// UDP layer, and no next hop resolution.
     fn default() -> Self {
         Self {
             own: OwnConfig::default(),
             connect_timeout: Duration::from_secs(10),
-            spin_passes: 32,
+            spin_passes: 64,
             idle_sleep: Duration::from_micros(30),
             name: "fps-dp".to_owned(),
             hooks: None,

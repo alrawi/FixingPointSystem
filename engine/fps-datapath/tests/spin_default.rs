@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The spin of a lane thread (TRN-41 round 4, step 2): the default is 32 empty
+//! The spin of a lane thread (TRN-41 round 4, step 2): the default is 64 empty
 //! passes, and a lane with nothing to do sleeps after exactly that many. No
 //! root: the lane runs on memory ports.
 
@@ -42,8 +42,8 @@ fn spun(config: DatapathConfig, sleeps: u64) -> (u64, u64) {
 }
 
 #[test]
-fn the_default_is_32_spin_passes() {
-    assert_eq!(DatapathConfig::default().spin_passes, 32);
+fn the_default_is_64_spin_passes() {
+    assert_eq!(DatapathConfig::default().spin_passes, 64);
 }
 
 #[test]
@@ -51,17 +51,11 @@ fn an_idle_lane_sleeps_after_the_default_spin() {
     let config = DatapathConfig::default();
     let spin = u64::from(config.spin_passes);
     let (spins, busy) = spun(config, 50);
-    // A lane that had no busy pass spun once, exactly `spin` passes. A busy
-    // pass restarts the spin, so each one can add at most `spin` more.
-    assert!(spins >= spin, "spun {spins} of {spin}");
-    assert!(
-        spins <= spin * (busy + 1),
-        "spun {spins}, more than {spin} per run of empty passes ({busy} busy passes)"
-    );
-    assert!(
-        spins <= 32 * (busy + 1),
-        "the default lane spins at most 32 empty passes before it sleeps"
-    );
+    // An idle lane has no busy pass, so it spun once, exactly `spin` passes,
+    // and every later empty pass slept.
+    assert_eq!(busy, 0, "an idle lane had busy passes");
+    assert_eq!(spins, spin, "spun {spins} of {spin}");
+    assert_eq!(spin, 64, "the default lane spins 64 empty passes before it sleeps");
 }
 
 #[test]
@@ -71,5 +65,6 @@ fn a_set_spin_is_the_number_of_passes_before_the_sleep() {
         ..DatapathConfig::default()
     };
     let (spins, busy) = spun(config, 20);
-    assert!((7..=7 * (busy + 1)).contains(&spins), "{spins} {busy}");
+    assert_eq!(busy, 0, "an idle lane had busy passes");
+    assert_eq!(spins, 7, "{spins} {busy}");
 }

@@ -633,11 +633,11 @@ mod tests {
     #[test]
     fn each_measurement_flag_sets_its_one_field() {
         let base = fps_agent::backend::Tuning::default();
-        let t = run_args(&["--lane-spin-passes", "64"]).unwrap().tuning;
+        let t = run_args(&["--lane-spin-passes", "128"]).unwrap().tuning;
         assert_eq!(
             t,
             fps_agent::backend::Tuning {
-                lane_spin_passes: 64,
+                lane_spin_passes: 128,
                 ..base.clone()
             }
         );
