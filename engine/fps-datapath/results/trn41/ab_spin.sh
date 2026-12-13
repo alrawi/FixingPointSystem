@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# TRN-41 round 4, step 2: the spin default 32 against its parent, on the guest,
+# TRN-41 round 4, step 2: the spin default (64; 32 in the first version) against its parent, on the guest,
 # in one session, with the steal sampler running and no agent flag on either arm.
 #
 #   ab_spin.sh pairs PARENT_AGENT HEAD_AGENT OUTDIR
