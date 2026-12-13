@@ -2281,7 +2281,7 @@ mod tests {
         let tuning = Tuning::default();
         assert!(tuning.is_default());
         // The values of main, written out.
-        assert_eq!(tuning.lane_spin_passes, 256);
+        assert_eq!(tuning.lane_spin_passes, 32);
         assert_eq!(tuning.lane_idle_sleep_us, 30);
         assert_eq!(tuning.tcp_backlog, 4096);
         assert_eq!(tuning.tcp_rto_ms, 200);
@@ -2308,7 +2308,7 @@ mod tests {
             assert_eq!(now.own.backlog, 4096);
             assert_eq!(now.own.rto_us, 200_000);
             assert_eq!(now.own.min_rto_us, 200_000);
-            assert_eq!(now.spin_passes, 256);
+            assert_eq!(now.spin_passes, 32);
             assert_eq!(now.idle_sleep, Duration::from_micros(30));
         }
 
@@ -2347,10 +2347,10 @@ mod tests {
             datapath_config(&pools, own.clone(), 7, &t)
         };
 
-        let c = with(&|t| t.lane_spin_passes = 32);
-        assert_eq!(c.spin_passes, 32);
+        let c = with(&|t| t.lane_spin_passes = 64);
+        assert_eq!(c.spin_passes, 64);
         let mut expect = base.clone();
-        expect.spin_passes = 32;
+        expect.spin_passes = 64;
         assert_eq!(format!("{c:?}"), format!("{expect:?}"));
         assert_eq!(c.own, base.own);
 
@@ -2446,16 +2446,16 @@ mod tests {
     fn the_start_line_lists_the_values_in_force() {
         assert_eq!(
             Tuning::default().line(),
-            "stack settings lane_spin_passes 256 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
+            "stack settings lane_spin_passes 32 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
         );
         let t = Tuning {
-            lane_spin_passes: 32,
+            lane_spin_passes: 64,
             lanes: 6,
             ..Tuning::default()
         };
         assert_eq!(
             t.line(),
-            "stack settings lane_spin_passes 32 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 6 diagnostic 1"
+            "stack settings lane_spin_passes 64 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 6 diagnostic 1"
         );
     }
 }
