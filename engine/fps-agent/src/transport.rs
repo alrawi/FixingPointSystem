@@ -110,14 +110,14 @@ pub struct HubStats {
     reset_no_call: AtomicU64,
     queue_depth_max: AtomicU64,
     lag_max_us: AtomicU64,
-    /// The time of the first timer delay above [`FIRST_LAG_US`], in
-    /// microseconds of `CLOCK_MONOTONIC` (0: never). Set once.
+    /// The time of the first timer delay above [`FIRST_LAG_US`] since the last
+    /// read of the second, in microseconds of `CLOCK_MONOTONIC` (0: none).
     first_lag_us: AtomicU64,
 }
 
-/// A timer delay of the hub above this many microseconds is its first slow
-/// event (TRN-41 round 4, step 1).
-pub const FIRST_LAG_US: u64 = 5_000;
+/// A timer delay of the hub above this many microseconds is the first long
+/// delay of its second (TRN-41 round 4, follow-up to step 1).
+pub const FIRST_LAG_US: u64 = 10_000;
 
 /// The hub figures of one second, from [`DatapathTransport::take_hub_figures`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -139,9 +139,10 @@ pub struct HubFigures {
     /// The time that the hub runtime spent in tasks, in nanoseconds, since the
     /// start.
     pub busy_ns: u64,
-    /// The time of the first timer delay above 5 ms, in microseconds of
-    /// `CLOCK_MONOTONIC`, which the stacks' first event times share (0:
-    /// never). It does not move once set (TRN-41 round 4).
+    /// The time of the first timer delay above 10 ms in the second, in
+    /// microseconds of `CLOCK_MONOTONIC`, which the stacks' first event times
+    /// share (0: none in the second). The read of the second takes it
+    /// (TRN-41 round 4).
     pub first_lag_us: u64,
 }
 
@@ -164,10 +165,13 @@ impl HubStats {
             .fetch_max(depth as u64, Ordering::Relaxed);
     }
 
-    fn take(&self) -> (u64, u64) {
+    /// The deepest queue, the largest delay, and the time of the first long
+    /// delay since the last call, which starts the next second.
+    fn take(&self) -> (u64, u64, u64) {
         (
             self.queue_depth_max.swap(0, Ordering::Relaxed),
             self.lag_max_us.swap(0, Ordering::Relaxed),
+            self.first_lag_us.swap(0, Ordering::Relaxed),
         )
     }
 }
@@ -804,20 +808,20 @@ impl DatapathTransport {
     }
 
     /// The figures of the hub (AGT-32): the totals since the start, the
-    /// busy time of the hub runtime, and the two maxima of the second that
-    /// ended now. Each call starts a new second for the maxima, so one caller
+    /// busy time of the hub runtime, and the two maxima and the first long
+    /// delay of the second that ended now. Each call starts a new second for the maxima, so one caller
     /// reads it once a second.
     #[must_use]
     pub fn take_hub_figures(&self) -> HubFigures {
         let stats = &self.inner.stats;
-        let (queue_depth_max, lag_max_us) = stats.take();
+        let (queue_depth_max, lag_max_us, first_lag_us) = stats.take();
         HubFigures {
             routed: stats.routed.load(Ordering::Relaxed),
             reset_queue_full: stats.reset_queue_full.load(Ordering::Relaxed),
             reset_no_call: stats.reset_no_call.load(Ordering::Relaxed),
             queue_depth_max,
             lag_max_us,
-            first_lag_us: stats.first_lag_us.load(Ordering::Relaxed),
+            first_lag_us,
             busy_ns: u64::try_from(
                 self.inner
                     .handle
@@ -1314,29 +1318,52 @@ mod tests {
         )
     }
 
-    /// TRN-41 round 4: the first timer delay above 5 ms of the hub is noted
-    /// once, on the clock of the stacks' first event times.
+    /// TRN-41 round 4: the first timer delay above 10 ms of the hub is noted
+    /// once in a second, on the clock of the stacks' first event times. The
+    /// delays are given, so no sleep decides the edge.
     #[test]
-    fn the_first_hub_timer_delay_above_5_ms_is_noted_once() {
+    fn the_first_hub_timer_delay_above_10_ms_is_noted_once_in_a_second() {
+        assert_eq!(FIRST_LAG_US, 10_000);
         let stats = HubStats::default();
-        stats.lag(5_000);
-        assert_eq!(
-            stats.first_lag_us.load(Ordering::Relaxed),
-            0,
-            "5 ms is not above"
-        );
+        stats.lag(9_999);
+        stats.lag(10_000);
+        assert_eq!(stats.take().2, 0, "10 ms is not above");
         let before = fps_datapath::monotonic_us();
-        stats.lag(6_000);
-        let first = stats.first_lag_us.load(Ordering::Relaxed);
-        assert!(first >= before);
+        stats.lag(10_001);
+        let after = fps_datapath::monotonic_us();
         std::thread::sleep(Duration::from_millis(2));
         stats.lag(90_000);
-        assert_eq!(stats.first_lag_us.load(Ordering::Relaxed), first);
         assert_eq!(stats.lag_max_us.load(Ordering::Relaxed), 90_000);
+        let (_, lag_max, first) = stats.take();
+        assert_eq!(lag_max, 90_000);
+        assert!(
+            (before..=after).contains(&first),
+            "the first delay sets it, the later one does not: {before} {first} {after}"
+        );
+    }
+
+    /// The first delay resets each second: one of second 1 is reported by the
+    /// read that ends it and not by the next, and one of second 2 is reported
+    /// by the read of second 2.
+    #[test]
+    fn the_first_hub_delay_resets_each_second() {
+        let stats = HubStats::default();
+        stats.lag(20_000);
+        let (_, _, one) = stats.take();
+        assert!(one > 0);
+        stats.lag(3_000);
+        assert_eq!(stats.take().2, 0, "second 1's delay is not in second 2");
+        stats.lag(30_000);
+        let (_, lag, two) = stats.take();
+        assert!(two >= one);
+        assert_eq!(lag, 30_000);
+        assert_eq!(stats.take(), (0, 0, 0));
     }
 
     /// The same through the task that measures it: a task that blocks the
-    /// thread of the hub runtime for 30 ms delays its timer.
+    /// thread of the hub runtime for 40 ms delays its timer by about 39 ms. The
+    /// test asserts what a block must cause, and not that nothing was late
+    /// before it, which a loaded machine could break.
     #[test]
     fn a_task_that_blocks_the_hub_thread_sets_the_first_delay() {
         let stats = Arc::new(HubStats::default());
@@ -1344,19 +1371,16 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
+        let before = fps_datapath::monotonic_us();
         rt.block_on(async {
             tokio::spawn(measure_lag(Arc::clone(&stats)));
             tokio::time::sleep(Duration::from_millis(20)).await;
-            assert_eq!(
-                stats.first_lag_us.load(Ordering::Relaxed),
-                0,
-                "no delay yet"
-            );
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(40));
             tokio::time::sleep(Duration::from_millis(20)).await;
         });
-        assert!(stats.first_lag_us.load(Ordering::Relaxed) > 0);
-        assert!(stats.lag_max_us.load(Ordering::Relaxed) >= 20_000);
+        let (_, lag_max, first) = stats.take();
+        assert!(first >= before, "{first} {before}");
+        assert!(lag_max >= 20_000, "{lag_max}");
     }
 
     #[test]
@@ -1449,7 +1473,7 @@ mod tests {
             .expect("the task ran");
         // Let the timer task run once after the stall.
         std::thread::sleep(Duration::from_millis(50));
-        let (_, lag_us) = stats.take();
+        let (_, lag_us, _) = stats.take();
         assert!(lag_us >= 40_000, "lag {lag_us} us after a 50 ms stall");
         assert!(lag_us < 2_000_000, "lag {lag_us} us");
         std::thread::sleep(Duration::from_millis(100));
