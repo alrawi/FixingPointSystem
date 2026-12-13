@@ -117,7 +117,7 @@ use tokio::sync::Notify;
 
 use crate::clock::{Clock, MonotonicClock};
 
-use host::{Host, HostCounters, NO_DEADLINE};
+use host::{Host, HostCounters};
 pub use host::{HostSizes, HostState};
 pub use leases::{BoardError, Follower, LeaseBoard, Leases, Snapshot};
 pub use lockstat::{
@@ -627,28 +627,13 @@ struct Inner {
     /// Who waited for this lock and who held it (TRN-41). It lives inside the
     /// lock, so the holder updates it with plain integers.
     locks: LockLedger,
-    /// The hosts that this hold of the lock reached through
-    /// [`Inner::endpoint`]: bit 0 the client, bit 1 the server. The end of a
-    /// call reads the change flags of these hosts only, and none when the
-    /// call reached no host (TRN-41 round 4, change 3b).
-    touched: u8,
-    /// The full recomputations of the cache of [`Wake`] ([`Inner::publish`]),
-    /// which only the pass makes. Tests count them.
-    #[cfg(test)]
-    publish_scans: u64,
 }
 
 impl Inner {
     fn endpoint(&mut self, side: Side) -> &mut Host {
         match side {
-            Side::Client => {
-                self.touched |= TOUCHED_CLIENT;
-                &mut self.client.host
-            }
-            Side::Server => {
-                self.touched |= TOUCHED_SERVER;
-                &mut self.server.host
-            }
+            Side::Client => &mut self.client.host,
+            Side::Server => &mut self.server.host,
         }
     }
 
@@ -742,25 +727,11 @@ impl Inner {
             || !self.server.host.out.queue.is_empty()
     }
 
-    /// True when this hold of the lock marked a connection dirty or queued a
-    /// frame in a host that it reached. It reads two flags of each such host
-    /// and scans nothing.
-    fn work_changed(&self) -> bool {
-        (self.touched & TOUCHED_CLIENT != 0 && self.client.host.work_changed())
-            || (self.touched & TOUCHED_SERVER != 0 && self.server.host.work_changed())
-    }
-
-    /// The pass writes what it needs to know without the lock into `wake`,
-    /// from the hosts, before it releases the lock: whether a host holds work,
-    /// and the earliest deadline of the timers. This is the one scan of the
-    /// hosts at an unlock, and only the pass makes it (TRN-41 round 4, change
-    /// 3b). The cache is that of the last unlock of a pass, plus what the
-    /// calls since then published with [`Inner::publish_changes`].
-    fn publish(&mut self, wake: &Wake) {
-        #[cfg(test)]
-        {
-            self.publish_scans += 1;
-        }
+    /// Writes what a pass needs to know without the lock into `wake`. Every
+    /// holder does it before it releases the lock, so the cache is that of the
+    /// last unlock: a call that arms a timer and marks nothing dirty
+    /// (`drop_app` of a session in FIN_WAIT_2) is seen as well.
+    fn publish(&self, wake: &Wake) {
         let work = self.has_work();
         if wake.work.load(Ordering::Relaxed) != work {
             wake.work.store(work, Ordering::Release);
@@ -769,56 +740,15 @@ impl Inner {
         if wake.deadline.load(Ordering::Relaxed) != deadline {
             wake.deadline.store(deadline, Ordering::Release);
         }
-        // The flags are spent: what they told is in the cache now.
-        let _ = self.client.host.take_changes();
-        let _ = self.server.host.take_changes();
-        self.touched = 0;
-    }
-
-    /// A caller other than the pass writes into `wake` only what its call
-    /// changed: `work` when it marked a connection dirty or queued a frame,
-    /// and `deadline` when it armed a timer earlier than the cached one. A
-    /// call that changed nothing reads no host and writes nothing, and a call
-    /// that reached one host reads the flags of that host only, which it has
-    /// just used. A call never clears `work` or raises `deadline`: that is the
-    /// pass's, at its release (TRN-41 round 4, change 3b).
-    fn publish_changes(&mut self, wake: &Wake) {
-        let touched = std::mem::take(&mut self.touched);
-        if touched == 0 {
-            return;
-        }
-        let mut work = false;
-        let mut earliest = NO_DEADLINE;
-        if touched & TOUCHED_CLIENT != 0 {
-            let c = self.client.host.take_changes();
-            work |= c.work;
-            earliest = earliest.min(c.earliest);
-        }
-        if touched & TOUCHED_SERVER != 0 {
-            let c = self.server.host.take_changes();
-            work |= c.work;
-            earliest = earliest.min(c.earliest);
-        }
-        if work && !wake.work.load(Ordering::Relaxed) {
-            wake.work.store(true, Ordering::Release);
-        }
-        if earliest < wake.deadline.load(Ordering::Relaxed) {
-            wake.deadline.store(earliest, Ordering::Release);
-        }
     }
 }
 
-/// The bits of [`Inner::touched`].
-const TOUCHED_CLIENT: u8 = 1;
-const TOUCHED_SERVER: u8 = 2;
+/// The value of [`Wake::deadline`] when no timer is armed.
+const NO_DEADLINE: i64 = i64::MAX;
 
 /// What the pumping thread reads without the stack lock to decide whether a
 /// pass needs it (TRN-41). Both fields are written under the lock, by the
-/// holder, before it releases it. The pass recomputes both from the hosts
-/// ([`Inner::publish`]); every other caller adds only what its call changed:
-/// `work` when it marked a connection dirty or queued a frame, and `deadline`
-/// when it armed a timer earlier than the cached one
-/// ([`Inner::publish_changes`], round 4 change 3b).
+/// holder, before it releases it ([`Inner::publish`]).
 struct Wake {
     /// Set when a call left work for the hosts: dirty connections, or frames
     /// in the queue of a host.
@@ -920,14 +850,8 @@ impl Drop for Held<'_> {
             self.guard.locks.held(self.caller, hold);
         }
         // The guard is released after this, so the cache that the pumping
-        // thread reads has what the last holder changed. The pass recomputes
-        // it from the hosts, and every other caller adds what its call
-        // changed (TRN-41 round 4, change 3b).
-        if self.caller == LockCaller::Pass {
-            self.guard.publish(self.wake);
-        } else {
-            self.guard.publish_changes(self.wake);
-        }
+        // thread reads is that of the last holder.
+        self.guard.publish(self.wake);
     }
 }
 
@@ -977,16 +901,9 @@ impl Shared {
         self.clock.now_micros()
     }
 
-    /// Wakes the driver when the last operation left work for it. The work is
-    /// stored in the cache of the pass first: the lock is released after the
-    /// notification, so the cache that the woken driver reads would still be
-    /// that of an earlier unlock, and a pass that found it empty would go back
-    /// to sleep with the work waiting (drive mode). The call reads the flags
-    /// of the hosts that it reached and scans nothing (TRN-41 round 4,
-    /// change 3b).
+    /// Wakes the driver when the last operation left work for it.
     fn kick(&self, inner: &Inner) {
-        if inner.work_changed() {
-            self.wake.work.store(true, Ordering::Release);
+        if inner.has_work() {
             self.work.notify_one();
         }
     }
@@ -1097,9 +1014,6 @@ impl OwnStack {
                     connects: 0,
                     passes: 0,
                     locks: LockLedger::default(),
-                    touched: 0,
-                    #[cfg(test)]
-                    publish_scans: 0,
                 }),
                 links: Mutex::new(LinkLane {
                     client,
@@ -1920,11 +1834,6 @@ mod tests {
         (stack, client, server)
     }
 
-    /// The scans of the hosts that the pass made at its unlocks.
-    fn publish_scans(stack: &OwnStack) -> u64 {
-        stack.shared.lock(LockCaller::Monitor).publish_scans
-    }
-
     /// What the pass reads without the lock.
     fn cache(stack: &OwnStack) -> (bool, Option<i64>) {
         (
@@ -1937,124 +1846,6 @@ mod tests {
     fn hosts_say(stack: &OwnStack) -> (bool, Option<i64>) {
         let inner = stack.shared.lock(LockCaller::Monitor);
         (inner.has_work(), inner.next_deadline())
-    }
-
-    /// TRN-41, round 4 change 3b: a call that changes nothing does not scan
-    /// the hosts and does not write the cache of the pass. The pass does scan:
-    /// the counter is the proof that it counts.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_session_call_that_changes_nothing_scans_no_host() {
-        let clock = Arc::new(crate::clock::ManualClock::new());
-        let (stack, mut client, mut server) = quiet_pair(&clock).await;
-        let scans = publish_scans(&stack);
-        assert!(scans > 0, "the passes that moved the handshake scanned");
-        let before = cache(&stack);
-        assert_eq!(
-            before.0,
-            hosts_say(&stack).0,
-            "the cache is that of the hosts"
-        );
-
-        let mut cx = Context::from_waker(std::task::Waker::noop());
-        let mut bytes = [0u8; 64];
-        for session in [&mut client, &mut server] {
-            let mut buf = ReadBuf::new(&mut bytes);
-            assert!(
-                Pin::new(&mut *session)
-                    .poll_read(&mut cx, &mut buf)
-                    .is_pending(),
-                "nothing to read"
-            );
-        }
-        let _ = stack.stats();
-        let _ = stack.state();
-        assert_eq!(publish_scans(&stack), scans, "no call scanned a host");
-        assert_eq!(cache(&stack), before, "and none wrote the cache");
-
-        // A pass that takes the lock does scan.
-        let calls = stack.stats().locks.of(LockCaller::Pass).calls;
-        let mut session = Pin::new(&mut client);
-        assert!(session.as_mut().poll_write(&mut cx, b"x").is_ready());
-        assert!(stack.pump());
-        assert!(stack.stats().locks.of(LockCaller::Pass).calls > calls);
-        assert!(publish_scans(&stack) > scans, "the pass scanned");
-    }
-
-    /// TRN-41, round 4 change 3b: a call that marks a connection dirty sets
-    /// `work`, with no scan of the hosts, and the pass clears it at its
-    /// release.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_call_that_marks_a_connection_dirty_sets_work_without_a_scan() {
-        let clock = Arc::new(crate::clock::ManualClock::new());
-        let (stack, client, _server) = quiet_pair(&clock).await;
-        assert!(!cache(&stack).0);
-        let scans = publish_scans(&stack);
-        let cx = Context::from_waker(std::task::Waker::noop());
-        // The call goes to the host directly and no `kick` follows it, so the
-        // cache is written by the end of the hold and by nothing else.
-        let (id, gen) = client.handle.expect("a handle");
-        {
-            let mut held = stack.shared.lock(LockCaller::Session);
-            let wrote = held
-                .endpoint(Side::Client)
-                .write(id, gen, b"hello", cx.waker());
-            assert!(matches!(wrote, Some(Ok(5))), "{wrote:?}");
-            assert!(!cache(&stack).0, "not before the hold ends");
-        }
-        assert!(cache(&stack).0, "the write left work for the pass");
-        assert_eq!(publish_scans(&stack), scans, "and scanned no host");
-        assert!(hosts_say(&stack).0);
-        while stack.pump() {}
-        assert!(!cache(&stack).0, "the pass cleared it at its release");
-        assert!(publish_scans(&stack) > scans);
-        assert_eq!(cache(&stack).0, hosts_say(&stack).0);
-    }
-
-    /// TRN-41, round 4 change 3b: a call that arms a timer earlier than the
-    /// cached deadline lowers it, a call that arms a later one leaves it, and
-    /// neither scans a host. Only `drop_app` of a session in FIN_WAIT_2 arms a
-    /// timer in a call (every other timer is armed by the pass), and it arms
-    /// 10 s from the time of the call. The test clock is moved back between
-    /// the calls, so that a later call arms an earlier timer.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_call_that_arms_an_earlier_timer_lowers_the_deadline() {
-        let clock = Arc::new(crate::clock::ManualClock::new());
-        let (stack, a, a_peer) = quiet_pair(&clock).await;
-        let (b, b_peer) = open_pair(&stack).await;
-        let (c, c_peer) = open_pair(&stack).await;
-        // Each client closes its side and its FIN is acknowledged: the client
-        // sessions are in FIN_WAIT_2.
-        let mut cx = Context::from_waker(std::task::Waker::noop());
-        let (mut a, mut b, mut c) = (a, b, c);
-        for session in [&mut a, &mut b, &mut c] {
-            assert!(Pin::new(session).poll_shutdown(&mut cx).is_ready());
-        }
-        for _ in 0..4 {
-            stack.pump();
-        }
-        assert_eq!(stack.state().client.sizes.live, 3);
-        // The timers that the handshakes and the FINs armed fire and go.
-        clock.advance_micros(1_000_000);
-        while stack.pump() {}
-        assert_eq!(hosts_say(&stack).1, None, "no timer is armed");
-        assert_eq!(cache(&stack), hosts_say(&stack));
-        let _peers = (a_peer, b_peer, c_peer);
-        let scans = publish_scans(&stack);
-
-        // At 6 s: the deadline falls from none to 16 s.
-        clock.advance_micros(5_000_000);
-        drop(a);
-        assert_eq!(cache(&stack).1, Some(16_000_000));
-        // At 2 s: 12 s is earlier than 16 s, and the deadline falls to it.
-        clock.advance_micros(-4_000_000);
-        drop(b);
-        assert_eq!(cache(&stack).1, Some(12_000_000), "an earlier timer");
-        // At 10 s: 20 s is later, and the deadline stays.
-        clock.advance_micros(8_000_000);
-        drop(c);
-        assert_eq!(cache(&stack).1, Some(12_000_000), "a later timer");
-        assert_eq!(cache(&stack), hosts_say(&stack), "the cache is the hosts'");
-        assert_eq!(publish_scans(&stack), scans, "no call scanned a host");
     }
 
     /// TRN-41, round 4 change 3 (vetting): an abort and an unlisten queue a
@@ -2077,7 +1868,6 @@ mod tests {
             held.endpoint(Side::Client).abort(id, gen);
             assert!(!held.has_dirty(), "the abort marked nothing dirty");
             assert!(held.has_work(), "and has_work sees the queued reset");
-            assert!(held.work_changed(), "as the flags of the host do");
         }
         assert!(cache(&stack).0, "the end of the hold told the pass");
         assert!(

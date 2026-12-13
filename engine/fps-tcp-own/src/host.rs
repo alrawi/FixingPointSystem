@@ -519,7 +519,7 @@ fn plan_timer(conn: &Conn, now: i64) -> (i64, TimerKind) {
 /// a probe or reordering timer does against a timeout that was armed first.
 fn arm_conn(
     conn: &mut Conn,
-    timers: &mut TimerHeap,
+    timers: &mut BinaryHeap<Reverse<(i64, u32, u32)>>,
     id: u32,
     gen: u32,
     deadline: i64,
@@ -773,9 +773,6 @@ fn note_slow_start(counters: &mut HostCounters, cc: &NewReno) {
 pub struct Out {
     /// The built frames, oldest first.
     pub queue: VecDeque<Vec<u8>>,
-    /// Set when a frame was queued since the last [`Host::take_changes`]
-    /// (TRN-41 round 4, change 3b).
-    pushed: bool,
     station: Station,
     /// The TTL and the SYN option order of the host (TRN-28).
     style: Style,
@@ -826,7 +823,6 @@ impl Out {
             frame.resize(MIN_FRAME_LEN, 0);
         }
         self.queue.push_back(frame);
-        self.pushed = true;
         counters.frames_out += 1;
     }
 }
@@ -845,12 +841,9 @@ pub struct Host {
     table: IntMap<Tuple, u32>,
     listeners: IntMap<u16, Listener>,
     dirty: Vec<u32>,
-    timers: TimerHeap,
+    timers: BinaryHeap<Reverse<(i64, u32, u32)>>,
     /// The times at which paced connections may send again.
-    pace_timers: TimerHeap,
-    /// Set when a call marked a connection dirty since the last
-    /// [`Host::take_changes`] (TRN-41 round 4, change 3b).
-    marked: bool,
+    pace_timers: BinaryHeap<Reverse<(i64, u32, u32)>>,
     next_port: u16,
     /// The offset of the timestamp clock of this host.
     ts_base: u32,
@@ -865,61 +858,6 @@ pub struct Host {
     /// It is not a counter: [`Host::take_first_accept_queue_us`] reads it and
     /// resets it, once a second.
     first_accept_queue_us: u64,
-}
-
-/// The value of a deadline when no timer is armed.
-pub const NO_DEADLINE: i64 = i64::MAX;
-
-/// What the calls under one hold of the stack lock changed for the pass: see
-/// [`Host::take_changes`] (TRN-41 round 4, change 3b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Changes {
-    /// A connection was marked dirty or a frame was queued.
-    pub work: bool,
-    /// The earliest deadline pushed onto a timer heap, or [`NO_DEADLINE`].
-    pub earliest: i64,
-}
-
-/// A min-heap of timers that notes the earliest deadline pushed onto it, so
-/// that the end of a call knows whether it armed an earlier timer without
-/// reading the heap.
-struct TimerHeap {
-    heap: BinaryHeap<Reverse<(i64, u32, u32)>>,
-    /// The earliest deadline pushed since the last
-    /// [`TimerHeap::take_pushed_min`].
-    pushed_min: i64,
-}
-
-impl Default for TimerHeap {
-    fn default() -> Self {
-        Self {
-            heap: BinaryHeap::new(),
-            pushed_min: NO_DEADLINE,
-        }
-    }
-}
-
-impl TimerHeap {
-    fn push(&mut self, timer: Reverse<(i64, u32, u32)>) {
-        self.pushed_min = self.pushed_min.min((timer.0).0);
-        self.heap.push(timer);
-    }
-
-    fn peek(&self) -> Option<&Reverse<(i64, u32, u32)>> {
-        self.heap.peek()
-    }
-
-    fn pop(&mut self) -> Option<Reverse<(i64, u32, u32)>> {
-        self.heap.pop()
-    }
-
-    fn len(&self) -> usize {
-        self.heap.len()
-    }
-
-    fn take_pushed_min(&mut self) -> i64 {
-        std::mem::replace(&mut self.pushed_min, NO_DEADLINE)
-    }
 }
 
 /// The mixing function of the initial sequence number, splitmix64.
@@ -946,14 +884,12 @@ impl Host {
             table: IntMap::default(),
             listeners: IntMap::default(),
             dirty: Vec::new(),
-            timers: TimerHeap::default(),
-            pace_timers: TimerHeap::default(),
-            marked: false,
+            timers: BinaryHeap::new(),
+            pace_timers: BinaryHeap::new(),
             next_port: EPHEMERAL_FIRST,
             ts_base: mix(cfg_secret) as u32,
             out: Out {
                 queue: VecDeque::new(),
-                pushed: false,
                 station,
                 style: Style::DEFAULT,
             },
@@ -1078,27 +1014,6 @@ impl Host {
         !self.dirty.is_empty()
     }
 
-    /// True when a call marked a connection dirty or queued a frame since the
-    /// last [`Host::take_changes`]. It reads two flags and scans nothing.
-    pub fn work_changed(&self) -> bool {
-        self.marked || self.out.pushed
-    }
-
-    /// What the calls since the last call of this method changed for the
-    /// pass, and starts the next period: whether one marked a connection dirty
-    /// or queued a frame, and the earliest deadline that one pushed onto a
-    /// timer heap ([`NO_DEADLINE`] for none). It scans nothing (TRN-41 round
-    /// 4, change 3b).
-    pub fn take_changes(&mut self) -> Changes {
-        Changes {
-            work: std::mem::take(&mut self.marked) | std::mem::take(&mut self.out.pushed),
-            earliest: self
-                .timers
-                .take_pushed_min()
-                .min(self.pace_timers.take_pushed_min()),
-        }
-    }
-
     /// The initial sequence number of a connection, after RFC 6528: a
     /// counter that ticks every 4 microseconds plus a hash of the tuple and a
     /// secret. The hash is a mixing function and not a keyed cryptographic one.
@@ -1147,7 +1062,6 @@ impl Host {
                 conn.dirty = true;
                 self.dirty.push(id);
             }
-            self.marked = true;
         }
     }
 
@@ -1643,7 +1557,6 @@ impl Host {
                 self.counters.arp_replies += 1;
                 self.counters.frames_out += 1;
                 self.out.queue.push_back(reply[..len].to_vec());
-                self.out.pushed = true;
                 return;
             }
             Ok(Received::Ignored) => return,
