@@ -84,13 +84,18 @@ def strip_document(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_key(r: dict[str, Any]) -> tuple[Any, ...]:
-    """What identifies a level of a result document: series, benchmark, level, repeat, workers."""
+    """What identifies a record of a result document.
+
+    Series, benchmark, level, repeat, workers, and the number of a hold run: the
+    hold runs of one level differ only in it.
+    """
     return (
         r.get("series", "vcpu"),
         r["bench"],
         r["level"],
         int(r.get("repeat", 1)),
         r.get("workers"),
+        int(r.get("hold_run", 1)),
     )
 
 

@@ -2965,3 +2965,61 @@ def test_the_1129_af_xdp_run_holds_an_overload_event_by_the_round_5_rule() -> No
     ksrv = parse.server_seconds(server, client, 100_000)
     assert ksrv["seconds"] >= 118 and ksrv["event"] is False
     assert parse.server_seconds(client, client, 100_000)["seconds"] == 0
+
+
+def test_publish_joins_a_document_that_holds_hold_runs() -> None:
+    hold = [
+        dict(steady_run("af_xdp", 90_000, 90_000), hold_run=n, hold_runs=4)
+        for n in range(1, 5)
+    ]
+    host = fake_host()
+    commit = {"provenance": {"commit": "c0ffee"}}
+    runs = [make_run("session_rate", 90_000, "af_xdp", 90_000), *hold]
+    main = report.result_document("af_xdp", host, runs, "t-main", "t", commit)
+    other = [make_run("session_rate", 99_000, "af_xdp", 50_000)]
+    supp = report.result_document("af_xdp", host, other, "t-supp", "t", commit)
+    joined = publish.join_documents(
+        "af_xdp", [(main, Path("main")), (supp, Path("supp"))]
+    )
+    assert len(joined["runs"]) == 6
+    held = report.held_steady(joined["runs"])
+    assert held is not None and held["level"] == 90_000
+    assert len(held["attempts"][0]["runs"]) == 4
+    # A second measurement of a hold run, such as the run of 1,800 s at the held
+    # level, is refused: joined, it would enter the rate of the held level.
+    after = [dict(steady_run("af_xdp", 90_000, 90_000), hold_run=1, hold_runs=1)]
+    again = report.result_document("af_xdp", host, after, "t-after", "t", commit)
+    with pytest.raises(publish.PublishError):
+        publish.join_documents("af_xdp", [(main, Path("m")), (again, Path("a"))])
+
+
+def test_a_held_level_needs_every_planned_run_and_rates_over_all_seconds() -> None:
+    two = [
+        dict(steady_run("af_xdp", 90_000, 90_000), hold_run=n, hold_runs=4)
+        for n in (1, 2)
+    ]
+    held = report.held_steady(two)
+    assert held is not None and held["level"] is None
+    attempt = held["attempts"][0]
+    assert attempt["planned_runs"] == 4 and attempt["passed"] is False
+    full = [
+        dict(steady_run("af_xdp", 90_000, value), hold_run=n, hold_runs=2)
+        for n, value in ((1, 90_000), (2, 84_000))
+    ]
+    full[1]["metrics"]["steady_seconds"] = 600.0
+    both = report.held_steady(full)
+    assert both is not None and both["level"] == 90_000
+    # (90,000 x 120 s + 84,000 x 600 s) / 720 s
+    assert both["achieved"] == pytest.approx(85_000)
+
+
+def test_an_overload_step_passes_only_with_no_guard_refusal_and_no_bad_exit() -> None:
+    run = make_run("session_rate", 90_000, "af_xdp", 90_000)
+    run.update(
+        series="overload", overload_step={"returned": True, "checked": 45, "low": []}
+    )
+    assert report.overload_passed(run) is True
+    assert report.overload_passed(dict(run, memory_bound=True)) is False
+    assert report.overload_passed(dict(run, exit_codes={"both": -9})) is False
+    assert report.overload_passed(dict(run, error="x")) is False
+    assert report.overload_passed(dict(run, overload_step={"returned": False})) is False
