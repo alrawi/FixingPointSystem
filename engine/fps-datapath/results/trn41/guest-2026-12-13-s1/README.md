@@ -1,6 +1,6 @@
-# TRN-41 round 4, step 1: 18 runs of 60 s at 100,000, 2026-12-13 (provisional)
+# TRN-41 round 4, step 1: 18 runs of 60 s at 100,000, 2026-12-13
 
-**Provisional.** The raw run directory (`run/`, the agent logs, the jsonl, the plans, `steal.tsv`) and the build log are not in this commit: the laptop's sign-in was stale when they were to be copied out of the guest. They are on the guest's disk in `~/trn41-s1/` (a second copy in `~/trn41-s1-copy/`). `SHA256SUMS` holds the SHA-256 of every raw file as the run wrote it.
+The raw files are in this directory: `raw/trn41-s1/`, `raw/s1-build.log`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest; the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both. The figures below were computed on the guest from these files, and a spot check from the committed copies (the low-rate run lr1 main of the post-merge session) reproduces them.
 
 One fps-qa06 session, 08:25–09:00 UTC: the head of this PR (a1cbfc26, change 2 and the first event times, no change of behavior), built to `~/tgt-trn41-s1` on the guest's disk, forced AF_XDP, 8 workers, `--levels session_rate=100000 --steady 60 --repeat 18 --max-extensions 0`, no agent flag (the argv of the handoff's Host test, round 4 step 1), with `steal.sh` sampling `/proc/stat` each second.
 
