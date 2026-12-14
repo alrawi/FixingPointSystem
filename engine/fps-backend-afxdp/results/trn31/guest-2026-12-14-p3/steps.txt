@@ -1,0 +1,10 @@
+agent state online
+installed http1
+installed dns
+run run_d5c2a199953abef6c7d6659f
+run state completed after 81s
+{"timestamp":"2026-12-14T16:15:23.030730Z","level":"INFO","fields":{"message":"selected the transport backend","backend":"af_xdp","reason":"AF_XDP is the fastest backend that works","kernel":"7.0.0-44-generic"},"target":"fps_agent"}
+{"timestamp":"2026-12-14T16:15:23.499089Z","level":"INFO","fields":{"message":"bound the AF_XDP queues of a port","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a","backend":"af_xdp","port":"client0","interface":"eth1","xdp_driver_mode":"XDP_MODE_NATIVE"},"target":"fps_agent::run"}
+{"timestamp":"2026-12-14T16:15:23.499138Z","level":"INFO","fields":{"message":"bound the AF_XDP queues of a port","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a","backend":"af_xdp","port":"server0","interface":"eth2","xdp_driver_mode":"XDP_MODE_NATIVE"},"target":"fps_agent::run"}
+{"timestamp":"2026-12-14T16:16:43.717770Z","level":"INFO","fields":{"message":"memory guard: ceiling 720210 session sides of 18 KiB (budget 12659 MiB of 14761 MiB available), peak live 70, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 7961 probes, least available 14678 MiB, process grew 81 MiB at most, refusals waiting 0 at most","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a"},"target":"fps_agent::session"}
+DONE

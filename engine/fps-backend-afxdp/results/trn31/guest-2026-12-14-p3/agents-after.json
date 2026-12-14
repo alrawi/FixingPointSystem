@@ -1,0 +1,1 @@
+[{"address":"127.0.0.1:43578","backend":"af_xdp","cores":8,"id":"agent-a","kernel_release":"7.0.0-44-generic","ports":[{"driver":"virtio_net","name":"eth0","xdp_driver_mode":"zero_copy"},{"driver":"virtio_net","name":"eth1","xdp_driver_mode":"zero_copy"},{"driver":"virtio_net","name":"eth2","xdp_driver_mode":"zero_copy"}],"state":"online","version":"0.0.1"}]

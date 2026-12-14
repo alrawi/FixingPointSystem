@@ -37,11 +37,14 @@ fn host(name: &str) -> HostCapabilities {
 
 #[test]
 fn the_capabilities_report_the_kernel_release_and_the_selected_backend() {
-    for (name, release) in [
-        ("virtio-guest", "6.8.0-45-generic"),
-        ("virtio-guest-no-xdp", "6.8.0-45-generic"),
-        ("host-no-xdp", "5.4.0-150-custom"),
-        ("two-numa", "6.1.0-18-amd64"),
+    // The default selection of each fixture since TRN-31: AF_XDP where the
+    // kernel offers AF_XDP sockets and every port has native XDP, and the
+    // kernel backend elsewhere.
+    for (name, release, selected) in [
+        ("virtio-guest", "6.8.0-45-generic", Backend::AfXdp),
+        ("virtio-guest-no-xdp", "6.8.0-45-generic", Backend::Kernel),
+        ("host-no-xdp", "5.4.0-150-custom", Backend::Kernel),
+        ("two-numa", "6.1.0-18-amd64", Backend::AfXdp),
     ] {
         let caps = host(name).to_capabilities();
         assert_eq!(caps.kernel_release, release, "{name}");
@@ -49,41 +52,60 @@ fn the_capabilities_report_the_kernel_release_and_the_selected_backend() {
             caps.backends.contains(&caps.selected_backend),
             "{name}: the selected backend is one entry of backends"
         );
-        assert_ne!(caps.selected_backend, Backend::Unspecified, "{name}");
-        for port in &caps.ports {
-            assert_eq!(
-                port.xdp_driver_mode,
-                XdpMode::Unspecified,
-                "{name}: the kernel backend reports no XDP mode"
+        assert_eq!(caps.selected_backend, selected, "{name}");
+        if selected == Backend::Kernel {
+            for port in &caps.ports {
+                assert_eq!(
+                    port.xdp_driver_mode,
+                    XdpMode::Unspecified,
+                    "{name}: the kernel backend reports no XDP mode"
+                );
+            }
+        } else {
+            assert!(
+                caps.ports
+                    .iter()
+                    .all(|p| p.xdp_driver_mode != XdpMode::Unspecified),
+                "{name}: an AF_XDP selection reports the mode of every port"
             );
         }
     }
 }
 
 #[test]
-fn a_host_selects_the_kernel_backend_until_a_transport_carries_tcp_over_af_xdp() {
+fn a_host_with_native_xdp_selects_af_xdp_without_a_forced_backend() {
+    // TRN-31 set the transport constant: the guest has AF_XDP sockets and
+    // native XDP on both virtio-net ports, so the default is AF_XDP.
+    const { assert!(TRANSPORT_AVAILABLE) };
     let guest = host("virtio-guest");
     let selection = select(&guest, None).expect("a default selection works");
-    if TRANSPORT_AVAILABLE {
-        // TRN-12 flipped the constant: the guest has native XDP and AF_XDP.
-        assert_eq!(selection.backend, BackendKind::AfXdp);
-        assert_eq!(selection.xdp, Some(XdpSupport::Native));
-        let caps = guest.capabilities_for(&selection);
-        assert_eq!(caps.selected_backend, Backend::AfXdp);
-        assert!(caps
-            .ports
-            .iter()
-            .all(|p| p.xdp_driver_mode == XdpMode::Native));
-    } else {
-        assert_eq!(selection.backend, BackendKind::Kernel);
+    assert_eq!(selection.backend, BackendKind::AfXdp);
+    assert_eq!(selection.reason, SelectionReason::Fastest);
+    assert_eq!(selection.xdp, Some(XdpSupport::Native));
+    let caps = guest.to_capabilities();
+    assert_eq!(caps.selected_backend, Backend::AfXdp);
+    assert!(caps
+        .ports
+        .iter()
+        .all(|p| p.xdp_driver_mode == XdpMode::Native));
+    // The weakest port of two-numa is igb, native without zero copy.
+    let two = select(&host("two-numa"), None).expect("a default selection works");
+    assert_eq!(
+        (two.backend, two.xdp),
+        (BackendKind::AfXdp, Some(XdpSupport::Native))
+    );
+}
+
+#[test]
+fn a_host_without_af_xdp_or_a_driver_for_it_selects_the_kernel_backend() {
+    // No AF_XDP sockets in the kernel.
+    for name in ["virtio-guest-no-xdp", "host-no-xdp"] {
+        let selection = select(&host(name), None).expect("a default selection works");
+        assert_eq!(selection.backend, BackendKind::Kernel, "{name}");
         assert_eq!(
             selection.reason,
-            SelectionReason::Default(Unavailable::NoTransport)
-        );
-        assert_eq!(
-            guest.to_capabilities().selected_backend,
-            Backend::Kernel,
-            "the report follows the selection"
+            SelectionReason::Default(Unavailable::NoKernelSupport),
+            "{name}"
         );
     }
 }
@@ -135,7 +157,7 @@ fn a_forced_backend_that_the_host_cannot_run_is_an_error_and_never_a_fallback() 
 }
 
 #[test]
-fn a_forced_af_xdp_works_before_the_transport_constant_is_flipped() {
+fn a_forced_af_xdp_works_whatever_the_transport_constant_says() {
     // AGT-24: a forced AF_XDP run no longer meets NoTransport. The guest has
     // AF_XDP sockets and native XDP, so the selection takes it, whatever
     // TRANSPORT_AVAILABLE says, and the report follows.
@@ -150,11 +172,10 @@ fn a_forced_af_xdp_works_before_the_transport_constant_is_flipped() {
         .ports
         .iter()
         .all(|p| p.xdp_driver_mode == XdpMode::Native));
-    // The default selection stays the kernel backend until TRN-31.
-    if !TRANSPORT_AVAILABLE {
-        let default = select(&guest, None).expect("a default selection works");
-        assert_eq!(default.backend, BackendKind::Kernel);
-    }
+    // The default selection is AF_XDP too since TRN-31, with its own reason.
+    let default = select(&guest, None).expect("a default selection works");
+    assert_eq!(default.backend, BackendKind::AfXdp);
+    assert_eq!(default.reason, SelectionReason::Fastest);
     // A host without AF_XDP sockets still refuses it.
     let err = select(&host("virtio-guest-no-xdp"), Some(BackendKind::AfXdp))
         .expect_err("no AF_XDP sockets");
@@ -230,7 +251,7 @@ fn a_forced_backend_that_works_lets_the_agent_dial() {
 }
 
 #[test]
-fn a_forced_af_xdp_backend_lets_the_agent_dial_before_the_flip() {
+fn a_forced_af_xdp_backend_lets_the_agent_dial() {
     // Before AGT-24 this boot failed with "no transport carries TCP over this
     // backend". Now the selection passes and the agent goes on to the dial.
     let out = connect("virtio-guest", &["--backend", "af_xdp"]);
@@ -266,9 +287,10 @@ fn the_capabilities_command_prints_the_release_and_the_selection() {
         stdout.contains("kernel_release 6.8.0-45-generic\n"),
         "{stdout}"
     );
+    // The guest has AF_XDP sockets and native XDP, so the default is AF_XDP
+    // since TRN-31.
     assert!(
-        stdout.contains("selected_backend BACKEND_KERNEL\n")
-            || stdout.contains("selected_backend BACKEND_AF_XDP\n"),
+        stdout.contains("selected_backend BACKEND_AF_XDP\n"),
         "{stdout}"
     );
     assert!(stdout.contains("selection_reason "), "{stdout}");

@@ -200,7 +200,7 @@ mint_token() {
 # start_agent starts the agent with the token file $work/token, the CA file
 # of the controller, and the enrollment address, and sets agent_pid.
 start_agent() {
-  "$agent" connect --controller "https://$grpc" --agent-id local --modules "$modules" \
+  "$agent" connect --controller "https://$grpc" --agent-id local --modules "$modules" --backend kernel \
     --cert-dir "$work/agent-pki" --tls-ca "$ca" --enroll-address "$enroll" \
     --enroll-token-file "$work/token" 2>>"$work/agent.log" &
   agent_pid=$!

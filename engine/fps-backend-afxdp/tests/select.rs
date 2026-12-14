@@ -73,7 +73,8 @@ fn the_default_input_selects_the_kernel_backend() {
         got.reason,
         SelectionReason::Default(Unavailable::NoKernelSupport)
     );
-    // The default of the transport fact follows the constant, which TRN-12 flips.
+    // The default of the transport fact follows the constant, which TRN-31
+    // set.
     assert_eq!(
         AfXdpFacts::default().transport_available,
         TRANSPORT_AVAILABLE
@@ -81,30 +82,75 @@ fn the_default_input_selects_the_kernel_backend() {
 }
 
 #[test]
-fn the_transport_constant_decides_whether_a_capable_host_selects_af_xdp() {
-    // Facts as the agent builds them: the transport fact comes from the
-    // constant, which is false until TRN-12 and then true. A forced AF_XDP
-    // run is refused while it is false.
-    let mut input = virtio_guest(true, TRANSPORT_AVAILABLE);
-    assert_eq!(
-        select_backend(&input).unwrap().backend == BackendKind::AfXdp,
-        TRANSPORT_AVAILABLE
+fn the_transport_constant_is_set_since_trn_31() {
+    // TRN-31 turned AF_XDP on as the default of every host with native XDP,
+    // after the QA-06 run of 2026-12-14 met the rule of the owner.
+    assert!(
+        AfXdpFacts::default().transport_available,
+        "fps_backend_afxdp::TRANSPORT_AVAILABLE is false"
     );
+}
+
+#[test]
+fn a_host_with_native_xdp_selects_af_xdp_with_the_default_transport_fact() {
+    // Facts as the agent builds them: the transport fact comes from
+    // `AfXdpFacts::default()`, so the constant decides. A virtio-net guest
+    // without zero copy (native XDP, copy mode) and one with zero copy both
+    // select AF_XDP without a forced backend.
+    for (zero_copy, xdp) in [(false, XdpSupport::Native), (true, XdpSupport::ZeroCopy)] {
+        let input = SelectionInput {
+            forced: None,
+            kernel: KernelFacts::default(),
+            af_xdp: AfXdpFacts {
+                kernel_support: true,
+                driver: xdp,
+                ..AfXdpFacts::default()
+            },
+        };
+        assert_eq!(
+            select_backend(&input).unwrap(),
+            Selection {
+                backend: BackendKind::AfXdp,
+                reason: SelectionReason::Fastest,
+                xdp: Some(xdp),
+            },
+            "zero copy {zero_copy}"
+        );
+    }
+}
+
+#[test]
+fn a_forced_af_xdp_on_a_capable_host_is_honoured_with_the_default_transport_fact() {
+    let mut input = virtio_guest(true, AfXdpFacts::default().transport_available);
     input.forced = Some(BackendKind::AfXdp);
     assert_eq!(
         select_backend(&input),
-        if TRANSPORT_AVAILABLE {
-            Ok(Selection {
-                backend: BackendKind::AfXdp,
-                reason: SelectionReason::Forced,
-                xdp: Some(XdpSupport::ZeroCopy),
-            })
-        } else {
-            Err(SelectError::ForcedUnsupported {
-                backend: BackendKind::AfXdp,
-                why: Unavailable::NoTransport,
-            })
-        }
+        Ok(Selection {
+            backend: BackendKind::AfXdp,
+            reason: SelectionReason::Forced,
+            xdp: Some(XdpSupport::ZeroCopy),
+        })
+    );
+    // The kernel backend can still be forced on the same host.
+    input.forced = Some(BackendKind::Kernel);
+    assert_eq!(
+        select_backend(&input).unwrap().reason,
+        SelectionReason::Forced
+    );
+}
+
+#[test]
+fn a_forced_af_xdp_without_a_transport_is_refused_with_the_cause() {
+    // Main asserted this while the constant was false. The agent sets the
+    // fact for a forced run (AGT-24), so only this input reaches it.
+    let mut input = virtio_guest(true, false);
+    input.forced = Some(BackendKind::AfXdp);
+    assert_eq!(
+        select_backend(&input),
+        Err(SelectError::ForcedUnsupported {
+            backend: BackendKind::AfXdp,
+            why: Unavailable::NoTransport,
+        })
     );
 }
 
