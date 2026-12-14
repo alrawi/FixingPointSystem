@@ -122,6 +122,24 @@ var backends = map[agentpb.Backend]api.AgentBackend{
 	agentpb.Backend_BACKEND_DPDK:   api.AgentBackendDpdk,
 }
 
+// SelectedBackend returns the backend that the agent selected and started.
+// An agent that reports none (agent protocol 0.2.4 or earlier, or no backend
+// that can run) gets the first known entry of its backends, and an agent
+// without a known backend gets BACKEND_UNSPECIFIED. ToAPI, the inventory of
+// the orchestrator, and the plans of a run all take the backend from here, so
+// the controller compiles a plan for the backend that it lists.
+func SelectedBackend(c *agentpb.Capabilities) agentpb.Backend {
+	if b := c.GetSelectedBackend(); backends[b] != "" {
+		return b
+	}
+	for _, b := range c.GetBackends() {
+		if backends[b] != "" {
+			return b
+		}
+	}
+	return agentpb.Backend_BACKEND_UNSPECIFIED
+}
+
 // xdpModes maps the proto XDP modes to the REST names. XDP_MODE_UNSPECIFIED
 // has no entry, so the property stays absent.
 var xdpModes = map[agentpb.XdpMode]api.AgentPortsXdpDriverMode{
@@ -157,15 +175,8 @@ func ToAPI(ag Agent) api.Agent {
 	if n := c.GetCores(); n > 0 {
 		out.Cores = ptr(int(n))
 	}
-	if name, ok := backends[c.GetSelectedBackend()]; ok {
+	if name, ok := backends[SelectedBackend(c)]; ok {
 		out.Backend = ptr(name)
-	} else {
-		for _, b := range c.GetBackends() {
-			if name, ok := backends[b]; ok {
-				out.Backend = ptr(name)
-				break
-			}
-		}
 	}
 	if k := c.GetKernelRelease(); k != "" {
 		out.KernelRelease = ptr(k)
