@@ -1,0 +1,67 @@
+# Handoff TRN-31 The AF_XDP transport becomes available
+
+| Field | Value |
+|---|---|
+| Issue | #632 |
+| Branch | `wp/TRN-31` |
+| Pull request | not yet opened |
+| Status | in progress |
+| Progress | 80% (4 of 5 plan steps) |
+| Current holder | claude-trn31, lease until 2026-12-14T16:24:15Z |
+| Last verified commit | none |
+
+Status takes one of five values, which are in progress, paused, blocked, ready for review, and done.
+
+## Goal
+
+Set `fps_backend_afxdp::TRANSPORT_AVAILABLE` to `true`, so an agent that nobody forced selects AF_XDP on every host with AF_XDP sockets and native XDP, with the fallback rule of AGT-29. The tests that pin the constant follow the flip, the harnesses that measure the kernel backend pass `--backend kernel`, and the Agent and Transport pages state the selection and fallback rule and the limits of the default that the vetting of 2026-12-14 names.
+
+## Plan
+
+- [x] 1. A test that fails with the constant `false` (`engine/fps-backend-afxdp/tests/select.rs`), then the flip
+- [x] 2. The tests of `engine/fps-agent` that pin the constant (`src/select.rs`, `tests/select.rs`, `tests/fallback.rs`, `tests/detect.rs`)
+- [x] 3. `--backend kernel` in the kernel harnesses (Gate 1, Gate 2 mix, controller end to end)
+- [x] 4. Transport and Agent pages, log entry, checks
+- [ ] 5. Pull request and CI
+
+## Done and verified
+
+- With the constant `false` the three new tests of `engine/fps-backend-afxdp/tests/select.rs` fail (`the_transport_constant_is_set_since_trn_31`, `a_host_with_native_xdp_selects_af_xdp_with_the_default_transport_fact`, `a_forced_af_xdp_on_a_capable_host_is_honoured_with_the_default_transport_fact`); with `true` all 15 pass.
+- Checks run locally: `cargo fmt --all -- --check`, `cargo clippy -p fps-backend-afxdp -p fps-agent --all-targets -- -D warnings`, `cargo test -p fps-backend-afxdp` and `cargo test -p fps-agent --no-fail-fast` (every test binary passes; the veth tests ran as root), `plan.py check`, `render --check`, `lint`, `bash -n` and `shellcheck` of the three harness scripts (no new finding).
+
+## Remaining
+
+Step 5.
+
+## Next action
+
+Run the checks and open the pull request.
+
+## Blockers and open questions
+
+- The image (`image/files/usr/libexec/fps/fps-agent-start`) starts the agent without `--backend`, so an image agent on a virtio-net VM with AF_XDP sockets selects AF_XDP. `image/` is not a path of this package; the log entry hands the question of the VM test to the coordinator.
+
+## Decisions taken in this package
+
+- Only the constant moves. The selection rules, the fallback of AGT-29 and the forced paths are unchanged.
+- The new tests read the transport fact through `AfXdpFacts::default()`, so they fail at run time with the constant `false` (a `const` assertion would fail the build instead).
+- The limits on the pages use only figures of the committed files of 2026-12-14 (`bench/qa06/results/2026-12-14-fps-qa06/`, `engine/fps-datapath/results/trn41/guest-2026-12-14-closing/`) and the vetting entries of that day.
+
+## Pitfalls
+
+- The fake root `two-numa` (kernel 6.1, igb and two ice ports, AF_XDP from `kallsyms`) selects AF_XDP by default now, with the igb port deciding `Native`.
+- The headings `Limits` repeat on the Transport page, so the new section names the Limits table in words and does not link a numbered anchor.
+
+## Verify the current state
+
+```bash
+cargo test -p fps-backend-afxdp --test select
+cargo test -p fps-agent --lib select:: --test select --test fallback
+# expected: every test passes
+```
+
+## Session log
+
+| Time (UTC) | Agent | Event | Commit | Note |
+|---|---|---|---|---|
+| 2026-12-14T14:50Z | claude-trn31 | claim | none | Claimed #632 with a 90 minute lease. |

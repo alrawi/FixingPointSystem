@@ -272,7 +272,7 @@ start_agent() {
   call POST /v1/agents "$admin" -H 'Content-Type: application/json' \
     -d "{\"id\":\"$id\",\"labels\":{\"gate\":\"2\",\"side\":\"$side\"}}" >/dev/null
   "$harness" exec "$ns" "$agent" connect --controller "http://$dial:$grpc_port" --agent-id "$id" \
-    --modules "$work/modules" --side "$side" --label "side=$side" 2>"$out/$side-agent.log" &
+    --modules "$work/modules" --side "$side" --backend kernel --label "side=$side" 2>"$out/$side-agent.log" &
   disown
   for _ in $(seq 150); do
     state=$(agent_state "$id")

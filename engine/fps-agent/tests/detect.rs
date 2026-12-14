@@ -44,6 +44,9 @@ fn virtio_guest_reports_virtio_net_ports_and_af_xdp() {
     assert_eq!(caps.engine_api, "0.2.7");
     assert_eq!(caps.agent_version, env!("CARGO_PKG_VERSION"));
     assert!(caps.modules.is_empty() && caps.labels.is_empty());
+    // AF_XDP sockets and native XDP on both ports: the default selection is
+    // AF_XDP since TRN-31, so each port reports its driver table mode.
+    assert_eq!(caps.selected_backend, Backend::AfXdp);
 
     assert_eq!(
         caps.ports,
@@ -54,7 +57,7 @@ fn virtio_guest_reports_virtio_net_ports_and_af_xdp() {
                 speed_mbps: 0,
                 mac: "52:54:00:12:34:56".into(),
                 mtu: 1500,
-                xdp_driver_mode: XdpMode::Unspecified,
+                xdp_driver_mode: XdpMode::Native,
             },
             PortInfo {
                 name: "eth1".into(),
@@ -62,7 +65,7 @@ fn virtio_guest_reports_virtio_net_ports_and_af_xdp() {
                 speed_mbps: 0,
                 mac: "52:54:00:12:34:57".into(),
                 mtu: 1500,
-                xdp_driver_mode: XdpMode::Unspecified,
+                xdp_driver_mode: XdpMode::Native,
             },
         ]
     );
