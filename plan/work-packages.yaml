@@ -2388,6 +2388,14 @@ work_packages:
       their published directories. It returns to the vetting agent before that only when the files of
       2026-12-14 show an AF_XDP process that ended from a signal, or a figure of the hold runs that differs
       from the ones read here.
+
+      On 2026-12-14 the vetting agent read the diagnostic session of TRN-41 (nine runs of the overload step).
+      The reading stands. A step of 2 s at 175,000 from 140,000 returned within 15 s in two of four runs with
+      no flag and fell in the other two, for about 52 and 56 s. A SYN timeout of 1 s did not change that: it
+      returned in two of three, and its one fall did not come back within the load. The rule has no clause on
+      a load above the level. The pull request of the flip gives these counts where it states what an open
+      loop above the held level does. The conditions of the dispatch and of a return are as above, and the
+      files of the diagnostic session are among the files of 2026-12-14.
     summary: >-
       Set fps_backend_afxdp::TRANSPORT_AVAILABLE last, because the flip makes AF_XDP automatic on every host with
       native XDP. The vetting agent decided on 2026-11-18 that the flip waits for the kernel fallback of AGT-29, the
@@ -3469,6 +3477,48 @@ work_packages:
         row and decides nothing. This package changes no default. Neither TRN-43 nor a package from bug #815
         is on a path of TRN-31 or of a gate. The session is the last run of the package. Its files are
         published under engine/fps-datapath/results/trn41/ and are no cell of QA-06.
+      - >-
+        Vetting of 2026-12-14 after the diagnostic session of closing condition (5) (fps-qa06, 11:52 to 12:25
+        UTC, the binary of the closing run, no build, steal.sh, a discarded run of 60 s at 90,000, then nine
+        invocations of the overload step alone in the order A F L, F L A, L A F; figures provisional until the
+        raw files land). The outcome is the third case of the rule. A (140,000, no flag) returned in two of
+        three runs, F (140,000, tcp-rto-ms=1000) in two of three, and L (130,000, no flag) in three of three.
+        With the step of the invocation at 140,000 of the morning, the step at 140,000 with no flag returned
+        in two of four runs of the day, and three of the seven steps at 140,000 fell. The seven runs of the
+        session that returned show no trace of the step: no reset of the hub, no SYN dropped at a full
+        backlog, no refusal of the guard, and a least share of 0.99 of the level in the 44 checked seconds.
+        The runs that did not return fell in the second of the step. So the step starts a fall in some runs
+        and none in others, and no run shows a fall that came back within 15 s. In r1-A 41 of the 44 checked
+        seconds were below 90% (the least 6%) and the rate was back for good 56 s after the step, with
+        1,036,114 resets of the hub at a full queue, 18,204,145 SYNs dropped at a full backlog and 1,604,723
+        session sides refused by the guard at a peak of 359,607 live sides. In r3-F, the one fall with the
+        flag, all 44 seconds were below 90% (the least 47%) and the rate had not come back when the load ended
+        60 s after the step, with 1,068,794 resets, 13,369,701 dropped SYNs and 482,037 session sides refused
+        by the guard at a peak of 359,099 live sides. The results do not name the SYN timeout of 1 s as what
+        returns the step. F returned as often as A, its two returns are runs in which nothing fell and no SYN
+        was dropped, and its one fall did not come back sooner than the falls with no flag. TRN-43 is not
+        opened, no change of the SYN timeout is planned from this session, the default stays 200 ms, and step
+        6 of the order leaves the package. Two things are not stated: that 1 s lengthens the fall, because one
+        run does not show it, and that the step returns at 130,000, because three of three runs do not differ
+        from four of seven. Nothing else changes. The level of record stays 140,000: the hold runs fix it, and
+        no run of the day at 140,000 fell before its step. The item on the overload step stays not met and
+        restated, and its sentence on the Transport page gives the counts of this session. The reading of
+        TRN-31 stands. Bug #815 carries with these runs what decides whether the step starts the fall and why
+        a fall that started lasts 52 s or longer. The results hold, under engine/fps-datapath/results/trn41/,
+        the table of the nine runs next to the step of the morning; for every run the settings line of the
+        agent, the exit code of every process, and the overload_step field that the runner wrote next to the
+        verdict computed from the snapshot files; the refusals and the peak of live sides of r1-A; the SYNs
+        sent again in the four runs at 140,000 that returned; the steal and the busy time of the hub in
+        seconds 28 to 34 of the seven steps at 140,000; and for r1-A and r3-F the first event times of the
+        second of the step in one order and the figures per second that the seventh part of the cause item
+        asks for, or the sentence that a figure is not in the files. The seventh part says for how many of the
+        four falls (154,000, the step of the morning, r1-A, r3-F) each of its sentences holds. The package
+        returns to the vetting agent only when a file shows an AF_XDP process that ended from a signal, a
+        second below 90%, a reset of the hub or a dropped SYN before the step of a run at 140,000, or a
+        verdict that differs from the ones read here. No further run is made on the guest for this package or
+        for QA-06. The package closes when the files of 2026-12-14 are committed with their SHA256SUMS, the
+        READMEs are no longer provisional, and the checks of the vetting after the runs at 140,000 hold in the
+        files.
 
   - id: HST-04
     title: DHCP for user space backends
