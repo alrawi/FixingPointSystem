@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #632 |
 | Branch | `wp/TRN-31` |
-| Pull request | not yet opened |
+| Pull request | #820 |
 | Status | in progress |
 | Progress | 80% (4 of 5 plan steps) |
 | Current holder | claude-trn31, lease until 2026-12-14T16:24:15Z |
-| Last verified commit | none |
+| Last verified commit | 3df3f5f |
 
 Status takes one of five values, which are in progress, paused, blocked, ready for review, and done.
 
@@ -35,7 +35,7 @@ Step 5.
 
 ## Next action
 
-Run the checks and open the pull request.
+Wait for the CI of #820, then move the card to review.
 
 ## Blockers and open questions
 
@@ -65,3 +65,4 @@ cargo test -p fps-agent --lib select:: --test select --test fallback
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-14T14:50Z | claude-trn31 | claim | none | Claimed #632 with a 90 minute lease. |
+| 2026-12-14T15:30Z | claude-trn31 | checkpoint | 3df3f5f | Flip, tests, harnesses, pages, log entry. Pull request #820 opened. |
