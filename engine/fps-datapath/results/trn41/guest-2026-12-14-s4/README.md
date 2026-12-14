@@ -2,7 +2,7 @@
 
 Returned by the vetting of 2026-12-14 (`docs/wiki/log/2026-12-14T0530-decision-trn-41-step-4-returned.md`); PR #812 is not merged.
 
-The raw run directories (`~/trn41-s4` on the guest, 630 files with the build log, the script and `df`) follow in their own PR, as #813 did, because the laptop's sign-in was stale when they were to be copied. Until then the guest's list of every raw file (`SHA256SUMS.raw`, 630 lines) has SHA-256 `7593fb137bfadadc09c8a485c027332d11958e5dcc2757a690c42bbcfd83d311`, and the analysis output `analyze-s4.out` (from `../guest-2026-12-12-r4/analyze.py`) has `76f67af7eb0b4f3d979ce40b963063f7e41f8b215f6dd7361b38c4ccc1365c75`. Both land with the raw files.
+The raw files are in `raw/` (`raw/trn41-s4/`, the build log `raw/s4-build.log`, the script `raw/s4.sh` and `raw/s4-df.txt`). `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest (630 lines; the list whose SHA-256 `7593fb137bfadadc09c8a485c027332d11958e5dcc2757a690c42bbcfd83d311` this README gave before the files landed); the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both.
 
 Session 03:35 to 05:10 UTC, fps-qa06 (8 vCPU), forced AF_XDP, 8 workers, `--max-extensions 0`, `steal.sh` running, a discarded run of 60 s at 90,000 first, no build during the runs, 22 GB free on the guest's disk. Three rounds in rotating arm order (A B B10 B3, B B10 B3 A, B10 B3 A B; R last at 5,000), levels interleaved by round: 60 s at 5,000, 45,000 and 100,000, 120 s at 90,000. Figures per second over seconds 15 to 58 (60 s) and 20 to 115 (120 s); durations in µs from the jsonl histograms.
 
@@ -72,4 +72,4 @@ Worker run-queue wait and slices per session at 45,000 (server worker / client w
 | 100k A | 2.518 / 0.497 | 4.91M | 353k | 4.11 | 0.50/2.52, 0.51/0.03, 0.82/0.04, 2.28/0.12 | 3.14 / 0.329 | 563 / 2628 | 333 / 1920 |
 | 100k B | 2.525 / 0.410 | 5.86M | 348k | 3.75 | 0.41/2.52, 0.48/0.03, 0.77/0.03, 2.09/0.11 | 3.22 / 0.333 | 498 / 2578 | 285 / 1856 |
 
-The other rounds are in `analyze-s4.out`, which lands with the raw files.
+The other rounds are given by `../guest-2026-12-12-r4/analyze.py` on `raw/trn41-s4/` once the jsonl is unzipped.

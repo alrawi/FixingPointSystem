@@ -1,0 +1,83 @@
++ cd /home/fps/w-close
++ A=/home/fps/tgt-close/release/fps-agent
++ T=engine/fps-datapath/results/trn41
++ O=/home/fps/qa-diag
++ mkdir -p /home/fps/qa-diag
++ sha256sum /home/fps/tgt-close/release/fps-agent
++ S=225391
++ run warm '--sustain 60 --sustain-level 90000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/warm --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --sustain 60 --sustain-level 90000
++ bash engine/fps-datapath/results/trn41/steal.sh /home/fps/qa-diag/steal.tsv 86400
++ echo 'warm exit=0'
++ r=1
++ for ord in "A F L" "F L A" "L A F"
++ for a in $ord
+++ arm A
+++ case $1 in
+++ echo '--overload-level 140000'
++ run r1-A '--overload-level 140000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r1-A --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 140000
++ echo 'r1-A exit=1'
++ for a in $ord
+++ arm F
+++ case $1 in
+++ echo '--overload-level 140000 --agent-flag tcp-rto-ms=1000'
++ run r1-F '--overload-level 140000 --agent-flag tcp-rto-ms=1000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r1-F --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 140000 --agent-flag tcp-rto-ms=1000
++ echo 'r1-F exit=0'
++ for a in $ord
+++ arm L
+++ case $1 in
+++ echo '--overload-level 130000'
++ run r1-L '--overload-level 130000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r1-L --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 130000
++ echo 'r1-L exit=0'
++ r=2
++ for ord in "A F L" "F L A" "L A F"
++ for a in $ord
+++ arm F
+++ case $1 in
+++ echo '--overload-level 140000 --agent-flag tcp-rto-ms=1000'
++ run r2-F '--overload-level 140000 --agent-flag tcp-rto-ms=1000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r2-F --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 140000 --agent-flag tcp-rto-ms=1000
++ echo 'r2-F exit=0'
++ for a in $ord
+++ arm L
+++ case $1 in
+++ echo '--overload-level 130000'
++ run r2-L '--overload-level 130000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r2-L --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 130000
++ echo 'r2-L exit=0'
++ for a in $ord
+++ arm A
+++ case $1 in
+++ echo '--overload-level 140000'
++ run r2-A '--overload-level 140000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r2-A --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 140000
++ echo 'r2-A exit=0'
++ r=3
++ for ord in "A F L" "F L A" "L A F"
++ for a in $ord
+++ arm L
+++ case $1 in
+++ echo '--overload-level 130000'
++ run r3-L '--overload-level 130000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r3-L --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 130000
++ echo 'r3-L exit=0'
++ for a in $ord
+++ arm A
+++ case $1 in
+++ echo '--overload-level 140000'
++ run r3-A '--overload-level 140000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r3-A --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 140000
++ echo 'r3-A exit=0'
++ for a in $ord
+++ arm F
+++ case $1 in
+++ echo '--overload-level 140000 --agent-flag tcp-rto-ms=1000'
++ run r3-F '--overload-level 140000 --agent-flag tcp-rto-ms=1000'
++ timeout 900 bench/qa06/run.sh /home/fps/qa-diag/r3-F --agent /home/fps/tgt-close/release/fps-agent --backends af_xdp --benchmarks none --overload-level 140000 --agent-flag tcp-rto-ms=1000
++ echo 'r3-F exit=1'
++ r=4
++ kill 225391
++ echo ALLDONE

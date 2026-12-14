@@ -1,0 +1,3 @@
+after exit=1
+fail169 exit=1
+perf154 exit=0

@@ -1,0 +1,222 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 154000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 247918854,
+      "peak_live": 375119,
+      "available_mib": 14776,
+      "least_available_mib": 2033,
+      "kib_per_side": 34.7858466246711,
+      "processes": {
+        "both": {
+          "peak_live": 375119,
+          "available_mib": 14776,
+          "least_available_mib": 2033,
+          "kib_per_side": 34.7858466246711
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 154000.0,
+      "attempt": 1,
+      "seconds_of_steady": 1799.0030720233917,
+      "passed": false,
+      "hold": 1,
+      "hold_seconds": 1800,
+      "achieved": 14696.994358248774,
+      "failed_ratio": 0.9035538221483616,
+      "steady_seconds": 1799.0030720233917,
+      "seconds_read": 1799,
+      "below_90": 1653,
+      "longest_below_90": 1592,
+      "hub_reset_queue_full": 1142040,
+      "syn_dropped_backlog": 18284693,
+      "overload_event": "1592 seconds in a row of the steady phase completed below 90% of the offered rate on the server side; a stack second line counts 18284693 SYN(s) dropped at a full backlog (first at second 19)",
+      "offered_share": 0.9961846245294235,
+      "offer_bound": false
+    }
+  ],
+  "held_120s": {
+    "af_xdp": {
+      "level": null,
+      "achieved": null,
+      "attempts": [
+        {
+          "level": 154000.0,
+          "attempt": 1,
+          "passed": false,
+          "planned_runs": 1,
+          "achieved": 14696.994358248774,
+          "failed_ratio": 0.9035538221483616,
+          "steady_seconds": 1799.0030720233917,
+          "runs": [
+            {
+              "hold": 1,
+              "hold_seconds": 1800,
+              "passed": false,
+              "achieved": 14696.994358248774,
+              "failed_ratio": 0.9035538221483616,
+              "steady_seconds": 1799.0030720233917,
+              "seconds_read": 1799,
+              "below_90": 1653,
+              "longest_below_90": 1592,
+              "hub_reset_queue_full": 1142040,
+              "syn_dropped_backlog": 18284693,
+              "overload_event": "1592 seconds in a row of the steady phase completed below 90% of the offered rate on the server side; a stack second line counts 18284693 SYN(s) dropped at a full backlog (first at second 19)",
+              "offered_share": 0.9961846245294235,
+              "offer_bound": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "offer": [
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 154000 steady",
+      "bench": "session_rate",
+      "level": 154000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 277585000.0,
+      "offered_share": 0.9961846245294235,
+      "offer_bound": false
+    }
+  ],
+  "overload": [],
+  "connect_timeouts": {
+    "af_xdp": [
+      {
+        "bench": "session_rate",
+        "level": 154000.0,
+        "connect_timeout": 1878921,
+        "attempted": 276525909.0,
+        "share": 0.006794737631619177
+      }
+    ]
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "eth1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "eth2",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    }
+  ],
+  "diagnostic": {}
+}
