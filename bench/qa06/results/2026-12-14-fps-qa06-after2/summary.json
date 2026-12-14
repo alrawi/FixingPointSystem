@@ -1,0 +1,582 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 2321,
+      "available_mib": 14754,
+      "least_available_mib": 14602,
+      "kib_per_side": 67.06074967686342,
+      "processes": {
+        "both": {
+          "peak_live": 2321,
+          "available_mib": 14754,
+          "least_available_mib": 14602,
+          "kib_per_side": 67.06074967686342
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1744,
+      "available_mib": 14756,
+      "least_available_mib": 14627,
+      "kib_per_side": 75.74311926605505,
+      "processes": {
+        "both": {
+          "peak_live": 1744,
+          "available_mib": 14756,
+          "least_available_mib": 14627,
+          "kib_per_side": 75.74311926605505
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1636,
+      "available_mib": 14761,
+      "least_available_mib": 14617,
+      "kib_per_side": 90.1320293398533,
+      "processes": {
+        "both": {
+          "peak_live": 1636,
+          "available_mib": 14761,
+          "least_available_mib": 14617,
+          "kib_per_side": 90.1320293398533
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 2330,
+      "available_mib": 14751,
+      "least_available_mib": 14585,
+      "kib_per_side": 72.95450643776825,
+      "processes": {
+        "both": {
+          "peak_live": 2330,
+          "available_mib": 14751,
+          "least_available_mib": 14585,
+          "kib_per_side": 72.95450643776825
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 3016,
+      "available_mib": 14741,
+      "least_available_mib": 14564,
+      "kib_per_side": 60.09549071618037,
+      "processes": {
+        "both": {
+          "peak_live": 3016,
+          "available_mib": 14741,
+          "least_available_mib": 14564,
+          "kib_per_side": 60.09549071618037
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "overload",
+      "repeat": 1,
+      "memory_bound": true,
+      "refused": 1349909,
+      "peak_live": 361135,
+      "available_mib": 14651,
+      "least_available_mib": 2070,
+      "kib_per_side": 35.67348498483946,
+      "processes": {
+        "both": {
+          "peak_live": 361135,
+          "available_mib": 14651,
+          "least_available_mib": 2070,
+          "kib_per_side": 35.67348498483946
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "attempt": 1,
+      "seconds_of_steady": 118.99923896789551,
+      "passed": true,
+      "hold": 1,
+      "hold_seconds": 120,
+      "achieved": 140021.53412506546,
+      "failed_ratio": 0.0,
+      "steady_seconds": 118.99923896789551,
+      "seconds_read": 119,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "overload_event": "",
+      "offered_share": 1.0000495626822157,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "attempt": 1,
+      "seconds_of_steady": 119.00062203407288,
+      "passed": true,
+      "hold": 2,
+      "hold_seconds": 120,
+      "achieved": 139873.5713770816,
+      "failed_ratio": 0.0,
+      "steady_seconds": 119.00062203407288,
+      "seconds_read": 119,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "overload_event": "",
+      "offered_share": 1.0000495626822157,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "attempt": 1,
+      "seconds_of_steady": 119.00160694122314,
+      "passed": true,
+      "hold": 3,
+      "hold_seconds": 120,
+      "achieved": 140019.7394664588,
+      "failed_ratio": 0.0,
+      "steady_seconds": 119.00160694122314,
+      "seconds_read": 119,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "overload_event": "",
+      "offered_share": 1.0000495626822157,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "attempt": 1,
+      "seconds_of_steady": 599.0016379356384,
+      "passed": true,
+      "hold": 4,
+      "hold_seconds": 600,
+      "achieved": 140017.33499268282,
+      "failed_ratio": 0.0,
+      "steady_seconds": 599.0016379356384,
+      "seconds_read": 599,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "overload_event": "",
+      "offered_share": 1.0001123770005929,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "attempt": 1,
+      "seconds_of_steady": 1799.0017869472504,
+      "passed": true,
+      "hold": 5,
+      "hold_seconds": 1800,
+      "achieved": 140016.8603653454,
+      "failed_ratio": 0.0,
+      "steady_seconds": 1799.0017869472504,
+      "seconds_read": 1799,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "overload_event": "",
+      "offered_share": 1.00011706360214,
+      "offer_bound": false
+    }
+  ],
+  "held_120s": {
+    "af_xdp": {
+      "level": 140000.0,
+      "achieved": 140011.10052632878,
+      "attempts": [
+        {
+          "level": 140000.0,
+          "attempt": 1,
+          "passed": true,
+          "planned_runs": 5,
+          "achieved": 140011.10052632878,
+          "failed_ratio": 0.0,
+          "steady_seconds": 2755.0048928260803,
+          "runs": [
+            {
+              "hold": 1,
+              "hold_seconds": 120,
+              "passed": true,
+              "achieved": 140021.53412506546,
+              "failed_ratio": 0.0,
+              "steady_seconds": 118.99923896789551,
+              "seconds_read": 119,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "overload_event": "",
+              "offered_share": 1.0000495626822157,
+              "offer_bound": false
+            },
+            {
+              "hold": 2,
+              "hold_seconds": 120,
+              "passed": true,
+              "achieved": 139873.5713770816,
+              "failed_ratio": 0.0,
+              "steady_seconds": 119.00062203407288,
+              "seconds_read": 119,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "overload_event": "",
+              "offered_share": 1.0000495626822157,
+              "offer_bound": false
+            },
+            {
+              "hold": 3,
+              "hold_seconds": 120,
+              "passed": true,
+              "achieved": 140019.7394664588,
+              "failed_ratio": 0.0,
+              "steady_seconds": 119.00160694122314,
+              "seconds_read": 119,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "overload_event": "",
+              "offered_share": 1.0000495626822157,
+              "offer_bound": false
+            },
+            {
+              "hold": 4,
+              "hold_seconds": 600,
+              "passed": true,
+              "achieved": 140017.33499268282,
+              "failed_ratio": 0.0,
+              "steady_seconds": 599.0016379356384,
+              "seconds_read": 599,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "overload_event": "",
+              "offered_share": 1.0001123770005929,
+              "offer_bound": false
+            },
+            {
+              "hold": 5,
+              "hold_seconds": 1800,
+              "passed": true,
+              "achieved": 140016.8603653454,
+              "failed_ratio": 0.0,
+              "steady_seconds": 1799.0017869472504,
+              "seconds_read": 1799,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "overload_event": "",
+              "offered_share": 1.00011706360214,
+              "offer_bound": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "offer": [
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 140000 steady",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 17150000.0,
+      "offered_share": 1.0000495626822157,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 140000 steady",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 17150000.0,
+      "offered_share": 1.0000495626822157,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 140000 steady",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 17150000.0,
+      "offered_share": 1.0000495626822157,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 140000 steady",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 84350000.0,
+      "offered_share": 1.0001123770005929,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 140000 steady",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 252350000.0,
+      "offered_share": 1.00011706360214,
+      "offer_bound": false
+    },
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 140000 overload",
+      "bench": "session_rate",
+      "level": 140000.0,
+      "series": "overload",
+      "repeat": 1,
+      "planned_sessions": 13300000.0,
+      "offered_share": 0.9524324812030075,
+      "offer_bound": true
+    }
+  ],
+  "overload": [
+    {
+      "backend": "af_xdp",
+      "level": 140000.0,
+      "returned": false,
+      "checked_seconds": 44,
+      "low_seconds": [
+        15.0,
+        16.0,
+        17.0,
+        18.0,
+        19.0,
+        20.0,
+        21.0,
+        22.0,
+        23.0,
+        24.0,
+        25.0,
+        26.0,
+        27.0,
+        28.0,
+        29.0,
+        30.0,
+        31.0,
+        32.0,
+        33.0,
+        34.0,
+        35.0,
+        36.0,
+        37.0,
+        38.0,
+        39.0,
+        40.0,
+        41.0,
+        42.0,
+        43.0,
+        44.0,
+        45.0,
+        46.0,
+        47.0,
+        48.0,
+        49.0,
+        50.0,
+        51.0
+      ],
+      "min_share": 0.09257170673311278,
+      "reason": "",
+      "memory_bound": true,
+      "hub_reset_queue_full": 984411,
+      "syn_dropped_backlog": 17309316,
+      "passed": false
+    }
+  ],
+  "connect_timeouts": {
+    "af_xdp": [
+      {
+        "bench": "session_rate",
+        "level": 140000.0,
+        "connect_timeout": 1831295,
+        "attempted": 12667352.0,
+        "share": 0.14456809915758242
+      }
+    ]
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "eth1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "eth2",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    }
+  ],
+  "diagnostic": {}
+}

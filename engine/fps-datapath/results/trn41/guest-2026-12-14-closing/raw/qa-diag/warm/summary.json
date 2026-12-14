@@ -1,0 +1,214 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 90000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 864,
+      "available_mib": 14738,
+      "least_available_mib": 14686,
+      "kib_per_side": 61.629629629629626,
+      "processes": {
+        "both": {
+          "peak_live": 864,
+          "available_mib": 14738,
+          "least_available_mib": 14686,
+          "kib_per_side": 61.629629629629626
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 90000.0,
+      "attempt": 1,
+      "seconds_of_steady": 59.00188398361206,
+      "passed": true,
+      "hold": 1,
+      "hold_seconds": 60,
+      "achieved": 90051.51431225076,
+      "failed_ratio": 0.0,
+      "steady_seconds": 59.00188398361206,
+      "seconds_read": 59,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "overload_event": "",
+      "offered_share": 1.0004652444444444,
+      "offer_bound": false
+    }
+  ],
+  "held_120s": {
+    "af_xdp": {
+      "level": 90000.0,
+      "achieved": 90051.51431225076,
+      "attempts": [
+        {
+          "level": 90000.0,
+          "attempt": 1,
+          "passed": true,
+          "planned_runs": 1,
+          "achieved": 90051.51431225076,
+          "failed_ratio": 0.0,
+          "steady_seconds": 59.00188398361206,
+          "runs": [
+            {
+              "hold": 1,
+              "hold_seconds": 60,
+              "passed": true,
+              "achieved": 90051.51431225076,
+              "failed_ratio": 0.0,
+              "steady_seconds": 59.00188398361206,
+              "seconds_read": 59,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "overload_event": "",
+              "offered_share": 1.0004652444444444,
+              "offer_bound": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "offer": [
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 90000 steady",
+      "bench": "session_rate",
+      "level": 90000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 5625000.0,
+      "offered_share": 1.0004652444444444,
+      "offer_bound": false
+    }
+  ],
+  "overload": [],
+  "connect_timeouts": {
+    "af_xdp": []
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "eth1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "eth2",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    }
+  ],
+  "diagnostic": {}
+}

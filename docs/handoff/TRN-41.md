@@ -5,7 +5,7 @@
 | Issue | #774 |
 | Branch | none open (round 4: change 2 #793, step 1 #800 and #803, step 2 #802 and the change 3 records #808 are merged; change 3 #804 is closed unmerged, branch `wp/TRN-41-c3b` kept) |
 | Pull request | next: step 4 (lane timer slack); rounds 1 to 3: #777, #790 |
-| Status | round 4 step 4 returned (vetting of 2026-12-14, #812 not merged); the closing run is next, at the head of main with no agent flag |
+| Status | closed 2026-12-14: level of record 140,000 on fps-qa06; the closing run decided TRN-31 (rule C met, 1.71); raw files and the cause statement in `engine/fps-datapath/results/trn41/guest-2026-12-14-closing/` |
 | Progress | the package is at 80% |
 | Current holder | none (coordinator) |
 | Last verified commit | c93c1106 (main) |
@@ -1040,3 +1040,4 @@ Results: `engine/fps-datapath/results/trn41/guest-2026-12-13-l64/README.md`.
 | 2026-12-13 | claude-4a1f7c | claimed #774, first event times per second (the follow-up to round 4 step 1) | see the PR | the lease of claude-219443 (PR #802, held by the coordinator) was expired, and `claim` took the card without `takeover` |
 | 2026-12-13 | coordinator | ladder at 64 and the post-merge session read; vetting: 64 stays, step 4 (timer slack), closing conditions | c93c1106 | #804 closed unmerged |
 | 2026-12-14 | coordinator | step 4 session read (52 runs, 0 failed); vetting returned step 4, #812 open; closing run next at main | df761d49 | `guest-2026-12-14-s4/` |
+| 2026-12-14 | coordinator | closing run, runs after it and the diagnostic session published; file checks done; package closed | 3e431690 | `bench/qa06/results/2026-12-14-fps-qa06*`, `guest-2026-12-14-closing/` |
