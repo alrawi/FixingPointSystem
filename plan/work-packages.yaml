@@ -3290,6 +3290,17 @@ work_packages:
         wait of the lanes, the CPU time and the slices of a worker for a session, the hub, and the durations
         of the server side. The closing run does not wait for a second attempt.
       - >-
+        Vetting of 2026-12-14 after step 4 (#812). Step 4 is returned and nothing merges: spin_passes stays
+        64, idle_sleep stays 30 microseconds, and the lane threads keep the slack they inherit. In the session
+        of 2026-12-14 (52 runs, 0 failed) no arm of the head met clause (a): at 45,000 the client p99 of B was
+        7.4%, 5.0% and 6.8% above A, of B10 9.4 to 14.8%, and of B3 4.0 to 9.3%. B met (b), (c) and the rest
+        of (a), with a client p50 44% below A at 5,000 and 13 to 16% below at 45,000, 90,000 and 100,000.
+        Closing condition (2) is met, and the closing run runs at the head of main with no agent flag. #812
+        stays open and its branch is kept. The session is the comparison of #812 under both method items, with
+        the result that it returns; it stays that comparison while the lane loop and the pass of main do not
+        change. What follows is TRN-42 and not this package. The bars of the method items stand until the
+        owner decides otherwise.
+      - >-
         The cause item, restated on 2026-12-13, replaces the overload clause of the first item. No level up to
         140,000 fell at main, so no new fall is asked for at 90,000 or 100,000. The results state five things.
         First, what the falls showed (repeat 3 at f52d1fe2, second 41 of the 100,000 run of AGT-32, second 30
