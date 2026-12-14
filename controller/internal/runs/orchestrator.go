@@ -605,11 +605,8 @@ func (o *Orchestrator) compile(ctx context.Context, id string, cfg compiler.Conf
 	for _, r := range rs {
 		c := r.agent.Capabilities
 		ca := compiler.Agent{ID: r.agent.ID, Cores: c.GetCores(), EngineAPI: c.GetEngineApi()}
-		for _, b := range c.GetBackends() {
-			if name, ok := backendNames[b]; ok {
-				ca.Backend = name
-				break
-			}
+		if name, ok := backendNames[agents.SelectedBackend(c)]; ok {
+			ca.Backend = name
 		}
 		for _, p := range c.GetPorts() {
 			ca.Interfaces = append(ca.Interfaces, p.GetName())
