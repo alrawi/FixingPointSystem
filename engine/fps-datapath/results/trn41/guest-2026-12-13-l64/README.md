@@ -1,11 +1,6 @@
-# TRN-41 round 4: ladder at main (spin 64) and the post-merge session, on the guest, 2026-12-13 (provisional)
+# TRN-41 round 4: ladder at main (spin 64) and the post-merge session, on the guest, 2026-12-13
 
-**Provisional.** The raw run directories are on the guest fps-qa06, in `~/trn41-ladder64` (218 files) and `~/trn41-post64` (206 files). Each has a `SUMS.sha256` listing every file; the SHA-256 of those lists is below. The raw files and the lists land with the next staging, and the figures below are recomputed from them then.
-
-| Directory | SHA-256 of `SUMS.sha256` |
-|---|---|
-| `~/trn41-ladder64` | `2ee17efc23f9daff991e35571920d98124932b853fa2695d275bdc6fbdd6f800` |
-| `~/trn41-post64` | `c74d63d9e3077cce2a0e9438eb3dd9108b3883ebc56263954befafa640ac8697` |
+The raw files are in this directory: `raw/trn41-ladder64/`, `raw/trn41-post64/` and `raw/post64-build.log`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest; the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both. The figures below were computed on the guest from these files, and a spot check from the committed copies (the low-rate run lr1 main of the post-merge session) reproduces them.
 
 fps-qa06, forced AF_XDP, 8 workers, `--max-extensions 0`, `steal.sh` running, no build during runs. Every run exited 0 with 0 failed sessions. Figures are per second over seconds 15 to 58 of a 60 s run and 20 to 115 of a 120 s run; durations are in µs from the jsonl histograms.
 

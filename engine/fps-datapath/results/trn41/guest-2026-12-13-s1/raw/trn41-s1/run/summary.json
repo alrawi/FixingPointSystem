@@ -1,0 +1,577 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 4547,
+      "available_mib": 14607,
+      "least_available_mib": 14549,
+      "kib_per_side": 13.061798988343963,
+      "processes": {
+        "both": {
+          "peak_live": 4547,
+          "available_mib": 14607,
+          "least_available_mib": 14549,
+          "kib_per_side": 13.061798988343963
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 2,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 745,
+      "available_mib": 14805,
+      "least_available_mib": 14716,
+      "kib_per_side": 122.33020134228188,
+      "processes": {
+        "both": {
+          "peak_live": 745,
+          "available_mib": 14805,
+          "least_available_mib": 14716,
+          "kib_per_side": 122.33020134228188
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 3,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 912,
+      "available_mib": 14795,
+      "least_available_mib": 14715,
+      "kib_per_side": 89.82456140350877,
+      "processes": {
+        "both": {
+          "peak_live": 912,
+          "available_mib": 14795,
+          "least_available_mib": 14715,
+          "kib_per_side": 89.82456140350877
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 4,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 878,
+      "available_mib": 14799,
+      "least_available_mib": 14717,
+      "kib_per_side": 95.63553530751709,
+      "processes": {
+        "both": {
+          "peak_live": 878,
+          "available_mib": 14799,
+          "least_available_mib": 14717,
+          "kib_per_side": 95.63553530751709
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 5,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 861,
+      "available_mib": 14816,
+      "least_available_mib": 14725,
+      "kib_per_side": 108.22764227642277,
+      "processes": {
+        "both": {
+          "peak_live": 861,
+          "available_mib": 14816,
+          "least_available_mib": 14725,
+          "kib_per_side": 108.22764227642277
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 6,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1369,
+      "available_mib": 14806,
+      "least_available_mib": 14720,
+      "kib_per_side": 64.327246165084,
+      "processes": {
+        "both": {
+          "peak_live": 1369,
+          "available_mib": 14806,
+          "least_available_mib": 14720,
+          "kib_per_side": 64.327246165084
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 7,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 2021,
+      "available_mib": 14809,
+      "least_available_mib": 14708,
+      "kib_per_side": 51.17466600692726,
+      "processes": {
+        "both": {
+          "peak_live": 2021,
+          "available_mib": 14809,
+          "least_available_mib": 14708,
+          "kib_per_side": 51.17466600692726
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 8,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 755,
+      "available_mib": 14801,
+      "least_available_mib": 14719,
+      "kib_per_side": 111.2158940397351,
+      "processes": {
+        "both": {
+          "peak_live": 755,
+          "available_mib": 14801,
+          "least_available_mib": 14719,
+          "kib_per_side": 111.2158940397351
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 9,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 933,
+      "available_mib": 14807,
+      "least_available_mib": 14718,
+      "kib_per_side": 97.68060021436227,
+      "processes": {
+        "both": {
+          "peak_live": 933,
+          "available_mib": 14807,
+          "least_available_mib": 14718,
+          "kib_per_side": 97.68060021436227
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 10,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 793,
+      "available_mib": 14803,
+      "least_available_mib": 14717,
+      "kib_per_side": 111.0517023959647,
+      "processes": {
+        "both": {
+          "peak_live": 793,
+          "available_mib": 14803,
+          "least_available_mib": 14717,
+          "kib_per_side": 111.0517023959647
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 11,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 640,
+      "available_mib": 14817,
+      "least_available_mib": 14720,
+      "kib_per_side": 155.2,
+      "processes": {
+        "both": {
+          "peak_live": 640,
+          "available_mib": 14817,
+          "least_available_mib": 14720,
+          "kib_per_side": 155.2
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 12,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 620,
+      "available_mib": 14803,
+      "least_available_mib": 14724,
+      "kib_per_side": 130.4774193548387,
+      "processes": {
+        "both": {
+          "peak_live": 620,
+          "available_mib": 14803,
+          "least_available_mib": 14724,
+          "kib_per_side": 130.4774193548387
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 13,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1147,
+      "available_mib": 14802,
+      "least_available_mib": 14720,
+      "kib_per_side": 73.20662598081952,
+      "processes": {
+        "both": {
+          "peak_live": 1147,
+          "available_mib": 14802,
+          "least_available_mib": 14720,
+          "kib_per_side": 73.20662598081952
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 14,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1160,
+      "available_mib": 14813,
+      "least_available_mib": 14717,
+      "kib_per_side": 84.7448275862069,
+      "processes": {
+        "both": {
+          "peak_live": 1160,
+          "available_mib": 14813,
+          "least_available_mib": 14717,
+          "kib_per_side": 84.7448275862069
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 15,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1122,
+      "available_mib": 14796,
+      "least_available_mib": 14709,
+      "kib_per_side": 79.40106951871658,
+      "processes": {
+        "both": {
+          "peak_live": 1122,
+          "available_mib": 14796,
+          "least_available_mib": 14709,
+          "kib_per_side": 79.40106951871658
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 16,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 2163,
+      "available_mib": 14814,
+      "least_available_mib": 14702,
+      "kib_per_side": 53.02265372168285,
+      "processes": {
+        "both": {
+          "peak_live": 2163,
+          "available_mib": 14814,
+          "least_available_mib": 14702,
+          "kib_per_side": 53.02265372168285
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 17,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 649,
+      "available_mib": 14799,
+      "least_available_mib": 14723,
+      "kib_per_side": 119.91371340523882,
+      "processes": {
+        "both": {
+          "peak_live": 649,
+          "available_mib": 14799,
+          "least_available_mib": 14723,
+          "kib_per_side": 119.91371340523882
+        }
+      }
+    },
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "vcpu",
+      "repeat": 18,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 1076,
+      "available_mib": 14813,
+      "least_available_mib": 14722,
+      "kib_per_side": 86.60223048327137,
+      "processes": {
+        "both": {
+          "peak_live": 1076,
+          "available_mib": 14813,
+          "least_available_mib": 14722,
+          "kib_per_side": 86.60223048327137
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 8,
+  "t1_vcpus": 16,
+  "rows": [
+    {
+      "benchmark": "session_rate",
+      "series": "vcpu",
+      "unit": "sessions/s",
+      "af_xdp": {
+        "memory_bound": false,
+        "memory_bound_levels": [],
+        "gap_above": null,
+        "sustained": 99631.39997483675,
+        "sustained_level": 100000.0,
+        "peak": 100584.15140729265,
+        "peak_level": 100000.0,
+        "repeats": 18,
+        "repeat_sustained": [
+          100403.93511895712,
+          100052.71579526672,
+          100056.1024017554,
+          100225.42818023809,
+          100584.15140729265,
+          100051.98501105576,
+          100058.24463497663,
+          99631.39997483675,
+          100055.24259351293,
+          100050.1189082229,
+          100055.14325723155,
+          100055.4325782779,
+          100053.61094425112,
+          100056.50105971887,
+          100056.0127610784,
+          100049.12950493461,
+          100055.37673360397,
+          100235.21195567853
+        ],
+        "repeat_levels": [
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0,
+          100000.0
+        ],
+        "range": [
+          99631.39997483675,
+          100584.15140729265
+        ],
+        "failed_above": null,
+        "none_passed_above": null,
+        "top_level": 100000.0,
+        "top_of_ladder": true,
+        "bracketed": false
+      },
+      "af_xdp_workers": [
+        8
+      ],
+      "t1_target": 100000.0,
+      "t1_vcpus": 16,
+      "t1_source": "docs/spec/specification.md, Non-Functional Requirements, row T1 (AF_XDP, KVM or cloud VM, 16 vCPU), and decision 0014 Context",
+      "t1_note": "New sessions per second per agent",
+      "measured_vcpus": 8,
+      "af_xdp_pct_of_t1": 99.63139997483674
+    }
+  ],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {
+    "af_xdp": null
+  },
+  "connect_timeouts": {
+    "af_xdp": []
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "eth1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "eth2",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "reports_queue_numbers": true
+    }
+  ],
+  "diagnostic": {}
+}

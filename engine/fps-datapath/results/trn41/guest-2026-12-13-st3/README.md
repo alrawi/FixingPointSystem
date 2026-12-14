@@ -1,6 +1,6 @@
-# TRN-41 round 4, step 3 session: main at 64 against change 3 (PR #804), on the guest, 2026-12-13 (provisional)
+# TRN-41 round 4, step 3 session: main at 64 against change 3 (PR #804), on the guest, 2026-12-13
 
-**Provisional.** The raw run directories are on the guest fps-qa06, in `~/trn41-st3`. `SHA256SUMS` is to follow, and the figures below are recomputed from the raw files when they land. Nothing here is a checksum of a file.
+The raw files are in this directory: `raw/trn41-st3/` and the build logs `raw/st3-build-*.log`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest; the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both. The figures below were computed on the guest from these files, and a spot check from the committed copies (the low-rate run lr1 main of the post-merge session) reproduces them.
 
 Session 19:44 to 20:30 UTC, fps-qa06, forced AF_XDP, 8 workers, `--max-extensions 0`, `steal.sh` running, no build during the runs. A discarded run of 60 s at 90,000 opened the session. All 25 runs had 0 failed sessions, and no server-side second was below 85% of its median. The figures are per second over seconds 20 to 115 of a 120 s run and 15 to 58 of a 60 s run. Durations are in µs, from the jsonl histograms.
 

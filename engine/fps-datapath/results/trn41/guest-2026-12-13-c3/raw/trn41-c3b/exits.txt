@@ -1,0 +1,9 @@
+r1-main exit=0
+r1-c3m exit=0
+r1-3b1 exit=0
+r2-c3m exit=0
+r2-3b1 exit=0
+r2-main exit=0
+r3-3b1 exit=0
+r3-main exit=0
+r3-c3m exit=0

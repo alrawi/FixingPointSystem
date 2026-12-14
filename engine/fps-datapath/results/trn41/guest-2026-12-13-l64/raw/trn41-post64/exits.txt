@@ -1,0 +1,15 @@
+discard-90k exit=0
+lr1-d09 exit=0
+lr1-main exit=0
+lr2-main exit=0
+lr2-d09 exit=0
+tp1-d09 exit=0
+tp1-main exit=0
+tp2-d09 exit=0
+tp2-main exit=0
+is1-main exit=0
+is1-sleep1 exit=0
+is2-main exit=0
+is2-sleep1 exit=0
+is3-main exit=0
+is3-sleep1 exit=0
