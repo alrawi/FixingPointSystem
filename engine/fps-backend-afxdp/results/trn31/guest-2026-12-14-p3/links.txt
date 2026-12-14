@@ -1,0 +1,4 @@
+lo               UNKNOWN        <removed> <LOOPBACK,UP,LOWER_UP> 
+eth0             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth1             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth2             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 

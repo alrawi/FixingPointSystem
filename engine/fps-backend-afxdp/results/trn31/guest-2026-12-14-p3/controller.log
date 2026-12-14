@@ -1,0 +1,49 @@
+{"time":"2026-12-14T16:15:22.796236784Z","level":"INFO","msg":"controller starting","version":"(devel)","config":"/home/fps/p3/controller.yaml"}
+{"time":"2026-12-14T16:15:22.820564399Z","level":"WARN","msg":"no trust store is configured, so the registry installs modules without checking signatures","setting":"trust_store"}
+{"time":"2026-12-14T16:15:22.824879786Z","level":"INFO","msg":"certificate authority open","dir":"/home/fps/p3/data/pki","ca_sha256":"5fc3f02df2d31f68ed54c8ccc6ac93104cdedd1b9d0e8dbef54ace8a29ad6789","names":["localhost","127.0.0.1","::1"]}
+{"time":"2026-12-14T16:15:22.828267567Z","level":"INFO","msg":"metrics endpoint is open","path":"/metrics"}
+{"time":"2026-12-14T16:15:22.828660888Z","level":"INFO","msg":"controller listening","addr":"127.0.0.1:18080"}
+{"time":"2026-12-14T16:15:22.828694549Z","level":"INFO","msg":"enrollment service listening","addr":"127.0.0.1:18444","transport":"tls"}
+{"time":"2026-12-14T16:15:22.828714496Z","level":"INFO","msg":"admin socket listening","addr":"/home/fps/p3/data/pki/admin.sock"}
+{"time":"2026-12-14T16:15:22.82871466Z","level":"INFO","msg":"agent service listening","addr":"127.0.0.1:18443","transport":"mutual tls"}
+{"time":"2026-12-14T16:15:23.015179405Z","level":"INFO","msg":"agent enrolled","agent_id":"agent-a"}
+{"time":"2026-12-14T16:15:23.015193156Z","level":"INFO","msg":"enrollment token minted","agent_id":"agent-a","expires":"2026-12-14T16:25:23Z"}
+{"time":"2026-12-14T16:15:23.039028752Z","level":"INFO","msg":"enrollment request","path":"/enroll","status":200,"remote":"127.0.0.1:44456"}
+{"time":"2026-12-14T16:15:23.056912072Z","level":"INFO","msg":"agent registered","agent_id":"agent-a","state":"AGENT_STATE_IDLE","plan_id":"","engine_api":"0.2.7"}
+{"time":"2026-12-14T16:15:23.05714335Z","level":"INFO","msg":"agent online","agent_id":"agent-a","session":1,"address":"127.0.0.1:43578"}
+{"time":"2026-12-14T16:15:23.300808799Z","level":"WARN","msg":"installed a module without checking its signature","module":"http1","version":"0.1.0"}
+{"time":"2026-12-14T16:15:23.311210293Z","level":"INFO","msg":"module installed","module":"http1","version":"0.1.0","digest":"sha256:2e771eaa2ed231273b1abd814d7edbcc8e8a00e60697808efb33abacb180060f"}
+{"time":"2026-12-14T16:15:23.320710269Z","level":"WARN","msg":"installed a module without checking its signature","module":"dns","version":"0.1.0"}
+{"time":"2026-12-14T16:15:23.330214579Z","level":"INFO","msg":"module installed","module":"dns","version":"0.1.0","digest":"sha256:335a07c2d36a0177c240e5f398b2e679690df42bce6871ebfa7fb79f8b766690"}
+{"time":"2026-12-14T16:15:23.353730614Z","level":"INFO","msg":"config stored","config_id":"cfg_0c93aeeb443697acdb896cec","name":"enterprise_mix_10g"}
+{"time":"2026-12-14T16:15:23.369522283Z","level":"INFO","msg":"agent reserved","agent_id":"agent-a","holder":"run_d5c2a199953abef6c7d6659f"}
+{"time":"2026-12-14T16:15:23.37080203Z","level":"INFO","msg":"run created","run_id":"run_d5c2a199953abef6c7d6659f","config_id":"cfg_0c93aeeb443697acdb896cec","agents":"agent-a"}
+{"time":"2026-12-14T16:15:23.370888122Z","level":"INFO","msg":"run state changed","run_id":"run_d5c2a199953abef6c7d6659f","from":"pending","to":"preparing"}
+{"time":"2026-12-14T16:15:23.371654644Z","level":"INFO","msg":"agent state changed","agent_id":"agent-a","state":"AGENT_STATE_PREPARING","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a"}
+{"time":"2026-12-14T16:15:23.373580695Z","level":"INFO","msg":"agent state changed","agent_id":"agent-a","state":"AGENT_STATE_PREPARED","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a"}
+{"time":"2026-12-14T16:15:23.373600683Z","level":"INFO","msg":"run state changed","run_id":"run_d5c2a199953abef6c7d6659f","from":"preparing","to":"running"}
+{"time":"2026-12-14T16:15:23.373780836Z","level":"INFO","msg":"agent state changed","agent_id":"agent-a","state":"AGENT_STATE_RUNNING","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a"}
+{"time":"2026-12-14T16:15:23.557846018Z","level":"INFO","msg":"run started on every agent","run_id":"run_d5c2a199953abef6c7d6659f"}
+{"time":"2026-12-14T16:15:23.557882453Z","level":"INFO","msg":"throughput calibration started","run_id":"run_d5c2a199953abef6c7d6659f","window":"1s"}
+{"time":"2026-12-14T16:15:25.55850435Z","level":"INFO","msg":"byte mix step","run_id":"run_d5c2a199953abef6c7d6659f","max_error_pp":"31.44","multipliers":"keepalive_browse=2,lookup_a=2,single_fetch=0.5"}
+{"time":"2026-12-14T16:15:25.558562674Z","level":"INFO","msg":"throughput calibration step","run_id":"run_d5c2a199953abef6c7d6659f","factor":0.6666666666666666,"target":0.15187286048242918,"sessions_per_second":911.0757692092276,"bytes_per_session":"keepalive_browse=91800.0,single_fetch=65833.0,lookup_a=84.0"}
+{"time":"2026-12-14T16:15:25.559671871Z","level":"INFO","msg":"rates updated","run_id":"run_d5c2a199953abef6c7d6659f","agent_id":"agent-a","factor":0.6666666666666666}
+{"time":"2026-12-14T16:15:26.558981556Z","level":"INFO","msg":"byte mix step","run_id":"run_d5c2a199953abef6c7d6659f","max_error_pp":"12.32","multipliers":"keepalive_browse=4,lookup_a=4,single_fetch=0.4391"}
+{"time":"2026-12-14T16:15:26.55902798Z","level":"INFO","msg":"throughput calibration step","run_id":"run_d5c2a199953abef6c7d6659f","factor":0.4444444444444444,"target":0.15187286048242918,"sessions_per_second":607.3838461394851,"bytes_per_session":"keepalive_browse=91800.0,single_fetch=65833.0,lookup_a=84.0"}
+{"time":"2026-12-14T16:15:26.559835634Z","level":"INFO","msg":"rates updated","run_id":"run_d5c2a199953abef6c7d6659f","agent_id":"agent-a","factor":0.4444444444444444}
+{"time":"2026-12-14T16:15:27.558246936Z","level":"INFO","msg":"byte mix step","run_id":"run_d5c2a199953abef6c7d6659f","max_error_pp":"0.00","multipliers":"keepalive_browse=6.582,lookup_a=6.585,single_fetch=0.4391"}
+{"time":"2026-12-14T16:15:27.558319381Z","level":"INFO","msg":"throughput calibration step","run_id":"run_d5c2a199953abef6c7d6659f","factor":0.2962962962962963,"target":0.15186782697190626,"sessions_per_second":404.92256409299006,"bytes_per_session":"keepalive_browse=91833.4,single_fetch=65833.0,lookup_a=84.0"}
+{"time":"2026-12-14T16:15:27.55873785Z","level":"INFO","msg":"rates updated","run_id":"run_d5c2a199953abef6c7d6659f","agent_id":"agent-a","factor":0.2962962962962963}
+{"time":"2026-12-14T16:15:28.558018634Z","level":"INFO","msg":"throughput calibration step","run_id":"run_d5c2a199953abef6c7d6659f","factor":0.19753086419753085,"target":0.15186783326529157,"sessions_per_second":269.9483760619934,"bytes_per_session":"keepalive_browse=91833.3,single_fetch=65833.0,lookup_a=84.0"}
+{"time":"2026-12-14T16:15:28.558458128Z","level":"INFO","msg":"rates updated","run_id":"run_d5c2a199953abef6c7d6659f","agent_id":"agent-a","factor":0.19753086419753085}
+{"time":"2026-12-14T16:15:29.558012035Z","level":"INFO","msg":"throughput calibration step","run_id":"run_d5c2a199953abef6c7d6659f","factor":0.1518678454042376,"target":0.1518678454042376,"sessions_per_second":207.54467110472075,"bytes_per_session":"keepalive_browse=91833.3,single_fetch=65833.0,lookup_a=84.0"}
+{"time":"2026-12-14T16:15:29.558469791Z","level":"INFO","msg":"rates updated","run_id":"run_d5c2a199953abef6c7d6659f","agent_id":"agent-a","factor":0.1518678454042376}
+{"time":"2026-12-14T16:16:43.720804844Z","level":"INFO","msg":"agent state changed","agent_id":"agent-a","state":"AGENT_STATE_STOPPED","plan_id":"run_d5c2a199953abef6c7d6659f/agent-a"}
+{"time":"2026-12-14T16:16:43.72085737Z","level":"INFO","msg":"run state changed","run_id":"run_d5c2a199953abef6c7d6659f","from":"running","to":"stopping"}
+{"time":"2026-12-14T16:16:43.721121003Z","level":"INFO","msg":"agent released","agent_id":"agent-a","holder":"run_d5c2a199953abef6c7d6659f"}
+{"time":"2026-12-14T16:16:43.721131331Z","level":"INFO","msg":"run ended","run_id":"run_d5c2a199953abef6c7d6659f","from":"stopping","state":"completed","degraded":false,"reason":""}
+{"time":"2026-12-14T16:16:44.624139833Z","level":"WARN","msg":"agent offline","agent_id":"agent-a","session":1,"reason":"stream closed"}
+{"time":"2026-12-14T16:16:44.624255245Z","level":"INFO","msg":"controller shutting down","timeout":"15s"}
+{"time":"2026-12-14T16:16:44.624282401Z","level":"INFO","msg":"controller stopped"}
+{"time":"2026-12-14T16:16:44.624290809Z","level":"INFO","msg":"agent service shutting down"}
+{"time":"2026-12-14T16:16:44.624337411Z","level":"INFO","msg":"agent service stopped"}
