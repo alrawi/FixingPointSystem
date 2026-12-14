@@ -260,7 +260,7 @@ An unreadable or malformed release is an error too, and the check never passes o
 | `af_xdp.transport_available` | `AfXdpFacts::default()`, which copies `fps_backend_afxdp::TRANSPORT_AVAILABLE`, and `true` when the operator forces AF_XDP (AGT-24) |
 | `af_xdp.driver` | the weakest port |
 
-The weakest port decides, because every port of a run must keep up. A port takes `ZeroCopy` or `Native` from the driver table of detection, `Generic` for a driver that the table does not list as native, and `None` for a port without a driver name, such as a bridge. A host without a port also offers `None`. One bridge among the ports therefore keeps AF_XDP out of the default choice, and an operator who wants it forces it.
+The weakest port decides, because every port of a run must keep up. A port takes `ZeroCopy` or `Native` from the driver table of detection, `Generic` for a driver that the table does not list as native, and `None` for a port without a driver name. Detection reads the name from the device of the interface in sysfs, and an interface without a device has none: a bridge, a bond, a VLAN interface, a veth end. Every interface but the loopback is a port, the management interface too. A host without a port also offers `None`. One such interface therefore keeps AF_XDP out of the default choice, and `--backend af_xdp` is refused on that host as well (`the driver takes no XDP program`); only a port with the generic hook can be forced.
 
 The agent reports the result in the registration.
 
@@ -277,6 +277,7 @@ Since TRN-31 `TRANSPORT_AVAILABLE` is true, so an agent that nobody forced selec
 - Without `--backend` the rules choose. When they choose AF_XDP, a plan that the datapath refuses runs on the kernel backend, and the agent logs the cause and reports the backend that ran in the heartbeat, see [A plan that the datapath refuses](#a-plan-that-the-datapath-refuses), which lists the shapes that fall back.
 - A DHCP pool runs only on a user space backend: a client pool that leases runs on AF_XDP, and the kernel backend refuses a plan with a leasing pool, see [DHCP client pool](#dhcp-client-pool).
 - `--backend af_xdp` and `--backend kernel` force a backend. A forced backend never falls back: a plan that the datapath refuses is refused with the cause, and a backend that the host cannot run fails the boot.
+- The fallback decides on the shape of the plan, at `prepare`. A run whose AF_XDP queues do not bind or whose XDP program does not attach fails at its start with the step and the cause and does not fall back; `--backend kernel` runs it on the kernel backend.
 
 An operator who forces AF_XDP gets it on a host whose kernel and driver can run it (AGT-24), because the agent sets the transport fact for a forced run whatever the constant says. A forced backend that the host cannot run is refused, and it never falls back to the other one, so a benchmark does not measure the wrong backend. The agent then stops before it dials, with exit code 2 and the error of the selection, for example on a guest whose kernel has no AF_XDP sockets:
 
@@ -288,10 +289,10 @@ An unknown `--backend` value is a usage error. The agent logs the selection once
 
 #### The default on a KVM guest
 
-The vetting agent set the default on 2026-12-14, when the QA-06 run of that day on the guest fps-qa06 met the rule of the owner, see [The default on a KVM guest](Transport.md#the-default-on-a-kvm-guest) for the rule and the figures. What a user of the default gets on that guest (8 vCPU, eight workers, copy mode on virtio-net):
+The vetting agent decided on 2026-12-14 that the QA-06 run of that day on the guest fps-qa06 met the rule of the owner, and TRN-31 set the default, see [The default on a KVM guest](Transport.md#the-default-on-a-kvm-guest) for the rule and the figures. What a user of the default gets on that guest (8 vCPU, eight workers, copy mode on virtio-net):
 
-- **Held level.** 140,000 new sessions per second is the session rate that the AF_XDP backend holds, the level of record of TRN-41. In the hold runs of the deciding run AF_XDP held 154,000 and the kernel backend 90,000 (ratio 1.71), but a run of 1,800 s at 154,000 fell in second 19, so 154,000 is not stated as held.
-- **An open loop above the held level falls.** A load that stays above the held level falls for as long as it lasts. A step of 2 s to 1.25 times the held level fell in 3 of 7 runs of 2026-12-14; with the default settings the rate was back about 52 and 56 s after the step, and the fall with a SYN timeout of 1 s had not come back when the load ended. Bug #815 carries it. Plan an open loop at or below the held level, or the run measures the generator and not the device under test.
+- **Held level.** 140,000 new sessions per second is the session rate that the AF_XDP backend holds, the level of record of TRN-41. In the hold runs of the deciding run AF_XDP held 154,000 and the kernel backend 90,000 (ratio 1.71), but a run of 1,800 s at 154,000 fell in second 19, so 154,000 is not stated as held. By the level of record the ratio to the kernel backend is 1.56 (140,000 against 90,000).
+- **An open loop above the held level falls.** A load that stays above the held level falls for as long as it lasts. A step of 2 s to 1.25 times the held level (175,000 from 140,000) fell in 3 of 7 runs of 2026-12-14 and left no trace in the other four. With no flag it returned in two of four runs and fell in the other two, where the rate was back about 52 and 56 s after the step. With a SYN timeout of 1 s it returned in two of three runs, and its one fall had not come back when the load ended 60 s after the step. Bug #815 carries it. Plan an open loop at or below the held level, or the run measures the generator and not the device under test.
 - **Throughput.** 22.59 Gbit/s on AF_XDP against 68.64 on the kernel backend, a ratio of 0.33, which the rule accepts. For bulk throughput tests on virtio, start the agent with `--backend kernel`.
 - **One worker.** The session rate with one worker is 15,004 on AF_XDP against 19,997 on the kernel backend, a ratio of 0.75.
 

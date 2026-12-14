@@ -140,6 +140,21 @@ fn a_forced_af_xdp_on_a_capable_host_is_honoured_with_the_default_transport_fact
 }
 
 #[test]
+fn a_forced_af_xdp_without_a_transport_is_refused_with_the_cause() {
+    // Main asserted this while the constant was false. The agent sets the
+    // fact for a forced run (AGT-24), so only this input reaches it.
+    let mut input = virtio_guest(true, false);
+    input.forced = Some(BackendKind::AfXdp);
+    assert_eq!(
+        select_backend(&input),
+        Err(SelectError::ForcedUnsupported {
+            backend: BackendKind::AfXdp,
+            why: Unavailable::NoTransport,
+        })
+    );
+}
+
+#[test]
 fn old_kernel_without_af_xdp_uses_the_kernel_backend() {
     let mut input = virtio_guest(false, true);
     input.af_xdp.kernel_support = false;

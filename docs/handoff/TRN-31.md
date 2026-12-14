@@ -5,7 +5,7 @@
 | Issue | #632 |
 | Branch | `wp/TRN-31` |
 | Pull request | #820 |
-| Status | blocked |
+| Status | in progress |
 | Progress | 80% (4 of 5 plan steps) |
 | Current holder | claude-trn31, lease until 2026-12-14T16:24:15Z |
 | Last verified commit | 3df3f5f |
@@ -26,7 +26,7 @@ Set `fps_backend_afxdp::TRANSPORT_AVAILABLE` to `true`, so an agent that nobody 
 
 ## Done and verified
 
-- With the constant `false` the three new tests of `engine/fps-backend-afxdp/tests/select.rs` fail (`the_transport_constant_is_set_since_trn_31`, `a_host_with_native_xdp_selects_af_xdp_with_the_default_transport_fact`, `a_forced_af_xdp_on_a_capable_host_is_honoured_with_the_default_transport_fact`); with `true` all 15 pass.
+- With the constant `false` the three new tests of `engine/fps-backend-afxdp/tests/select.rs` fail (`the_transport_constant_is_set_since_trn_31`, `a_host_with_native_xdp_selects_af_xdp_with_the_default_transport_fact`, `a_forced_af_xdp_on_a_capable_host_is_honoured_with_the_default_transport_fact`); with `true` all 16 pass (3 of 16 fail before; the fourth new test, `a_forced_af_xdp_without_a_transport_is_refused_with_the_cause`, holds on both sides).
 - Checks run locally: `cargo fmt --all -- --check`, `cargo clippy -p fps-backend-afxdp -p fps-agent --all-targets -- -D warnings`, `cargo test -p fps-backend-afxdp` and `cargo test -p fps-agent --no-fail-fast` (every test binary passes; the veth tests ran as root), `plan.py check`, `render --check`, `lint`, `bash -n` and `shellcheck` of the three harness scripts (no new finding).
 
 ## Remaining
@@ -35,11 +35,11 @@ Step 5.
 
 ## Next action
 
-The coordinator fixes the controller bug below (outside the paths of TRN-31), then the CI of #820 runs again.
+The coordinator applies F10 and F11 of the vetting, and the image jobs pass once the fix of bug #821 (#822) merges.
 
 ## Blockers and open questions
 
-- **CI of #820 at 14c584d: `Build, boot, and run` and `image` fail on a controller bug that the flip exposes.** In the image VM the agent selects AF_XDP (virtio_net ports with native XDP on kernel 6.8.0-147, `selected the transport backend ... af_xdp`), and `GET /v1/capabilities` lists `backend af_xdp`. The run then fails at prepare: `the plan asks for backend kernel, and this agent runs af_xdp`. The run orchestrator (`controller/internal/runs/orchestrator.go`, `compile`) and the multi agent path (`controller/internal/multiagent/run.go`) build `compiler.Agent.Backend` from the first entry of `Capabilities.backends` (always `kernel`) and not from `selected_backend`, as `wiring.Inventory` and `agents.ToAPI` already do (the follow-up noted in the CTL-53 log entry). Fix: take `selected_backend` when it is set and fall back to the first known entry of `backends` otherwise. Those paths are not paths of TRN-31, so this package does not edit them.
+- **CI of #820 at 14c584d: `Build, boot, and run` and `image` fail on a controller bug that the flip exposes.** In the image VM the agent selects AF_XDP (virtio_net ports with native XDP on kernel 6.8.0-147, `selected the transport backend ... af_xdp`), and `GET /v1/capabilities` lists `backend af_xdp`. The run then fails at prepare: `the plan asks for backend kernel, and this agent runs af_xdp`. The run orchestrator (`controller/internal/runs/orchestrator.go`, `compile`) and the multi agent path (`controller/internal/multiagent/run.go`) build `compiler.Agent.Backend` from the first entry of `Capabilities.backends` (always `kernel`) and not from `selected_backend`, as `wiring.Inventory` and `agents.ToAPI` already do (the follow-up noted in the CTL-53 log entry). Fix: take `selected_backend` when it is set and fall back to the first known entry of `backends` otherwise. Those paths are not paths of TRN-31, so this package does not edit them. The coordinator filed it as bug #821, fixed by #822.
 
 - The image (`image/files/usr/libexec/fps/fps-agent-start`) starts the agent without `--backend`, so an image agent on a virtio-net VM with AF_XDP sockets selects AF_XDP. `image/` is not a path of this package; the log entry hands the question of the VM test to the coordinator.
 
@@ -69,3 +69,4 @@ cargo test -p fps-agent --lib select:: --test select --test fallback
 | 2026-12-14T14:50Z | claude-trn31 | claim | none | Claimed #632 with a 90 minute lease. |
 | 2026-12-14T15:30Z | claude-trn31 | checkpoint | 3df3f5f | Flip, tests, harnesses, pages, log entry. Pull request #820 opened. |
 | 2026-12-14T15:45Z | claude-trn31 | checkpoint | 14c584d | CI: the image jobs fail on the controller compiling a kernel plan for an AF_XDP agent (orchestrator reads backends[0]); outside the paths, reported to the coordinator. |
+| 2026-12-14T15:55Z | claude-trn31 | checkpoint | pending | Vetting fixes F1 to F9 applied. |
