@@ -169,11 +169,8 @@ func (c *Coordinator) Start(ctx context.Context, req Request) (*Run, error) {
 			return nil, fmt.Errorf("start run %s: %w", req.RunID, err)
 		}
 		ca := compiler.Agent{ID: id, Cores: a.Capabilities.GetCores(), EngineAPI: a.Capabilities.GetEngineApi()}
-		for _, b := range a.Capabilities.GetBackends() {
-			if name, ok := backendNames[b]; ok {
-				ca.Backend = name
-				break
-			}
+		if name, ok := backendNames[agents.SelectedBackend(a.Capabilities)]; ok {
+			ca.Backend = name
 		}
 		for _, p := range a.Capabilities.GetPorts() {
 			ca.Interfaces = append(ca.Interfaces, p.GetName())

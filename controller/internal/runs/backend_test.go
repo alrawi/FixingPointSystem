@@ -138,3 +138,34 @@ func TestMismatchNeedsBothBackends(t *testing.T) {
 		}
 	}
 }
+
+// preparedBackend returns the backend of the plan that the agent prepared.
+func preparedBackend(t *testing.T, a *fakeagent.Agent) agentpb.Backend {
+	t.Helper()
+	for _, c := range a.Commands() {
+		if p := c.GetPrepare(); p != nil {
+			return p.GetPlan().GetBackend()
+		}
+	}
+	t.Fatalf("agent %s received no prepare command", a.ID())
+	return agentpb.Backend_BACKEND_UNSPECIFIED
+}
+
+// TestPlanUsesTheSelectedBackend checks the backend of the compiled plan
+// (bug #821): an agent that selected AF_XDP, which is not the first entry of
+// its backends, gets an AF_XDP plan, and an agent that selected none keeps
+// the first known entry, which is the kernel backend.
+func TestPlanUsesTheSelectedBackend(t *testing.T) {
+	h := newHarness(t, nil)
+	a := h.backendAgent(t, "agent-a", xdpCapabilities(), agentpb.Backend_BACKEND_AF_XDP)
+	old := xdpCapabilities()
+	old.SelectedBackend = agentpb.Backend_BACKEND_UNSPECIFIED
+	b := h.backendAgent(t, "agent-b", old, agentpb.Backend_BACKEND_KERNEL)
+	h.start(t, a, b)
+	if got := preparedBackend(t, a); got != agentpb.Backend_BACKEND_AF_XDP {
+		t.Errorf("agent-a prepared a plan for %s, want BACKEND_AF_XDP", got)
+	}
+	if got := preparedBackend(t, b); got != agentpb.Backend_BACKEND_KERNEL {
+		t.Errorf("agent-b prepared a plan for %s, want BACKEND_KERNEL", got)
+	}
+}
