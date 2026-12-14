@@ -2353,7 +2353,31 @@ work_packages:
     size: S
     depends_on: [TRN-12, TRN-23, TRN-24, TRN-25, TRN-26, TRN-27, TRN-28, TRN-29, TRN-30, TRN-33, TRN-34, TRN-35, TRN-36, AGT-23, AGT-24, AGT-25, AGT-26, AGT-27, AGT-28, AGT-29, AGT-30, CTL-54, CTL-55, CON-35, QA-06, TRN-38, AGT-31, TRN-39, TRN-41, AGT-32]
     paths: [engine/fps-backend-afxdp/]
-    owner_action: Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and a mixed result goes to the owner. On 2026-11-28 the vetting agent read the first full run as mixed and deferred the flip to the owner. On 2026-11-28 the owner chose option C (hold, fix, measure again, then switch under a restated rule). The flip proceeds when a new QA-06 run with the kernel arm repaired shows all of the following. AF_XDP is within 10% of the kernel backend or better on session rate and on concurrency. AF_XDP throughput is at or above 10 Gbit/s on fps-qa06, both directions added as the benchmark counts it, with no frame dropped between lanes. No AF_XDP level ends with a killed agent. The throughput gap to the kernel backend is then accepted and documented, with the kernel backend recommended for bulk throughput tests on virtio. The vetting agent decides the new run under this rule and returns to the owner only if it is mixed again. On 2026-11-29 the vetting agent decided the run of 2026-11-29 under this rule. The rule is not met, because the session rate condition failed, and the result is not mixed, so the flip stays held and did not return to the owner. On 2026-11-29 the vetting agent also fixed that a level counts as held only when three runs of 120 s and one run of 600 s at it pass without an overload event, for both backends.
+    owner_action: >-
+      Before dispatch the vetting agent reads the QA-06 results under D13. The flip proceeds only if the
+      forced AF_XDP backend is not behind the forced kernel backend on the tier T1 measures on that guest, and
+      a mixed result goes to the owner. On 2026-11-28 the vetting agent read the first full run as mixed and
+      deferred the flip to the owner. On 2026-11-28 the owner chose option C (hold, fix, measure again, then
+      switch under a restated rule). The flip proceeds when a new QA-06 run with the kernel arm repaired shows
+      all of the following. AF_XDP is within 10% of the kernel backend or better on session rate and on
+      concurrency. AF_XDP throughput is at or above 10 Gbit/s on fps-qa06, both directions added as the
+      benchmark counts it, with no frame dropped between lanes. No AF_XDP level ends with a killed agent. The
+      throughput gap to the kernel backend is then accepted and documented, with the kernel backend
+      recommended for bulk throughput tests on virtio. The vetting agent decides the new run under this rule
+      and returns to the owner only if it is mixed again. On 2026-11-29 the vetting agent decided the run of
+      2026-11-29 under this rule. The rule is not met, because the session rate condition failed, and the
+      result is not mixed, so the flip stays held and did not return to the owner. On 2026-11-29 the vetting
+      agent also fixed that a level counts as held only when three runs of 120 s and one run of 600 s at it
+      pass without an overload event, for both backends.
+
+      On 2026-12-14 the vetting agent decided the closing run of 2026-12-14 (main b4426cc8, no agent flag)
+      under this rule. The rule is met and the result is not mixed. AF_XDP held 154,000 sessions per second
+      and the kernel backend 90,000, ratio 1.71, and at least 1.27 on every other reading of the two levels.
+      AF_XDP passed 308,442 held sessions in every repeat, above the 277,598 that QA-06 asks for. Its
+      throughput is 22.59 Gbit/s with no frame dropped between lanes, and no AF_XDP level ended with a killed
+      agent. The throughput ratio of 0.33 is the gap that the rule accepts. The flip is dispatched when TRN-41
+      and QA-06 are closed with their published directories. It returns to the vetting agent before that only
+      when neither 140,000 nor 130,000 passes the runs of TRN-41.
     summary: >-
       Set fps_backend_afxdp::TRANSPORT_AVAILABLE last, because the flip makes AF_XDP automatic on every host with
       native XDP. The vetting agent decided on 2026-11-18 that the flip waits for the kernel fallback of AGT-29, the
@@ -2831,6 +2855,12 @@ work_packages:
       the next deciding run. Bug #780 counts the starts that the open loop cap of the guard holds back as refused
       before that run. And its concurrency clause is not read against a kernel level that the guard's own
       ceiling bounded.
+
+      The vetting agent decided on 2026-12-14 that the closing run decided TRN-31 (rule met, not mixed). The
+      package closes when that run is published in one directory that meets every item. The runs after it are
+      published as <label>-after and <label>-after2 and are never joined. The README states that a fifth run
+      at 154,000 fell, and that the rows with one worker are below those of 2026-11-29 on session rate for
+      both backends.
     deliverables:
       - Benchmark definitions for throughput, session rate, concurrency, and TLS.
     acceptance:
@@ -3342,6 +3372,33 @@ work_packages:
         before it, in the same session. It returns to the vetting agent when the client p50 or p99 is above
         the commit before it by more than 5% in two of three pairs at 45,000, or by more than 10% in two of
         three pairs at 5,000.
+      - >-
+        Vetting of 2026-12-14 after the closing run (main b4426cc8, no agent flag, figures provisional until
+        the raw files land). In the hold runs AF_XDP held 154,000 (three runs of 120 s and one of 600 s,
+        154,008 to 154,019 completed, no second below 90%, no SYN dropped at a full backlog, no reset of the
+        hub). The kernel backend held 90,000 after 100,000 fell in its third run of 120 s (81,329 completed,
+        16.2% failed, 13 seconds in a row below 90%). The ratio is 1.71 by the levels and by the completed
+        rates, so no part of a remaining distance and no profile with one worker are asked for. The run of
+        1,800 s at 154,000 after it fell in second 19 and did not return (14,697 completed per second, 90%
+        failed). One of six runs at 154,000 fell, so 154,000 is the level of the deciding session and is not
+        the level that this package states as held. The level of record is the highest measured rung at which
+        one invocation on the same binary passes three runs of 120 s, one of 600 s and one of 1,800 s with no
+        overload event and the run with the overload step returns, tried at 140,000 and then once at 130,000.
+        The items on 120 s, on 600 s and 1,800 s, and on the overload step are read at that level. When
+        neither level passes, the package and the reading of TRN-31 return to the vetting agent. When the hold
+        runs pass and the step does not return, the package returns with the first event times of the step and
+        no further run is made. The perf split at 154,000 and the run of 60 s at 169,400 stand for closing
+        condition (4). The level of the cause item is 169,400, the first level that not every repeat passed.
+      - >-
+        The cause item gains a sixth part (vetting of 2026-12-14). The results state the fall at 154,000 at
+        main with the first event times of seconds 17 to 23 of all eight stacks and of the hub in one order,
+        the busy time and the queue depth of the hub, the kernel counters of every socket, and the steal of
+        each of those seconds. They state why the rate does not return at a level that four runs held, per
+        second from second 19 to 60 and for one minute after second 900, with the retransmissions, the SYNs
+        dropped at the backlog, the resets of the hub, the refusals of the guard by reason, the live sides,
+        the process memory, and the CPU time of the lanes, the hub and the workers. No order is stated that
+        the first event times do not show. An AGT bug (#815) carries the resets of the hub at a full queue and
+        the state that does not return, and it is on no path of TRN-31.
 
   - id: HST-04
     title: DHCP for user space backends
