@@ -2928,7 +2928,7 @@ Phase 2 · size S · workstream MOD
 
 - **Depends on.** none
 - **Paths.** `modules/strike/`
-- **Owner action.** The owner implements this package by hand (issue
+- **Owner action.** The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does not dispatch it.
 
 The first slice of modules/strike/ (issue #491, PR #492). It opens the strike module type with four application layer scenarios that need no raw action, slowloris, conn_churn, bad_request_line and te_cl_conflict, each an attacker flow paired with a hardened origin flow.
 
@@ -2946,7 +2946,7 @@ Phase 2 · size M · workstream MOD
 
 - **Depends on.** MOD-27, RLM-20
 - **Paths.** `modules/strike/`
-- **Owner action.** The owner implements this package by hand (issue
+- **Owner action.** The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does not dispatch it.
 
 Follow ups 1 and 2 of issue #491. A native fixture peer and fixtures/capture.sh record the strike scenarios in the QA-01 namespace harness, following modules/dns. The labels give conformance rules only to the HTTP port, the churn connections are judged by the session structure check through their spawn edges, and the deliberately malformed scenarios list their expected parser findings (RLM-20).
 
@@ -2964,7 +2964,7 @@ Phase 2 · size L · workstream MOD
 
 - **Depends on.** MOD-28, ENG-29
 - **Paths.** `modules/strike/`
-- **Owner action.** The owner implements this package by hand (issue
+- **Owner action.** The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does not dispatch it.
 - **Epic.** Split this package into S or M packages before anyone claims it.
 
 Follow up 3 of issue #491. Strike scenarios that write bytes the templates cannot express, through the raw action once the engine executes it (ENG-29). Stateless SYN floods and large spoofed source pools need packet level sending that the raw action over a session socket does not give, so they need an engine design of their own before a package can take them on.
