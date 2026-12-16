@@ -4692,7 +4692,9 @@ work_packages:
     size: S
     depends_on: []
     paths: [modules/strike/]
-    owner_action: The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does not dispatch it.
+    owner_action: >-
+      The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does
+      not dispatch it.
     summary: >-
       The first slice of modules/strike/ (issue #491, PR #492). It opens the strike module type with four application
       layer scenarios that need no raw action, slowloris, conn_churn, bad_request_line and te_cl_conflict, each an
@@ -4709,7 +4711,9 @@ work_packages:
     size: M
     depends_on: [MOD-27, RLM-20]
     paths: [modules/strike/]
-    owner_action: The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does not dispatch it.
+    owner_action: >-
+      The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does
+      not dispatch it.
     summary: >-
       Follow ups 1 and 2 of issue #491. A native fixture peer and fixtures/capture.sh record the strike scenarios in the
       QA-01 namespace harness, following modules/dns. The labels give conformance rules only to the HTTP port, the
@@ -4727,7 +4731,9 @@ work_packages:
     size: L
     depends_on: [MOD-28, ENG-29]
     paths: [modules/strike/]
-    owner_action: The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does not dispatch it.
+    owner_action: >-
+      The owner implements this package by hand (issue #491). Workers do not claim it, and the coordinator does
+      not dispatch it.
     summary: >-
       Follow up 3 of issue #491. Strike scenarios that write bytes the templates cannot express, through the raw action
       once the engine executes it (ENG-29). Stateless SYN floods and large spoofed source pools need packet level sending

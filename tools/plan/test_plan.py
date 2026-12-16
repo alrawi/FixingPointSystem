@@ -106,3 +106,46 @@ def test_page_linked_only_from_a_log_entry_is_not_an_orphan(tmp_path: Path) -> N
     (tmp_path / "log" / "2026-11-03T1200-ingest-x.md").write_text(
         "## [2026-11-03] ingest | X\n\nSee [Transport](Transport.md).\n", encoding="utf-8")
     assert plan.lint(tmp_path) == []
+
+
+def test_catalog_source_has_no_cut_or_mapping_items() -> None:
+    assert plan.check_source(plan.CATALOG.read_text(encoding="utf-8")) == []
+
+
+def test_mapping_item_fails(catalog: dict) -> None:
+    wp = next(w for w in catalog["work_packages"] if w["id"] == "ENG-04")
+    bad = {"Note": "a deliverable that YAML read as a mapping"}
+    errors = plan.check(_mutate(catalog, "ENG-04", acceptance=[*wp["acceptance"], bad]))
+    assert any("ENG-04: acceptance" in e and "not a string" in e for e in errors)
+
+
+def test_non_string_owner_action_fails(catalog: dict) -> None:
+    errors = plan.check(_mutate(catalog, "ENG-04", owner_action={"a": "b"}))
+    assert any("ENG-04: owner_action" in e for e in errors)
+
+
+_SOURCE = """\
+work_packages:
+  - id: ENG-04
+    owner_action: The owner does this (issue #491). Workers do not.
+    summary: >-
+      Fine (issue #1).
+    deliverables:
+      - A plain item that is cut #here
+      - "A quoted item with #491 is fine"
+      - >-
+        A block item with #491 is fine
+      - Note: this one is a mapping
+    acceptance:
+      - A plain item with no comment
+      - A plain item  # with a trailing comment
+"""
+
+
+def test_check_source_finds_cut_and_mapping_items() -> None:
+    errors = plan.check_source(_SOURCE)
+    assert any("ENG-04: owner_action" in e and "line 3" in e for e in errors)
+    assert any("ENG-04: deliverables[0]" in e and "cut" in e for e in errors)
+    assert any("ENG-04: deliverables[3]" in e and "not a plain string" in e for e in errors)
+    assert any("ENG-04: acceptance[1]" in e and "cut" in e for e in errors)
+    assert len(errors) == 4, errors
