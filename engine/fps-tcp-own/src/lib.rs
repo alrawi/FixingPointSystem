@@ -568,6 +568,17 @@ impl Inner {
     fn has_dirty(&self) -> bool {
         self.client.host.has_dirty() || self.server.host.has_dirty()
     }
+
+    /// True when a pass has something to do for the hosts that no frame and no
+    /// timer tells it: connections that await work, and frames that a call
+    /// queued at once without marking one (the reset of an abort, of an
+    /// unlisten with connections in the accept queue, or of the drop of a
+    /// session with unread data; bug #806).
+    fn has_work(&self) -> bool {
+        self.has_dirty()
+            || !self.client.host.out.queue.is_empty()
+            || !self.server.host.out.queue.is_empty()
+    }
 }
 
 /// Which hosts a connect uses.
@@ -681,9 +692,10 @@ impl Shared {
         self.clock.now_micros()
     }
 
-    /// Wakes the driver when the last operation left work for it.
+    /// Wakes the driver when the last operation left work for it: dirty
+    /// connections, or frames queued at once, such as a reset (bug #806).
     fn kick(&self, inner: &Inner) {
-        if inner.has_dirty() {
+        if inner.has_work() {
             self.work.notify_one();
         }
     }
@@ -1614,6 +1626,105 @@ mod tests {
         assert!(stack.take_first_accept_queue_us() >= first);
         task.abort();
         let _ = task.await;
+    }
+
+    /// True when the driver of `stack` would wake at once: `kick` stored a
+    /// permit in `work`. Polling the wait takes the permit.
+    fn driver_woken(stack: &OwnStack) -> bool {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let notified = stack.shared.work.notified();
+        let mut notified = std::pin::pin!(notified);
+        notified.as_mut().poll(&mut cx).is_ready()
+    }
+
+    /// Pumps `stack` until the handshake of `connecting` finished.
+    fn handshake(
+        stack: &OwnStack,
+        connecting: &mut Pin<Box<impl Future<Output = io::Result<OwnSession>>>>,
+    ) -> OwnSession {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        for _ in 0..16 {
+            stack.pump();
+            if let Poll::Ready(session) = connecting.as_mut().poll(&mut cx) {
+                while stack.pump() {}
+                return session.expect("connect");
+            }
+        }
+        panic!("the handshake did not finish");
+    }
+
+    /// Bug #806: an abort, an unlisten with a connection in the accept queue,
+    /// and the drop of a session with unread data queue a reset at once and
+    /// mark no connection dirty. `kick` wakes the driver for them, so the
+    /// reset leaves now and not at the next timer of the driver (up to 1 s).
+    /// The clock is manual, so no timer fires in the test.
+    #[tokio::test(flavor = "current_thread")]
+    async fn kick_wakes_the_driver_for_a_reset_that_marks_nothing_dirty() {
+        let clock = Arc::new(crate::clock::ManualClock::new());
+        let stack = OwnStack::with_clock(OwnConfig::default(), clock);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut bytes = [0u8; 8];
+
+        // An abort of an established connection.
+        stack.listen(8080).expect("listen");
+        let mut connecting = Box::pin(stack.connect(8080));
+        let mut client = handshake(&stack, &mut connecting);
+        let mut server = match Box::pin(stack.accept(8080)).as_mut().poll(&mut cx) {
+            Poll::Ready(s) => s.expect("accept"),
+            Poll::Pending => panic!("the connection waits in the queue"),
+        };
+        let _ = driver_woken(&stack);
+        SessionIo::abort(&mut client);
+        {
+            let held = stack.shared.lock(LockCaller::Monitor);
+            assert!(!held.has_dirty(), "the abort marked nothing dirty");
+            assert!(held.has_work(), "it queued a reset");
+        }
+        assert!(driver_woken(&stack), "kick woke the driver for the abort");
+        while stack.pump() {}
+        let read = Pin::new(&mut server).poll_read(&mut cx, &mut ReadBuf::new(&mut bytes));
+        assert!(matches!(read, Poll::Ready(Err(_))), "the peer was reset");
+
+        // An unlisten with a connection that waits in the accept queue.
+        stack.listen(8081).expect("listen");
+        let mut connecting = Box::pin(stack.connect(8081));
+        let _waiting = handshake(&stack, &mut connecting);
+        assert_eq!(stack.state().server.sizes.accept_queued, 1);
+        let _ = driver_woken(&stack);
+        assert!(stack.unlisten(8081));
+        {
+            let held = stack.shared.lock(LockCaller::Monitor);
+            assert!(!held.has_dirty(), "the unlisten marked nothing dirty");
+            assert!(held.has_work(), "it queued a reset");
+        }
+        assert!(
+            driver_woken(&stack),
+            "kick woke the driver for the unlisten"
+        );
+        while stack.pump() {}
+
+        // The drop of a session with unread data.
+        stack.listen(8082).expect("listen");
+        let mut connecting = Box::pin(stack.connect(8082));
+        let mut client = handshake(&stack, &mut connecting);
+        let server = match Box::pin(stack.accept(8082)).as_mut().poll(&mut cx) {
+            Poll::Ready(s) => s.expect("accept"),
+            Poll::Pending => panic!("the connection waits in the queue"),
+        };
+        let wrote = Pin::new(&mut client).poll_write(&mut cx, b"unread");
+        assert!(matches!(wrote, Poll::Ready(Ok(6))));
+        while stack.pump() {}
+        let _ = driver_woken(&stack);
+        drop(server);
+        {
+            let held = stack.shared.lock(LockCaller::Monitor);
+            assert!(!held.has_dirty(), "the drop marked nothing dirty");
+            assert!(held.has_work(), "it queued a reset");
+        }
+        assert!(driver_woken(&stack), "kick woke the driver for the drop");
+        while stack.pump() {}
+        let read = Pin::new(&mut client).poll_read(&mut cx, &mut ReadBuf::new(&mut bytes));
+        assert!(matches!(read, Poll::Ready(Err(_))), "the peer was reset");
     }
 
     /// Polls the futures together on the current task.
