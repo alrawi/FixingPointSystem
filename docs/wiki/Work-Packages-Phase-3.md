@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 58 work packages. Packages marked critical path gate the phase.
+This page lists 59 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -59,6 +59,7 @@ flowchart LR
   AGT_31["AGT-31<br/>The agent opens every receive queue of its ports"]
   TRN_39["TRN-39<br/>No frame is lost between the lanes under bulk load"]
   TRN_40["TRN-40<br/>AF_XDP bulk throughput on a virtio guest"]
+  TRN_42["TRN-42<br/>The lane sleep of PR 812 merges under the owner's p99 trade or returns"]
   AGT_32["AGT-32<br/>The agent shows which thread falls behind and takes the lane and stack settings as flags"]
   TRN_41["TRN-41<br/>The AF_XDP session rate holds for 120 s and closes on the kernel backend"]
   HST_04["HST-04<br/>DHCP for user space backends"]
@@ -187,6 +188,7 @@ flowchart LR
   AGT_31 --> TRN_39
   TRN_19 --> TRN_40
   TRN_39 --> TRN_40
+  TRN_41 --> TRN_42
   AGT_31 --> AGT_32
   TRN_39 --> AGT_32
   TRN_39 --> TRN_41
@@ -260,6 +262,7 @@ flowchart LR
 | [AGT-31](#agt-31-the-agent-opens-every-receive-queue-of-its-ports) | The agent opens every receive queue of its ports | S | AGT-30, TRN-38 |  |
 | [TRN-39](#trn-39-no-frame-is-lost-between-the-lanes-under-bulk-load) | No frame is lost between the lanes under bulk load | M | TRN-38, AGT-31 |  |
 | [TRN-40](#trn-40-af_xdp-bulk-throughput-on-a-virtio-guest) | AF_XDP bulk throughput on a virtio guest | M | TRN-19, TRN-39 |  |
+| [TRN-42](#trn-42-the-lane-sleep-of-pr-812-merges-under-the-owners-p99-trade-or-returns) | The lane sleep of PR 812 merges under the owner's p99 trade or returns | S | TRN-41 |  |
 | [AGT-32](#agt-32-the-agent-shows-which-thread-falls-behind-and-takes-the-lane-and-stack-settings-as-flags) | The agent shows which thread falls behind and takes the lane and stack settings as flags | S | AGT-31, TRN-39 |  |
 | [TRN-41](#trn-41-the-af_xdp-session-rate-holds-for-120-s-and-closes-on-the-kernel-backend) | The AF_XDP session rate holds for 120 s and closes on the kernel backend | M | TRN-39, AGT-31, AGT-32 |  |
 | [HST-04](#hst-04-dhcp-for-user-space-backends) | DHCP for user space backends | S | HST-03, CON-34 |  |
@@ -964,6 +967,27 @@ Acceptance.
 
 - [ ] The results name the share of each part of the path and the gain of each change, and every run that they quote has all drop counters of TRN-39 at 0.
 - [ ] The AF_XDP throughput row of bench/qa06 with one worker per vCPU is measured three times before and after, and the package returns to the vetting agent with the ratio to the kernel backend before it closes.
+
+### TRN-42 The lane sleep of PR 812 merges under the owner's p99 trade or returns
+
+Phase 3 · size S · workstream TRN
+
+- **Depends on.** TRN-41
+- **Paths.** `engine/fps-datapath/`, `engine/fps-backend-afxdp/`
+
+Step 4 of TRN-41 (PR #812, lane timer slack 1 ns and the measured sleep) was returned by the vetting of 2026-12-14 (log 2026-12-14T0530) because at 45,000 sessions per second the client p99 of arm B was 5.0 to 7.4% above main while its client p50 was 15 to 16% lower, 44% lower at 5,000, and lower at 90,000 and 100,000. The rule of that session had no clause for that trade, and the closing run of TRN-41 ran at main. On 2026-12-16 the owner accepted the trade (log 2026-12-16T1445): at a middle level the client p99 of an arm may be up to 10% above main when its client p50 there is at least 10% below main. This package is that comparison, run once with the rule below in the plan before the session. It is on no gate path. The session runs on the guest fps-qa06 with the virtio ports eth1 and eth2 and 8 vCPUs, the shape of every figure above, and before any change of the guest's vCPUs. The cause of the p99 rise at 45,000 is still open and is not a deliverable.
+
+Deliverables.
+
+- PR #812 rebased on main with no change of behavior other than its head (lane timer slack 1 ns by default, the measured sleep, the flag --lane-timer-slack-ns, whose agent commit is in coordinator style as in #812), its test that fails before still failing before.
+- One guest session that the coordinator runs, built before the session and with no build during it, steal.sh running, --max-extensions 0, a discarded run of 60 s at 90,000 first. Arms A (main at the session, no flag) and B (the rebased head, no flag), and any new candidate named in the plan before the session. Three rounds in rotating arm order of 60 s at 5,000, 15,000, 30,000, 45,000, 60,000 and 100,000 and 120 s at 90,000.
+- For the arm that would merge, the ladder of 3 x 60 s at each of 105,000, 115,000, 125,000 and 140,000 and the throughput row of bench/qa06 twice, alternating with A.
+- Results under engine/fps-datapath/results/trn42/ with the sha256 of every binary, the raw files with MAC addresses removed and a SHA256SUMS of the files as written on the guest, and a log entry.
+
+Acceptance.
+
+- [ ] Rule, written before the session. An arm merges when all of these hold. (1) At 5,000 its client p50 is at least 10% below A in two of three rounds and its client p99 is not more than 10% above A in two of three rounds. (2) At each of 15,000, 30,000, 45,000 and 60,000, in two of three rounds, its client p99 is not more than 5% above A, or it is not more than 10% above A and its client p50 is at least 10% below A; no single round is more than 10% above A on p99. (3) At 90,000 and 100,000 its client p50 and p99 are not more than 5% above A in two of three rounds. (4) In every run of the arm: completed rate within 1% of A at the same level and round, 0 failed sessions, no three server-side seconds in a row below 90% of offered, hub reset_queue_full 0 and syn_dropped_backlog 0. (5) Every rung of its ladder passes those bars of (4) in three of three runs, and its throughput row is within 3% of A in both pairs.
+- [ ] An arm that misses any clause returns to the vetting agent with the session's figures, and no default changes. An arm that passes merges with #812, the Transport and Agent pages state the new default, and the package returns to the vetting agent with the result before it closes.
 
 ### TRN-41 The AF_XDP session rate holds for 120 s and closes on the kernel backend
 
