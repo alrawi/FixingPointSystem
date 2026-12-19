@@ -3560,8 +3560,8 @@ work_packages:
       figure above, before any change of the guest's vCPU count or pinning or of the host's settings for it; the
       E810 ports of the guest are down and not promiscuous during the session. The hold bar of the method item
       of TRN-41 does not apply to this comparison. The cause of the p99 rise at 45,000 is still open and is not a
-      deliverable. The default is read again with --lane-timer-slack-ns 0 against 1 in the first session at 16
-      vCPUs and in the first on the E810 ports, as figures and not as a bar of this package.
+      deliverable. The reading of --lane-timer-slack-ns 0 against 1 at 16 vCPUs and on the E810 ports
+      moved to TRN-44 by the plan change of 2026-12-19 (log 2026-12-19T1000).
     deliverables:
       - "PR #812 rebased on main with the behavior of its head and nothing more (lane timer slack 1 ns by default, the measured sleep, and the flag --lane-timer-slack-ns, whose agent commit is in coordinator style as in #812); its test still fails at the commit before it."
       - One guest session that the coordinator runs, built before the session and with no build during it, steal.sh running, --max-extensions 0, the AF_XDP backend forced with one worker per vCPU (8), and a discarded run of 60 s at 90,000 first. Arms A (the commit of main that B is rebased on, no flag) and B (the rebased head, no flag), and any new candidate named in the plan before the session. Three rounds in rotating arm order of 60 s at 5,000, 15,000, 30,000, 45,000, 60,000 and 100,000 and 120 s at 90,000, the levels interleaved by round as in step 4, so the arms of a level and round run back to back.
@@ -3570,6 +3570,33 @@ work_packages:
     acceptance:
       - "Rule, written before the session. Each figure of an arm is read against A at the same level and round, from the jsonl histograms over seconds 15 to 58 of a 60 s run and 20 to 115 of a 120 s run. An arm merges when all of these hold. (1) At 5,000 its client p50 is at least 10% below A in two of three rounds, and its client p99 is not more than 10% above A in two of three rounds. (2) At each of 15,000, 30,000, 45,000 and 60,000: its client p50 is not more than 5% above A in two of three rounds; in two of three rounds its client p99 is not more than 5% above A, or is not more than 10% above A while its client p50 of that round is at least 10% below A; and the mean of its three client p99 is not more than 10% above the mean of the three of A. A round of the arm more than 10% above A on p99 is named in the results with the steal and the first event times of its seconds. (3) At 90,000 and at 100,000 its client p50 and its client p99 are each not more than 5% above A in two of three rounds. (4) In every run of the arm: the completed rate is not more than 1% below A at the same level and round, 0 failed sessions, no three server-side seconds in a row below 90% of offered, hub reset_queue_full 0 and syn_dropped_backlog 0. (5) Every run of its ladder, three of three at each rung, has 0 failed sessions, no three server-side seconds in a row below 90% of offered, hub reset_queue_full 0 and syn_dropped_backlog 0, and is not offer bound; and its throughput row is not more than 3% below A in both pairs with handoff_dropped 0."
       - "An arm that misses any clause returns to the vetting agent with the session's figures, and no default changes. An arm that passes returns to the vetting agent with the result before it merges with #812; the Transport and Agent pages then state the new default. A plan change that names a candidate restates clause (1) for it and says which arm merges when both pass."
+
+  - id: TRN-44
+    title: The lane timer slack of PR 812 lands on main as a measurement flag with default 0
+    phase: 3
+    workstream: TRN
+    size: S
+    depends_on: [TRN-42]
+    paths: [engine/fps-datapath/, engine/fps-backend-afxdp/]
+    summary: >-
+      TRN-42 returned the lane timer slack of PR #812 on the virtio ports at 8 vCPUs (log 2026-12-19T1000): the
+      client p99 was 14% above main at 30,000 in two of three rounds and one ladder run at 140,000 fell, while the
+      client p50 was 44% lower at 5,000, 34% at 15,000 and 11 to 24% at every other level. The guest now runs at 16
+      vCPUs with the E810 ports, a shape on which that trade is unmeasured. The vetting of 2026-12-19 decided that
+      the instrument of the next reading goes to main with no change of a default: the flag, the read back and the
+      measured sleep of #812 with the default 0, which is the inherited slack. This is a measurement flag of the
+      kind of AGT-32; its agent commit (the flag of fps-agent run) is in coordinator style, as in #812. It is on no gate path, vetted before it merges, and no session waits for it; until it merges a
+      reading uses a build of the kept branch merged with the main of that day.
+    deliverables:
+      - "The commits of #812 (branch wp/TRN-41-s4, closed without a merge at f331ae73) brought onto main with the default of --lane-timer-slack-ns set to 0 on top, split as #812 is: a datapath commit (DatapathConfig::default, tests/timer_slack.rs, the crate docs) and a commit in coordinator style (the agent's tests and settings line that state 1, the Agent page; the bench/qa06 line of #812 stays): the flag, the read back of the slack of each lane thread, and the measured sleep. With no flag (or 0) no lane thread calls PR_SET_TIMERSLACK, and the read back is the slack the thread inherits."
+      - "The settings line at the start carries lane_timer_slack_ns with the value in force (0 and diagnostic 0 with no flag), and every stack lock lane line and the lane summary carry the read back of that lane, as in #812. No line is added."
+      - "tests/timer_slack.rs without root: with DatapathConfig::default the lane thread reads back the slack of the thread that started it, which the test first sets to a value other than 50,000; with lane_timer_slack_ns 1 it reads back 1."
+      - "The Agent page lists the flag as a setting for measurement with default 0 (the inherited slack); the Transport page says in one sentence that main keeps the inherited slack and that the flag is how slack 0 against 1 is read."
+      - "One guest session of this package after it merges, as figures and not as a bar. The coordinator runs it on fps-qa06 at 16 vCPUs with the AF_XDP backend forced on the E810 ports and one worker per vCPU, built before the session with no build during it, steal.sh running, and a discarded run first. E810 sessions A and B of 2026-12-19 are not this session: they ran main with no flag, and B gives the session rate that main holds on this shape. Arms M (main at the commit before this package, no flag), P (this package, no flag) and S (this package, --lane-timer-slack-ns 1). P against S is the reading of slack 0 against 1 that TRN-42 named (log 2026-12-19T1000) and runs in three rounds in rotating order. M runs once at each level and is stated next to the three rounds of P. The levels are 5,000 and middle levels given as shares of the rate of session B; they and the run length are written in docs/handoff/TRN-44.md before the session starts. The session may run next to another package's session and is no arm of its rule. When a reading of 0 against 1 ran before the merge on a build of the kept branch merged with the main of that day, the results cite it and this session carries M and P only."
+    acceptance:
+      - "Without the flag the datapath settings, the stack settings, and the lanes equal those of main, which a test compares, and every lane thread reads back the slack of the thread that started it; with the flag only lane_timer_slack_ns and diagnostic change."
+      - "cargo test -p fps-datapath --test timer_slack passes. At f331ae73 its half with no flag fails (the lane reads 1), and at the commit of main before the package it does not build; the handoff quotes both. The agent's tests of the flag, the settings line and the lane lines pass."
+      - "No default of main changes (spin_passes 64, idle_sleep 30 µs, the inherited slack), and no guest session is a bar of the merge. The package merges on its tests and the vetting. It closes when the figures of its session are under engine/fps-datapath/results/trn44/ with the sha256 of each binary, the raw files and SHA256SUMS; the runs with the flag are diagnostic (AGT-32) and no cell of QA-06. When M lies outside the range of the three rounds of P on the client p50 or p99 at a level, the results say so and the package returns to the vetting agent before it closes. A change of the default is a later package with its rule in the plan before its session, as the decision of 2026-12-19T1000 lists."
 
   - id: HST-04
     title: DHCP for user space backends
