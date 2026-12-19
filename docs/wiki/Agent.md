@@ -332,6 +332,10 @@ The AF_XDP backend starts one lane per plan worker that owns hosts, up to the qu
 
 `AfXdpBackend::lane_layout` and `StartedBackend::lane_specs` return the layout (the worker ids and the host ranges of each lane), the run logs one `started a datapath lane` line for each, and the standalone mode logs the frames that each lane carried. `backend::start_on_queues` takes the lanes from the plan in the same way and leaves the queue pairs beyond the lane count unused.
 
+### Promiscuous mode
+
+A physical NIC drops a unicast frame whose destination MAC is not its own, and the hosts of a plan use synthetic MACs, so on an Intel E810 (`ice`) every session failed until the port was promiscuous (bug #828). A virtio port behind a bridge does not filter, which is why no guest run showed it. Since bug 828 `start_af_xdp` opens each port with `PortConfig::promiscuous` set (the default), and `fps_backend_afxdp::open_port` holds the interface in promiscuous mode for as long as the port is open, see [Promiscuous mode](Transport.md#promiscuous-mode). The agent adds nothing to restore at the end of the run: the kernel releases the hold when the last queue of the port drops, also when the agent crashes or is killed, and an interface that was promiscuous before stays so. The port line of the log ends with `promiscuous yes`, and `BoundPort::promiscuous` carries it. No contract field changes.
+
 ### Receive only queues
 
 A device that chooses the receive queue of a frame itself (virtio_net with vhost multiqueue) does not know the lanes, and an AF_XDP socket sees only the frames of its own queue, so a lane that served queue `k` alone lost most of its frames (bug #746). Since AGT-31, `start_af_xdp` opens each port with `fps_backend_afxdp::open_port`, which counts the receive queues after the XDP program attached (virtio_net raises 8 to 16 at that moment) and binds every one that is not a lane queue for receive only (TRN-38). The agent hands those sockets to the datapath through `Datapath::start_on_queues` and `fps_datapath::RxOnly`, and the lanes pass each frame to the lane that owns it over rings. The lane limit does not change: the lanes follow the workers and the smaller queue count of the two ports, read before the attach. `DatapathConfig::handoff` stays on.
@@ -342,7 +346,7 @@ The port line of the log names the lane queues and the receive only queues with 
 fps-agent: backend af_xdp bound port client0 interface dpa attach native queues copy,copy,copy,copy xdp_driver_mode XDP_MODE_NATIVE lane_queues 0,1,2,3 rx_only 4:copy,5:copy,6:copy,7:copy
 ```
 
-A port without receive only queues prints `rx_only none`. `BoundPort` has the fields `lane_queues` and `rx_only` for it, and `xdp_driver_mode` still follows the lane queues. The lane summary adds the handoff counters, summed over the client and the server arm, in the `key value` form that `bench/qa06` reads: `handoff_out`, `handoff_in`, `handoff_dropped`, `unowned`, and `rx_only_frames`. `backend::start_on_queues_with` takes the receive only queues of in memory ports (`fps_backend_afxdp::memory::spread_pair`), and `start_on_queues` is the call with none. No contract field changes.
+The line ends with `promiscuous yes` (or `no`), see [Promiscuous mode](#promiscuous-mode). A port without receive only queues prints `rx_only none`. `BoundPort` has the fields `lane_queues` and `rx_only` for it, and `xdp_driver_mode` still follows the lane queues. The lane summary adds the handoff counters, summed over the client and the server arm, in the `key value` form that `bench/qa06` reads: `handoff_out`, `handoff_in`, `handoff_dropped`, `unowned`, and `rx_only_frames`. `backend::start_on_queues_with` takes the receive only queues of in memory ports (`fps_backend_afxdp::memory::spread_pair`), and `start_on_queues` is the call with none. No contract field changes.
 
 ### Measurement figures and settings (AGT-32)
 
