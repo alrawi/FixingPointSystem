@@ -3541,6 +3541,36 @@ work_packages:
         READMEs are no longer provisional, and the checks of the vetting after the runs at 140,000 hold in the
         files.
 
+  - id: TRN-42
+    title: The lane sleep of PR 812 merges under the owner's p99 trade or returns
+    phase: 3
+    workstream: TRN
+    size: S
+    depends_on: [TRN-41]
+    paths: [engine/fps-datapath/, engine/fps-backend-afxdp/]
+    summary: >-
+      Step 4 of TRN-41 (PR #812, lane timer slack 1 ns and the measured sleep) was returned by the vetting of
+      2026-12-14 (log 2026-12-14T0530) because at 45,000 sessions per second the client p99 of arm B was 5.0 to
+      7.4% above main while its client p50 was 15 to 16% lower, 44% lower at 5,000, and lower at 90,000 and
+      100,000. The rule of that session had no clause for that trade, and the closing run of TRN-41 ran at main.
+      On 2026-12-16 the owner accepted the trade (log 2026-12-16T1445): at a middle level the client p99 of an
+      arm may be up to 10% above main when its client p50 there is at least 10% below main. This package is that
+      comparison, run once with the rule below in the plan before the session. It is on no gate path. The
+      session runs on the guest fps-qa06 with the virtio ports eth1 and eth2 and 8 vCPUs, the shape of every
+      figure above, before any change of the guest's vCPU count or pinning or of the host's settings for it; the
+      E810 ports of the guest are down and not promiscuous during the session. The hold bar of the method item
+      of TRN-41 does not apply to this comparison. The cause of the p99 rise at 45,000 is still open and is not a
+      deliverable. The default is read again with --lane-timer-slack-ns 0 against 1 in the first session at 16
+      vCPUs and in the first on the E810 ports, as figures and not as a bar of this package.
+    deliverables:
+      - "PR #812 rebased on main with the behavior of its head and nothing more (lane timer slack 1 ns by default, the measured sleep, and the flag --lane-timer-slack-ns, whose agent commit is in coordinator style as in #812); its test still fails at the commit before it."
+      - One guest session that the coordinator runs, built before the session and with no build during it, steal.sh running, --max-extensions 0, the AF_XDP backend forced with one worker per vCPU (8), and a discarded run of 60 s at 90,000 first. Arms A (the commit of main that B is rebased on, no flag) and B (the rebased head, no flag), and any new candidate named in the plan before the session. Three rounds in rotating arm order of 60 s at 5,000, 15,000, 30,000, 45,000, 60,000 and 100,000 and 120 s at 90,000, the levels interleaved by round as in step 4, so the arms of a level and round run back to back.
+      - For B, whatever the reading of clauses (1) to (4), the ladder of 3 x 60 s at each of 105,000, 115,000, 130,000 and 140,000, and when a rung misses, A runs that rung three times in the same session. The throughput row of bench/qa06 runs twice for B, alternating with A.
+      - Results under engine/fps-datapath/results/trn42/ with the sha256 of every binary, the raw files with MAC addresses removed and a SHA256SUMS of the files as written on the guest, and a log entry. The README gives, as the step 4 README does, the client and server p50, p99 and p99.9 and the completed rate of every run, the sleeps, the measured sleep, the passes, the CPU time and the run queue wait of the lanes, the CPU time, run queue wait and slices of a worker for a session, the busy time of the hub, the lock figures at 90,000, and the steal.
+    acceptance:
+      - "Rule, written before the session. Each figure of an arm is read against A at the same level and round, from the jsonl histograms over seconds 15 to 58 of a 60 s run and 20 to 115 of a 120 s run. An arm merges when all of these hold. (1) At 5,000 its client p50 is at least 10% below A in two of three rounds, and its client p99 is not more than 10% above A in two of three rounds. (2) At each of 15,000, 30,000, 45,000 and 60,000: its client p50 is not more than 5% above A in two of three rounds; in two of three rounds its client p99 is not more than 5% above A, or is not more than 10% above A while its client p50 of that round is at least 10% below A; and the mean of its three client p99 is not more than 10% above the mean of the three of A. A round of the arm more than 10% above A on p99 is named in the results with the steal and the first event times of its seconds. (3) At 90,000 and at 100,000 its client p50 and its client p99 are each not more than 5% above A in two of three rounds. (4) In every run of the arm: the completed rate is not more than 1% below A at the same level and round, 0 failed sessions, no three server-side seconds in a row below 90% of offered, hub reset_queue_full 0 and syn_dropped_backlog 0. (5) Every run of its ladder, three of three at each rung, has 0 failed sessions, no three server-side seconds in a row below 90% of offered, hub reset_queue_full 0 and syn_dropped_backlog 0, and is not offer bound; and its throughput row is not more than 3% below A in both pairs with handoff_dropped 0."
+      - "An arm that misses any clause returns to the vetting agent with the session's figures, and no default changes. An arm that passes returns to the vetting agent with the result before it merges with #812; the Transport and Agent pages then state the new default. A plan change that names a candidate restates clause (1) for it and says which arm merges when both pass."
+
   - id: HST-04
     title: DHCP for user space backends
     phase: 3
