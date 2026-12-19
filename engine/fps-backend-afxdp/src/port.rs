@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::config::{ConfigError, PortConfig, MAX_RX_QUEUES};
 use crate::error::AfXdpError;
 use crate::queue::{AfXdpQueue, QueueInfo};
-use crate::sys::{self, XdpMode, XskMap};
+use crate::sys::{self, Promiscuous, XdpMode, XskMap};
 
 /// What [`open_port`] did, as the kernel reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +35,10 @@ pub struct PortInfo {
     /// [`PortConfig::queues`] does not list and that the device has after the
     /// attach.
     pub rx_only: Vec<QueueInfo>,
+    /// Whether the port holds a reference on the promiscuous mode of the
+    /// interface, see [`PortConfig::promiscuous`]. The interface may be
+    /// promiscuous for another reason when this is `false`.
+    pub promiscuous: bool,
 }
 
 /// An open port and its queues. Dropping the last queue detaches the XDP
@@ -91,6 +95,13 @@ fn queue_counts(interface: &str) -> std::io::Result<(u32, u32)> {
 /// device with more than [`MAX_RX_QUEUES`] receive queues is refused with an
 /// error that names `ethtool -L`.
 ///
+/// While [`PortConfig::promiscuous`] is set (the default) the port also holds
+/// the interface in promiscuous mode, so a physical NIC does not drop the
+/// frames for the synthetic MACs of the hosts. The hold is a reference on the
+/// kernel's promiscuity count, taken with an `AF_PACKET` socket that receives
+/// no frame, and it ends when the last queue drops, also when the process
+/// dies. It never clears a promiscuous mode that someone else set.
+///
 /// The call needs `CAP_NET_ADMIN`, `CAP_NET_RAW`, and `CAP_BPF` or `CAP_SYS_ADMIN`
 /// in the network namespace of the interface, and it fails when the interface
 /// already has an XDP program.
@@ -114,6 +125,13 @@ pub fn open_port(config: &PortConfig) -> Result<OpenedPort, AfXdpError> {
         }
     };
     let ifindex = sys::if_nametoindex(interface).map_err(port_fail("look up the interface"))?;
+    let promisc = if config.promiscuous {
+        Some(Arc::new(
+            Promiscuous::acquire(ifindex).map_err(port_fail("set promiscuous mode"))?,
+        ))
+    } else {
+        None
+    };
     let (rx_before, tx_before) = queue_counts(interface).map_err(port_fail("count the queues"))?;
     let too_many = |count: u32| {
         AfXdpError::Config(ConfigError::RxQueues {
@@ -181,11 +199,14 @@ pub fn open_port(config: &PortConfig) -> Result<OpenedPort, AfXdpError> {
             bound: q.bind_mode().map_err(port_fail("read XDP_OPTIONS"))?,
         });
         q.keep_attached(Arc::clone(&attached));
+        q.keep_promiscuous(promisc.clone());
         rx_only.push(q);
     }
     for q in &mut queues {
         q.keep_attached(Arc::clone(&attached));
+        q.keep_promiscuous(promisc.clone());
     }
+    let promiscuous = promisc.is_some();
     Ok(OpenedPort {
         info: PortInfo {
             interface: interface.to_owned(),
@@ -197,6 +218,7 @@ pub fn open_port(config: &PortConfig) -> Result<OpenedPort, AfXdpError> {
             rx_queues_after: rx_after,
             tx_queues_after: tx_after,
             rx_only: rx_only_info,
+            promiscuous,
         },
         queues,
         rx_only,

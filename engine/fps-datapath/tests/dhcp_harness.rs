@@ -253,6 +253,7 @@ fn open(interface: &str) -> Result<OpenedPort, String> {
             mode: BindMode::Auto,
             ..QueueConfig::default()
         },
+        promiscuous: true,
     };
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

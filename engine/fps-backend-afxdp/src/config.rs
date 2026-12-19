@@ -153,6 +153,19 @@ pub struct PortConfig {
     pub queues: Vec<u32>,
     /// The settings that every queue shares.
     pub queue: QueueConfig,
+    /// Whether [`crate::open_port`] holds the interface in promiscuous mode
+    /// while the port is open. The default is `true`.
+    ///
+    /// A physical NIC drops a unicast frame whose destination is not one of
+    /// its own MAC addresses, and the hosts of a plan use synthetic MACs, so
+    /// without promiscuous mode every session fails (bug 828, Intel E810).
+    /// The port takes a reference on the promiscuous mode of the kernel
+    /// (`PACKET_ADD_MEMBERSHIP` with `PACKET_MR_PROMISC`), which the kernel
+    /// releases when the last queue drops, and which never clears a mode that
+    /// someone else set. When this is `false` the caller must make the NIC
+    /// accept the MACs of its hosts some other way (a unicast filter, or
+    /// `ip link set IF promisc on`).
+    pub promiscuous: bool,
 }
 
 impl PortConfig {
@@ -163,6 +176,7 @@ impl PortConfig {
             interface: interface.into(),
             queues: vec![0],
             queue: QueueConfig::default(),
+            promiscuous: true,
         }
     }
 
@@ -195,6 +209,11 @@ mod tests {
     fn defaults_are_valid_on_4k_pages() {
         assert_eq!(PortConfig::new("eth1").validate(4096), Ok(()));
         assert_eq!(QueueConfig::default().max_frame_len(), 1792);
+    }
+
+    #[test]
+    fn ports_are_promiscuous_by_default() {
+        assert!(PortConfig::new("eth1").promiscuous);
     }
 
     #[test]

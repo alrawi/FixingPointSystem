@@ -205,6 +205,7 @@ fn open(interface: &str, queues: Vec<u32>) -> OpenedPort {
             mode: BindMode::Auto,
             ..QueueConfig::default()
         },
+        promiscuous: true,
     };
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

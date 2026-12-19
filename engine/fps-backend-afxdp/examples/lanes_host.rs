@@ -177,6 +177,7 @@ fn main() {
                 mode: BindMode::Auto,
                 ..QueueConfig::default()
             },
+            promiscuous: true,
         })
         .unwrap_or_else(|e| {
             eprintln!("opening {name}: {e:?}");
