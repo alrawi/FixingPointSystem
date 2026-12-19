@@ -1,0 +1,2 @@
+[ perf record: Woken up 25 times to write data ]
+[ perf record: Captured and wrote 6.713 MB /home/fps/qa-perf154-threads/perf.data (57298 samples) ]

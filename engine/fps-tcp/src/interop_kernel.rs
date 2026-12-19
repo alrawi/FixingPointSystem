@@ -497,6 +497,7 @@ fn open_queue(iface: &str) -> io::Result<Box<dyn FrameIo>> {
             mode: BindMode::Auto,
             ..QueueConfig::default()
         },
+        promiscuous: true,
     };
     // The kernel releases the queue of a closed socket in a work queue, so a
     // bind right after a close can meet EBUSY for a few milliseconds.

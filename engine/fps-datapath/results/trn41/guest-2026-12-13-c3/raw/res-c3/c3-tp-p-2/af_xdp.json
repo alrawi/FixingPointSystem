@@ -1,0 +1,1429 @@
+{
+  "format": "fps-bench/v1",
+  "suite": "qa06-kvm",
+  "recorded": "2026-12-13T05:09:27Z",
+  "source": "bench/qa06 run of fps-agent with the backend af_xdp forced in the plan",
+  "backend": "af_xdp",
+  "host": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285HX",
+    "vcpus": 8,
+    "kernel": "7.0.0-44-generic",
+    "memory_gib": 15.6,
+    "hostname": "fps-qa06",
+    "ports": {
+      "client": {
+        "interface": "eth1",
+        "mtu": 1500,
+        "operstate": "UP",
+        "flags": [
+          "BROADCAST",
+          "MULTICAST",
+          "UP",
+          "LOWER_UP"
+        ],
+        "address": "<removed>",
+        "xdp_attached": false,
+        "xdp_mode": null,
+        "xdp_prog_id": null,
+        "driver": {
+          "driver": "virtio_net",
+          "version": "1.0.0",
+          "firmware-version": "",
+          "bus-info": "0000:02:00.0"
+        },
+        "channels": {
+          "max": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 16
+          },
+          "current": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 8
+          }
+        },
+        "offloads": {
+          "rx-checksumming": true,
+          "tx-checksumming": true,
+          "scatter-gather": true,
+          "tcp-segmentation-offload": true,
+          "tx-tcp-segmentation": true,
+          "tx-tcp-ecn-segmentation": true,
+          "tx-tcp6-segmentation": true,
+          "generic-segmentation-offload": true,
+          "generic-receive-offload": true,
+          "large-receive-offload": false,
+          "rx-vlan-offload": false,
+          "tx-vlan-offload": false,
+          "rx-gro-list": false
+        }
+      },
+      "server": {
+        "interface": "eth2",
+        "mtu": 1500,
+        "operstate": "UP",
+        "flags": [
+          "BROADCAST",
+          "MULTICAST",
+          "UP",
+          "LOWER_UP"
+        ],
+        "address": "<removed>",
+        "xdp_attached": false,
+        "xdp_mode": null,
+        "xdp_prog_id": null,
+        "driver": {
+          "driver": "virtio_net",
+          "version": "1.0.0",
+          "firmware-version": "",
+          "bus-info": "0000:03:00.0"
+        },
+        "channels": {
+          "max": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 16
+          },
+          "current": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 8
+          }
+        },
+        "offloads": {
+          "rx-checksumming": true,
+          "tx-checksumming": true,
+          "scatter-gather": true,
+          "tcp-segmentation-offload": true,
+          "tx-tcp-segmentation": true,
+          "tx-tcp-ecn-segmentation": true,
+          "tx-tcp6-segmentation": true,
+          "generic-segmentation-offload": true,
+          "generic-receive-offload": true,
+          "large-receive-offload": false,
+          "rx-vlan-offload": false,
+          "tx-vlan-offload": false,
+          "rx-gro-list": false
+        }
+      }
+    },
+    "sysctl": {
+      "net.core.somaxconn": "4096",
+      "net.core.rmem_max": "4194304",
+      "net.core.wmem_max": "4194304",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.ipv4.tcp_tw_reuse": "2",
+      "net.ipv4.tcp_max_tw_buckets": "65536",
+      "net.ipv4.tcp_max_syn_backlog": "1024",
+      "net.ipv4.tcp_congestion_control": "cubic",
+      "net.ipv4.tcp_syncookies": "1",
+      "fs.nr_open": "2147483584"
+    },
+    "sysctl_server": {
+      "net.core.somaxconn": "4096",
+      "net.core.rmem_max": "4194304",
+      "net.core.wmem_max": "4194304",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.ipv4.tcp_tw_reuse": "2",
+      "net.ipv4.tcp_max_tw_buckets": "65536",
+      "net.ipv4.tcp_max_syn_backlog": "1024",
+      "net.ipv4.tcp_congestion_control": "cubic",
+      "net.ipv4.tcp_syncookies": "1",
+      "fs.nr_open": "2147483584"
+    }
+  },
+  "metrics": {
+    "throughput.sustained": {
+      "value": 23.232377614381633,
+      "better": "higher",
+      "tolerance": 0.1,
+      "unit": "Gbit/s"
+    },
+    "throughput.peak": {
+      "value": 23.232377614381633,
+      "better": "higher",
+      "tolerance": 0.1,
+      "unit": "Gbit/s"
+    }
+  },
+  "runs": [
+    {
+      "bench": "throughput",
+      "backend": "af_xdp",
+      "series": "vcpu",
+      "repeat": 1,
+      "level": 16,
+      "unit": "flows",
+      "kind": "concurrent",
+      "workers": 8,
+      "exit_code": 0,
+      "exit_codes": {
+        "both": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 15.5,
+      "metrics": {
+        "attempted": 11468.0,
+        "succeeded": 11468.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 16.0,
+        "steady_seconds": 9.001036882400513,
+        "sessions_per_s": 1113.2050819158223,
+        "gbps": 18.676482111599444,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        9.45,
+        11.76,
+        9.18
+      ],
+      "loadavg_after": [
+        8.7,
+        11.47,
+        9.13
+      ],
+      "cpu": {
+        "busy_pct": 47.7,
+        "steal_pct": 0.0,
+        "softirq_pct": 13.7
+      },
+      "bound": [
+        {
+          "port": "client0",
+          "interface": "eth1",
+          "attach": "native",
+          "queue_modes": [
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy"
+          ],
+          "queues": 8,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_only": [
+            {
+              "queue": 8,
+              "mode": "copy"
+            },
+            {
+              "queue": 9,
+              "mode": "copy"
+            },
+            {
+              "queue": 10,
+              "mode": "copy"
+            },
+            {
+              "queue": 11,
+              "mode": "copy"
+            },
+            {
+              "queue": 12,
+              "mode": "copy"
+            },
+            {
+              "queue": 13,
+              "mode": "copy"
+            },
+            {
+              "queue": 14,
+              "mode": "copy"
+            },
+            {
+              "queue": 15,
+              "mode": "copy"
+            }
+          ],
+          "rx_queues": 16,
+          "reports_queue_numbers": true
+        },
+        {
+          "port": "server0",
+          "interface": "eth2",
+          "attach": "native",
+          "queue_modes": [
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy"
+          ],
+          "queues": 8,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_only": [
+            {
+              "queue": 8,
+              "mode": "copy"
+            },
+            {
+              "queue": 9,
+              "mode": "copy"
+            },
+            {
+              "queue": 10,
+              "mode": "copy"
+            },
+            {
+              "queue": 11,
+              "mode": "copy"
+            },
+            {
+              "queue": 12,
+              "mode": "copy"
+            },
+            {
+              "queue": 13,
+              "mode": "copy"
+            },
+            {
+              "queue": 14,
+              "mode": "copy"
+            },
+            {
+              "queue": 15,
+              "mode": "copy"
+            }
+          ],
+          "rx_queues": 16,
+          "reports_queue_numbers": true
+        }
+      ],
+      "lanes": 8,
+      "lane_stats": [
+        {
+          "lane": 0,
+          "panicked": false,
+          "tcp_frames": 3397639,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 279018,
+          "handoff_in": 218777,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 142053,
+          "ring_high_water": 377,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 1,
+          "panicked": false,
+          "tcp_frames": 2901179,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 268060,
+          "handoff_in": 235351,
+          "handoff_dropped": 0,
+          "unowned": 2,
+          "rx_only_frames": 141586,
+          "ring_high_water": 261,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 2,
+          "panicked": false,
+          "tcp_frames": 3059793,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 213499,
+          "handoff_in": 303470,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 129256,
+          "ring_high_water": 347,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 3,
+          "panicked": false,
+          "tcp_frames": 3591384,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 219012,
+          "handoff_in": 341266,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 152349,
+          "ring_high_water": 237,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 4,
+          "panicked": false,
+          "tcp_frames": 3237403,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 270232,
+          "handoff_in": 291466,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 182782,
+          "ring_high_water": 277,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 5,
+          "panicked": false,
+          "tcp_frames": 2664815,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 277779,
+          "handoff_in": 169530,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 159948,
+          "ring_high_water": 283,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 6,
+          "panicked": false,
+          "tcp_frames": 2967426,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 278756,
+          "handoff_in": 302565,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 172283,
+          "ring_high_water": 290,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 7,
+          "panicked": false,
+          "tcp_frames": 3370030,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 273500,
+          "handoff_in": 217431,
+          "handoff_dropped": 0,
+          "unowned": 2,
+          "rx_only_frames": 116956,
+          "ring_high_water": 319,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        }
+      ],
+      "memory_guard": [
+        "ceiling 725432 session sides of 18 KiB (budget 12751 MiB of 14865 MiB available); --memory-limit SIZE or off changes it",
+        "ceiling 725432 session sides of 18 KiB (budget 12751 MiB of 14865 MiB available), peak live 33, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1478 probes, least available 14717 MiB, process grew 114 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "both": [
+          "ceiling 725432 session sides of 18 KiB (budget 12751 MiB of 14865 MiB available); --memory-limit SIZE or off changes it",
+          "ceiling 725432 session sides of 18 KiB (budget 12751 MiB of 14865 MiB available), peak live 33, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1478 probes, least available 14717 MiB, process grew 114 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 14865,
+        "least_available_mib": 14717,
+        "peak_live": 33,
+        "drop_mib": 148,
+        "kib_per_side": 4592.484848484848,
+        "refused": 0,
+        "processes": {
+          "both": {
+            "refused": 0,
+            "least_available_mib": 14717,
+            "side_kib": 18,
+            "available_mib": 14865,
+            "budget_mib": 12751,
+            "peak_live": 33,
+            "drop_mib": 148,
+            "kib_per_side": 4592.484848484848
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "both": [
+          "throughput-16.both.jsonl",
+          "throughput-16.both.log"
+        ]
+      },
+      "memory_bound": false,
+      "passed": true,
+      "extended": false
+    },
+    {
+      "bench": "throughput",
+      "backend": "af_xdp",
+      "series": "vcpu",
+      "repeat": 1,
+      "level": 64,
+      "unit": "flows",
+      "kind": "concurrent",
+      "workers": 8,
+      "exit_code": 0,
+      "exit_codes": {
+        "both": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 15.5,
+      "metrics": {
+        "attempted": 19343.0,
+        "succeeded": 19343.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 64.0,
+        "steady_seconds": 9.005186080932617,
+        "sessions_per_s": 1384.7576149929544,
+        "gbps": 23.232377614381633,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        8.7,
+        11.47,
+        9.13
+      ],
+      "loadavg_after": [
+        9.52,
+        11.52,
+        9.18
+      ],
+      "cpu": {
+        "busy_pct": 86.3,
+        "steal_pct": 0.0,
+        "softirq_pct": 24.4
+      },
+      "bound": [
+        {
+          "port": "client0",
+          "interface": "eth1",
+          "attach": "native",
+          "queue_modes": [
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy"
+          ],
+          "queues": 8,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_only": [
+            {
+              "queue": 8,
+              "mode": "copy"
+            },
+            {
+              "queue": 9,
+              "mode": "copy"
+            },
+            {
+              "queue": 10,
+              "mode": "copy"
+            },
+            {
+              "queue": 11,
+              "mode": "copy"
+            },
+            {
+              "queue": 12,
+              "mode": "copy"
+            },
+            {
+              "queue": 13,
+              "mode": "copy"
+            },
+            {
+              "queue": 14,
+              "mode": "copy"
+            },
+            {
+              "queue": 15,
+              "mode": "copy"
+            }
+          ],
+          "rx_queues": 16,
+          "reports_queue_numbers": true
+        },
+        {
+          "port": "server0",
+          "interface": "eth2",
+          "attach": "native",
+          "queue_modes": [
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy"
+          ],
+          "queues": 8,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_only": [
+            {
+              "queue": 8,
+              "mode": "copy"
+            },
+            {
+              "queue": 9,
+              "mode": "copy"
+            },
+            {
+              "queue": 10,
+              "mode": "copy"
+            },
+            {
+              "queue": 11,
+              "mode": "copy"
+            },
+            {
+              "queue": 12,
+              "mode": "copy"
+            },
+            {
+              "queue": 13,
+              "mode": "copy"
+            },
+            {
+              "queue": 14,
+              "mode": "copy"
+            },
+            {
+              "queue": 15,
+              "mode": "copy"
+            }
+          ],
+          "rx_queues": 16,
+          "reports_queue_numbers": true
+        }
+      ],
+      "lanes": 8,
+      "lane_stats": [
+        {
+          "lane": 0,
+          "panicked": false,
+          "tcp_frames": 5157292,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1178749,
+          "handoff_in": 1147704,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 621133,
+          "ring_high_water": 632,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 1,
+          "panicked": false,
+          "tcp_frames": 5125817,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1218569,
+          "handoff_in": 1100157,
+          "handoff_dropped": 0,
+          "unowned": 2,
+          "rx_only_frames": 637097,
+          "ring_high_water": 655,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 2,
+          "panicked": false,
+          "tcp_frames": 5374170,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1102739,
+          "handoff_in": 1168797,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 642871,
+          "ring_high_water": 628,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 3,
+          "panicked": false,
+          "tcp_frames": 5471777,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1051792,
+          "handoff_in": 1219995,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 624011,
+          "ring_high_water": 674,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 4,
+          "panicked": false,
+          "tcp_frames": 5387652,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1175052,
+          "handoff_in": 1187392,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 727646,
+          "ring_high_water": 560,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 5,
+          "panicked": false,
+          "tcp_frames": 5506320,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1118293,
+          "handoff_in": 1201631,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 652467,
+          "ring_high_water": 483,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 6,
+          "panicked": false,
+          "tcp_frames": 5128546,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1200401,
+          "handoff_in": 1098687,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 691715,
+          "ring_high_water": 852,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 7,
+          "panicked": false,
+          "tcp_frames": 5332910,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1185516,
+          "handoff_in": 1106748,
+          "handoff_dropped": 0,
+          "unowned": 2,
+          "rx_only_frames": 672972,
+          "ring_high_water": 558,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        }
+      ],
+      "memory_guard": [
+        "ceiling 722439 session sides of 18 KiB (budget 12699 MiB of 14805 MiB available); --memory-limit SIZE or off changes it",
+        "ceiling 722439 session sides of 18 KiB (budget 12699 MiB of 14805 MiB available), peak live 128, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1470 probes, least available 14702 MiB, process grew 207 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "both": [
+          "ceiling 722439 session sides of 18 KiB (budget 12699 MiB of 14805 MiB available); --memory-limit SIZE or off changes it",
+          "ceiling 722439 session sides of 18 KiB (budget 12699 MiB of 14805 MiB available), peak live 128, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1470 probes, least available 14702 MiB, process grew 207 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 14805,
+        "least_available_mib": 14702,
+        "peak_live": 128,
+        "drop_mib": 103,
+        "kib_per_side": 824.0,
+        "refused": 0,
+        "processes": {
+          "both": {
+            "refused": 0,
+            "least_available_mib": 14702,
+            "side_kib": 18,
+            "available_mib": 14805,
+            "budget_mib": 12699,
+            "peak_live": 128,
+            "drop_mib": 103,
+            "kib_per_side": 824.0
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "both": [
+          "throughput-64.both.jsonl",
+          "throughput-64.both.log"
+        ]
+      },
+      "memory_bound": false,
+      "passed": true,
+      "extended": false
+    },
+    {
+      "bench": "throughput",
+      "backend": "af_xdp",
+      "series": "vcpu",
+      "repeat": 1,
+      "level": 256,
+      "unit": "flows",
+      "kind": "concurrent",
+      "workers": 8,
+      "exit_code": 0,
+      "exit_codes": {
+        "both": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 15.6,
+      "metrics": {
+        "attempted": 19270.0,
+        "succeeded": 19270.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 256.0,
+        "steady_seconds": 9.008749008178711,
+        "sessions_per_s": 1263.4384629504832,
+        "gbps": 21.196979995628254,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        9.52,
+        11.52,
+        9.18
+      ],
+      "loadavg_after": [
+        10.0,
+        11.52,
+        9.22
+      ],
+      "cpu": {
+        "busy_pct": 91.6,
+        "steal_pct": 0.1,
+        "softirq_pct": 24.7
+      },
+      "bound": [
+        {
+          "port": "client0",
+          "interface": "eth1",
+          "attach": "native",
+          "queue_modes": [
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy"
+          ],
+          "queues": 8,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_only": [
+            {
+              "queue": 8,
+              "mode": "copy"
+            },
+            {
+              "queue": 9,
+              "mode": "copy"
+            },
+            {
+              "queue": 10,
+              "mode": "copy"
+            },
+            {
+              "queue": 11,
+              "mode": "copy"
+            },
+            {
+              "queue": 12,
+              "mode": "copy"
+            },
+            {
+              "queue": 13,
+              "mode": "copy"
+            },
+            {
+              "queue": 14,
+              "mode": "copy"
+            },
+            {
+              "queue": 15,
+              "mode": "copy"
+            }
+          ],
+          "rx_queues": 16,
+          "reports_queue_numbers": true
+        },
+        {
+          "port": "server0",
+          "interface": "eth2",
+          "attach": "native",
+          "queue_modes": [
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy",
+            "copy"
+          ],
+          "queues": 8,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "rx_only": [
+            {
+              "queue": 8,
+              "mode": "copy"
+            },
+            {
+              "queue": 9,
+              "mode": "copy"
+            },
+            {
+              "queue": 10,
+              "mode": "copy"
+            },
+            {
+              "queue": 11,
+              "mode": "copy"
+            },
+            {
+              "queue": 12,
+              "mode": "copy"
+            },
+            {
+              "queue": 13,
+              "mode": "copy"
+            },
+            {
+              "queue": 14,
+              "mode": "copy"
+            },
+            {
+              "queue": 15,
+              "mode": "copy"
+            }
+          ],
+          "rx_queues": 16,
+          "reports_queue_numbers": true
+        }
+      ],
+      "lanes": 8,
+      "lane_stats": [
+        {
+          "lane": 0,
+          "panicked": false,
+          "tcp_frames": 5373823,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1001007,
+          "handoff_in": 1103160,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 561175,
+          "ring_high_water": 519,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 1,
+          "panicked": false,
+          "tcp_frames": 5278867,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1047658,
+          "handoff_in": 1024767,
+          "handoff_dropped": 0,
+          "unowned": 2,
+          "rx_only_frames": 554896,
+          "ring_high_water": 688,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 2,
+          "panicked": false,
+          "tcp_frames": 5286794,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1082736,
+          "handoff_in": 997117,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 634053,
+          "ring_high_water": 605,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 3,
+          "panicked": false,
+          "tcp_frames": 5406515,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 959096,
+          "handoff_in": 1058952,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 512091,
+          "ring_high_water": 651,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 4,
+          "panicked": false,
+          "tcp_frames": 5258263,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1090308,
+          "handoff_in": 1036278,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 646838,
+          "ring_high_water": 629,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 5,
+          "panicked": false,
+          "tcp_frames": 5251161,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1101607,
+          "handoff_in": 1046828,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 634279,
+          "ring_high_water": 703,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 6,
+          "panicked": false,
+          "tcp_frames": 5253603,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 977064,
+          "handoff_in": 1054430,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 551444,
+          "ring_high_water": 539,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        },
+        {
+          "lane": 7,
+          "panicked": false,
+          "tcp_frames": 5281529,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 1069272,
+          "handoff_in": 1007216,
+          "handoff_dropped": 0,
+          "unowned": 2,
+          "rx_only_frames": 606610,
+          "ring_high_water": 543,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        }
+      ],
+      "memory_guard": [
+        "ceiling 725190 session sides of 18 KiB (budget 12747 MiB of 14861 MiB available); --memory-limit SIZE or off changes it",
+        "ceiling 725190 session sides of 18 KiB (budget 12747 MiB of 14861 MiB available), peak live 511, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1469 probes, least available 14313 MiB, process grew 597 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "both": [
+          "ceiling 725190 session sides of 18 KiB (budget 12747 MiB of 14861 MiB available); --memory-limit SIZE or off changes it",
+          "ceiling 725190 session sides of 18 KiB (budget 12747 MiB of 14861 MiB available), peak live 511, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1469 probes, least available 14313 MiB, process grew 597 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 14861,
+        "least_available_mib": 14313,
+        "peak_live": 511,
+        "drop_mib": 548,
+        "kib_per_side": 1098.1448140900195,
+        "refused": 0,
+        "processes": {
+          "both": {
+            "refused": 0,
+            "least_available_mib": 14313,
+            "side_kib": 18,
+            "available_mib": 14861,
+            "budget_mib": 12747,
+            "peak_live": 511,
+            "drop_mib": 548,
+            "kib_per_side": 1098.1448140900195
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "both": [
+          "throughput-256.both.jsonl",
+          "throughput-256.both.log"
+        ]
+      },
+      "memory_bound": false,
+      "passed": true,
+      "extended": false
+    }
+  ],
+  "bound_modes": [
+    {
+      "port": "client0",
+      "interface": "eth1",
+      "attach": "native",
+      "queue_modes": [
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy"
+      ],
+      "queues": 8,
+      "zero_copy_queues": 0,
+      "xdp_driver_mode": "XDP_MODE_NATIVE",
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "rx_queues": 16,
+      "reports_queue_numbers": true
+    },
+    {
+      "port": "server0",
+      "interface": "eth2",
+      "attach": "native",
+      "queue_modes": [
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy"
+      ],
+      "queues": 8,
+      "zero_copy_queues": 0,
+      "xdp_driver_mode": "XDP_MODE_NATIVE",
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "rx_only": [
+        {
+          "queue": 8,
+          "mode": "copy"
+        },
+        {
+          "queue": 9,
+          "mode": "copy"
+        },
+        {
+          "queue": 10,
+          "mode": "copy"
+        },
+        {
+          "queue": 11,
+          "mode": "copy"
+        },
+        {
+          "queue": 12,
+          "mode": "copy"
+        },
+        {
+          "queue": 13,
+          "mode": "copy"
+        },
+        {
+          "queue": 14,
+          "mode": "copy"
+        },
+        {
+          "queue": 15,
+          "mode": "copy"
+        }
+      ],
+      "rx_queues": 16,
+      "reports_queue_numbers": true
+    }
+  ],
+  "workers": 8,
+  "timing": {
+    "ramp": 3,
+    "steady": 10,
+    "drain": 2
+  },
+  "smoke": false,
+  "diagnostic": false,
+  "options": {
+    "agent_flags": {},
+    "repeat": 1,
+    "repeat_only": "",
+    "one_worker": false,
+    "sustain": 0,
+    "preset": null,
+    "memory_limit": null,
+    "refine": null,
+    "max_extensions": 0,
+    "server_linger": 40
+  },
+  "refinements": null,
+  "provenance": {
+    "argv": [
+      "qa06.py",
+      "/tmp/c3-tp-p-2",
+      "--backends",
+      "af_xdp",
+      "--max-extensions",
+      "0",
+      "--benchmarks",
+      "throughput",
+      "--agent",
+      "/home/fps/tgt-trn41-p/release/fps-agent"
+    ],
+    "commit": "53b53d87adcfea62f52ad5fc7ada85159eaabe82"
+  }
+}

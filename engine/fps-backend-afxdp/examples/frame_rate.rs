@@ -1126,11 +1126,13 @@ fn real_row(s: &Settings, ring: u32, tx: usize, p: &Params) -> Result<RowRun, St
         interface: s.sender.clone(),
         queues: ids,
         queue: qc.clone(),
+        promiscuous: true,
     })?;
     let mut b = open_retry(&PortConfig {
         interface: s.receiver.clone(),
         queues: vec![0],
         queue: qc,
+        promiscuous: true,
     })?;
     for (name, role, port) in [(&s.sender, "sender", &a), (&s.receiver, "receiver", &b)] {
         let only: Vec<String> = port

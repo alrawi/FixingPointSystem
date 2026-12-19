@@ -1,15 +1,6 @@
-# TRN-41 round 4, step 2: the spin default, on the guest, 2026-12-13 (provisional)
+# TRN-41 round 4, step 2: the spin default, on the guest, 2026-12-13
 
-**Provisional.** The raw run directories are not in this commit, because the laptop's sign-in was stale when they were to be copied out of the guest. They are on the guest's disk:
-
-| Directory | Session |
-|---|---|
-| `~/trn41-s2` | first A/B |
-| `~/trn41-s2-ladder-256`, `~/trn41-s2-ladder-32` | ladders |
-| `~/trn41-sweep` | sweep |
-| `~/trn41-s3` | formal A/B |
-
-`SHA256SUMS` holds the SHA-256 of the guest's checksum list of each directory (`~/sums-<dir>.txt`, one line per raw file as the runs wrote it) and of each analysis output (`~/analyze-<session>.out`). The raw files and those lists land, and the figures are recomputed, before the next change of round 4 is submitted.
+The raw files are in this directory: `raw/trn41-s2/` (first A/B), `raw/trn41-s2-ladder-256/` and `raw/trn41-s2-ladder-32/` (ladders), `raw/trn41-sweep/` (sweep), `raw/trn41-s3/` (formal A/B), and the build logs `raw/s2-build-*.log`, `raw/s3-build-*.log`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest; the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both. The figures below were computed on the guest from these files, and a spot check from the committed copies (the low-rate run lr1 main of the post-merge session) reproduces them.
 
 All runs are on fps-qa06 with forced AF_XDP, 8 workers, the memory guard at its default, `--max-extensions 0` and `steal.sh` running. The figures are per second over seconds 20 to 115 of a 120 s run and 15 to 58 of a 60 s run. Durations are in µs, from the jsonl histograms. `analyze.py` is the script of `../guest-2026-12-12-r4/`.
 

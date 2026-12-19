@@ -114,6 +114,8 @@ services:
       - agent1
       - --side
       - client
+      - --backend
+      - kernel
       - --label
       - side=client
       - --modules
@@ -147,6 +149,8 @@ services:
       - agent2
       - --side
       - server
+      - --backend
+      - kernel
       - --label
       - side=server
       - --modules

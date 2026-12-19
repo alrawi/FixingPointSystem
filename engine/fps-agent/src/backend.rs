@@ -191,6 +191,9 @@ pub struct BoundPort {
     /// bound mode)`. They take frames that the device spreads to queues that
     /// no lane serves, and the datapath hands those to the owning lane.
     pub rx_only: Vec<(u32, BoundMode)>,
+    /// Whether the port holds the interface in promiscuous mode while it is
+    /// open (bug 828), so a physical NIC accepts the MACs of the hosts.
+    pub promiscuous: bool,
 }
 
 impl BoundPort {
@@ -242,13 +245,14 @@ impl fmt::Display for BoundPort {
         // numbers and the receive only queues follow `xdp_driver_mode`.
         write!(
             f,
-            "port {} interface {} attach {attach} queues {} xdp_driver_mode {} lane_queues {} rx_only {}",
+            "port {} interface {} attach {attach} queues {} xdp_driver_mode {} lane_queues {} rx_only {} promiscuous {}",
             self.name,
             self.interface,
             queues.join(","),
             self.xdp_mode().proto_name(),
             if numbers.is_empty() { "none".to_owned() } else { numbers.join(",") },
-            if rx_only.is_empty() { "none".to_owned() } else { rx_only.join(",") }
+            if rx_only.is_empty() { "none".to_owned() } else { rx_only.join(",") },
+            if self.promiscuous { "yes" } else { "no" }
         )
     }
 }
@@ -808,6 +812,7 @@ fn bound(name: &str, role: HostRole, p: &OpenedPort) -> BoundPort {
             .iter()
             .map(|q| (q.queue_id, q.bound))
             .collect(),
+        promiscuous: p.info.promiscuous,
     }
 }
 
@@ -850,6 +855,7 @@ pub fn start_af_xdp(
             interface: interface.to_owned(),
             queues: (0..u32::try_from(n).unwrap_or(u32::MAX)).collect(),
             queue: settings.queue.clone(),
+            promiscuous: true,
         };
         let opened =
             open_retrying(&port_config(l.client_interface), &l.client.port).and_then(|c| {
@@ -1939,12 +1945,13 @@ mod tests {
             queues: vec![BoundMode::Copy],
             lane_queues: vec![0],
             rx_only: vec![(1, BoundMode::Copy), (2, BoundMode::ZeroCopy)],
+            promiscuous: true,
         };
         assert_eq!(b.xdp_mode(), XdpMode::Native);
         assert_eq!(
             b.to_string(),
             "port c interface dpa attach native queues copy xdp_driver_mode XDP_MODE_NATIVE \
-             lane_queues 0 rx_only 1:copy,2:zerocopy"
+             lane_queues 0 rx_only 1:copy,2:zerocopy promiscuous yes"
         );
     }
 
@@ -2215,6 +2222,7 @@ mod tests {
                 queues: vec![BoundMode::ZeroCopy],
                 lane_queues: vec![0],
                 rx_only: Vec::new(),
+                promiscuous: true,
             },
             BoundPort {
                 name: "c".into(),
@@ -2224,6 +2232,7 @@ mod tests {
                 queues: vec![BoundMode::Copy],
                 lane_queues: vec![0],
                 rx_only: Vec::new(),
+                promiscuous: true,
             },
         ];
         let mut with_spare = plan();

@@ -1,0 +1,8 @@
+qa06: af_xdp overload session_rate-140000.overload
+qa06:   exit {'both': 1} passed False achieved 140106.25480924934 failed_ratio 0.27360926173693606 
+DIAGNOSTIC RUN, NOT A RESULT: agent flags tcp-rto-ms=1000
+
+# QA-06 benchmark summary
+
+No level of a diagnostic run is compared.
+

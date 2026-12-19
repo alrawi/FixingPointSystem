@@ -3,13 +3,12 @@
 //!
 //! The tests run on the fake system root `testdata/virtio-guest` (kernel 6.8,
 //! AF_XDP sockets, native XDP on two virtio-net ports), so none of them needs
-//! root or a network card, and none opens an AF_XDP socket. The real
-//! `TRANSPORT_AVAILABLE` stays `false`: the tests ask the selection for the
-//! answer that it will give after the flip of TRN-31 through
-//! `select_with_transport`, which sets the fact for one call.
-//!
-//! An unforced agent then selects AF_XDP with the reason `Fastest`, and a
-//! forced one with the reason `Forced`. `prepare_selected` gets
+//! root or a network card, and none opens an AF_XDP socket. TRN-31 set
+//! `TRANSPORT_AVAILABLE`, so the real selection of an unforced agent on the
+//! guest is AF_XDP with the reason `Fastest`, and a forced one has the reason
+//! `Forced`. The kernel selection of a host without the transport fact comes
+//! from `select_with_transport`, which sets the fact for one call.
+//! `prepare_selected` gets
 //! `fall_back = reason != Forced`, as `fps-agent connect` sets it. A plan that
 //! the datapath refuses runs on the kernel backend of the first and is refused
 //! with its cause by the second.
@@ -25,7 +24,7 @@ use fps_agent::assemble::Sides;
 use fps_agent::backend::BackendError;
 use fps_agent::plan::Plan;
 use fps_agent::run::{prepare_selected, Prepared, RunError};
-use fps_agent::select::select_with_transport;
+use fps_agent::select::{select, select_with_transport};
 use fps_agent::tls::KeyTap;
 use fps_agent::trust::ModulePolicy;
 use fps_agent::{detect, HostCapabilities, SystemRoot};
@@ -45,10 +44,10 @@ fn host(name: &str) -> HostCapabilities {
     }
 }
 
-/// The selection of an agent on the guest after the flip of TRN-31: nobody
+/// The selection of an agent on the guest since the flip of TRN-31: nobody
 /// forced it, and AF_XDP is the fastest backend that works.
 fn unforced() -> Selection {
-    let s = select_with_transport(&host("virtio-guest"), None, true).expect("a selection");
+    let s = select(&host("virtio-guest"), None).expect("a selection");
     assert_eq!(s.backend, BackendKind::AfXdp);
     assert_ne!(s.reason, SelectionReason::Forced);
     s
@@ -56,8 +55,7 @@ fn unforced() -> Selection {
 
 /// The selection of an agent that the operator forced to AF_XDP.
 fn forced() -> Selection {
-    let s = select_with_transport(&host("virtio-guest"), Some(BackendKind::AfXdp), true)
-        .expect("a selection");
+    let s = select(&host("virtio-guest"), Some(BackendKind::AfXdp)).expect("a selection");
     assert_eq!(s.backend, BackendKind::AfXdp);
     assert_eq!(s.reason, SelectionReason::Forced);
     s
@@ -98,13 +96,18 @@ fn refusal(e: &RunError) -> &BackendError {
 }
 
 #[test]
-fn the_real_transport_constant_stays_off_and_the_tests_ask_for_the_answer_after_the_flip() {
-    // Nothing here flips the constant of fps-backend-afxdp.
-    const { assert!(!TRANSPORT_AVAILABLE) };
+fn an_unforced_agent_on_the_guest_selects_af_xdp_since_the_flip() {
+    // TRN-31 set the constant of fps-backend-afxdp, so the real selection of
+    // an unforced agent is AF_XDP, by its rules and not forced.
+    const { assert!(TRANSPORT_AVAILABLE, "TRN-31 sets the transport constant") };
     let guest = host("virtio-guest");
-    let now = select_with_transport(&guest, None, TRANSPORT_AVAILABLE).unwrap();
-    assert_eq!(now.backend, BackendKind::Kernel);
-    assert_eq!(unforced().backend, BackendKind::AfXdp);
+    let now = select(&guest, None).unwrap();
+    assert_eq!(now.backend, BackendKind::AfXdp);
+    assert_eq!(now.reason, SelectionReason::Fastest);
+    assert_eq!(now, select_with_transport(&guest, None, true).unwrap());
+    // Without the transport fact the same guest selected the kernel backend.
+    let before = select_with_transport(&guest, None, false).unwrap();
+    assert_eq!(before.backend, BackendKind::Kernel);
 }
 
 #[test]

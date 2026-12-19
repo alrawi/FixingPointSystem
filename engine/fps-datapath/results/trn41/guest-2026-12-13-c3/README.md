@@ -1,8 +1,8 @@
 Change 3 was not merged (vetting of 2026-12-13, after the step 3 session; see guest-2026-12-13-st3/ and the decision log of 2026-12-13T2100).
 
-# TRN-41 round 4, change 3, on the guest, 2026-12-13 (provisional)
+# TRN-41 round 4, change 3, on the guest, 2026-12-13
 
-**Provisional.** The raw run directories and build logs (`c3-build-c.log`, `c3-build-h.log`; the parent binary is the build of 53b53d87 of 2026-11-30, `../guest-2026-12-12-r4/r4-build-head.log`) are not in this commit: the laptop's sign-in was stale again when they were to be copied out of the guest. They are on the guest's disk in `~/res-c3/` (a second copy in `~/res-c3-copy/`), with the binaries in `~/tgt-trn41-{p,c,h}`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it. The raw files land before this README's figures are relied on for the next change.
+The raw files are in this directory: `raw/res-c3/` (the three-arm session), `raw/trn41-c3b/` (3b part 1), and the build logs `raw/c3-build-*.log`, `raw/c3b-build-*.log`. `SHA256SUMS` holds the SHA-256 of every raw file as the runs wrote it on the guest; the committed copies have MAC addresses replaced by `<removed>` and the jsonl gzipped, so check them against the sums after undoing both. The figures below were computed on the guest from these files, and a spot check from the committed copies (the low-rate run lr1 main of the post-merge session) reproduces them.
 
 These are fps-qa06 runs with forced AF_XDP, 8 workers, the memory guard at its default, `--max-extensions 0` and no agent flag, all in one guest session (the script is in the handoff's Host test of change 3; the runs began about 04:55 UTC, after a first start at 03:35 UTC stopped because `cargo` was not on the path of the build):
 

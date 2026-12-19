@@ -75,14 +75,13 @@ pub fn weakest_driver(ports: &[DetectedPort]) -> XdpSupport {
 ///
 /// `forced` is the backend that the operator asks for, or `None` to let the
 /// rules choose. The transport facts come from the defaults of the backend
-/// crates, so TRN-31 turns AF_XDP on by changing a constant of its own crate.
+/// crates. TRN-31 set `fps_backend_afxdp::TRANSPORT_AVAILABLE`, so an
+/// unforced agent selects AF_XDP on a host with AF_XDP sockets and native XDP
+/// on every port, and the kernel backend elsewhere.
 ///
-/// An operator who forces AF_XDP gets it before that flip (AGT-24): the
-/// datapath of TRN-27 is a transport that exists, and the constant only keeps
-/// AF_XDP from becoming the default of every host before the own stack has
-/// loss recovery and congestion control. So a forced AF_XDP run sets
-/// `transport_available`, and the other checks (kernel support and driver)
-/// still decide. Without a forced backend the facts stay as they are.
+/// A forced AF_XDP run sets `transport_available` whatever the constant says
+/// (AGT-24), so the other checks (kernel support and driver) decide. Without
+/// a forced backend the facts stay as they are.
 pub fn selection_input(host: &HostCapabilities, forced: Option<BackendKind>) -> SelectionInput {
     selection_input_with(host, forced, AfXdpFacts::default().transport_available)
 }
@@ -90,11 +89,11 @@ pub fn selection_input(host: &HostCapabilities, forced: Option<BackendKind>) -> 
 /// Like [`selection_input`], with the transport fact given and not taken from
 /// `fps_backend_afxdp::TRANSPORT_AVAILABLE`.
 ///
-/// This is how a test shows what the agent does after the flip of TRN-31
-/// without changing the constant: an unforced selection on a host with native
-/// XDP then chooses AF_XDP. `transport_available` is still set for a forced
-/// AF_XDP backend, as in [`selection_input`]. The agent itself never calls this
-/// with anything but the constant.
+/// A test asks for the selection with either transport fact through it, for
+/// example the kernel backend that an unforced agent selected before the flip
+/// of TRN-31 on a host with native XDP. `transport_available` is still set for
+/// a forced AF_XDP backend, as in [`selection_input`]. The agent itself never
+/// calls this with anything but the constant.
 pub fn selection_input_with(
     host: &HostCapabilities,
     forced: Option<BackendKind>,
@@ -238,6 +237,7 @@ mod tests {
             AfXdpFacts::default().transport_available
         );
         assert_eq!(input.af_xdp.transport_available, TRANSPORT_AVAILABLE);
+        assert!(input.af_xdp.transport_available, "set by TRN-31");
         assert_eq!(input.af_xdp.driver, XdpSupport::ZeroCopy);
     }
 
@@ -328,33 +328,35 @@ mod tests {
         let input = selection_input(&h, None);
         assert_eq!(input.af_xdp.driver, XdpSupport::Generic);
         // And the answer is the kernel backend, with the generic policy as
-        // the reason when a transport exists, or the missing transport.
+        // the reason, because a transport exists since TRN-31.
         let sel = select(&h, None).unwrap();
         assert_eq!(sel.backend, BackendKind::Kernel);
-        let expected = if TRANSPORT_AVAILABLE {
-            Unavailable::GenericOnly
-        } else {
-            Unavailable::NoTransport
-        };
-        assert_eq!(sel.reason, SelectionReason::Default(expected));
+        assert_eq!(
+            sel.reason,
+            SelectionReason::Default(Unavailable::GenericOnly)
+        );
     }
 
     #[test]
-    fn a_capable_host_selects_the_backend_that_the_transport_constant_allows() {
+    fn a_capable_host_selects_af_xdp_without_a_forced_backend() {
+        // TRN-31: a host with AF_XDP sockets and native XDP on every port
+        // selects AF_XDP by the rules, and the reason is not `Forced`, so the
+        // agent may fall back for a plan that the datapath refuses (AGT-29).
         let h = host("6.12.0", SUPPORTED, &["ice", "ice"]);
         let sel = select(&h, None).unwrap();
-        if TRANSPORT_AVAILABLE {
-            assert_eq!(sel.backend, BackendKind::AfXdp);
-            assert_eq!(sel.reason, SelectionReason::Fastest);
-            assert_eq!(sel.xdp, Some(XdpSupport::ZeroCopy));
-        } else {
-            assert_eq!(sel.backend, BackendKind::Kernel);
-            assert_eq!(
-                sel.reason,
-                SelectionReason::Default(Unavailable::NoTransport)
-            );
-            assert_eq!(sel.xdp, None);
-        }
+        assert_eq!(sel.backend, BackendKind::AfXdp);
+        assert_eq!(sel.reason, SelectionReason::Fastest);
+        assert_eq!(sel.xdp, Some(XdpSupport::ZeroCopy));
+        // A virtio-net guest before 6.11 has native XDP without zero copy.
+        let h = host("6.8.0", SUPPORTED, &["virtio_net", "virtio_net"]);
+        let sel = select(&h, None).unwrap();
+        assert_eq!(sel.backend, BackendKind::AfXdp);
+        assert_eq!(sel.xdp, Some(XdpSupport::Native));
+        assert_eq!(
+            h.to_capabilities().selected_backend,
+            Backend::AfXdp,
+            "the registration reports the default selection"
+        );
     }
 
     #[test]
@@ -426,9 +428,9 @@ mod tests {
     }
 
     #[test]
-    fn a_forced_af_xdp_runs_before_the_transport_constant_is_flipped() {
-        // The test holds before and after TRN-31, because a forced run does
-        // not read the constant.
+    fn a_forced_af_xdp_does_not_read_the_transport_constant() {
+        // A forced run sets the transport fact itself (AGT-24), so the test
+        // held before TRN-31 set the constant and holds after it.
         let h = host("6.12.0", SUPPORTED, &["ice"]);
         let input = selection_input(&h, Some(BackendKind::AfXdp));
         assert!(input.af_xdp.transport_available);
@@ -453,21 +455,21 @@ mod tests {
                 "{forced:?}"
             );
         }
-        if !TRANSPORT_AVAILABLE {
-            // The default selection stays the kernel backend until TRN-31.
-            let sel = select(&h, None).unwrap();
-            assert_eq!(sel.backend, BackendKind::Kernel);
-            assert_eq!(
-                sel.reason,
-                SelectionReason::Default(Unavailable::NoTransport)
-            );
-        }
+        // Since TRN-31 the default selection is AF_XDP, and with the fact
+        // off it would be the kernel backend for the missing transport.
+        assert_eq!(select(&h, None).unwrap().backend, BackendKind::AfXdp);
+        let sel = select_with_transport(&h, None, false).unwrap();
+        assert_eq!(sel.backend, BackendKind::Kernel);
+        assert_eq!(
+            sel.reason,
+            SelectionReason::Default(Unavailable::NoTransport)
+        );
     }
 
     #[test]
     fn an_af_xdp_selection_reports_the_driver_table_mode_of_every_port() {
-        // Hand built selection, so the test holds before and after TRN-12
-        // turns the transport constant on.
+        // Hand built selection, so the test does not depend on the transport
+        // constant.
         let mut h = host("6.12.0", SUPPORTED, &["ice", "e1000e", ""]);
         let old = KernelVersion::parse("6.8.0").unwrap();
         h.ports.push(port("eth9", "virtio_net", &old));

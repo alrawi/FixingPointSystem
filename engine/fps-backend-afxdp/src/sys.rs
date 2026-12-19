@@ -749,6 +749,46 @@ pub enum XdpMode {
     Generic,
 }
 
+/// One reference on the promiscuous mode of an interface. The kernel counts
+/// the references (`dev->promiscuity`), so the interface accepts every unicast
+/// frame while at least one holder lives, and it drops this reference by
+/// itself when the descriptor closes, also when the process crashes or is
+/// killed. It never clears a promiscuous mode that someone else set.
+#[derive(Debug)]
+pub(crate) struct Promiscuous {
+    _fd: OwnedFd,
+}
+
+impl Promiscuous {
+    /// Takes a reference on the promiscuous mode of the interface with index
+    /// `ifindex`. The socket has protocol 0, so it receives no frame.
+    pub(crate) fn acquire(ifindex: u32) -> io::Result<Self> {
+        // SAFETY: `socket` has no pointer arguments.
+        let fd =
+            cvt(unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 0) })?;
+        // SAFETY: `fd` is a new descriptor that nothing else owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mreq = libc::packet_mreq {
+            mr_ifindex: ifindex as libc::c_int,
+            mr_type: libc::PACKET_MR_PROMISC as libc::c_ushort,
+            mr_alen: 0,
+            mr_address: [0; 8],
+        };
+        // SAFETY: `mreq` is a valid `packet_mreq` that outlives the call, and
+        // the length passed is its size.
+        cvt(unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_PACKET,
+                libc::PACKET_ADD_MEMBERSHIP,
+                std::ptr::from_ref(&mreq).cast(),
+                std::mem::size_of::<libc::packet_mreq>() as libc::socklen_t,
+            )
+        })?;
+        Ok(Self { _fd: fd })
+    }
+}
+
 /// A loaded program attached to an interface through a BPF link, which the
 /// kernel detaches when the last descriptor of the link closes.
 #[derive(Debug)]

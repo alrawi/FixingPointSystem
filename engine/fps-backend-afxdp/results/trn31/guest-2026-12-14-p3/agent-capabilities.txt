@@ -1,0 +1,16 @@
+agent_version 0.0.1
+engine_api 0.2.7
+backends BACKEND_KERNEL,BACKEND_AF_XDP
+kernel_release 7.0.0-44-generic
+selected_backend BACKEND_AF_XDP
+selection_reason AF_XDP is the fastest backend that works
+cores 8
+memory_bytes 15918972928
+memory_total_bytes 16763179008
+kernel 7.0.0-44-generic
+af_xdp supported (KernelConfig)
+numa_nodes 1
+numa_node 0 cpus=8 memory_bytes=16763179008
+port eth0 driver=virtio_net speed_mbps=0 mac=<removed> mtu=1500 numa_node=none xdp_native=true xdp_zero_copy=true
+port eth1 driver=virtio_net speed_mbps=0 mac=<removed> mtu=1500 numa_node=none xdp_native=true xdp_zero_copy=true
+port eth2 driver=virtio_net speed_mbps=0 mac=<removed> mtu=1500 numa_node=none xdp_native=true xdp_zero_copy=true

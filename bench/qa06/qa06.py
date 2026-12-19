@@ -6,6 +6,8 @@
     qa06.py OUTDIR2 --preset trn31 --refine OUTDIR [--dry-run]
                                                   step two: rungs between the best sustained
                                                   and the first failed level of OUTDIR
+    qa06.py OUTDIR --backends af_xdp --benchmarks none --sustain 1800 --sustain-level L --overload-step
+                                                  one long run and the overload step at L
 
 Use bench/qa06/run.sh, which gains root through `sudo -n` and calls this file.
 Every run is `fps-agent run` with the backend named in the plan, so a run is
@@ -19,6 +21,7 @@ forced and never falls back. Output, per backend, in OUTDIR:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -54,25 +57,27 @@ PLAIN_DEFAULTS: dict[str, Any] = {
     "one_worker": False,
     "repeat": 1,
     "repeat_only": "",
-    "sustain": 0,
+    "sustain": "0",
 }
 PRESETS: dict[str, dict[str, Any]] = {
     # What the QA-06 acceptance asks for on fps-qa06: the two ladders of session
     # rate and concurrency three times with one worker per vCPU, the rows with
-    # one worker, and 120 s of steady load at the best sustained session rate.
+    # one worker, and the hold runs at the compared session rate level: three of
+    # 120 s and one of 600 s (round 5).
     "trn31": {
         "backends": "kernel,af_xdp",
         "one_worker": True,
         "repeat": 3,
         "repeat_only": "session_rate,concurrency",
-        "sustain": 120,
+        "sustain": "120,120,120,600",
     }
 }
 MEMORY_LIMIT = re.compile(r"auto|off|\d+(\.\d+)?\s*([KMGT]i?B?)?", re.IGNORECASE)
 SUSTAIN_BENCH = "session_rate"
-# The 120 s run steps down to a lower measured level when it fails, until one holds or this
-# many more levels have failed (QA-06 round 4).
+# The hold runs step down to a lower measured level when a run is not held, until a level
+# holds or this many more levels have failed (QA-06 round 4).
 STEADY_STEP_DOWN = 3
+SUSTAIN = re.compile(r"\d+(,\d+)*")
 # At most this many levels extend one ladder of one backend. A ladder still at its top after
 # them is marked as such. 1.1 ** 8 is 2.1 times the top rung.
 MAX_EXTENSIONS = 8
@@ -104,6 +109,8 @@ AGENT_FLAGS = (
     "tcp-backlog",
     "tcp-rto-ms",
     "lanes",
+    # TRN-41 step 4: the timer slack of the lane threads.
+    "lane-timer-slack-ns",
 )
 AGENT_FLAG = re.compile(r"(?P<name>[a-z-]+)=(?P<value>\d+)")
 
@@ -122,7 +129,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="comma list, run in this order (default kernel,af_xdp)",
     )
-    p.add_argument("--benchmarks", default=",".join(defs.BENCHMARKS))
+    p.add_argument(
+        "--benchmarks",
+        default=",".join(defs.BENCHMARKS),
+        help="comma list, or none for no ladder (with --sustain-level or --overload-level)",
+    )
     p.add_argument("--client-if", default="eth1")
     p.add_argument("--server-if", default="eth2")
     p.add_argument(
@@ -164,16 +175,34 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     p.add_argument(
         "--sustain",
-        type=int,
         default=None,
-        metavar="SECONDS",
-        help="per backend, run session_rate once at its best sustained level with SECONDS of steady load",
+        metavar="SECONDS[,SECONDS...]",
+        help=(
+            "the hold runs: per backend, run session_rate at its compared level once for each "
+            "SECONDS of steady load, stop the level at its first run that is not held, and step "
+            "down the measured levels (trn31: 120,120,120,600; 0: none)"
+        ),
     )
     p.add_argument(
         "--sustain-level",
         type=float,
         default=None,
-        help="the level of --sustain when this run has no session_rate ladder to take it from",
+        help="the level of the hold runs when this run has no session_rate ladder to take it from",
+    )
+    p.add_argument(
+        "--overload-step",
+        action="store_true",
+        help=(
+            "per backend, after the hold runs, one run with the overload step of TRN-41 at the "
+            "held level (or --overload-level): the level for 30 s, 1.25 times it for 2 s, the level "
+            "for 60 s more"
+        ),
+    )
+    p.add_argument(
+        "--overload-level",
+        type=float,
+        default=None,
+        help="the level of --overload-step instead of the held level",
     )
     p.add_argument(
         "--preset",
@@ -263,8 +292,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             setattr(args, key, default)
     if args.repeat < 1:
         p.error("--repeat must be at least 1")
-    if args.sustain < 0:
-        p.error("--sustain must be 0 or more")
+    if not SUSTAIN.fullmatch(str(args.sustain)):
+        p.error("--sustain is 0 or a comma list of seconds such as 120,120,120,600")
+    args.hold = tuple(int(x) for x in str(args.sustain).split(",") if int(x) > 0)
+    if args.overload_level is not None:
+        args.overload_step = True
+    if args.benchmarks == "none":
+        args.benchmarks = ""
+        if args.sustain_level is None and args.overload_level is None:
+            p.error("--benchmarks none needs --sustain-level or --overload-level")
     if args.max_extensions < 0:
         p.error("--max-extensions must be 0 or more")
     if args.refine is not None:
@@ -305,9 +341,12 @@ def selected(args: argparse.Namespace) -> list[str]:
     return names
 
 
-def ladders(args: argparse.Namespace) -> dict[str, tuple[float, ...]]:
+def ladders(
+    args: argparse.Namespace, backend: str = "kernel"
+) -> dict[str, tuple[float, ...]]:
+    """The ladders of the full series of one backend, before any extension."""
     out = {
-        n: (b.smoke_levels if args.smoke else b.levels)
+        n: (b.smoke_levels if args.smoke else b.levels_of(backend))
         for n, b in defs.BENCHMARKS.items()
     }
     return _override(out, args.levels, "--levels")
@@ -352,8 +391,11 @@ class Item:
     timing: defs.Timing
     # A level that extends a ladder upward (the run found its top rung passed).
     extended: bool = False
-    # The attempt of a 120 s run: 1 at the compared level, then one per level stepped down to.
+    # The attempt of the hold runs: 1 at the compared level, then one per level stepped down to.
     attempt: int = 1
+    # The hold run of its attempt (1 to `hold_runs`).
+    hold: int = 1
+    hold_runs: int = 1
 
     @property
     def stem(self) -> str:
@@ -365,6 +407,10 @@ class Item:
             text += ".refine"
         elif self.series == "steady":
             text += f".steady{self.timing.steady}"
+            if self.hold > 1:
+                text += f".h{self.hold}"
+        elif self.series == "overload":
+            text += ".overload"
         if self.repeat > 1:
             text += f".r{self.repeat}"
         return text
@@ -419,14 +465,15 @@ def steady_item(
     workers: int,
     tried: Sequence[float] = (),
 ) -> Item | None:
-    """The next 120 s run of this backend, or None.
+    """The first hold run of the next level of this backend, or None.
 
-    The first is at the compared session rate level (the highest level that passed
-    in every repeat), or at --sustain-level. After a failure the next is the highest
-    measured level below the last one tried that passed in every repeat of the
-    ladder. None when there is no such level, so the backend has no steady level.
+    The first level is the compared session rate level (the highest level that passed
+    in every repeat), or --sustain-level. After a run that was not held the next is the
+    highest measured level below the last one tried that passed in every repeat of the
+    ladder. None when there is no such level, so the backend has no held level.
+    `hold_items` gives the other hold runs of the level.
     """
-    if not args.sustain:
+    if not args.hold:
         return None
     if not tried:
         level = args.sustain_level
@@ -444,9 +491,55 @@ def steady_item(
         if not below:
             return None
         level = max(below)
-    long = defs.Timing(timing.ramp, args.sustain, timing.drain)
+    long = defs.Timing(timing.ramp, args.hold[0], timing.drain)
     return Item(
-        "steady", SUSTAIN_BENCH, level, 1, workers, long, attempt=len(tried) + 1
+        "steady", SUSTAIN_BENCH, level, 1, workers, long, attempt=len(tried) + 1,
+        hold_runs=len(args.hold),
+    )  # fmt: skip
+
+
+def hold_items(args: argparse.Namespace, first: Item) -> list[Item]:
+    """The hold runs of one level in order: `first`, then one for each later SECONDS of --sustain."""
+    return [
+        dataclasses.replace(
+            first,
+            timing=defs.Timing(first.timing.ramp, seconds, first.timing.drain),
+            hold=n,
+            hold_runs=len(args.hold),
+        )
+        for n, seconds in enumerate(args.hold, 1)
+    ]
+
+
+def overload_item(
+    args: argparse.Namespace,
+    runs: list[dict[str, Any]],
+    timing: defs.Timing,
+    workers: int,
+) -> Item | None:
+    """The run with the overload step of this backend, or None.
+
+    At --overload-level, else at the level that the backend held in its hold runs, else
+    at --sustain-level when this run made no hold run.
+    """
+    if not args.overload_step:
+        return None
+    level = args.overload_level
+    if level is None:
+        held = report.held_steady(runs)
+        if held is not None:
+            level = held["level"]
+        elif not args.hold:
+            level = args.sustain_level
+    if level is None:
+        return None
+    return Item(
+        "overload",
+        SUSTAIN_BENCH,
+        float(level),
+        1,
+        workers,
+        defs.overload_timing(timing),
     )
 
 
@@ -511,7 +604,7 @@ def backend_plan(
             f"qa06: --refine {args.refine}: its agent flags {prev_flags} differ from this run's "
             f"{args.agent_flags}, so a diagnostic ladder never refines a published one"
         )
-    carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.sustain))
+    carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.hold))
     benches = [b for b in args.refine_benchmarks.split(",") if b]
     plans = refine.plan_backend({"runs": carried}, benches)
     # The rungs are repeated as often as the ladder of their benchmark.
@@ -679,6 +772,13 @@ def run_level(
         snaps = parse.load_snapshots(files[client_side][0])
     except (OSError, ValueError, KeyError):
         snaps = []
+    # The server side of the kernel arm is the other process, with a file of its own.
+    server_snaps = snaps
+    if "server" in files:
+        try:
+            server_snaps = parse.load_snapshots(files["server"][0])
+        except (OSError, ValueError, KeyError):
+            server_snaps = []
     metrics = parse.level_metrics(snaps)
     logs = {
         s: parse.parse_log(files[s][1].read_text(encoding="utf-8", errors="replace"))
@@ -732,7 +832,26 @@ def run_level(
         "failed_reasons": parse.failed_reasons(snaps, "client"),
         "lanes_panicked": sum(lg.lanes_panicked for lg in logs.values()),
         "files": {s: [str(f[0].name), str(f[1].name)] for s, f in files.items()},
+        # TRN-41: the totals of the stack second lines (SYNs dropped at a full backlog,
+        # hub resets at a full queue) and the second of the first SYN dropped.
+        "stack_totals": {
+            k: max(lg.stack_totals[k] for lg in logs.values() if k in lg.stack_totals)
+            for k in parse.STACK_TOTALS
+            if any(k in lg.stack_totals for lg in logs.values())
+        },
+        "syn_drop_second": next(
+            (
+                lg.syn_drop_second
+                for lg in logs.values()
+                if lg.syn_drop_second is not None
+            ),
+            None,
+        ),
+        **report.offer(defs.planned_sessions(plan), metrics.get("attempted")),
     }
+    if bench.kind == "rate":
+        # Each second of the steady phase that the server side completed (round 5).
+        record["server_seconds"] = parse.server_seconds(server_snaps, snaps, level)
     if server_record is not None:
         record["server"] = server_record
     if not snaps:
@@ -741,6 +860,17 @@ def run_level(
     # memory of the guest and not the backend: it is not sustained (bug #759).
     record["memory_bound"] = parse.guard_refused(record["memory_guard"]) > 0
     record["passed"] = report.level_passed(bench.id, level, record) and not errors
+    if item.series == "steady":
+        # A hold run passes by the bar of the runner and holds no overload event.
+        record["hold_run"], record["hold_runs"] = item.hold, item.hold_runs
+        record["hold_seconds"] = timing.steady
+        record["overload_event"] = report.hold_event(record, backend)
+        record["passed"] = record["passed"] and not record["overload_event"]
+    elif item.series == "overload":
+        record["overload_step"] = parse.overload_check(
+            server_snaps, snaps, level, defs.OVERLOAD_RECOVER
+        )
+        record["passed"] = report.overload_passed(record)
     return record
 
 
@@ -768,7 +898,12 @@ def namespace_facts(layout: net.Layout) -> dict[str, Any]:
 def first_plan(
     args: argparse.Namespace, backend: str, items: list[Item], workers: int, vcpus: int
 ) -> dict[str, Any]:
-    it = items[0]
+    # The pools are the same in every plan, so a run with no ladder takes any plan.
+    it = (
+        items[0]
+        if items
+        else Item("vcpu", SUSTAIN_BENCH, 1.0, 1, workers, defs.Timing())
+    )
     return defs.build_plan(
         defs.BENCHMARKS[it.bench], it.level, backend, args.client_if,
         args.server_if, it.workers, vcpus, it.timing,
@@ -815,6 +950,7 @@ def run_backend(
             plan = defs.build_plan(
                 bench, item.level, backend, args.client_if, args.server_if,
                 item.workers, vcpus, item.timing, tag=item.tag,
+                overload=item.series == "overload",
             )  # fmt: skip
             note = " (extends the ladder)" if item.extended else ""
             print(f"qa06: {backend} {item.series} {item.stem}{note}", flush=True)
@@ -827,7 +963,7 @@ def run_backend(
             print(
                 f"qa06:   exit {rec['exit_codes']} passed {rec['passed']} "
                 f"achieved {report.achieved(item.bench, m)} failed_ratio {m.get('failed_ratio')} "
-                f"{rec['error']}",
+                f"{rec['error']}{rec.get('overload_event', '')}",
                 flush=True,
             )
             return rec
@@ -849,28 +985,34 @@ def run_backend(
             ):
                 for item in batch:
                     execute(item)
-        # The 120 s run: at the compared level, then down the measured levels.
+        # The hold runs: at the compared level, each level stopped at its first run
+        # that is not held, then down the measured levels.
         tried: list[float] = []
         failures = 0
         while (steady := steady_item(args, runs, timing, workers, tried)) is not None:
             tried.append(steady.level)
-            if execute(steady)["passed"]:
+            if all(execute(item)["passed"] for item in hold_items(args, steady)):
                 break
             failures += 1
             if failures > STEADY_STEP_DOWN:
                 break
-        if args.sustain and not tried:
+        if args.hold and not tried:
             print(
-                f"qa06: {backend} no compared {SUSTAIN_BENCH} level, no steady run",
+                f"qa06: {backend} no compared {SUSTAIN_BENCH} level, no hold run",
                 flush=True,
             )
-        elif args.sustain and failures:
+        elif args.hold:
             held = report.held_steady(runs)
             print(
-                f"qa06: {backend} steady: tried {tried}, held "
+                f"qa06: {backend} hold runs: tried {tried}, held "
                 f"{held['level'] if held and held['level'] is not None else 'no level'}",
                 flush=True,
             )
+        # The overload step of TRN-41, at the held level.
+        if (over := overload_item(args, runs, timing, workers)) is not None:
+            execute(over)
+        elif args.overload_step:
+            print(f"qa06: {backend} no held level, no overload step", flush=True)
     finally:
         if layout is not None:
             layout.teardown()
@@ -896,7 +1038,7 @@ def format_duration(seconds: float) -> str:
     return f"{seconds:.0f} s (about {minutes // 60} h {minutes % 60} min)"
 
 
-def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[float, ...]],
+def dry_run(args: argparse.Namespace, names: list[str],
             single: dict[str, tuple[float, ...]], timing: defs.Timing, workers: int,
             vcpus: int) -> int:  # fmt: skip
     """Writes the plans, prints the plan list, the commands and the expected runtime."""
@@ -909,11 +1051,12 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
     for backend in backends_of(args):
         workdir = args.outdir / backend
         workdir.mkdir(parents=True, exist_ok=True)
+        ladder = ladders(args, backend)
         bp = backend_plan(args, backend, names, ladder, single, timing, workers)
         items = bp.items
         for p in bp.refinements or []:
             print(f"qa06: {backend} refine {refine.describe(p)}")
-        if args.refine is not None and not items and not args.sustain:
+        if args.refine is not None and not items and not args.hold:
             print(
                 f"qa06: {backend}: no rung to run, the backend keeps its first pass as it is"
             )
@@ -924,7 +1067,7 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
                 (p for p in bp.refinements or [] if p["bench"] == SUSTAIN_BENCH), None
             )
             top = rate["rungs"][-1] if rate and rate["rungs"] else top
-        if args.sustain:
+        if args.hold:
             level = args.sustain_level
             if level is None and any(
                 i.bench == SUSTAIN_BENCH and i.series in ("vcpu", "refine")
@@ -936,21 +1079,31 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
                 level = known["sustained_level"]
             if level is not None:
                 shown = level if level > 0 else top
-                items.append(
-                    Item(
-                        "steady",
-                        SUSTAIN_BENCH,
-                        shown,
-                        1,
-                        workers,
-                        defs.Timing(timing.ramp, args.sustain, timing.drain),
-                    )
+                first = Item(
+                    "steady", SUSTAIN_BENCH, shown, 1, workers,
+                    defs.Timing(timing.ramp, args.hold[0], timing.drain),
+                    hold_runs=len(args.hold),
+                )  # fmt: skip
+                items += hold_items(args, first)
+        if args.overload_step:
+            # The held level is known at run time; --sustain-level is the first level tried.
+            level = args.overload_level or args.sustain_level
+            items.append(
+                Item(
+                    "overload",
+                    SUSTAIN_BENCH,
+                    level or top,
+                    1,
+                    workers,
+                    defs.overload_timing(timing),
                 )
+            )
         seconds = BACKEND_SETUP
         worst += BACKEND_SETUP
         for n, item in enumerate(items, 1):
             plan = defs.build_plan(defs.BENCHMARKS[item.bench], item.level, backend, args.client_if,
-                                   args.server_if, item.workers, vcpus, item.timing, tag=item.tag)  # fmt: skip
+                                   args.server_if, item.workers, vcpus, item.timing, tag=item.tag,
+                                   overload=item.series == "overload")  # fmt: skip
             path = workdir / f"{item.stem}.plan.json"
             defs.write_plan(plan, path)
             expected, bound = estimate(args, backend, item)
@@ -959,7 +1112,11 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
             note = (
                 " (level = the compared session_rate level of this backend; the plan shows the top rung)"
                 if item.series == "steady" and args.sustain_level is None
-                else ""
+                else (
+                    " (level = the level this backend holds, known at run time)"
+                    if item.series == "overload" and args.overload_level is None
+                    else ""
+                )
             )
             print(f"qa06: {backend} {n}/{len(items)} {item.series} {item.bench} {item.level:g} "
                   f"workers {item.workers} repeat {item.repeat} steady {item.timing.steady} s, about {expected} s{note}")  # fmt: skip
@@ -993,29 +1150,36 @@ def dry_run(args: argparse.Namespace, names: list[str], ladder: dict[str, tuple[
             )[1]
             for _name, reps in cells:
                 extra_worst += args.max_extensions * reps * one_level
+            if cells:
+                print(
+                    f"qa06: {backend}: a session_rate or concurrency ladder that this backend passes at its top rung "
+                    f"is extended at run time in steps of 10%, up to {args.max_extensions} levels of {len(cells)} ladders, "
+                    "each as often as the ladder; the figures here do not count them, and the worst case adds "
+                    f"{format_duration(extra_worst)}"
+                )
+        if args.hold:
+            step = [
+                estimate(
+                    args,
+                    backend,
+                    Item(
+                        "steady",
+                        SUSTAIN_BENCH,
+                        1,
+                        1,
+                        workers,
+                        defs.Timing(timing.ramp, seconds, timing.drain),
+                    ),
+                )
+                for seconds in args.hold
+            ]
+            per_level = sum(e[0] for e in step), sum(e[1] for e in step)
+            extra_worst += STEADY_STEP_DOWN * per_level[1]
             print(
-                f"qa06: {backend}: a session_rate or concurrency ladder that this backend passes at its top rung "
-                f"is extended at run time in steps of 10%, up to {args.max_extensions} levels of {len(cells)} ladders, "
-                "each as often as the ladder; the figures here do not count them, and the worst case adds "
-                f"{format_duration(extra_worst)}"
-            )
-        if args.sustain:
-            step = estimate(
-                args,
-                backend,
-                Item(
-                    "steady",
-                    SUSTAIN_BENCH,
-                    1,
-                    1,
-                    workers,
-                    defs.Timing(timing.ramp, args.sustain, timing.drain),
-                ),
-            )
-            extra_worst += STEADY_STEP_DOWN * step[1]
-            print(
-                f"qa06: {backend}: when the 120 s run fails the runner steps down the measured levels, "
-                f"up to {STEADY_STEP_DOWN} more runs of about {step[0]} s each (worst case adds {STEADY_STEP_DOWN * step[1]} s)"
+                f"qa06: {backend}: a level stops at its first hold run that is not held, and the runner steps "
+                f"down the measured levels, up to {STEADY_STEP_DOWN} more levels of up to {len(args.hold)} runs, "
+                f"about {per_level[0]} s a level when every run holds (worst case adds "
+                f"{STEADY_STEP_DOWN * per_level[1]} s)"
             )
         worst += extra_worst
         print(
@@ -1044,7 +1208,6 @@ def commit_of() -> str:
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     names = selected(args)
-    ladder = ladders(args)
     single = one_worker_ladders(args)
     backends = backends_of(args)
     timing = defs.Timing(args.ramp, args.steady, args.drain)
@@ -1054,7 +1217,7 @@ def main(argv: list[str]) -> int:
     vcpus = hostinfo.vcpus()
     workers = default_workers(args, vcpus)
     if args.dry_run:
-        return dry_run(args, names, ladder, single, timing, workers, vcpus)
+        return dry_run(args, names, single, timing, workers, vcpus)
     if os.geteuid() != 0 and not args.no_net:
         print("qa06: needs root for AF_XDP and namespaces, use run.sh", file=sys.stderr)
         return EXIT_USAGE
@@ -1090,10 +1253,11 @@ def main(argv: list[str]) -> int:
         modules = defs.stage_modules(args.outdir)
         docs: dict[str, dict[str, Any]] = {}
         for backend in backends:
+            ladder = ladders(args, backend)
             bp = backend_plan(args, backend, names, ladder, single, timing, workers)
             for p in bp.refinements or []:
                 print(f"qa06: {backend} refine {refine.describe(p)}", flush=True)
-            if args.refine is not None and not bp.items and not args.sustain:
+            if args.refine is not None and not bp.items and not args.hold:
                 # Nothing between the two levels: the first pass stands as it is.
                 runs, host = bp.carried, bp.host or {}
             else:
@@ -1120,7 +1284,8 @@ def main(argv: list[str]) -> int:
                  "smoke": args.smoke,
                  "diagnostic": bool(args.agent_flags),
                  "options": {"agent_flags": args.agent_flags, "repeat": args.repeat, "repeat_only": args.repeat_only,
-                             "one_worker": args.one_worker, "sustain": args.sustain,
+                             "one_worker": args.one_worker, "sustain": list(args.hold),
+                             "overload_step": args.overload_step, "overload_level": args.overload_level,
                              "preset": args.preset, "memory_limit": args.memory_limit,
                              "refine": str(args.refine) if args.refine else None,
                              "max_extensions": args.max_extensions,

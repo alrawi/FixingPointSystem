@@ -9,7 +9,7 @@ use crate::config::{BindMode, BoundMode, QueueConfig};
 use crate::error::AfXdpError;
 use crate::frame::{FrameIo, QueueStats};
 use crate::ring::{ConsumerRing, ProducerRing};
-use crate::sys::{Attached, KernelStats, Mapping, XdpDesc, XskMap, XskSocket};
+use crate::sys::{Attached, KernelStats, Mapping, Promiscuous, XdpDesc, XskMap, XskSocket};
 
 /// One queue of an AF_XDP port.
 ///
@@ -40,6 +40,8 @@ pub struct AfXdpQueue {
     sock: XskSocket,
     /// Keeps the XDP program attached while any queue lives.
     _attached: Option<Arc<Attached>>,
+    /// Keeps the promiscuous mode of the port while any queue lives.
+    _promisc: Option<Arc<Promiscuous>>,
 }
 
 impl std::fmt::Debug for AfXdpQueue {
@@ -151,11 +153,16 @@ impl AfXdpQueue {
             stats: QueueStats::default(),
             sock,
             _attached: None,
+            _promisc: None,
         })
     }
 
     pub(crate) fn keep_attached(&mut self, attached: Arc<Attached>) {
         self._attached = Some(attached);
+    }
+
+    pub(crate) fn keep_promiscuous(&mut self, promisc: Option<Arc<Promiscuous>>) {
+        self._promisc = promisc;
     }
 
     /// The bind mode that the socket reports now, read with `XDP_OPTIONS`.

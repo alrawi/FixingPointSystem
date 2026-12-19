@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
 	"github.com/alrawi/FixingPointSystem/controller/internal/fakeagent"
 )
@@ -112,5 +113,33 @@ func TestRESTAgentCapabilitiesReport(t *testing.T) {
 				check(t, port, "xdp_driver_mode", want)
 			}
 		})
+	}
+}
+
+// TestSelectedBackend checks the rule that agents.ToAPI and both compile
+// paths share (bug #821). A known selection wins even when backends does not
+// list it, because the agent compares a plan with its selection.
+func TestSelectedBackend(t *testing.T) {
+	const (
+		none   = agentpb.Backend_BACKEND_UNSPECIFIED
+		kernel = agentpb.Backend_BACKEND_KERNEL
+		afxdp  = agentpb.Backend_BACKEND_AF_XDP
+	)
+	for _, tc := range []struct {
+		name string
+		caps *agentpb.Capabilities
+		want agentpb.Backend
+	}{
+		{"selected and listed", &agentpb.Capabilities{Backends: []agentpb.Backend{kernel, afxdp}, SelectedBackend: afxdp}, afxdp},
+		{"selected and not listed", &agentpb.Capabilities{Backends: []agentpb.Backend{kernel}, SelectedBackend: afxdp}, afxdp},
+		{"selected value unknown", &agentpb.Capabilities{Backends: []agentpb.Backend{kernel}, SelectedBackend: agentpb.Backend(99)}, kernel},
+		{"none selected", &agentpb.Capabilities{Backends: []agentpb.Backend{kernel, afxdp}}, kernel},
+		{"none selected and first entry unknown", &agentpb.Capabilities{Backends: []agentpb.Backend{none, afxdp}}, afxdp},
+		{"no backends", &agentpb.Capabilities{}, none},
+		{"no capabilities", nil, none},
+	} {
+		if got := agents.SelectedBackend(tc.caps); got != tc.want {
+			t.Errorf("%s: SelectedBackend = %s, want %s", tc.name, got, tc.want)
+		}
 	}
 }

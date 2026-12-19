@@ -1,0 +1,752 @@
+{
+  "format": "fps-bench/v1",
+  "suite": "qa06-kvm",
+  "recorded": "2026-12-14T05:58:00Z",
+  "source": "bench/qa06 run of fps-agent with the backend kernel forced in the plan",
+  "backend": "kernel",
+  "host": {
+    "cpu": "Intel(R) Core(TM) Ultra 9 285HX",
+    "vcpus": 8,
+    "kernel": "7.0.0-44-generic",
+    "memory_gib": 15.6,
+    "hostname": "fps-qa06",
+    "ports": {
+      "client": {
+        "interface": "eth1",
+        "mtu": 1500,
+        "operstate": "UP",
+        "flags": [
+          "BROADCAST",
+          "MULTICAST",
+          "UP",
+          "LOWER_UP"
+        ],
+        "address": "<removed>",
+        "xdp_attached": false,
+        "xdp_mode": null,
+        "xdp_prog_id": null,
+        "driver": {
+          "driver": "virtio_net",
+          "version": "1.0.0",
+          "firmware-version": "",
+          "bus-info": "0000:02:00.0"
+        },
+        "channels": {
+          "max": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 16
+          },
+          "current": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 8
+          }
+        },
+        "offloads": {
+          "rx-checksumming": true,
+          "tx-checksumming": true,
+          "scatter-gather": true,
+          "tcp-segmentation-offload": true,
+          "tx-tcp-segmentation": true,
+          "tx-tcp-ecn-segmentation": true,
+          "tx-tcp6-segmentation": true,
+          "generic-segmentation-offload": true,
+          "generic-receive-offload": true,
+          "large-receive-offload": false,
+          "rx-vlan-offload": false,
+          "tx-vlan-offload": false,
+          "rx-gro-list": false
+        }
+      },
+      "server": {
+        "interface": "eth2",
+        "mtu": 1500,
+        "operstate": "UP",
+        "flags": [
+          "BROADCAST",
+          "MULTICAST",
+          "UP",
+          "LOWER_UP"
+        ],
+        "address": "<removed>",
+        "xdp_attached": false,
+        "xdp_mode": null,
+        "xdp_prog_id": null,
+        "driver": {
+          "driver": "virtio_net",
+          "version": "1.0.0",
+          "firmware-version": "",
+          "bus-info": "0000:03:00.0"
+        },
+        "channels": {
+          "max": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 16
+          },
+          "current": {
+            "rx": null,
+            "tx": null,
+            "other": null,
+            "combined": 8
+          }
+        },
+        "offloads": {
+          "rx-checksumming": true,
+          "tx-checksumming": true,
+          "scatter-gather": true,
+          "tcp-segmentation-offload": true,
+          "tx-tcp-segmentation": true,
+          "tx-tcp-ecn-segmentation": true,
+          "tx-tcp6-segmentation": true,
+          "generic-segmentation-offload": true,
+          "generic-receive-offload": true,
+          "large-receive-offload": false,
+          "rx-vlan-offload": false,
+          "tx-vlan-offload": false,
+          "rx-gro-list": false
+        }
+      }
+    },
+    "sysctl": {
+      "net.core.somaxconn": "4096",
+      "net.core.rmem_max": "4194304",
+      "net.core.wmem_max": "4194304",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.ipv4.tcp_tw_reuse": "2",
+      "net.ipv4.tcp_max_tw_buckets": "65536",
+      "net.ipv4.tcp_max_syn_backlog": "1024",
+      "net.ipv4.tcp_congestion_control": "cubic",
+      "net.ipv4.tcp_syncookies": "1",
+      "fs.nr_open": "2147483584"
+    },
+    "sysctl_server": {
+      "net.core.somaxconn": "4096",
+      "net.core.rmem_max": "4194304",
+      "net.core.wmem_max": "4194304",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.ipv4.tcp_tw_reuse": "2",
+      "net.ipv4.tcp_max_tw_buckets": "65536",
+      "net.ipv4.tcp_max_syn_backlog": "1024",
+      "net.ipv4.tcp_congestion_control": "cubic",
+      "net.ipv4.tcp_syncookies": "1",
+      "fs.nr_open": "2147483584"
+    },
+    "neigh_gc_thresh": {
+      "gc_thresh1": {
+        "before": 128,
+        "after": 8192
+      },
+      "gc_thresh2": {
+        "before": 512,
+        "after": 32768
+      },
+      "gc_thresh3": {
+        "before": 1024,
+        "after": 65536
+      }
+    }
+  },
+  "metrics": {},
+  "runs": [
+    {
+      "bench": "session_rate",
+      "backend": "kernel",
+      "series": "steady",
+      "repeat": 1,
+      "level": 100000.0,
+      "unit": "sessions/s",
+      "kind": "rate",
+      "workers": 8,
+      "exit_code": 0,
+      "exit_codes": {
+        "client": 0,
+        "server": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 65.0,
+      "metrics": {
+        "attempted": 2251686.0,
+        "succeeded": 2251686.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 68.0,
+        "steady_seconds": 19.000025033950806,
+        "sessions_per_s": 99876.23682648424,
+        "gbps": 0.10227326651031986,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        2.5,
+        1.08,
+        0.52
+      ],
+      "loadavg_after": [
+        2.44,
+        1.5,
+        0.71
+      ],
+      "cpu": {
+        "busy_pct": 26.6,
+        "steal_pct": 0.1,
+        "softirq_pct": 13.3
+      },
+      "bound": [],
+      "lanes": 0,
+      "lane_stats": [],
+      "memory_guard": [
+        "ceiling 280031 session sides of 20 KiB (budget 5469 MiB of 14926 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 280031 session sides of 20 KiB (budget 5469 MiB of 14926 MiB available), peak live 467, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 6376 probes, least available 14916 MiB, process grew 28 MiB at most, refusals waiting 0 at most",
+        "ceiling 279995 session sides of 20 KiB (budget 5468 MiB of 14924 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 279995 session sides of 20 KiB (budget 5468 MiB of 14924 MiB available), peak live 453, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 2461 probes, least available 14916 MiB, process grew 29 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "server": [
+          "ceiling 280031 session sides of 20 KiB (budget 5469 MiB of 14926 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 280031 session sides of 20 KiB (budget 5469 MiB of 14926 MiB available), peak live 467, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 6376 probes, least available 14916 MiB, process grew 28 MiB at most, refusals waiting 0 at most"
+        ],
+        "client": [
+          "ceiling 279995 session sides of 20 KiB (budget 5468 MiB of 14924 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 279995 session sides of 20 KiB (budget 5468 MiB of 14924 MiB available), peak live 453, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 2461 probes, least available 14916 MiB, process grew 29 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 14926,
+        "least_available_mib": 14916,
+        "peak_live": 920,
+        "drop_mib": 10,
+        "kib_per_side": 11.130434782608695,
+        "refused": 0,
+        "processes": {
+          "server": {
+            "refused": 0,
+            "least_available_mib": 14916,
+            "side_kib": 20,
+            "available_mib": 14926,
+            "budget_mib": 5469,
+            "peak_live": 467,
+            "drop_mib": 10,
+            "kib_per_side": 21.927194860813703
+          },
+          "client": {
+            "refused": 0,
+            "least_available_mib": 14916,
+            "side_kib": 20,
+            "available_mib": 14924,
+            "budget_mib": 5468,
+            "peak_live": 453,
+            "drop_mib": 8,
+            "kib_per_side": 18.083885209713024
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "server": [
+          "session_rate-100000.steady20.server.jsonl",
+          "session_rate-100000.steady20.server.log"
+        ],
+        "client": [
+          "session_rate-100000.steady20.client.jsonl",
+          "session_rate-100000.steady20.client.log"
+        ]
+      },
+      "stack_totals": {},
+      "syn_drop_second": null,
+      "planned_sessions": 2250000.0,
+      "offered_share": 1.0007493333333333,
+      "offer_bound": false,
+      "server_seconds": {
+        "seconds": 18,
+        "below": 7,
+        "longest": 2,
+        "event": false,
+        "min_share": 0.5003156465565356
+      },
+      "server": {
+        "exit_code": 0,
+        "log": "session_rate-100000.steady20.server.log",
+        "outlived_client": true,
+        "linger": 40,
+        "ready_seconds": 0.02,
+        "nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        }
+      },
+      "memory_bound": false,
+      "passed": true,
+      "hold_run": 1,
+      "hold_runs": 4,
+      "hold_seconds": 20,
+      "overload_event": "",
+      "extended": false,
+      "steady_attempt": 1
+    },
+    {
+      "bench": "session_rate",
+      "backend": "kernel",
+      "series": "steady",
+      "repeat": 1,
+      "level": 100000.0,
+      "unit": "sessions/s",
+      "kind": "rate",
+      "workers": 8,
+      "exit_code": 0,
+      "exit_codes": {
+        "client": 0,
+        "server": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 65.0,
+      "metrics": {
+        "attempted": 2251686.0,
+        "succeeded": 2251686.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 106.0,
+        "steady_seconds": 19.00100612640381,
+        "sessions_per_s": 101723.40281044984,
+        "gbps": 0.10416476447790064,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        2.44,
+        1.5,
+        0.71
+      ],
+      "loadavg_after": [
+        2.49,
+        1.88,
+        0.9
+      ],
+      "cpu": {
+        "busy_pct": 27.0,
+        "steal_pct": 0.1,
+        "softirq_pct": 13.4
+      },
+      "bound": [],
+      "lanes": 0,
+      "lane_stats": [],
+      "memory_guard": [
+        "ceiling 284874 session sides of 20 KiB (budget 5563 MiB of 15178 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 284874 session sides of 20 KiB (budget 5563 MiB of 15178 MiB available), peak live 1337, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 6384 probes, least available 14942 MiB, process grew 105 MiB at most, refusals waiting 0 at most",
+        "ceiling 284857 session sides of 20 KiB (budget 5563 MiB of 15177 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 284857 session sides of 20 KiB (budget 5563 MiB of 15177 MiB available), peak live 1287, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 2457 probes, least available 14942 MiB, process grew 89 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "server": [
+          "ceiling 284874 session sides of 20 KiB (budget 5563 MiB of 15178 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 284874 session sides of 20 KiB (budget 5563 MiB of 15178 MiB available), peak live 1337, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 6384 probes, least available 14942 MiB, process grew 105 MiB at most, refusals waiting 0 at most"
+        ],
+        "client": [
+          "ceiling 284857 session sides of 20 KiB (budget 5563 MiB of 15177 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 284857 session sides of 20 KiB (budget 5563 MiB of 15177 MiB available), peak live 1287, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 2457 probes, least available 14942 MiB, process grew 89 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 15178,
+        "least_available_mib": 14942,
+        "peak_live": 2624,
+        "drop_mib": 236,
+        "kib_per_side": 92.09756097560975,
+        "refused": 0,
+        "processes": {
+          "server": {
+            "refused": 0,
+            "least_available_mib": 14942,
+            "side_kib": 20,
+            "available_mib": 15178,
+            "budget_mib": 5563,
+            "peak_live": 1337,
+            "drop_mib": 236,
+            "kib_per_side": 180.7509349289454
+          },
+          "client": {
+            "refused": 0,
+            "least_available_mib": 14942,
+            "side_kib": 20,
+            "available_mib": 15177,
+            "budget_mib": 5563,
+            "peak_live": 1287,
+            "drop_mib": 235,
+            "kib_per_side": 186.97746697746697
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "server": [
+          "session_rate-100000.steady20.h2.server.jsonl",
+          "session_rate-100000.steady20.h2.server.log"
+        ],
+        "client": [
+          "session_rate-100000.steady20.h2.client.jsonl",
+          "session_rate-100000.steady20.h2.client.log"
+        ]
+      },
+      "stack_totals": {},
+      "syn_drop_second": null,
+      "planned_sessions": 2250000.0,
+      "offered_share": 1.0007493333333333,
+      "offer_bound": false,
+      "server_seconds": {
+        "seconds": 18,
+        "below": 7,
+        "longest": 1,
+        "event": false,
+        "min_share": 0.8705367515291019
+      },
+      "server": {
+        "exit_code": 0,
+        "log": "session_rate-100000.steady20.h2.server.log",
+        "outlived_client": true,
+        "linger": 40,
+        "ready_seconds": 0.23,
+        "nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        }
+      },
+      "memory_bound": false,
+      "passed": true,
+      "hold_run": 2,
+      "hold_runs": 4,
+      "hold_seconds": 20,
+      "overload_event": "",
+      "extended": false,
+      "steady_attempt": 1
+    },
+    {
+      "bench": "session_rate",
+      "backend": "kernel",
+      "series": "steady",
+      "repeat": 1,
+      "level": 100000.0,
+      "unit": "sessions/s",
+      "kind": "rate",
+      "workers": 8,
+      "exit_code": 0,
+      "exit_codes": {
+        "client": 0,
+        "server": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 65.0,
+      "metrics": {
+        "attempted": 2251686.0,
+        "succeeded": 2251686.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 100.0,
+        "steady_seconds": 18.999858856201172,
+        "sessions_per_s": 99877.47879404076,
+        "gbps": 0.10227453828509774,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        2.49,
+        1.88,
+        0.9
+      ],
+      "loadavg_after": [
+        2.39,
+        2.13,
+        1.07
+      ],
+      "cpu": {
+        "busy_pct": 26.9,
+        "steal_pct": 0.1,
+        "softirq_pct": 13.4
+      },
+      "bound": [],
+      "lanes": 0,
+      "lane_stats": [],
+      "memory_guard": [
+        "ceiling 284536 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 284536 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available), peak live 2949, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 6374 probes, least available 15051 MiB, process grew 59 MiB at most, refusals waiting 0 at most",
+        "ceiling 284527 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 284527 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available), peak live 2116, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 2459 probes, least available 15051 MiB, process grew 58 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "server": [
+          "ceiling 284536 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 284536 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available), peak live 2949, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 6374 probes, least available 15051 MiB, process grew 59 MiB at most, refusals waiting 0 at most"
+        ],
+        "client": [
+          "ceiling 284527 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 284527 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available), peak live 2116, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 2459 probes, least available 15051 MiB, process grew 58 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 15160,
+        "least_available_mib": 15051,
+        "peak_live": 5065,
+        "drop_mib": 109,
+        "kib_per_side": 22.036722606120435,
+        "refused": 0,
+        "processes": {
+          "server": {
+            "refused": 0,
+            "least_available_mib": 15051,
+            "side_kib": 20,
+            "available_mib": 15160,
+            "budget_mib": 5557,
+            "peak_live": 2949,
+            "drop_mib": 109,
+            "kib_per_side": 37.848762292302474
+          },
+          "client": {
+            "refused": 0,
+            "least_available_mib": 15051,
+            "side_kib": 20,
+            "available_mib": 15160,
+            "budget_mib": 5557,
+            "peak_live": 2116,
+            "drop_mib": 109,
+            "kib_per_side": 52.74858223062382
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "server": [
+          "session_rate-100000.steady20.h3.server.jsonl",
+          "session_rate-100000.steady20.h3.server.log"
+        ],
+        "client": [
+          "session_rate-100000.steady20.h3.client.jsonl",
+          "session_rate-100000.steady20.h3.client.log"
+        ]
+      },
+      "stack_totals": {},
+      "syn_drop_second": null,
+      "planned_sessions": 2250000.0,
+      "offered_share": 1.0007493333333333,
+      "offer_bound": false,
+      "server_seconds": {
+        "seconds": 18,
+        "below": 4,
+        "longest": 1,
+        "event": false,
+        "min_share": 0.8733000261065657
+      },
+      "server": {
+        "exit_code": 0,
+        "log": "session_rate-100000.steady20.h3.server.log",
+        "outlived_client": true,
+        "linger": 40,
+        "ready_seconds": 0.23,
+        "nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        }
+      },
+      "memory_bound": false,
+      "passed": true,
+      "hold_run": 3,
+      "hold_runs": 4,
+      "hold_seconds": 20,
+      "overload_event": "",
+      "extended": false,
+      "steady_attempt": 1
+    },
+    {
+      "bench": "session_rate",
+      "backend": "kernel",
+      "series": "steady",
+      "repeat": 1,
+      "level": 100000.0,
+      "unit": "sessions/s",
+      "kind": "rate",
+      "workers": 8,
+      "exit_code": 1,
+      "exit_codes": {
+        "client": 1,
+        "server": 1
+      },
+      "error": "",
+      "verdict": "fail",
+      "seconds": 165.3,
+      "metrics": {
+        "attempted": 12051417.0,
+        "succeeded": 9941541.0,
+        "failed": 2109876.0,
+        "failed_ratio": 0.17507285657777835,
+        "peak_concurrent": 195234.0,
+        "steady_seconds": 118.99951696395874,
+        "sessions_per_s": 81206.96828481078,
+        "gbps": 0.08456269350276226,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        2.39,
+        2.13,
+        1.07
+      ],
+      "loadavg_after": [
+        5.59,
+        4.8,
+        2.33
+      ],
+      "cpu": {
+        "busy_pct": 63.7,
+        "steal_pct": 0.0,
+        "softirq_pct": 29.1
+      },
+      "bound": [],
+      "lanes": 0,
+      "lane_stats": [],
+      "memory_guard": [
+        "ceiling 284520 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 284520 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available), peak live 197030, refused 2109876 (ceiling 0, memory pressure 0, process memory 2109876, of them accepts 2109876, never started 0, held back by the open loop cap 0), 16136 probes, least available 2277 MiB, process grew 5561 MiB at most, refusals waiting 0 at most",
+        "refused 2109876 session sides (2109876 because the process grew by its budget of 5557 MiB), so the verdict is fail whatever the criteria say",
+        "ceiling 284481 session sides of 20 KiB (budget 5556 MiB of 15158 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+        "ceiling 284481 session sides of 20 KiB (budget 5556 MiB of 15158 MiB available), peak live 196982, refused 200899 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 200899), 12205 probes, least available 2271 MiB, process grew 5295 MiB at most, refusals waiting 0 at most",
+        "refused 200899 session sides (200899 starts that the open loop cap held back), so the verdict is fail whatever the criteria say"
+      ],
+      "memory_guard_by_side": {
+        "server": [
+          "ceiling 284520 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 284520 session sides of 20 KiB (budget 5557 MiB of 15160 MiB available), peak live 197030, refused 2109876 (ceiling 0, memory pressure 0, process memory 2109876, of them accepts 2109876, never started 0, held back by the open loop cap 0), 16136 probes, least available 2277 MiB, process grew 5561 MiB at most, refusals waiting 0 at most",
+          "refused 2109876 session sides (2109876 because the process grew by its budget of 5557 MiB), so the verdict is fail whatever the criteria say"
+        ],
+        "client": [
+          "ceiling 284481 session sides of 20 KiB (budget 5556 MiB of 15158 MiB available, half of the budget because this process runs one side); --memory-limit SIZE or off changes it",
+          "ceiling 284481 session sides of 20 KiB (budget 5556 MiB of 15158 MiB available), peak live 196982, refused 200899 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 200899), 12205 probes, least available 2271 MiB, process grew 5295 MiB at most, refusals waiting 0 at most",
+          "refused 200899 session sides (200899 starts that the open loop cap held back), so the verdict is fail whatever the criteria say"
+        ]
+      },
+      "memory": {
+        "available_mib": 15160,
+        "least_available_mib": 2271,
+        "peak_live": 394012,
+        "drop_mib": 12889,
+        "kib_per_side": 33.49729449864471,
+        "refused": 2310775,
+        "processes": {
+          "server": {
+            "refused": 2109876,
+            "least_available_mib": 2277,
+            "side_kib": 20,
+            "available_mib": 15160,
+            "budget_mib": 5557,
+            "peak_live": 197030,
+            "drop_mib": 12883,
+            "kib_per_side": 66.95524539410242
+          },
+          "client": {
+            "refused": 200899,
+            "least_available_mib": 2271,
+            "side_kib": 20,
+            "available_mib": 15158,
+            "budget_mib": 5556,
+            "peak_live": 196982,
+            "drop_mib": 12887,
+            "kib_per_side": 66.99235463138764
+          }
+        }
+      },
+      "failed_reasons": {
+        "unexpected_reset": 2109876
+      },
+      "lanes_panicked": 0,
+      "files": {
+        "server": [
+          "session_rate-100000.steady120.h4.server.jsonl",
+          "session_rate-100000.steady120.h4.server.log"
+        ],
+        "client": [
+          "session_rate-100000.steady120.h4.client.jsonl",
+          "session_rate-100000.steady120.h4.client.log"
+        ]
+      },
+      "stack_totals": {},
+      "syn_drop_second": null,
+      "planned_sessions": 12250000.0,
+      "offered_share": 0.9837891428571428,
+      "offer_bound": false,
+      "server_seconds": {
+        "seconds": 118,
+        "below": 66,
+        "longest": 19,
+        "event": true,
+        "min_share": 0.22777485692108407
+      },
+      "server": {
+        "exit_code": 1,
+        "log": "session_rate-100000.steady120.h4.server.log",
+        "outlived_client": true,
+        "linger": 40,
+        "ready_seconds": 0.25,
+        "nstat": {
+          "ListenDrops": 0,
+          "ListenOverflows": 0
+        }
+      },
+      "memory_bound": true,
+      "passed": false,
+      "hold_run": 4,
+      "hold_runs": 4,
+      "hold_seconds": 120,
+      "overload_event": "19 seconds in a row of the steady phase completed below 90% of the offered rate on the server side",
+      "extended": false,
+      "steady_attempt": 1
+    }
+  ],
+  "bound_modes": [],
+  "workers": 8,
+  "timing": {
+    "ramp": 3,
+    "steady": 10,
+    "drain": 2
+  },
+  "smoke": false,
+  "diagnostic": false,
+  "options": {
+    "agent_flags": {},
+    "repeat": 1,
+    "repeat_only": "",
+    "one_worker": false,
+    "sustain": [
+      20,
+      20,
+      20,
+      120
+    ],
+    "overload_step": true,
+    "overload_level": null,
+    "preset": null,
+    "memory_limit": null,
+    "refine": null,
+    "max_extensions": 8,
+    "server_linger": 40
+  },
+  "refinements": null,
+  "provenance": {
+    "argv": [
+      "qa06.py",
+      "/home/fps/qa-reh",
+      "--agent",
+      "/home/fps/tgt-close/release/fps-agent",
+      "--benchmarks",
+      "none",
+      "--sustain",
+      "20,20,20,120",
+      "--sustain-level",
+      "100000",
+      "--overload-step"
+    ],
+    "commit": "b4426cc8319bafd07b8fc6af2ae39f7d9ce5be37"
+  }
+}

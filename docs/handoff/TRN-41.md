@@ -3,9 +3,9 @@
 | Field | Value |
 |---|---|
 | Issue | #774 |
-| Branch | `wp/TRN-41-s4` (round 4 step 4, open); before it (round 4: change 2 #793, step 1 #800 and #803, step 2 #802 and the change 3 records #808 are merged; change 3 #804 is closed unmerged, branch `wp/TRN-41-c3b` kept) |
-| Pull request | step 4 (lane timer slack): see the session log; rounds 1 to 3: #777, #790 |
-| Status | round 4 step 4 built (PR open, CI then review); the guest session of step 4 is the coordinator's; the closing run follows QA-06 runner round 5 |
+| Branch | none open (round 4: change 2 #793, step 1 #800 and #803, step 2 #802 and the change 3 records #808 are merged; change 3 #804 is closed unmerged, branch `wp/TRN-41-c3b` kept) |
+| Pull request | next: step 4 (lane timer slack); rounds 1 to 3: #777, #790 |
+| Status | closed 2026-12-14: level of record 140,000 on fps-qa06; the closing run decided TRN-31 (rule C met, 1.71); raw files and the cause statement in `engine/fps-datapath/results/trn41/guest-2026-12-14-closing/` |
 | Progress | the package is at 80% |
 | Current holder | claude-t41s4 (step 4 PR), then the coordinator for the session |
 | Last verified commit | 15b6b4c0 (main), the step 4 head on `wp/TRN-41-s4` |
@@ -651,7 +651,7 @@ Decision rule (`plan/work-packages.yaml`, TRN-41, written for 32 and applied to 
 
 Pass of each run: no `refused` in the guard line, `handoff_dropped` 0, no signal exit. A fall is a result.
 
-#### Measured (2026-12-13, provisional until the raw files land)
+#### Measured (2026-12-13; raw files committed)
 
 `engine/fps-datapath/results/trn41/guest-2026-12-13-s2/README.md` has the four sessions of the day: the first A/B (32 against 256 at `a77f02e4`), the two ladders (256 and 32, 105,000 to 120,000), the flag sweep (256, 128, 64 and 32 at `a77f02e4`) and the formal A/B (64 against 256 at `d0934edd`). In the formal A/B the client p50 at 64 was 6 to 7% lower at 90,000, 17% lower at 100,000 and 1 to 4% lower at 45,000, the client p99 15 to 64% lower, the completed rate equal and nothing fell; the hub was 0.64 to 0.65 against 0.61 to 0.62 at 90,000. The vetting of 2026-12-13 merges 64: every session clause passes, and the hub clause does not separate the arms (main is at 0.61 to 0.62 itself); the hub trigger of the summary is read on the step 3 session. The server-side median rose at 90,000 (238 to 240 against 216 to 219 µs) and at 45,000 (174 to 175 against 147 to 152) and fell at 100,000 (253 to 254 against 262 to 267); see the README.
 
@@ -696,7 +696,7 @@ Figures: `engine/fps-datapath/results/trn41/guest-2026-12-13-c3/` (change 3 agai
 
 ### The step 3 session and the verdict
 
-Session 2026-12-13 19:44 to 20:30 UTC on fps-qa06 (arms A main `81405bcf` at spin 64, B the head of #804 at 64, B128 = B with `lane-spin-passes 128`; 25 runs, 0 failed; figures in `guest-2026-12-13-st3/README.md`, provisional until the raw files and `SHA256SUMS` land). At 90,000, A had client p50 429 to 435 and p99 1682 to 1688 µs, B 482 to 485 and 1927 to 1991, B128 451 to 453 and 2330 to 2376. Both B and B128 trip the rule of the plan (#805). The vetting of 2026-12-13: change 3 does not merge in round 4 and no variant gets a session; the client p99 rises with the spin count in every run of change 3; main at 64 reproduces step 2's 64 arm within 1%, so the guest pause (15:39 to 19:39 UTC, host disk full) left no mark; 3b part 2 is void; the cache-line suspect closes with no layout change. The mechanism is not settled (leading inference: workers run through instead of blocking on the lock, client and server worker i share a vCPU, and a lane sleep costs about 80 to 90 µs with the default 50 µs timer slack). Bugs filed: #806 (`kick` on main tests `has_dirty` only, drive mode) and #807 (`datapath_run` flaky under load).
+Session 2026-12-13 19:44 to 20:30 UTC on fps-qa06 (arms A main `81405bcf` at spin 64, B the head of #804 at 64, B128 = B with `lane-spin-passes 128`; 25 runs, 0 failed; figures in `guest-2026-12-13-st3/README.md`; raw files and `SHA256SUMS` committed). At 90,000, A had client p50 429 to 435 and p99 1682 to 1688 µs, B 482 to 485 and 1927 to 1991, B128 451 to 453 and 2330 to 2376. Both B and B128 trip the rule of the plan (#805). The vetting of 2026-12-13: change 3 does not merge in round 4 and no variant gets a session; the client p99 rises with the spin count in every run of change 3; main at 64 reproduces step 2's 64 arm within 1%, so the guest pause (15:39 to 19:39 UTC, host disk full) left no mark; 3b part 2 is void; the cache-line suspect closes with no layout change. The mechanism is not settled (leading inference: workers run through instead of blocking on the lock, client and server worker i share a vCPU, and a lane sleep costs about 80 to 90 µs with the default 50 µs timer slack). Bugs filed: #806 (`kick` on main tests `has_dirty` only, drive mode) and #807 (`datapath_run` flaky under load).
 
 ### Round 4, change 3 of the decision of 2026-11-30 (as built, PR #798 and then PR #804): a pass receives without the stack lock, and an empty pass takes none
 
@@ -1004,7 +1004,7 @@ cargo test -p fps-tcp-own --test steady_rate
 cargo test --release -p fps-tcp-own --test steady_rate accept_stall_probe -- --ignored --nocapture
 ```
 
-## Round 4: the ladder at 64, the post-merge session, and step 4 (2026-12-13, provisional until the raw files land)
+## Round 4: the ladder at 64, the post-merge session, and step 4 (2026-12-13; raw files committed)
 
 Results: `engine/fps-datapath/results/trn41/guest-2026-12-13-l64/README.md`.
 
@@ -1062,3 +1062,5 @@ On the sandbox host (not the guest; no session was run) an idle agent lane measu
 | 2026-12-13 | claude-4a1f7c | claimed #774, first event times per second (the follow-up to round 4 step 1) | see the PR | the lease of claude-219443 (PR #802, held by the coordinator) was expired, and `claim` took the card without `takeover` |
 | 2026-12-13 | coordinator | ladder at 64 and the post-merge session read; vetting: 64 stays, step 4 (timer slack), closing conditions | c93c1106 | #804 closed unmerged |
 | 2026-12-13 | claude-t41s4 | claimed #774, round 4 step 4 | see the PR | lane timer slack (TRN commit, test fails before), the flag, the lines, the Agent page, the qa06 flag |
+| 2026-12-14 | coordinator | step 4 session read (52 runs, 0 failed); vetting returned step 4, #812 open; closing run next at main | df761d49 | `guest-2026-12-14-s4/` |
+| 2026-12-14 | coordinator | closing run, runs after it and the diagnostic session published; file checks done; package closed | 3e431690 | `bench/qa06/results/2026-12-14-fps-qa06*`, `guest-2026-12-14-closing/` |

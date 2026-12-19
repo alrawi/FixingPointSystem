@@ -256,6 +256,56 @@ func TestStartInstantFollowsEachAgentClock(t *testing.T) {
 	}
 }
 
+// TestPlanUsesTheSelectedBackend checks the backend of each plan (bug #821):
+// an agent that selected AF_XDP, which is not the first entry of its
+// backends, gets an AF_XDP plan, and an agent that selected none keeps the
+// first known entry, which is the kernel backend.
+func TestPlanUsesTheSelectedBackend(t *testing.T) {
+	h := newHarness(t)
+	both := []agentpb.Backend{agentpb.Backend_BACKEND_KERNEL, agentpb.Backend_BACKEND_AF_XDP}
+	selected := map[string]agentpb.Backend{
+		"agent-a": agentpb.Backend_BACKEND_AF_XDP,
+		"agent-b": agentpb.Backend_BACKEND_UNSPECIFIED,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	for _, id := range []string{"agent-a", "agent-b"} {
+		caps := fakeagent.DefaultCapabilities()
+		caps.Backends = both
+		caps.SelectedBackend = selected[id]
+		a, err := fakeagent.Start(ctx, fakeagent.Options{ID: id, Dial: h.dial, Capabilities: caps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+	}
+	waitFor(t, "both fake agents to be online", func() bool {
+		for id := range selected {
+			if a, err := h.mgr.Get(id); err != nil || a.State != agents.StateOnline {
+				return false
+			}
+		}
+		return true
+	})
+	run, err := h.coordinator(t, offsets{"agent-a": 0, "agent-b": 0}).Start(ctx, request(t, "agent-a", "agent-b"))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	h.run.Store(run)
+	t.Cleanup(func() { _, _ = run.Stop(context.Background(), agentpb.StopMode_STOP_MODE_ABORT) })
+
+	want := map[string]string{"agent-a": "BACKEND_AF_XDP", "agent-b": "BACKEND_KERNEL"}
+	plans := run.Plans()
+	if len(plans) != len(want) {
+		t.Fatalf("%d plans, want %d", len(plans), len(want))
+	}
+	for _, p := range plans {
+		if p.Backend != want[p.AgentID] {
+			t.Errorf("plan of %s has backend %s, want %s", p.AgentID, p.Backend, want[p.AgentID])
+		}
+	}
+}
+
 // TestRefusesToStartWithAnOffsetAboveTenMilliseconds is the second acceptance
 // item of CTL-16. The refusal comes before any command, so the agents stay
 // idle and unreserved.

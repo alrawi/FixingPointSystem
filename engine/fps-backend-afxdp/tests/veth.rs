@@ -438,6 +438,7 @@ fn open(iface: &str, queues: &[u32], mode: BindMode) -> Result<OpenedPort, AfXdp
             mode,
             ..QueueConfig::default()
         },
+        promiscuous: true,
     })
 }
 

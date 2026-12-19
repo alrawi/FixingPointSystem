@@ -14,8 +14,8 @@
 //! - The default is the kernel backend. It works on every host.
 //! - AF_XDP wins only when it works: the kernel offers AF_XDP sockets, the
 //!   driver runs XDP natively (copy mode or zero copy), and a transport really
-//!   carries TCP over AF_XDP ([`TRANSPORT_AVAILABLE`]). Nothing does before
-//!   TRN-12, so the answer today is the kernel backend on every host.
+//!   carries TCP over AF_XDP ([`TRANSPORT_AVAILABLE`]). TRN-31 set the
+//!   constant, so AF_XDP is the answer on every host with native XDP.
 //! - Generic XDP, which runs after the kernel allocated a buffer, is the
 //!   slowest mode, so it never wins by itself. An operator can still force it.
 //! - A forced backend is honoured when it works and refused with a
@@ -23,13 +23,17 @@
 //!   forced backend, because a silent fallback would make a benchmark
 //!   measure the wrong thing.
 
-/// Whether a transport that carries TCP over AF_XDP exists in the engine.
+/// Whether a transport that carries TCP over AF_XDP exists in the engine, so
+/// that AF_XDP may be the default of a host that can run it.
 ///
-/// It is `false` until TRN-12 (user space TCP over AF_XDP) lands, because
-/// [`crate::FrameIo`] moves frames but nothing above it speaks TCP. TRN-12
-/// sets it to `true`. The agent copies it into
-/// [`AfXdpFacts::transport_available`] through [`AfXdpFacts::default`].
-pub const TRANSPORT_AVAILABLE: bool = false;
+/// TRN-31 set it to `true` after the QA-06 run of 2026-12-14 met the rule of
+/// the owner (`plan/work-packages.yaml`, TRN-31): the datapath of TRN-27 runs
+/// the own stack, with loss recovery and congestion control, over AF_XDP. The
+/// agent copies it into [`AfXdpFacts::transport_available`] through
+/// [`AfXdpFacts::default`]. An unforced agent still runs a plan that the
+/// datapath refuses on the kernel backend (AGT-29), and `--backend kernel`
+/// keeps the kernel backend on any host.
+pub const TRANSPORT_AVAILABLE: bool = true;
 
 /// A transport backend that the selection can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
