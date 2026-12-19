@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 59 work packages. Packages marked critical path gate the phase.
+This page lists 60 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -60,6 +60,7 @@ flowchart LR
   TRN_39["TRN-39<br/>No frame is lost between the lanes under bulk load"]
   TRN_40["TRN-40<br/>AF_XDP bulk throughput on a virtio guest"]
   AGT_32["AGT-32<br/>The agent shows which thread falls behind and takes the lane and stack settings as flags"]
+  TRN_44["TRN-44<br/>The lane timer slack of PR 812 lands on main as a measurement flag with default 0"]
   TRN_41["TRN-41<br/>The AF_XDP session rate holds for 120 s and closes on the kernel backend"]
   TRN_42["TRN-42<br/>The lane sleep of PR 812 merges under the owner's p99 trade or returns"]
   HST_04["HST-04<br/>DHCP for user space backends"]
@@ -190,6 +191,7 @@ flowchart LR
   TRN_39 --> TRN_40
   AGT_31 --> AGT_32
   TRN_39 --> AGT_32
+  TRN_42 --> TRN_44
   TRN_39 --> TRN_41
   AGT_31 --> TRN_41
   AGT_32 --> TRN_41
@@ -263,6 +265,7 @@ flowchart LR
 | [TRN-39](#trn-39-no-frame-is-lost-between-the-lanes-under-bulk-load) | No frame is lost between the lanes under bulk load | M | TRN-38, AGT-31 |  |
 | [TRN-40](#trn-40-af_xdp-bulk-throughput-on-a-virtio-guest) | AF_XDP bulk throughput on a virtio guest | M | TRN-19, TRN-39 |  |
 | [AGT-32](#agt-32-the-agent-shows-which-thread-falls-behind-and-takes-the-lane-and-stack-settings-as-flags) | The agent shows which thread falls behind and takes the lane and stack settings as flags | S | AGT-31, TRN-39 |  |
+| [TRN-44](#trn-44-the-lane-timer-slack-of-pr-812-lands-on-main-as-a-measurement-flag-with-default-0) | The lane timer slack of PR 812 lands on main as a measurement flag with default 0 | S | TRN-42 |  |
 | [TRN-41](#trn-41-the-af_xdp-session-rate-holds-for-120-s-and-closes-on-the-kernel-backend) | The AF_XDP session rate holds for 120 s and closes on the kernel backend | M | TRN-39, AGT-31, AGT-32 |  |
 | [TRN-42](#trn-42-the-lane-sleep-of-pr-812-merges-under-the-owners-p99-trade-or-returns) | The lane sleep of PR 812 merges under the owner's p99 trade or returns | S | TRN-41 |  |
 | [HST-04](#hst-04-dhcp-for-user-space-backends) | DHCP for user space backends | S | HST-03, CON-34 |  |
@@ -967,6 +970,29 @@ Acceptance.
 
 - [ ] The results name the share of each part of the path and the gain of each change, and every run that they quote has all drop counters of TRN-39 at 0.
 - [ ] The AF_XDP throughput row of bench/qa06 with one worker per vCPU is measured three times before and after, and the package returns to the vetting agent with the ratio to the kernel backend before it closes.
+
+### TRN-44 The lane timer slack of PR 812 lands on main as a measurement flag with default 0
+
+Phase 3 · size S · workstream TRN
+
+- **Depends on.** TRN-42
+- **Paths.** `engine/fps-datapath/`, `engine/fps-backend-afxdp/`
+
+TRN-42 returned the lane timer slack of PR #812 on the virtio ports at 8 vCPUs (log 2026-12-19T1000): the client p99 was 14% above main at 30,000 in two of three rounds and one ladder run at 140,000 fell, while the client p50 was 44% lower at 5,000, 34% at 15,000 and 11 to 24% at every other level. The guest now runs at 16 vCPUs with the E810 ports, a shape on which that trade is unmeasured. The vetting of 2026-12-19 decided that the instrument of the next reading goes to main with no change of a default: the flag, the read back and the measured sleep of #812 with the default 0, which is the inherited slack. This is a measurement flag of the kind of AGT-32; its agent commit (the flag of fps-agent run) is in coordinator style, as in #812. It is on no gate path, vetted before it merges, and no session waits for it; until it merges a reading uses a build of the kept branch merged with the main of that day.
+
+Deliverables.
+
+- The commits of #812 (branch wp/TRN-41-s4, closed without a merge at f331ae73) brought onto main with one more commit that sets the default of --lane-timer-slack-ns to 0: the flag, the read back of the slack of each lane thread, and the measured sleep. With no flag (or 0) no lane thread calls PR_SET_TIMERSLACK, and the read back is the slack the thread inherits.
+- The start log line of the agent gives the slack in force (inherited, or the value of the flag) and the read back of one lane.
+- A test without root that reads the inherited slack with no flag and 1 ns with --lane-timer-slack-ns 1, and fails at the commit before the change.
+- The Agent page lists the flag as a setting for measurement with default 0 (the inherited slack); the Transport page says in one sentence that main keeps the inherited slack and that the flag is how slack 0 against 1 is read.
+- One pair of runs in the first E810 session at 16 vCPUs that follows the merge, as figures and not as a bar: main at the commit before this package against this package with no flag, at the levels of that session's ladder, to show that no flag changes nothing. And the reading of slack 0 against 1 that TRN-42 named (log 2026-12-19T1000), in the first session at 16 vCPUs and the first on the E810 ports, also as figures.
+
+Acceptance.
+
+- [ ] Without the flag the datapath settings, the stack settings, the lanes and the slack of every lane thread equal those of main, which a test compares; with the flag only the slack changes.
+- [ ] cargo test -p fps-datapath --test timer_slack passes and fails at the commit before; the agent's flag test passes.
+- [ ] No default changes and no guest session is a bar of this package. A change of the default is a later package with its rule in the plan before its session, as the decision of 2026-12-19T1000 lists.
 
 ### TRN-41 The AF_XDP session rate holds for 120 s and closes on the kernel backend
 
