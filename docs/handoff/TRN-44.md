@@ -41,12 +41,15 @@ Levels and run length proposed by the worker for the session of deliverable 5; t
 | low | none (fixed) | 5,000 |
 | middle 1 | 10% | 18,600 |
 | middle 2 | 25% | 46,600 |
-| middle 3 | 50% | 93,200 |
-| middle 4 | 75% | 139,800 |
+| middle 3 | about a third | 62,100 |
+| middle 4 | 50% | 93,200 |
+| middle 5 | 75% | 139,800 |
 
 - Run length: 60 s of steady phase at every level.
-- Arms: M (main at cfaadc75, the commit before this package, no flag) once at each level; P (this package, no flag) and S (this package, `--lane-timer-slack-ns 1`) in three rounds each, with the order inside a round rotated (round 1 P then S, round 2 S then P, round 3 P then S, as the plan's rotation allows; the coordinator may rotate differently). One discarded run first; steal.sh running; binaries built before the session, no build during it.
-- Count: 5 levels x (1 M + 3 P + 3 S) = 35 runs of 60 s plus the discarded run, about one hour with the pauses.
+- Arms (vetting of 2026-12-20, S1 to S5): M is the parent on main of the commit that merges #842 (cfaadc75 only if main has not moved), no flag. P (no flag) and S (`--lane-timer-slack-ns 1`) are one binary built at that merge commit. The sha256 of both binaries is recorded.
+- Order: levels interleaved by round as in TRN-42. Round 1 P, S; round 2 S, P, M (M once per level, directly after P in round 2); round 3 P, S. One discarded run of 60 s at 93,200 with P first; steal.sh running; binaries built before the session, no build during it.
+- Window: seconds 15 to 58 of the jsonl with the TRN-41 `analyze.py`, as TRN-42.
+- Count: 6 levels x (1 M + 3 P + 3 S) = 42 runs of 60 s plus the discarded run, about 75 minutes with the pauses. 62,100 (a third of 186,340) is added because the client p99 rise of TRN-41 and TRN-42 sat at 21 to 32% of the held level of that shape.
 - The completed rate is read from the server count (decision of 2026-12-19T1000). Runs with the flag are diagnostic (AGT-32), no cell of QA-06.
 
 ## Decisions taken in this package

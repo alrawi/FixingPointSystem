@@ -10,10 +10,12 @@
 //! thread reads it every [`SCHEDSTAT_EVERY`] passes, so the cost is a few
 //! microseconds a second.
 //!
-//! The thread sets its timer slack when it starts (`PR_SET_TIMERSLACK`
-//! through `fps_backend_afxdp`, whose `sys` module holds the crate's
-//! `unsafe` calls) and reads it back, and it times each sleep, so the length
-//! of a sleep is measured and not estimated (TRN-41 round 4, step 4).
+//! With `DatapathConfig::lane_timer_slack_ns` above 0 the thread sets its
+//! timer slack when it starts (`PR_SET_TIMERSLACK` through
+//! `fps_backend_afxdp`, whose `sys` module holds the crate's `unsafe` calls);
+//! with 0, the default, it sets none. Either way it reads the slack back, and
+//! it times each sleep, so the length of a sleep is measured and not
+//! estimated (TRN-41 round 4, step 4; TRN-44).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -99,7 +101,8 @@ pub struct LoopStats {
     pub thread: ThreadTimes,
     /// The timer slack of the lane thread in nanoseconds, read back with
     /// `PR_GET_TIMERSLACK` by the thread itself after it set
-    /// `DatapathConfig::lane_timer_slack_ns` (TRN-41 round 4, step 4); 0
+    /// `DatapathConfig::lane_timer_slack_ns` (TRN-41 round 4, step 4; with 0,
+    /// the default, it set none and this is the slack the thread inherits); 0
     /// until the thread read it, or where it cannot be read.
     pub timer_slack_ns: u64,
     /// The measured time of all sleeps together, in nanoseconds: the
