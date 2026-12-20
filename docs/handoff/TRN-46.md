@@ -4,8 +4,8 @@
 |---|---|
 | Issue | #847 |
 | Branch | `wp/TRN-46` |
-| Pull request | set in the PR |
-| Status | in progress (code and tests done; PR and CI next) |
+| Pull request | #848 |
+| Status | in progress (PR open, CI running) |
 | Progress | 85% (5 of 6 plan steps) |
 | Current holder | claude-t46a1f, lease per the card on #847 |
 | Last verified commit | the head of this branch before the handoff commit (085f0b1c) |
