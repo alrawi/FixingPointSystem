@@ -1351,6 +1351,11 @@ fn stack_second(
         }
     }
     put("rss_kib", rss_kib().unwrap_or(0));
+    // TRN-46: the sessions that the lanes handed to the queues of the calls,
+    // and the sessions that found the queue of their call full and waited in
+    // the accept queue of their lane (each counted once), as totals.
+    put("accept_handed", sum(&|s| s.server_host.accept_handed));
+    put("accept_full", sum(&|s| s.server_host.accept_full));
     // TRN-41: one `stack lock` line a lane, so that the wait of the hub at
     // each lane and the hold of each lane's pass are figures. The fields are
     // the same as above, for one lane. The line is joined to the `stack
@@ -1418,6 +1423,13 @@ fn stack_second(
         {
             let _ = write!(line, " lk_pass_hold_b{b} {v}");
         }
+        // TRN-46: what this lane handed to the calls, and the sessions that
+        // waited in its accept queue for a call with room (totals).
+        let _ = write!(
+            line,
+            " accept_handed {} accept_full {}",
+            s.server_host.accept_handed, s.server_host.accept_full
+        );
     }
     line
 }
