@@ -5,8 +5,8 @@
 | Issue | #847 |
 | Branch | `wp/TRN-46` |
 | Pull request | #848 |
-| Status | in progress (PR open, CI running) |
-| Progress | 85% (5 of 6 plan steps) |
+| Status | ready for review |
+| Progress | 100% (6 of 6 plan steps) |
 | Current holder | claude-t46a1f, lease per the card on #847 |
 | Last verified commit | the head of this branch before the handoff commit (085f0b1c) |
 
@@ -21,7 +21,7 @@ Bug #840: take the single hub thread out of the accept path. The thread of each 
 - [x] 3. fps-agent, coordinator style commit: `DatapathTransport` listens through the sink, the figures, tests (a), (e).
 - [x] 4. Module text of transport.rs; the page text drafted below.
 - [x] 5. Checks.
-- [ ] 6. PR and CI.
+- [x] 6. PR and CI (all checks of #848 green).
 
 ## What changed
 
@@ -118,7 +118,7 @@ In the `lk_<kind>_*` row, `accept` is "a task that waits in `accept` of a stack 
 
 ## Next action
 
-Open the PR, wait for CI, fix inside the paths, set `ready for review`.
+Vetting agent: read the PR, then the coordinator runs the guest session under the rule of the plan entry.
 
 ## Session log
 
@@ -126,3 +126,4 @@ Open the PR, wait for CI, fix inside the paths, set `ready for review`.
 |---|---|---|---|---|
 | 2026-12-20T20:14Z | claude-t46a1f | claim | a2641ef9 | worktree from origin/main 72fcfbe1 |
 | 2026-12-20T20:45Z | claude-t46a1f | checkpoint | 085f0b1c | code, tests, checks; PR next |
+| 2026-12-20T21:25Z | claude-t46a1f | review | 8f486120 | PR #848, CI green |
