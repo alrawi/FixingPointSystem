@@ -521,5 +521,8 @@ fn the_lines_end_with_the_sessions_handed_over_and_the_offers_at_a_full_queue() 
         .unwrap();
     assert!(handed > 0.0, "{}", lines[lines.len() - 1]);
     // A session that a lane handed over and the port parked is routed later.
-    assert!(handed >= routed, "every routed session was handed by a lane");
+    assert!(
+        handed >= routed,
+        "every routed session was handed by a lane"
+    );
 }
