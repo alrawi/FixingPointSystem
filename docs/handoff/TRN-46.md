@@ -75,7 +75,7 @@ Method: `git checkout 72fcfbe1 -- engine/{fps-agent,fps-datapath,fps-tcp-own}/sr
 ## Remaining
 
 - PR, CI.
-- The coordinator's: the parse of the new fields and the hold-table column in `bench/qa06`; the raw files of the host test of 2026-12-20 under `engine/fps-datapath/results/trn46/guest-2026-12-20-lanes8/`; the guest session; the Agent/Transport pages after the vetting.
+- The coordinator's: (the parse and the hold-table column in `bench/qa06` are in the revision below); the raw files of the host test of 2026-12-20 under `engine/fps-datapath/results/trn46/guest-2026-12-20-lanes8/`; the guest session; the Agent/Transport pages after the vetting.
 
 ## Host test
 
@@ -116,6 +116,30 @@ In the `lk_<kind>_*` row, `accept` is "a task that waits in `accept` of a stack 
 
 **Transport page, the row "What an open loop above the held level does".** Append: "Since TRN-46 the hub resets no session at a full call queue: the session waits in the accept queue of its lane (the readings above are of the hub that reset)."
 
+## Revision after the return of 2026-12-20
+
+The vetting returned `9de2203b` (log `2026-12-20T2330`, clause (1) missed on the client p99 at 93,200 and 139,800) and asked for exactly three changes and no change of behaviour. They are new commits on this branch (no force push; `origin/main` had not moved, still `72fcfbe1`).
+
+1. **The reserve of a lane takes no lock that the reserve of another lane can hold** (`engine/fps-agent/src/transport.rs`, coordinator style). `Port::reserve` no longer takes `Mutex<PortState>`. The port keeps a `LaneView`: the senders of the calls by host behind an `RwLock` (read by `reserve`, rebuilt by `PortState::reindex` with the mutex held, so listen, unlisten and the end of a port are the writers), `parks_reserved` as an `AtomicUsize`, and `pending_len` (the length of `pending`, set by every code that changes it with the mutex held) as an `AtomicUsize`. A reserve takes the read side for one hash lookup and the clone of the sender, lets go, then calls `try_reserve_owned`. The depth figure is computed from the sender (`max_capacity - capacity + 1`, the same number as after the reservation) and noted after the read lock is gone; `HubStats::depth` reads before it does `fetch_max`, so a depth that is not a new maximum writes nothing to the atomic that the lanes share. The park decision (`pending_len + parks_reserved >= PENDING_MAX`, or no grace) is the same arithmetic on atomics. `route`, `subscribe`, `expire`, `park`, `clear` and the drop of a call keep the mutex and update the mirrors. Lock order: mutex of the port, then the write side of the senders; the read side is taken alone. Not done: the `Box<TcpPermit>` still comes from `TcpSink::reserve` under the stack lock. Taking it out means a change of the `AcceptSink`/`Reserve` contract in fps-tcp-own (an unboxed permit or a two step offer), which is more than "no change of behaviour"; one small allocation per session remains under the lock. Say if you want it.
+2. **`Host::take_offers` leaves the listener in its map when nothing waits** (`engine/fps-tcp-own/src/host.rs`): a listener is removed and inserted only when it has a sink and connections wait (`l.sink.is_some() && l.waiting() > 0`); otherwise a pass does one map lookup and moves on.
+3. **The pass sends its frames before it delivers its sessions** (`engine/fps-tcp-own/src/lib.rs`, `Pumper::run`): `links.send()` runs, then the sessions of `self.offers` are given to their permits, both with the stack lock released.
+
+No default, figure, field or flag changes. Tests (a) to (e) are unchanged and pass.
+
+### New tests, and where they fail
+
+- (1) `transport::tests::a_reserve_waits_for_no_lock_that_another_reserve_holds` holds the mutex of the port and the read side of the senders on one thread (as another lane inside its reserve held the mutex at `9de2203b`) and runs a reserve for a host that a call holds and one for a host that none holds on two other threads; both must answer within 2 s. **At `9de2203b` it fails**: I ran the version of it that uses only `lock(&port.state)` (the `LaneView` does not exist there) against that file, and both reserves time out (`the reserve finished while the locks were held: Timeout`, 4.00 s). With the revision it passes.
+- (3) `a_pass_sends_its_frames_before_it_delivers_its_sessions` (fps-tcp-own `lib.rs`): a connection waits in the accept queue (sink without room), then room appears in the same pass in which the client wrote, so the pass has a frame to send and a session to deliver. The permit reads `shared.send.frames` when the session arrives and must see more frames than before the pass. **With the two blocks in the order of `9de2203b` it fails**: `the frames of the pass reached the link first: 3 frames before, 3 when the sink saw the session`. With the revision it passes.
+- No test of change (2) was asked for; it is covered by the listener tests (a), (b), (c), (d) and the pass test, which pass.
+
+### The coordinator's open item (separate commit, coordinator-owned path `bench/`)
+
+`bench/qa06/qa06_parse.py` reads `accept_handed` and `accept_full` of the stack second line as totals (`STACK_TOTALS`, largest value over the lines; an agent from before TRN-46 prints none, so they stay out of the record), `hold_row` carries them, and the hold table has two columns, "Sessions handed over" and "Offers at a full queue" (`n/a` for older records). Tests: `test_the_accept_figures_of_the_lanes_are_parsed_and_listed_in_the_hold_table`, and the fake agent of the hold test prints the two fields and the table row asserts them. `bench/README.md` says so. `ruff format`, `ruff check` and `python3 -m pytest bench/qa06/test_qa06.py -q` (111 passed, 1 skipped) are clean. Note for the coordinator: `accept_full` counts each connection once when it first waits (see Figures), not each offer.
+
+### Still open for the session
+
+The raw files of the host test of 2026-12-20 and of the session land under `engine/fps-datapath/results/trn46/` (the coordinator's). I could not measure anything: the effect on the client p99 is for the guest session.
+
 ## Next action
 
 Vetting agent: read the PR, then the coordinator runs the guest session under the rule of the plan entry.
@@ -127,3 +151,4 @@ Vetting agent: read the PR, then the coordinator runs the guest session under th
 | 2026-12-20T20:14Z | claude-t46a1f | claim | a2641ef9 | worktree from origin/main 72fcfbe1 |
 | 2026-12-20T20:45Z | claude-t46a1f | checkpoint | 085f0b1c | code, tests, checks; PR next |
 | 2026-12-20T21:25Z | claude-t46a1f | review | 8f486120 | PR #848, CI green |
+| 2026-12-20T23:59Z | claude-trn46rev | revision | (this commit) | three changes after the return of 2026-12-20; bench/qa06 parse |
