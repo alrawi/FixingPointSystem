@@ -9,9 +9,31 @@
 //! reads about itself with no `unsafe` and no extra dependency. The lane
 //! thread reads it every [`SCHEDSTAT_EVERY`] passes, so the cost is a few
 //! microseconds a second.
+//!
+//! With `DatapathConfig::lane_timer_slack_ns` above 0 the thread sets its
+//! timer slack when it starts (`PR_SET_TIMERSLACK` through
+//! `fps_backend_afxdp`, whose `sys` module holds the crate's `unsafe` calls);
+//! with 0, the default, it sets none. Either way it reads the slack back, and
+//! it times each sleep, so the length of a sleep is measured and not
+//! estimated (TRN-41 round 4, step 4; TRN-44).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+use fps_backend_afxdp::{set_timer_slack_ns, timer_slack_ns};
+
+/// No timer slack to set where the AF_XDP crate has no `sys` module.
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+fn set_timer_slack_ns(_ns: u64) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// No timer slack to read where the AF_XDP crate has no `sys` module.
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+fn timer_slack_ns() -> std::io::Result<u64> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
 
 /// How many passes of a lane lie between two reads of `schedstat`.
 pub const SCHEDSTAT_EVERY: u64 = 4096; // a power of two, which the lane loop tests with a mask
@@ -77,6 +99,17 @@ pub struct LoopStats {
     pub busy_ns: u64,
     /// The times of the lane thread at its last read (zero until the first).
     pub thread: ThreadTimes,
+    /// The timer slack of the lane thread in nanoseconds, read back with
+    /// `PR_GET_TIMERSLACK` by the thread itself after it set
+    /// `DatapathConfig::lane_timer_slack_ns` (TRN-41 round 4, step 4; with 0,
+    /// the default, it set none and this is the slack the thread inherits); 0
+    /// until the thread read it, or where it cannot be read.
+    pub timer_slack_ns: u64,
+    /// The measured time of all sleeps together, in nanoseconds: the
+    /// monotonic clock (`Instant`, which is `CLOCK_MONOTONIC` on Linux) read
+    /// before and after each sleep. Divided by `sleeps` it gives the length of
+    /// one sleep, `idle_sleep` plus the timer slack and the wake up.
+    pub sleep_ns: u64,
 }
 
 /// The atomics that the lane thread writes and the monitor reads.
@@ -95,6 +128,8 @@ pub(crate) struct LoopCounters {
     cpu_ns: AtomicU64,
     runq_ns: AtomicU64,
     slices: AtomicU64,
+    timer_slack_ns: AtomicU64,
+    sleep_ns: AtomicU64,
 }
 
 impl LoopCounters {
@@ -135,6 +170,29 @@ impl LoopCounters {
         self.pass_max_us_second.swap(0, Ordering::Relaxed)
     }
 
+    /// Sleeps for `sleep` and adds the sleep and its measured time.
+    pub fn sleep(&self, sleep: Duration) {
+        self.sleeps.fetch_add(1, Ordering::Relaxed);
+        let began = Instant::now();
+        std::thread::sleep(sleep);
+        self.sleep_ns.fetch_add(
+            u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+
+    /// Sets the timer slack of the calling thread, which is the lane's, to
+    /// `ns` nanoseconds, or leaves it for 0, and reads it back. A slack that
+    /// the kernel refuses leaves the thread as it was, and the read back
+    /// shows it.
+    pub fn set_timer_slack(&self, ns: u64) {
+        if ns > 0 {
+            let _ = set_timer_slack_ns(ns);
+        }
+        self.timer_slack_ns
+            .store(timer_slack_ns().unwrap_or(0), Ordering::Relaxed);
+    }
+
     /// Reads the thread times of the calling thread, which is the lane's.
     pub fn read_thread(&self) {
         if let Some(t) = thread_times() {
@@ -157,6 +215,8 @@ impl LoopCounters {
                 runq_wait_ns: self.runq_ns.load(Ordering::Relaxed),
                 slices: self.slices.load(Ordering::Relaxed),
             },
+            timer_slack_ns: self.timer_slack_ns.load(Ordering::Relaxed),
+            sleep_ns: self.sleep_ns.load(Ordering::Relaxed),
         }
     }
 }

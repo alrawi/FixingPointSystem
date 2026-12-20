@@ -258,7 +258,8 @@ impl fmt::Display for BoundPort {
 }
 
 /// The lane and stack settings that `fps-agent run` takes as flags for
-/// measurement (AGT-32): the lane spin passes, the lane idle sleep, the listen
+/// measurement (AGT-32): the lane spin passes, the lane idle sleep, the lane
+/// timer slack (TRN-41 round 4, step 4), the listen
 /// backlog, the retransmission timeout of the stack, and the most lanes.
 ///
 /// The default of each field is the value that the agent used before the flags
@@ -274,6 +275,10 @@ pub struct Tuning {
     /// How long a lane thread sleeps after the spin, in microseconds
     /// (`--lane-idle-sleep-us`, `DatapathConfig::idle_sleep`).
     pub lane_idle_sleep_us: u64,
+    /// The timer slack that each lane thread sets for itself, in nanoseconds;
+    /// 0, the default, leaves the thread with the slack it inherits
+    /// (`--lane-timer-slack-ns`, `DatapathConfig::lane_timer_slack_ns`).
+    pub lane_timer_slack_ns: u64,
     /// The connections of a port that handshake or wait for an accept
     /// (`--tcp-backlog`, `OwnConfig::backlog`).
     pub tcp_backlog: usize,
@@ -296,6 +301,7 @@ impl Default for Tuning {
         Self {
             lane_spin_passes: datapath.spin_passes,
             lane_idle_sleep_us: u64::try_from(datapath.idle_sleep.as_micros()).unwrap_or(u64::MAX),
+            lane_timer_slack_ns: datapath.lane_timer_slack_ns,
             tcp_backlog: own.backlog,
             tcp_rto_ms: u64::try_from(own.rto_us / 1000).unwrap_or(0),
             lanes: 0,
@@ -324,6 +330,7 @@ impl Tuning {
     pub fn apply_datapath(&self, mut config: DatapathConfig) -> DatapathConfig {
         config.spin_passes = self.lane_spin_passes;
         config.idle_sleep = Duration::from_micros(self.lane_idle_sleep_us);
+        config.lane_timer_slack_ns = self.lane_timer_slack_ns;
         config
     }
 
@@ -342,9 +349,10 @@ impl Tuning {
     #[must_use]
     pub fn line(&self) -> String {
         format!(
-            "stack settings lane_spin_passes {} lane_idle_sleep_us {} tcp_backlog {} tcp_rto_ms {} lanes {} diagnostic {}",
+            "stack settings lane_spin_passes {} lane_idle_sleep_us {} lane_timer_slack_ns {} tcp_backlog {} tcp_rto_ms {} lanes {} diagnostic {}",
             self.lane_spin_passes,
             self.lane_idle_sleep_us,
+            self.lane_timer_slack_ns,
             self.tcp_backlog,
             self.tcp_rto_ms,
             self.lanes,
@@ -2292,6 +2300,7 @@ mod tests {
         // The values of main, written out.
         assert_eq!(tuning.lane_spin_passes, 64);
         assert_eq!(tuning.lane_idle_sleep_us, 30);
+        assert_eq!(tuning.lane_timer_slack_ns, 0);
         assert_eq!(tuning.tcp_backlog, 4096);
         assert_eq!(tuning.tcp_rto_ms, 200);
         assert_eq!(tuning.lanes, 0);
@@ -2319,6 +2328,7 @@ mod tests {
             assert_eq!(now.own.min_rto_us, 200_000);
             assert_eq!(now.spin_passes, 64);
             assert_eq!(now.idle_sleep, Duration::from_micros(30));
+            assert_eq!(now.lane_timer_slack_ns, 0);
         }
 
         // The lanes: no flag leaves the limit of main, and `start_on_queues`
@@ -2367,6 +2377,13 @@ mod tests {
         assert_eq!(c.idle_sleep, Duration::from_micros(500));
         let mut expect = base.clone();
         expect.idle_sleep = Duration::from_micros(500);
+        assert_eq!(format!("{c:?}"), format!("{expect:?}"));
+        assert_eq!(c.own, base.own);
+
+        let c = with(&|t| t.lane_timer_slack_ns = 1);
+        assert_eq!(c.lane_timer_slack_ns, 1);
+        let mut expect = base.clone();
+        expect.lane_timer_slack_ns = 1;
         assert_eq!(format!("{c:?}"), format!("{expect:?}"));
         assert_eq!(c.own, base.own);
 
@@ -2455,7 +2472,7 @@ mod tests {
     fn the_start_line_lists_the_values_in_force() {
         assert_eq!(
             Tuning::default().line(),
-            "stack settings lane_spin_passes 64 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
+            "stack settings lane_spin_passes 64 lane_idle_sleep_us 30 lane_timer_slack_ns 0 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
         );
         let t = Tuning {
             lane_spin_passes: 128,
@@ -2464,7 +2481,15 @@ mod tests {
         };
         assert_eq!(
             t.line(),
-            "stack settings lane_spin_passes 128 lane_idle_sleep_us 30 tcp_backlog 4096 tcp_rto_ms 200 lanes 6 diagnostic 1"
+            "stack settings lane_spin_passes 128 lane_idle_sleep_us 30 lane_timer_slack_ns 0 tcp_backlog 4096 tcp_rto_ms 200 lanes 6 diagnostic 1"
+        );
+        let t = Tuning {
+            lane_timer_slack_ns: 1,
+            ..Tuning::default()
+        };
+        assert_eq!(
+            t.line(),
+            "stack settings lane_spin_passes 64 lane_idle_sleep_us 30 lane_timer_slack_ns 1 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 1"
         );
     }
 }

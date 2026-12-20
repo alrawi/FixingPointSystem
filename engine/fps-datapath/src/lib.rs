@@ -31,7 +31,10 @@
 //! One thread per lane polls the stack ([`OwnStack::pump`]), which takes
 //! frames from both queues, runs timers, and sends. The stack never waits for
 //! a frame by itself, so a thread that finds nothing to do spins for a few
-//! passes and then sleeps for [`DatapathConfig::idle_sleep`].
+//! passes and then sleeps for [`DatapathConfig::idle_sleep`]. A lane thread
+//! keeps the timer slack that it inherits from the thread that started it
+//! (50 µs by default), unless [`DatapathConfig::lane_timer_slack_ns`] is set:
+//! then it sets that slack when it starts, a measurement flag (TRN-44).
 //!
 //! # What a caller sees
 //!
@@ -320,6 +323,15 @@ pub struct DatapathConfig {
     /// How long a lane thread sleeps after the spin. This bounds the added
     /// latency of an idle lane and the CPU that it burns.
     pub idle_sleep: Duration,
+    /// The timer slack that each lane thread sets for itself when it starts
+    /// (`PR_SET_TIMERSLACK`), in nanoseconds: 0 by default, which sets
+    /// nothing and leaves the thread with the slack it inherits from the
+    /// thread that started it (50 µs for a default thread). A slack of 1
+    /// makes a sleep of `idle_sleep` end when it is due and not up to the
+    /// default slack later (TRN-41 round 4, step 4); it is a flag for
+    /// measurement, and the default is the inherited slack (TRN-44).
+    /// `LoopStats::timer_slack_ns` reads it back.
+    pub lane_timer_slack_ns: u64,
     /// The prefix of the thread names, with the lane number appended.
     pub name: String,
     /// Creates the hooks of each side, or `None` for hooks that answer
@@ -360,7 +372,7 @@ pub struct DatapathConfig {
 
 impl Default for DatapathConfig {
     /// The default stack, a connect timeout of 10 seconds, 64 spin passes (TRN-41 round 4),
-    /// a sleep of 30 microseconds, the name `fps-dp`, no hooks, the default
+    /// a sleep of 30 microseconds, the inherited lane timer slack (0 sets none), the name `fps-dp`, no hooks, the default
     /// UDP layer, and no next hop resolution.
     fn default() -> Self {
         Self {
@@ -368,6 +380,7 @@ impl Default for DatapathConfig {
             connect_timeout: Duration::from_secs(10),
             spin_passes: 64,
             idle_sleep: Duration::from_micros(30),
+            lane_timer_slack_ns: 0,
             name: "fps-dp".to_owned(),
             hooks: None,
             udp: Some(UdpConfig::default()),
@@ -385,6 +398,7 @@ impl std::fmt::Debug for DatapathConfig {
             .field("connect_timeout", &self.connect_timeout)
             .field("spin_passes", &self.spin_passes)
             .field("idle_sleep", &self.idle_sleep)
+            .field("lane_timer_slack_ns", &self.lane_timer_slack_ns)
             .field("name", &self.name)
             .field("hooks", &self.hooks.is_some())
             .field("udp", &self.udp)
@@ -559,7 +573,8 @@ fn udp_settings(settings: &UdpConfig, queue: &dyn FrameIo, vlan: Option<u16>) ->
     settings
 }
 
-/// The loop of one lane: poll the stack until told to stop.
+/// The loop of one lane: set the timer slack of the thread (0: leave it), then
+/// poll the stack until told to stop.
 fn run_lane(
     stack: &OwnStack,
     stop: &AtomicBool,
@@ -567,7 +582,9 @@ fn run_lane(
     counters: &LoopCounters,
     spin: u32,
     sleep: Duration,
+    slack_ns: u64,
 ) {
+    counters.set_timer_slack(slack_ns);
     let mut empty = 0u32;
     // This thread is the pumping thread of the stack: it holds the links of
     // the stack for its whole life, so a pass takes no second lock (TRN-41).
@@ -585,8 +602,7 @@ fn run_lane(
             empty += 1;
             std::hint::spin_loop();
         } else {
-            counters.sleeps.fetch_add(1, Ordering::Relaxed);
-            std::thread::sleep(sleep);
+            counters.sleep(sleep);
         }
     }
     counters.read_thread();
@@ -853,7 +869,11 @@ impl Datapath {
         };
         for n in 0..lanes.len() {
             let shared = Arc::clone(&lanes);
-            let (spin, sleep) = (datapath.config.spin_passes, datapath.config.idle_sleep);
+            let (spin, sleep, slack) = (
+                datapath.config.spin_passes,
+                datapath.config.idle_sleep,
+                datapath.config.lane_timer_slack_ns,
+            );
             let spawned = std::thread::Builder::new()
                 .name(format!("{}{n}", datapath.config.name))
                 .spawn(move || {
@@ -865,6 +885,7 @@ impl Datapath {
                             &lane.loop_counters,
                             spin,
                             sleep,
+                            slack,
                         );
                     }
                 });
