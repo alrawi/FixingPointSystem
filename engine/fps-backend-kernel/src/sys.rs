@@ -118,6 +118,67 @@ pub(crate) fn recv_from(
     Ok((n, from))
 }
 
+/// The soft and the hard limit on open files of this process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NofileLimit {
+    /// The limit that the kernel enforces (`RLIMIT_NOFILE`, soft).
+    pub soft: u64,
+    /// The ceiling for the soft limit, which a privileged process may raise up
+    /// to `fs.nr_open`.
+    pub hard: u64,
+}
+
+/// Reads the open file limits of this process. `RLIM_INFINITY` reads as
+/// `u64::MAX`.
+#[cfg(target_os = "linux")]
+pub fn nofile_limit() -> io::Result<NofileLimit> {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `lim` is a valid, writable `rlimit` on the stack for the whole
+    // call, which only writes its two fields.
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) };
+    if rc == 0 {
+        Ok(NofileLimit {
+            soft: lim.rlim_cur,
+            hard: lim.rlim_max,
+        })
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Sets the open file limits of this process. Raising `hard` needs
+/// `CAP_SYS_RESOURCE`, and the kernel refuses a value above `fs.nr_open`.
+#[cfg(target_os = "linux")]
+pub fn set_nofile_limit(limit: NofileLimit) -> io::Result<()> {
+    let lim = libc::rlimit {
+        rlim_cur: limit.soft,
+        rlim_max: limit.hard,
+    };
+    // SAFETY: `lim` is a valid `rlimit` on the stack that the call only reads.
+    let rc = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Reads the open file limits of this process (Linux only).
+#[cfg(not(target_os = "linux"))]
+pub fn nofile_limit() -> io::Result<NofileLimit> {
+    Err(unsupported("RLIMIT_NOFILE"))
+}
+
+/// Sets the open file limits of this process (Linux only).
+#[cfg(not(target_os = "linux"))]
+pub fn set_nofile_limit(limit: NofileLimit) -> io::Result<()> {
+    let _ = limit;
+    Err(unsupported("RLIMIT_NOFILE"))
+}
+
 /// The length of a 32 bit option value, which always fits `socklen_t`.
 #[cfg(target_os = "linux")]
 const LEN_U32: libc::socklen_t = std::mem::size_of::<u32>() as libc::socklen_t;

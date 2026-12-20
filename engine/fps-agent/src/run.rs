@@ -364,6 +364,9 @@ pub fn prepare_selected(
     if backend == BackendKind::Kernel {
         backend::check_kernel_dhcp(&plan, fallback.as_deref())?;
     }
+    // A kernel session holds a descriptor; a limit of the host must be an error
+    // with numbers and not a ceiling that fails every further connect (bug 839).
+    crate::fdlimit::ensure(&plan, sides, backend)?;
     let loaded = modules::load(&plan, modules_dir, policy)?;
     let needs = tls::scan(plan.mix.iter().filter_map(|e| {
         loaded

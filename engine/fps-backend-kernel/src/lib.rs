@@ -48,7 +48,8 @@ mod profile;
 mod stream;
 // The module wraps setsockopt for IP_BIND_ADDRESS_NO_PORT,
 // IP_LOCAL_PORT_RANGE, and TCP_WINDOW_CLAMP, and recv with MSG_TRUNC, which
-// neither socket2 nor tokio exposes.
+// neither socket2 nor tokio exposes, and the open file limit of the process
+// (bug 839).
 #[allow(unsafe_code)]
 mod sys;
 
@@ -65,3 +66,4 @@ pub use profile::{
     SystemSettings, BUILTIN_PROFILES,
 };
 pub use stream::KernelStream;
+pub use sys::{nofile_limit, set_nofile_limit, NofileLimit};
