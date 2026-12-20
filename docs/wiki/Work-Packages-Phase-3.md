@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 60 work packages. Packages marked critical path gate the phase.
+This page lists 61 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -63,6 +63,7 @@ flowchart LR
   TRN_41["TRN-41<br/>The AF_XDP session rate holds for 120 s and closes on the kernel backend"]
   TRN_42["TRN-42<br/>The lane sleep of PR 812 merges under the owner's p99 trade or returns"]
   TRN_44["TRN-44<br/>The lane timer slack of PR 812 lands on main as a measurement flag with default 0"]
+  TRN_45["TRN-45<br/>The lane timer slack of 1 ns becomes the default at 16 vCPUs on the E810 ports, or returns"]
   HST_04["HST-04<br/>DHCP for user space backends"]
   AGT_22["AGT-22<br/>The agent selects and reports its backend"]
   AGT_23["AGT-23<br/>The agent leases the addresses of a DHCP pool"]
@@ -196,6 +197,7 @@ flowchart LR
   AGT_32 --> TRN_41
   TRN_41 --> TRN_42
   TRN_42 --> TRN_44
+  TRN_44 --> TRN_45
   HST_03 --> HST_04
   CON_34 --> HST_04
   TRN_14 --> AGT_22
@@ -268,6 +270,7 @@ flowchart LR
 | [TRN-41](#trn-41-the-af_xdp-session-rate-holds-for-120-s-and-closes-on-the-kernel-backend) | The AF_XDP session rate holds for 120 s and closes on the kernel backend | M | TRN-39, AGT-31, AGT-32 |  |
 | [TRN-42](#trn-42-the-lane-sleep-of-pr-812-merges-under-the-owners-p99-trade-or-returns) | The lane sleep of PR 812 merges under the owner's p99 trade or returns | S | TRN-41 |  |
 | [TRN-44](#trn-44-the-lane-timer-slack-of-pr-812-lands-on-main-as-a-measurement-flag-with-default-0) | The lane timer slack of PR 812 lands on main as a measurement flag with default 0 | S | TRN-42 |  |
+| [TRN-45](#trn-45-the-lane-timer-slack-of-1-ns-becomes-the-default-at-16-vcpus-on-the-e810-ports-or-returns) | The lane timer slack of 1 ns becomes the default at 16 vCPUs on the E810 ports, or returns | S | TRN-44 |  |
 | [HST-04](#hst-04-dhcp-for-user-space-backends) | DHCP for user space backends | S | HST-03, CON-34 |  |
 | [AGT-22](#agt-22-the-agent-selects-and-reports-its-backend) | The agent selects and reports its backend | S | TRN-14, CON-32 |  |
 | [AGT-23](#agt-23-the-agent-leases-the-addresses-of-a-dhcp-pool) | The agent leases the addresses of a DHCP pool | M | HST-04, AGT-26, TRN-37, CON-36 |  |
@@ -1066,6 +1069,27 @@ Acceptance.
 - [ ] Without the flag the datapath settings, the stack settings, and the lanes equal those of main, which a test compares, and every lane thread reads back the slack of the thread that started it; with the flag only lane_timer_slack_ns and diagnostic change.
 - [ ] cargo test -p fps-datapath --test timer_slack passes. At f331ae73 its half with no flag fails (the lane reads 1), and at the commit of main before the package it does not build; the handoff quotes both. The agent's tests of the flag, the settings line and the lane lines pass.
 - [ ] No default of main changes (spin_passes 64, idle_sleep 30 µs, the inherited slack), and no guest session is a bar of the merge. The package merges on its tests and the vetting. It closes when the figures of its session are under engine/fps-datapath/results/trn44/ with the sha256 of each binary, the raw files and SHA256SUMS; the runs with the flag are diagnostic (AGT-32) and no cell of QA-06. When M lies outside the range of the three rounds of P on the client p50 or p99 at a level, the results say so and the package returns to the vetting agent before it closes. A change of the default is a later package with its rule in the plan before its session, as the decision of 2026-12-19T1000 lists.
+
+### TRN-45 The lane timer slack of 1 ns becomes the default at 16 vCPUs on the E810 ports, or returns
+
+Phase 3 · size S · workstream TRN
+
+- **Depends on.** TRN-44
+- **Paths.** `engine/fps-datapath/`, `engine/fps-backend-afxdp/`
+
+TRN-44 read slack 0 against 1 at 16 vCPUs on the E810 ports (results trn44/guest-2026-12-20, log 2026-12-20T2030): slack 1 lowered the client p50 by 9 to 35% at every level and the client p99 in every round from 18,600 up, mixed at 5,000, at 0.8 to 1.1 vCPU more lane CPU over 16 lanes. That is one session and changes no default. This package is the change of the default, with its rule in the plan before its session as the decision of 2026-12-19T1000 lists, on the shape of record. It is on no gate path, and it does not wait for bug #840 nor #840 for it. The owner's trade of 2026-12-16 carries over as it stands.
+
+Deliverables.
+
+- DatapathConfig::default sets lane_timer_slack_ns to 1; --lane-timer-slack-ns 0 leaves the inherited slack and is then the diagnostic value (the settings line says diagnostic 1 for 0). Split as TRN-44: a datapath commit (the default, tests/timer_slack.rs whose default half reads 1 and fails at main, the crate docs) and a commit in coordinator style (the agent's tests and settings line, the Agent page and the Transport sentence, written to state the new default only after the vetting passes the session).
+- The PR stays open and unmerged until the vetting agent reads the session.
+- One guest session that the coordinator runs under the rule below, in a new directory on the guest, with the levels of the rule (5,000; 18,600, 46,600, 62,100, 74,500; 93,200, 139,800, three rotating rounds of 60 s, A B / B A / A B, levels interleaved by round; the ladder of B at 158,400 and 172,400, 3 x 60 s; the top rung 186,340, A and B three times each at 120 s, B A B A B A; the throughput row twice and concurrency 440,000 three times, alternating with A).
+- Results under engine/fps-datapath/results/trn45/ with the README contents of TRN-42 (every run's client and server p50, p99 and p99.9, the server count, the lowest server second, the lane, worker and hub figures, the steal) plus the settings line, the slack read back and the measured sleep per arm, the sha256 of both binaries, the raw files with MAC addresses removed and SHA256SUMS, and a log entry.
+
+Acceptance.
+
+- [ ] Rule, written before the session. Shape: fps-qa06 at 16 vCPUs (0 to 7 on P-cores, 8 to 15 on E-cores), 128 GiB, the two E810 ports (ice, 16 combined queues, 10G through the switch), the AF_XDP backend forced, 16 workers and the lane count that main picks there (16, no lanes flag), --max-extensions 0, steal.sh running, built before the session with no build during it, a discarded run of 60 s at 93,200 first. H is the level main holds on this shape, 186,340 sessions a second (hold runs of 2026-12-19, session B); the hold runs at 204,974 and 248,018 fell at the hub (bugs #840 and #815), so no rung is above H. Arm A is main at the commit the branch is rebased on, no flag. Arm B is the head of this package, no flag (slack 1 ns by default), and is the only candidate. Every lane of A reads back the inherited slack and every lane of B reads back 1; a run that reads otherwise is void and runs again in the session. Each figure of B is read against A at the same level and round, from the jsonl histograms over seconds 15 to 58 of a 60 s run and 20 to 115 of a 120 s run. B merges when all of these hold. (1) At 5,000 its client p50 is at least 10% below A in two of three rounds, its client p99 is not more than 10% above A in two of three rounds, and the mean of its three client p99 is not more than 10% above the mean of the three of A. (2) At each of 18,600, 46,600, 62,100 and 74,500 (10, 25, 33 and 40% of H): its client p50 is not more than 5% above A in two of three rounds; in two of three rounds its client p99 is not more than 5% above A, or is not more than 10% above A while its client p50 of that round is at least 10% below A (the owner's trade of 2026-12-16, as it stands); and the mean of its three client p99 is not more than 10% above the mean of the three of A. (3) At 93,200 and 139,800 (50 and 75% of H) its client p50 and its client p99 are each not more than 5% above A in two of three rounds. (4) In every round run of B: the completed rate, read from the server count over the window, is not more than 1% below that of A at the same level and round; 0 failed sessions; no three server-side seconds in a row below 90% of offered; hub reset_queue_full 0 and syn_dropped_backlog 0. (5) Every run of B at 158,400 and 172,400 (85 and 92.5% of H, 3 x 60 s each) and at the top rung 186,340 (3 x 120 s, alternating with three runs of A) has 0 failed sessions, no three server-side seconds in a row below 90% of offered, hub reset_queue_full 0 and syn_dropped_backlog 0, and is not offer bound. One fall in three of B at the top rung is a miss when A has none in three. When A also falls at 186,340, that rung decides nothing for either arm, 172,400 is the top rung under the same sentence with A run three times there in the same session, and the results say so. When B misses a lower rung, A runs that rung three times in the same session. (6) The throughput row of bench/qa06, twice alternating with A, is not more than 3% below A in both pairs with handoff_dropped 0, and the concurrency level 440,000, three times alternating with A, passes for B in every pair in which it passes for A. A round of B more than 10% above A on the client p99 at any level is named in the results with the steal and the first event times of its seconds, and the client p99.9 of both arms at 5,000 is stated by round; neither is a bar.
+- [ ] B that misses any clause returns to the vetting agent with the session's figures, and no default changes; it comes back only in a new session under a new plan line, never by a second run of a clause in the same session. B that passes returns to the vetting agent with the result before it merges; the Transport and Agent pages then state the new default. B is the only candidate of this entry: a plan change before the session that names another restates clause (1) for it and says which arm merges when both pass, and without that line any other arm of the session is figures only. When a change of the hub or of the default lane count (bug #840) merges before the session, a plan change restates H from hold runs of that main and the levels as the same shares of it before the session starts. No cell of QA-06 changes from this session.
 
 ## HST Host emulation
 
