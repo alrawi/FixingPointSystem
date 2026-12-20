@@ -34,6 +34,7 @@ pub mod control;
 pub mod convert;
 pub mod criteria;
 pub mod error;
+pub mod fdlimit;
 pub mod identity;
 pub mod lanes;
 pub mod memory;

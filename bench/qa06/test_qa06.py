@@ -3023,3 +3023,22 @@ def test_an_overload_step_passes_only_with_no_guard_refusal_and_no_bad_exit() ->
     assert report.overload_passed(dict(run, exit_codes={"both": -9})) is False
     assert report.overload_passed(dict(run, error="x")) is False
     assert report.overload_passed(dict(run, overload_step={"returned": False})) is False
+
+
+def test_nofile_covers_two_million_sessions_in_every_process_and_the_host() -> None:
+    # Bug 839: 2 sides x 524,288 sessions = 2^20 = the old NOFILE. T1 holds 2,000,000.
+    assert 2 * 524_288 == 1_048_576
+    assert qa06.NOFILE >= 2 * 2_000_000 + 65_536
+
+
+def test_raise_fs_floor_lifts_nr_open_and_file_max(tmp_path: Path) -> None:
+    (tmp_path / "nr_open").write_text("1048576\n")
+    (tmp_path / "file-max").write_text("9223372036854775807\n")
+    seen = qa06.raise_fs_floor(tmp_path, qa06.NOFILE)
+    assert seen["nr_open"] == (1_048_576, qa06.NOFILE)
+    assert (tmp_path / "nr_open").read_text().strip() == str(qa06.NOFILE)
+    assert seen["file-max"][0] == seen["file-max"][1]  # already higher, kept
+
+
+def test_host_records_file_max() -> None:
+    assert "fs.file-max" in host.SYSCTLS
