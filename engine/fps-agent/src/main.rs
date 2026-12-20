@@ -701,7 +701,7 @@ mod tests {
             "--lane-idle-sleep-us",
             "0",
             "--lane-timer-slack-ns",
-            "0",
+            "1",
         ])
         .unwrap()
         .tuning;
@@ -710,7 +710,7 @@ mod tests {
             fps_agent::backend::Tuning {
                 lane_spin_passes: 0,
                 lane_idle_sleep_us: 0,
-                lane_timer_slack_ns: 0,
+                lane_timer_slack_ns: 1,
                 tcp_backlog: 8192,
                 tcp_rto_ms: 1000,
                 lanes: 6,
