@@ -92,7 +92,9 @@ START_AFXDP = 4
 BACKEND_SETUP = 10
 
 
-def raise_fs_floor(proc_fs: Path = PROC_FS, want: int = NOFILE) -> dict[str, tuple[int, int]]:
+def raise_fs_floor(
+    proc_fs: Path = PROC_FS, want: int = NOFILE
+) -> dict[str, tuple[int, int]]:
     """Raises fs.nr_open and fs.file-max to at least `want`, as far as the host allows.
 
     A hard limit above fs.nr_open (2^20 on a stock kernel) is refused, and fs.file-max bounds
@@ -127,7 +129,10 @@ def raise_nofile(proc_fs: Path = PROC_FS, want: int = NOFILE) -> int:
         attempts = [(max(want, soft), hard)]
     else:
         # Raise the hard limit too (root, up to fs.nr_open); else take what the hard limit gives.
-        attempts = [(max(want, soft), max(want, hard)), (max(min(want, hard), soft), hard)]
+        attempts = [
+            (max(want, soft), max(want, hard)),
+            (max(min(want, hard), soft), hard),
+        ]
     for pair in attempts:
         try:
             resource.setrlimit(resource.RLIMIT_NOFILE, pair)
