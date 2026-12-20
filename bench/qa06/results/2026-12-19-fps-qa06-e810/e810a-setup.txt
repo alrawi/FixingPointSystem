@@ -1,0 +1,20 @@
++ for i in enp8s0np0 enp9s0np1
++ sudo -n ethtool -L enp8s0np0 combined 8
++ sudo -n ip link set enp8s0np0 promisc on
++ ethtool -l enp8s0np0
++ tail -5
+Current hardware settings:
+RX:		0
+TX:		0
+Other:		1
+Combined:	8
++ for i in enp8s0np0 enp9s0np1
++ sudo -n ethtool -L enp9s0np1 combined 8
++ sudo -n ip link set enp9s0np1 promisc on
++ ethtool -l enp9s0np1
++ tail -5
+Current hardware settings:
+RX:		0
+TX:		0
+Other:		1
+Combined:	8
