@@ -42,6 +42,7 @@ SYSCTLS = (
     "net.ipv4.tcp_congestion_control",
     "net.ipv4.tcp_syncookies",
     "fs.nr_open",
+    "fs.file-max",
     "net.netfilter.nf_conntrack_max",
 )
 

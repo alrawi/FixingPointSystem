@@ -50,7 +50,12 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 READY_TIMEOUT = 30.0
-NOFILE = 1_048_576
+# Open files of a process and of the host. The kernel arm holds one socket per session side, a
+# process per side, so the T1 target of 2,000,000 sessions needs 2,000,000 descriptors in each
+# process and 4,000,000 in the host. 2^20 stopped the run at 524,224 live sessions (bug 839).
+# 2^22 is the value of the image (fs.file-max, fs.nr_open, LimitNOFILE).
+NOFILE = 4_194_304
+PROC_FS = Path("/proc/sys/fs")
 # Options that a preset fills when the command line leaves them out.
 PLAIN_DEFAULTS: dict[str, Any] = {
     "backends": "kernel,af_xdp",
@@ -87,14 +92,49 @@ START_AFXDP = 4
 BACKEND_SETUP = 10
 
 
-def raise_nofile() -> None:
-    """Raises the open file limit of a child, which the kernel arm needs for held sessions."""
+def raise_fs_floor(proc_fs: Path = PROC_FS, want: int = NOFILE) -> dict[str, tuple[int, int]]:
+    """Raises fs.nr_open and fs.file-max to at least `want`, as far as the host allows.
+
+    A hard limit above fs.nr_open (2^20 on a stock kernel) is refused, and fs.file-max bounds
+    the sockets of both processes together. Returns name -> (before, after) of what it read.
+    """
+    seen: dict[str, tuple[int, int]] = {}
+    for name in ("nr_open", "file-max"):
+        path = proc_fs / name
+        try:
+            before = int(path.read_text())
+        except (OSError, ValueError):
+            continue
+        after = before
+        if before < want:
+            try:
+                path.write_text(f"{want}\n")
+                after = int(path.read_text())
+            except (OSError, ValueError):
+                pass
+        seen[name] = (before, after)
+    return seen
+
+
+def raise_nofile(proc_fs: Path = PROC_FS, want: int = NOFILE) -> int:
+    """Raises the open file limit of a child, which the kernel arm needs for held sessions.
+
+    Returns the soft limit that results.
+    """
+    raise_fs_floor(proc_fs, want)
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    want = NOFILE if hard == resource.RLIM_INFINITY else min(NOFILE, hard)
-    try:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (max(want, soft), max(want, hard)))
-    except (ValueError, OSError):
-        pass
+    if hard == resource.RLIM_INFINITY:
+        attempts = [(max(want, soft), hard)]
+    else:
+        # Raise the hard limit too (root, up to fs.nr_open); else take what the hard limit gives.
+        attempts = [(max(want, soft), max(want, hard)), (max(min(want, hard), soft), hard)]
+    for pair in attempts:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, pair)
+            break
+        except (ValueError, OSError):
+            continue
+    return resource.getrlimit(resource.RLIMIT_NOFILE)[0]
 
 
 def utc_now() -> str:
