@@ -295,6 +295,8 @@ def hold_row(r: dict[str, Any]) -> dict[str, Any]:
         "longest_below_90": srv.get("longest"),
         "hub_reset_queue_full": totals.get("hub_reset_queue_full"),
         "syn_dropped_backlog": totals.get("syn_dropped_backlog"),
+        "accept_handed": totals.get("accept_handed"),
+        "accept_full": totals.get("accept_full"),
         "overload_event": r.get("overload_event", ""),
         "offered_share": r.get("offered_share"),
         "offer_bound": bool(r.get("offer_bound")),
@@ -1030,8 +1032,8 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 )
         lines += [
             "",
-            "| Backend | Level | Attempt | Run | Seconds | Achieved | Failed ratio | Seconds below 90% | Longest row | Hub resets at a full queue | SYNs dropped at a full backlog | Started of planned | Held |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+            "| Backend | Level | Attempt | Run | Seconds | Achieved | Failed ratio | Seconds below 90% | Longest row | Hub resets at a full queue | SYNs dropped at a full backlog | Sessions handed over | Offers at a full queue | Started of planned | Held |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for st in summ["steady"]:
             share = st.get("offered_share")
@@ -1040,6 +1042,7 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 f"{st.get('hold_seconds') or _fmt(st['seconds_of_steady'], 'x')} | {_fmt(st['achieved'], 'x')} | "
                 f"{st['failed_ratio']} | {_n(st.get('below_90'))} | {_n(st.get('longest_below_90'))} | "
                 f"{_n(st.get('hub_reset_queue_full'))} | {_n(st.get('syn_dropped_backlog'))} | "
+                f"{_n(st.get('accept_handed'))} | {_n(st.get('accept_full'))} | "
                 f"{_share(share)}{' (offer bound)' if st.get('offer_bound') else ''} | "
                 f"{'yes' if st['passed'] else 'NO'}{': ' + st['overload_event'] if st.get('overload_event') else ''} |"
             )
