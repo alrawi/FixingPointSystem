@@ -2,7 +2,7 @@
 
 **Returned** by the vetting of 2026-12-19 (`docs/wiki/log/2026-12-19T1000-decision-trn-42-returned.md`). #812 is closed without a merge at `f331ae73` (branch kept). No default changes.
 
-**Provisional until the raw files land.** The raw files are on the guest. `SHA256SUMS` will hold the SHA-256 of every raw file as the runs wrote it (775 lines); the SHA-256 of that list is `7893672dc90d6dd47421f71d80e8396eb07ace1c8e70401bd9a98c2be8044698`. The committed copies will have MAC addresses replaced by `<removed>` and the jsonl gzipped.
+The raw files are under `raw/trn42/` (MAC addresses replaced by `<removed>`, jsonl gzipped), with `raw/SHA256SUMS` (775 lines, the SHA-256 of every raw file as the runs wrote it; the SHA-256 of that list is `7893672dc90d6dd47421f71d80e8396eb07ace1c8e70401bd9a98c2be8044698`) and `raw/analyze.out`.
 
 ## Session
 

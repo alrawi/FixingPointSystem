@@ -1,0 +1,15 @@
++ ip -br link
+lo               UNKNOWN        <removed> <LOOPBACK,UP,LOWER_UP> 
+eth0             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth1             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth2             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+enp8s0np0        DOWN           <removed> <BROADCAST,MULTICAST> 
+enp9s0np1        DOWN           <removed> <BROADCAST,MULTICAST> 
++ cat /sys/class/net/enp8s0np0/flags /sys/class/net/enp9s0np1/flags
+0x1002
+0x1002
++ nproc
+8
++ df -h /home/fps
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        38G   28G   11G  73% /
