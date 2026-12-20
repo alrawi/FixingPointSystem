@@ -1,0 +1,35 @@
++ for i in enp8s0np0 enp9s0np1
++ sudo -n ip link set enp8s0np0 up
++ sudo -n ip link set enp8s0np0 promisc off
++ sudo -n ethtool -L enp8s0np0 combined 16
++ ethtool -l enp8s0np0
++ tail -5
+Current hardware settings:
+RX:		0
+TX:		0
+Other:		1
+Combined:	16
++ cat /sys/class/net/enp8s0np0/flags
+0x1003
++ for i in enp8s0np0 enp9s0np1
++ sudo -n ip link set enp9s0np1 up
++ sudo -n ip link set enp9s0np1 promisc off
++ sudo -n ethtool -L enp9s0np1 combined 16
++ ethtool -l enp9s0np1
++ tail -5
+Current hardware settings:
+RX:		0
+TX:		0
+Other:		1
+Combined:	16
++ cat /sys/class/net/enp9s0np1/flags
+0x1003
++ nproc
+16
++ free -g
+               total        used        free      shared  buff/cache   available
+Mem:             125           2         120           0           4         123
+Swap:              0           0           0
++ lscpu
++ grep -E 'Model name|MHz'
+Model name:                              Intel(R) Core(TM) Ultra 9 285HX
