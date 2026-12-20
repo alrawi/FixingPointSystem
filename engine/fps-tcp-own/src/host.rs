@@ -1351,6 +1351,14 @@ impl Host {
             let Some(&port) = self.sink_ports.get(n) else {
                 break;
             };
+            // A listener that nothing waits at stays in its map.
+            if !self
+                .listeners
+                .get(&port)
+                .is_some_and(|l| l.sink.is_some() && l.waiting() > 0)
+            {
+                continue;
+            }
             let Some(mut l) = self.listeners.remove(&port) else {
                 continue;
             };

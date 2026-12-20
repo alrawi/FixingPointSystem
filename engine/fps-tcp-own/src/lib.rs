@@ -939,13 +939,9 @@ impl Pumper<'_> {
                     },
                 )
             };
-            // The stack lock is free from here: the delivery, the send, and
-            // its kick run without it.
-            for offered in self.offers.drain(..) {
-                let (permit, handle, addrs) = offered.parts();
-                let peer = addrs.1;
-                permit.send(session_of(shared, handle, addrs), peer);
-            }
+            // The stack lock is free from here: the send, its kick, and the
+            // delivery run without it. The frames go first, so the link has
+            // them before the session reaches its call (TRN-46).
             let (sent, bad) = if self.links.blocked() {
                 let began = Instant::now();
                 let out = self.links.send();
@@ -954,6 +950,11 @@ impl Pumper<'_> {
             } else {
                 (0, [0, 0])
             };
+            for offered in self.offers.drain(..) {
+                let (permit, handle, addrs) = offered.parts();
+                let peer = addrs.1;
+                permit.send(session_of(shared, handle, addrs), peer);
+            }
             if bad != [0, 0] {
                 let mut inner = shared.lock_from(LockCaller::Pass, None);
                 inner.client.host.counters.bad_frames += bad[0];
@@ -1510,6 +1511,81 @@ mod tests {
         drop(pumper);
         assert!(stack.unlisten(8080));
         assert_eq!(stack.state().server.sizes.accept_queued, 0);
+    }
+
+    /// TRN-46 (revision of 2026-12-20): in a pass that has frames to send and
+    /// a session to deliver, the frames reach the link before the sink sees the
+    /// session.
+    #[test]
+    fn a_pass_sends_its_frames_before_it_delivers_its_sessions() {
+        struct Watch {
+            shared: Arc<Shared>,
+            room: std::sync::atomic::AtomicUsize,
+            /// The frames that the link had taken when the session arrived.
+            frames_at_send: Mutex<Vec<u64>>,
+            got: Mutex<Vec<OwnSession>>,
+        }
+        struct WatchPermit(Arc<Watch>);
+        impl AcceptPermit for WatchPermit {
+            fn send(self: Box<Self>, session: OwnSession, _peer: SocketAddr) {
+                let frames = self.0.shared.send.frames.load(Ordering::Relaxed);
+                self.0.frames_at_send.lock().expect("the lock").push(frames);
+                self.0.got.lock().expect("the lock").push(session);
+            }
+        }
+        struct WatchSink(Arc<Watch>);
+        impl AcceptSink for WatchSink {
+            fn reserve(&self, _local: SocketAddr, _peer: SocketAddr) -> Reserve {
+                if self.0.room.swap(0, Ordering::AcqRel) > 0 {
+                    Reserve::Room(Box::new(WatchPermit(Arc::clone(&self.0))))
+                } else {
+                    Reserve::Full
+                }
+            }
+        }
+
+        let stack = OwnStack::default();
+        let watch = Arc::new(Watch {
+            shared: Arc::clone(&stack.shared),
+            room: std::sync::atomic::AtomicUsize::new(0),
+            frames_at_send: Mutex::new(Vec::new()),
+            got: Mutex::new(Vec::new()),
+        });
+        stack
+            .listen_sink(8080, Arc::new(WatchSink(Arc::clone(&watch))))
+            .expect("listen");
+        let mut pumper = stack.pumper();
+        let mut connecting = Box::pin(stack.connect(8080));
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut client = loop {
+            if let Poll::Ready(done) = connecting.as_mut().poll(&mut cx) {
+                break done.expect("connect");
+            }
+            pumper.pump_timed(Instant::now());
+        };
+        // The connection waits in the accept queue: the sink has no room.
+        for _ in 0..4 {
+            pumper.pump_timed(Instant::now());
+        }
+        assert!(watch.got.lock().expect("the lock").is_empty());
+        assert_eq!(stack.state().server.sizes.accept_queued, 1);
+
+        // Room appears in the pass that also has a frame to send: the client
+        // wrote.
+        watch.room.store(1, Ordering::Release);
+        let frames_before = stack.stats().send.frames;
+        let written = Pin::new(&mut client).poll_write(&mut cx, b"hello");
+        assert!(matches!(written, Poll::Ready(Ok(5))));
+        assert!(pumper.pump_timed(Instant::now()));
+        let seen = watch.frames_at_send.lock().expect("the lock").clone();
+        assert_eq!(seen.len(), 1, "the session was delivered in the pass");
+        assert!(
+            seen[0] > frames_before,
+            "the frames of the pass reached the link first: {} frames before, {} when \
+             the sink saw the session",
+            frames_before,
+            seen[0]
+        );
     }
 
     /// TRN-41: the hub asked a session for its addresses under the lock of
