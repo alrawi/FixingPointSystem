@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #836 |
 | Branch | `wp/TRN-44` |
-| Pull request | #0 |
-| Status | in progress |
-| Progress | 80% (3 of 4 plan steps) |
+| Pull request | #842 |
+| Status | ready for review |
+| Progress | 100% (4 of 4 plan steps) |
 | Current holder | claude worker, lease per the card on #836 |
-| Last verified commit | none |
+| Last verified commit | c47ab21a |
 
 ## Goal
 
@@ -19,7 +19,7 @@ Bring the commits of closed PR #812 (`wp/TRN-41-s4`: f50f7d9b, c1bbf67c, 436e977
 - [x] 1. Cherry-pick the three commits of #812 onto `origin/main` (cfaadc75), resolving conflicts.
 - [x] 2. Datapath commit: `DatapathConfig::default` 0, `tests/timer_slack.rs`, the crate docs.
 - [x] 3. Agent commit in coordinator style: the agent's tests and settings line, the Agent page, the Transport sentence.
-- [ ] 4. Checks, PR, CI, review.
+- [x] 4. Checks, PR, CI, review.
 
 ## Done and verified
 
