@@ -592,10 +592,16 @@ impl<T> Port<T> {
     fn park(&self, host: IpAddr, item: T) {
         let leftover = {
             let mut state = lock(&self.state);
-            let _ =
-                self.lanes
-                    .parks_reserved
-                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
+            // One place less, never below zero; a loop of compare and
+            // exchange builds on every toolchain.
+            let reserved = &self.lanes.parks_reserved;
+            let mut now = reserved.load(Ordering::Acquire);
+            while now > 0 {
+                match reserved.compare_exchange(now, now - 1, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => break,
+                    Err(seen) => now = seen,
+                }
+            }
             let mut item = Some(item);
             if let Some(sub) = state.sub_of(host) {
                 if let Some(i) = item.take() {
