@@ -1,0 +1,457 @@
+{
+  "planId": "qa06-kernel-concurrency-2200000/agent-a",
+  "runId": "qa06-kernel-concurrency-2200000",
+  "agentId": "agent-a",
+  "testName": "qa06_concurrency",
+  "engineApi": "0.2.0",
+  "seed": "4206",
+  "topology": "TOPOLOGY_APP_SIM",
+  "backend": "BACKEND_KERNEL",
+  "modules": [
+    {
+      "name": "http1",
+      "version": "0.1.0",
+      "digest": "sha256:2c2faa806b80e328c7ea59222a1bf2235c3b7b40a72265ae98f8e20a1ed74f8f"
+    }
+  ],
+  "scenarios": [
+    {
+      "ref": "http1/hold",
+      "module": "http1",
+      "source": "scenario: hold\ndescription: One TCP connection that exchanges 16 bytes, stays open for hold_ms, and closes. Concurrency benchmark of QA-06.\nvars:\n  server_port: 9103\n  hold_ms: 13000\nflows:\n  - id: hold\n    module: http1\n    client:\n      - connect: { port: \"{{ vars.server_port }}\" }\n      - send: \"{{ fill(16) }}\"\n      - expect: { bytes: 16, timeout_ms: 30000 }\n      - delay: { ms: \"{{ vars.hold_ms }}\" }\n      - send: \"{{ fill(16) }}\"\n      - expect: { bytes: 16, timeout_ms: 30000 }\n      - close: fin\n    server:\n      - accept: { port: \"{{ vars.server_port }}\" }\n      - expect: { bytes: 16, timeout_ms: 30000 }\n      - send: \"{{ fill(16) }}\"\n      - expect: { bytes: 16, timeout_ms: 300000 }\n      - send: \"{{ fill(16) }}\"\n      - close: fin\n",
+      "digest": "sha256:d86110a5e47a75f271c3dd0ae1003fbe68c636498eb0b8083bbab6004e212428"
+    }
+  ],
+  "mix": [
+    {
+      "id": "concurrency",
+      "scenario": "http1/hold",
+      "weight": 1.0,
+      "params": {
+        "server_port": 9103,
+        "hold_ms": 32000
+      },
+      "clientPool": "clients",
+      "serverPool": "servers"
+    }
+  ],
+  "ports": [
+    {
+      "name": "client0",
+      "interfaceName": "enp8s0np0"
+    },
+    {
+      "name": "server0",
+      "interfaceName": "enp9s0np1"
+    }
+  ],
+  "hostPools": [
+    {
+      "name": "clients",
+      "port": "client0",
+      "role": "HOST_ROLE_CLIENT",
+      "ipv4Prefix": "16.0.0.0/20",
+      "poolCount": 2048,
+      "count": 2048,
+      "macBase": "<removed>",
+      "osProfile": "linux6"
+    },
+    {
+      "name": "servers",
+      "port": "server0",
+      "role": "HOST_ROLE_SERVER",
+      "ipv4Prefix": "48.0.0.0/24",
+      "poolCount": 16,
+      "count": 16,
+      "macBase": "<removed>",
+      "osProfile": "linux6"
+    }
+  ],
+  "workers": [
+    {
+      "core": 0,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 0,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 0,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ]
+    },
+    {
+      "core": 1,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 128,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 1,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 1
+    },
+    {
+      "core": 2,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 256,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 2,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 2
+    },
+    {
+      "core": 3,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 384,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 3,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 3
+    },
+    {
+      "core": 4,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 512,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 4,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 4
+    },
+    {
+      "core": 5,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 640,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 5,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 5
+    },
+    {
+      "core": 6,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 768,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 6,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 6
+    },
+    {
+      "core": 7,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 896,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 7,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 7
+    },
+    {
+      "core": 8,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1024,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 8,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 8
+    },
+    {
+      "core": 9,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1152,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 9,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 9
+    },
+    {
+      "core": 10,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1280,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 10,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 10
+    },
+    {
+      "core": 11,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1408,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 11,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 11
+    },
+    {
+      "core": 12,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1536,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 12,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 12
+    },
+    {
+      "core": 13,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1664,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 13,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 13
+    },
+    {
+      "core": 14,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1792,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 14,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 14
+    },
+    {
+      "core": 15,
+      "hosts": [
+        {
+          "pool": "clients",
+          "offset": 1920,
+          "count": 128
+        },
+        {
+          "pool": "servers",
+          "offset": 15,
+          "count": 1
+        }
+      ],
+      "rates": [
+        {
+          "mixEntry": "concurrency",
+          "concurrentSessions": 137500
+        }
+      ],
+      "workerId": 15
+    }
+  ],
+  "load": {
+    "objective": "LOAD_OBJECTIVE_CONCURRENT_SESSIONS",
+    "objectiveValue": 2200000.0,
+    "phases": [
+      {
+        "name": "ramp_up",
+        "duration": "22s",
+        "shape": "PHASE_SHAPE_LINEAR",
+        "endFraction": 1
+      },
+      {
+        "name": "steady",
+        "duration": "10s",
+        "shape": "PHASE_SHAPE_HOLD",
+        "startFraction": 1,
+        "endFraction": 1
+      },
+      {
+        "name": "drain",
+        "duration": "2s",
+        "shape": "PHASE_SHAPE_LINEAR",
+        "startFraction": 1,
+        "endFraction": 0
+      }
+    ]
+  },
+  "warmup": "0s",
+  "criteria": [
+    {
+      "metric": "sessions.failed_ratio",
+      "op": "CRITERION_OP_LT",
+      "value": 0.001
+    }
+  ]
+}

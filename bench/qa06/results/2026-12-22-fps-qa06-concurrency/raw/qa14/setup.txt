@@ -1,0 +1,16 @@
++ ip -br link
++ sed -E 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/<removed>/g'
+lo               UNKNOWN        <removed> <LOOPBACK,UP,LOWER_UP> 
+eth0             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth1             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth2             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+enp8s0np0        UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+enp9s0np1        UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
++ nproc
+16
++ free -g
+               total        used        free      shared  buff/cache   available
+Mem:             125           2         103           0          21         123
+Swap:              0           0           0
++ uname -r
+7.0.0-48-generic
