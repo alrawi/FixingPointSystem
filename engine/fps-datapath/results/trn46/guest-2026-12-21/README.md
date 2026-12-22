@@ -164,6 +164,8 @@ Only B8 at 2,000,000 ran; the lanes 8 runs of 2026-12-20 stand for the rest (`..
 | rd-3-A | **no** | 44 | 44 | 15 to 58 | 44.5% | 31.7% | 2,648,682 | 31,898,390 |
 | rd-3-B | yes | 44 | 0 | none | 99.6% | 0.0% | 0 | 0 |
 
+In rd-2-A the rate fell in second 17 of the 30 s before the step (14 of the 29 seconds read there below 90%, the lowest 51.9%, as in the row of Every run), so that run is a fall of A at 186,340 without a step; rd-3-A fell at the step.
+
 ## Every run
 
 | Run | Verdict | Window | Client / server per s | Client p50 / p99 / p99.9 | Server p50 / p99 / p99.9 | Server count | Failed | Lowest server second | Steal |
