@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 65 work packages. Packages marked critical path gate the phase.
+This page lists 68 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -53,6 +53,9 @@ flowchart LR
   QA_07["QA-07<br/>Gate 3 acceptance suite"]
   QA_14["QA-14<br/>The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it"]
   QA_15["QA-15<br/>Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite)"]
+  CON_37["CON-37<br/>The plan carries the place of the agent among the agents of its run"]
+  CTL_56["CTL-56<br/>The compiler gives each agent of a run its index"]
+  QA_16["QA-16<br/>The multi agent stage of Gate 3 proves that the agents do not send in step"]
   TRN_17["TRN-17<br/>TCP stack bench harness with a kernel reference stack"]
   TRN_20["TRN-20<br/>smoltcp on the TCP stack bench harness"]
   TRN_18["TRN-18<br/>A minimal own TCP stack on the bench harness"]
@@ -189,6 +192,10 @@ flowchart LR
   TRN_46 --> QA_14
   CTL_52 --> QA_15
   UI_07 --> QA_15
+  CON_35 --> CON_37
+  CON_37 --> CTL_56
+  CTL_56 --> QA_16
+  QA_15 --> QA_16
   TRN_17 --> TRN_20
   TRN_17 --> TRN_18
   TRN_11 --> TRN_19
@@ -225,7 +232,7 @@ flowchart LR
   CON_32 --> CTL_53
   AGT_22 --> CTL_53
   classDef critical stroke-width:3px
-  class QA_07,QA_14,QA_15 critical
+  class QA_07,QA_14,QA_15,QA_16 critical
 ```
 
 ## Summary
@@ -274,6 +281,9 @@ flowchart LR
 | [QA-07](#qa-07-gate-3-acceptance-suite) | Gate 3 acceptance suite | M | QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46, QA-14, QA-15 | yes |
 | [QA-14](#qa-14-the-concurrency-levels-of-qa-06-open-at-the-t1-session-rate-and-a-level-counts-only-when-the-server-side-holds-it) | The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it | S | QA-06, TRN-46 | yes |
 | [QA-15](#qa-15-gate-3-suite-the-report-and-the-stages-that-need-no-reference-host-multi-agent-runs-image-formats-ui-suite) | Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite) | M | QA-05, CTL-52, IMG-03, IMG-04, UI-07 | yes |
+| [CON-37](#con-37-the-plan-carries-the-place-of-the-agent-among-the-agents-of-its-run) | The plan carries the place of the agent among the agents of its run | S | CON-35 |  |
+| [CTL-56](#ctl-56-the-compiler-gives-each-agent-of-a-run-its-index) | The compiler gives each agent of a run its index | S | CON-37 |  |
+| [QA-16](#qa-16-the-multi-agent-stage-of-gate-3-proves-that-the-agents-do-not-send-in-step) | The multi agent stage of Gate 3 proves that the agents do not send in step | S | CTL-56, QA-15 | yes |
 | [TRN-17](#trn-17-tcp-stack-bench-harness-with-a-kernel-reference-stack) | TCP stack bench harness with a kernel reference stack | M | TRN-01 |  |
 | [TRN-20](#trn-20-smoltcp-on-the-tcp-stack-bench-harness) | smoltcp on the TCP stack bench harness | S | TRN-17 |  |
 | [TRN-18](#trn-18-a-minimal-own-tcp-stack-on-the-bench-harness) | A minimal own TCP stack on the bench harness | M | TRN-17 |  |
@@ -354,6 +364,26 @@ Deliverables.
 Acceptance.
 
 - [ ] The contracts validate, the controller golden test passes, cargo test -p fps-agent --test fallback passes with the EXPECTED row of the file unchanged, and no schema or protocol version moves.
+
+### CON-37 The plan carries the place of the agent among the agents of its run
+
+Phase 3 · size S · workstream CON
+
+- **Depends on.** CON-35
+- **Paths.** `contracts/`, `tools/contracts/`
+- **Owner action.** An additive contract change, specified and approved by the vetting agent under decision D13 on 2026-12-22 (bug #875).
+
+Every agent of a run derives its generators from the run seed, the worker id and the session id, and worker ids count from 0 in every agent, so all agents of a run draw the same streams and send their load in step (bug 875). Plan.agent_index (agent protocol 0.2.8, field 19) is the place of the agent among the agents of the run, ordered by agent id and counted from 0. The agent mixes it into the seed of its generators. Index 0 or an absent field leaves every stream as it is, so a run on one agent does not change. The design and the exact wording are in the comment of 2026-12-22 on bug 875. This package merges in one pull request with the agent part of that bug, because the agent does not compile against the new contract without it.
+
+Deliverables.
+
+- The field with its comment and the version note in agent.proto, buf.yaml, plan rule 6 and the version in contracts/README.md, contracts/changes/CON-37.md with the consumers (agent, generated Go code, CTL-56, QA-16), and cases in tools/contracts/test_plans.py. The coordinator renews the generated Go code in the same pull request.
+
+Acceptance.
+
+- [ ] A plan without the field reads 0 and its canonical form has no agentIndex. A plan with index 2 round trips and writes the JSON number 2.
+- [ ] contracts/examples/ does not change, validate.py, check_plans.py, the contract tests and buf lint pass, and buf breaking reports nothing.
+- [ ] The agent part of bug 875 meets the acceptance items of its design comment in the same pull request.
 
 ### CON-32 Kernel release, selected backend, and XDP mode in the agent capabilities
 
@@ -439,13 +469,13 @@ Deliverables.
 - A gate script and report for tier T1, multi agent runs, image formats, and the UI suite.
 - Stage t1 (t1.sh and its checks in gate3_report.py), written after QA-14 and QA-15 merge. On the guest, with main at one commit built before the run, the AF_XDP backend forced, one worker per vCPU, no agent flag, the memory guard at its default and steal.sh running, it runs bench/qa06 for the three rows of tier T1: throughput, the row as QA-06 counts it with both directions added, in three runs; new sessions, 100,000 a second in three hold runs of 120 s and one of 600 s; concurrent sessions, 2,000,000 in three runs with a steady phase of 60 s. It records the host name, the vCPU count, the hypervisor, the memory, the bound XDP mode of each port, the commit and the sha256 of the agent, and the steal of every run.
 - The report states in one line each the readings that the sign-off carries: throughput counts both directions, and the ports run at 10G; every row is measured with the scenarios of bench/qa06, which send fill bytes over TCP and no HTTP/1.1 message, where the specification says cleartext HTTP/1.1; one agent carries both sides; a concurrency level opens at 100,000 sessions a second. Next to each row it shows the same measure with HTTP/1.1 messages of the http1 module as a figure and no bar, and a row for which the module has no fitting scenario says so.
-- The small profile: the smoke levels of bench/qa06 on a veth pair, run on fat-nuc through the relay. Every report says NOT A GATE RESULT unless the t1 stage ran its gate profile on the host that this entry names as the reference host, with 16 vCPUs under KVM.
+- The small profile: the smoke levels of bench/qa06 on a veth pair, run on fps-qa06, the KVM guest on rtx4k-01, which the coordinator reaches over SSH. Until the vetting of 2026-12-22 it was to run on fat-nuc through the relay: the profile needs root for its namespaces and for AF_XDP, the relay refuses a job that needs root, and a change to fat-nuc stays with the owner. Every report says NOT A GATE RESULT unless the t1 stage ran its gate profile on the host that this entry names as the reference host, with 16 vCPUs under KVM.
 
 Acceptance.
 
-- [ ] The t1 stage passes its gate profile on the reference KVM host, and the stages multiagent, images and ui pass in the qa-gate3 workflow run on the push of the same commit of main, on a GitHub hosted runner. run.sh --report joins the four from their files, as the workflow joins its own jobs, and the report records every measured value and names for every stage the host or the workflow run that made it. The small profile on fat-nuc prints NOT A GATE RESULT.
+- [ ] The t1 stage passes its gate profile on the reference KVM host, and the stages multiagent, images and ui pass in the qa-gate3 workflow run on the push of the same commit of main, on a GitHub hosted runner. run.sh --report joins the four from their files, as the workflow joins its own jobs, and the report records every measured value and names for every stage the host or the workflow run that made it. The small profile on fps-qa06 passes and prints NOT A GATE RESULT, as it does on every host, the reference host included, because it judges no bar of tier T1.
 - [ ] T1 stage. A row passes when every run of it passes as bench/qa06 reads it: throughput at or above 10 Gbit/s with no failed session and no frame dropped between lanes; 100,000 new sessions a second held as round 5 of QA-06 reads a held level; 2,000,000 sessions held as QA-14 reads a held level (held_low at least 1,998,000, at most 0.1% failed, not offer bound, no refusal of the memory guard). A run with an agent flag, another open rate, a signal exit or a missing file fails its row, a run whose steal is above 1% is void and runs again, and the stage has no waiver. Unit tests on record files cover a passing stage, each row failing for each of its reasons, a void run, fewer than 16 vCPUs, another host and the small profile.
-- [ ] Before the run of record the suite is made once this way, with the t1 stage on fps-qa06, and says NOT A GATE RESULT; its files and its report are committed as a trial. The run of record follows the owner's answer on the reference host and is made at one commit of main, and the owner signs off Gate 3 on its report. The stages multiagent, images and ui do not run on the reference host, by the vetting of 2026-12-22: the gate names a host for tier T1 only, and their tools would add load to the measured host.
+- [ ] Before the run of record the suite is made once this way, with the t1 stage on fps-qa06, and says NOT A GATE RESULT; its files and its report are committed as a trial. The run of record follows QA-16 and the owner's answer on the reference host and is made at one commit of main, and the owner signs off Gate 3 on its report. The stages multiagent, images and ui do not run on the reference host, by the vetting of 2026-12-22: the gate names a host for tier T1 only, and their tools would add load to the measured host.
 
 ### QA-14 The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it
 
@@ -500,6 +530,26 @@ Acceptance.
 
 - [ ] The workflow passes three times in a row with the stages multiagent, images and ui, and its report says NOT A GATE RESULT. The unit tests cover a passing directory, each stage failing, an absent stage and the NOT A GATE RESULT lines, and every negative proof fails the gate for its reason.
 - [ ] When one run on three real agents does not complete or its totals do not add up, the package files the bug with the files of the run and blocks on it; no check is weakened and no waiver is added.
+
+### QA-16 The multi agent stage of Gate 3 proves that the agents do not send in step
+
+Phase 3 · size S · workstream QA · critical path
+
+- **Depends on.** CTL-56, QA-15
+- **Paths.** `tests/gates/gate3/`
+
+The first runs of the stage passed while its three agents opened every connection within 28 ms of each other and sent the same final counters (bug 875), so the sum of the counters could not tell three agents from three times one. After CTL-56 the stage checks both. It adds no exit criterion of Gate 3 and no waiver, and it merges before the run of record of QA-07.
+
+Deliverables.
+
+- The two checks in gate3_report.py, their negative proof, unit tests, README, and the Gates page.
+
+Acceptance.
+
+- [ ] For each pair of agents, from the TCP connection requests of the two captures counted from the first of each, the median distance of the n-th starts is at least the mean gap of the first agent. The report shows both numbers and says that the rule holds for equal shares, which test-config.yaml gives.
+- [ ] No two agents sent the same final counters. The sentence on equal counters leaves the report and the README.
+- [ ] Unit tests on record files: the start offsets of run 51045238544 fail, independent ones pass, equal final counters fail. prove-failure.sh copies the starts of one agent over another, and the gate fails and names the check.
+- [ ] The qa-gate3 workflow passes on the push to main. Then bug 875 closes.
 
 ## ENG Agent engine
 
@@ -1519,6 +1569,26 @@ Deliverables.
 Acceptance.
 
 - [ ] A run with three fake agents aggregates counters exactly and refuses to start with an offset above 10 ms.
+
+### CTL-56 The compiler gives each agent of a run its index
+
+Phase 3 · size S · workstream CTL
+
+- **Depends on.** CON-37
+- **Paths.** `controller/`
+
+Compile sets Plan.agent_index (CON-37) to the position of the agent in the sorted list of the agents of the run, so the agents draw different streams (bug 875) and the result does not depend on the order of the request.
+
+Deliverables.
+
+- The field in internal/compiler/plan.go and compile.go, the check in internal/multiagent/split.go, and tests.
+
+Acceptance.
+
+- [ ] Agents listed as c, a, b get 0 for a, 1 for b and 2 for c, and a run on one agent has no agentIndex in its plan.
+- [ ] The golden plans of one agent are byte identical. The files agent-b.json of pinned_port, small_pool, two_agents and uneven_pool gain agentIndex 1 and nothing else.
+- [ ] Split fails with ErrSplit when two plans carry one index, and still requires one seed.
+- [ ] A plan with index 1 passes MarshalCanonical and protojson into agentpb.Plan and reads 1.
 
 ### CTL-51 Clock offsets of agents from heartbeats
 
