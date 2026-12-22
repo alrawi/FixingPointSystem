@@ -32,7 +32,9 @@ func (f CompilerFunc) Compile(req compiler.Request) ([]compiler.Plan, error) { r
 // objective by the cores of the agents (CTL-05 and CTL-18), and Split checks
 // what a multi agent run relies on: that every agent has exactly one plan,
 // that no plan names a stranger, that plan ids differ, and that every plan
-// carries the same nonzero seed and run id. A violation fails with ErrSplit.
+// carries the same nonzero seed and run id, and that no two plans carry one
+// agent index, because those agents would draw the same streams. A violation
+// fails with ErrSplit.
 func Split(c Compiler, req compiler.Request) ([]compiler.Plan, error) {
 	if len(req.Agents) == 0 {
 		return nil, fmt.Errorf("%w: the request has no agents", ErrSplit)
@@ -47,6 +49,7 @@ func Split(c Compiler, req compiler.Request) ([]compiler.Plan, error) {
 	}
 	got := map[string]bool{}
 	ids := map[string]bool{}
+	indexes := map[uint32]string{} // plan id by agent index
 	for _, p := range plans {
 		switch {
 		case !want[p.AgentID]:
@@ -62,7 +65,10 @@ func Split(c Compiler, req compiler.Request) ([]compiler.Plan, error) {
 		case p.RunID != plans[0].RunID:
 			return nil, fmt.Errorf("%w: plan %s belongs to run %q, plan %s to %q", ErrSplit, p.PlanID, p.RunID, plans[0].PlanID, plans[0].RunID)
 		}
-		got[p.AgentID], ids[p.PlanID] = true, true
+		if other, ok := indexes[p.AgentIndex]; ok {
+			return nil, fmt.Errorf("%w: plans %s and %s carry agent index %d", ErrSplit, other, p.PlanID, p.AgentIndex)
+		}
+		got[p.AgentID], ids[p.PlanID], indexes[p.AgentIndex] = true, true, p.PlanID
 	}
 	var missing []string
 	for id := range want {

@@ -34,6 +34,10 @@ type Plan struct {
 	Load            *LoadPlan        `json:"load,omitempty"`
 	Warmup          Duration         `json:"warmup,omitempty"`
 	Criteria        []Criterion      `json:"criteria,omitempty"`
+	// AgentIndex is the place of the agent among the agents of the run,
+	// ordered by agent id and counted from 0. The agent mixes it into the seed
+	// of its generators. Agent protocol 0.2.8 added it.
+	AgentIndex uint32 `json:"agentIndex,omitempty"`
 }
 
 // ModuleRef pins one module by name, version, and digest, and carries the

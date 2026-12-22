@@ -163,7 +163,8 @@ type compiled struct {
 }
 
 // Compile turns a test configuration and an agent inventory into one plan per
-// agent, ordered by agent id. The result depends only on the request.
+// agent, ordered by agent id. The position of a plan in that order is its
+// agent index. The result depends only on the request.
 func Compile(req Request) ([]Plan, error) {
 	name := req.Config.Metadata.Name
 	plans, err := compile(req)
@@ -255,6 +256,7 @@ func compile(req Request) ([]Plan, error) {
 		}
 	}
 	plans := make([]Plan, len(agents))
+	var agentIndex uint32
 	for a, ag := range agents {
 		backend := ag.Backend
 		if backend == "" {
@@ -280,7 +282,11 @@ func compile(req Request) ([]Plan, error) {
 			},
 			Warmup:   c.warmup,
 			Criteria: c.criteria,
+			// agents is sorted by id, so the index does not depend on the
+			// order of the request.
+			AgentIndex: agentIndex,
 		}
+		agentIndex++
 		for i, e := range c.mix {
 			if hasRate[a][i] || runsServers(cfg, e, a, onAgent) {
 				p.Mix = append(p.Mix, e)

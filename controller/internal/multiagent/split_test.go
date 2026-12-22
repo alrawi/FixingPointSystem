@@ -18,8 +18,10 @@ func inventory(ids ...string) []compiler.Agent {
 	return out
 }
 
+// plan returns the plan of an agent with a one letter id, whose agent index
+// follows from the letter.
 func plan(agent string) compiler.Plan {
-	return compiler.Plan{PlanID: "run/" + agent, RunID: "run", AgentID: agent, Seed: 9}
+	return compiler.Plan{PlanID: "run/" + agent, RunID: "run", AgentID: agent, Seed: 9, AgentIndex: uint32(agent[0] - 'a')}
 }
 
 func compiled(ps ...compiler.Plan) multiagent.Compiler {
@@ -45,6 +47,10 @@ func TestSplitRejectsAMismatch(t *testing.T) {
 	noSeed.Seed = 0
 	sameID := plan("b")
 	sameID.PlanID = "run/a"
+	firstIndex := plan("b")
+	firstIndex.AgentIndex = 0
+	lastIndex := plan("c")
+	lastIndex.AgentIndex = 1
 	tests := []struct {
 		name string
 		ps   []compiler.Plan
@@ -57,6 +63,8 @@ func TestSplitRejectsAMismatch(t *testing.T) {
 		{"seed differs", []compiler.Plan{plan("a"), other}, []string{"a", "b"}},
 		{"no seed", []compiler.Plan{plan("a"), noSeed}, []string{"a", "b"}},
 		{"run differs", []compiler.Plan{plan("a"), otherRun}, []string{"a", "b"}},
+		{"agent index 0 twice", []compiler.Plan{plan("a"), firstIndex}, []string{"a", "b"}},
+		{"agent index 1 twice", []compiler.Plan{plan("a"), plan("b"), lastIndex}, []string{"a", "b", "c"}},
 		{"no plans", nil, []string{"a"}},
 	}
 	for _, tt := range tests {
