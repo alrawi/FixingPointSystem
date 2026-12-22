@@ -80,6 +80,10 @@ fail() {
 cleanup() {
   stop_captures
   "$harness" down >/dev/null 2>&1 || true
+  # The work directory holds the tokens of this run, the database, and copies of
+  # the modules. It goes on every exit, so a stage that failed leaves none of it
+  # to the artifact that the workflow uploads.
+  rm -rf "$work"
 }
 
 stop_captures() {
@@ -267,5 +271,3 @@ doc = dict(zip(keys, sys.argv[1:6]))
 doc["agents"] = sys.argv[7:]
 json.dump(doc, open(sys.argv[6] + "/context.json", "w"), indent=2)' \
   "$run" "${state:-unknown}" "$rate" "$steady" "$commit" "$out" "${agents[@]}"
-# The work directory holds the tokens, the database, and copies of the modules.
-rm -rf "$work"
