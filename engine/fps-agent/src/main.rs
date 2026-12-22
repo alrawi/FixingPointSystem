@@ -8,7 +8,8 @@
 //! - `fps-agent run --plan FILE --modules DIR [--side both|client|server]
 //!   [--linger SECONDS]` (and, for a measurement on the AF_XDP backend,
 //!   `--lane-spin-passes N`, `--lane-idle-sleep-us N`,
-//!   `--lane-timer-slack-ns N`, `--tcp-backlog N`, `--tcp-rto-ms N`, `--lanes N`, each with today's value as its default,
+//!   `--lane-timer-slack-ns N`, `--tcp-backlog N`, `--tcp-rto-ms N`, `--lanes N`, each with today's value as its default
+//!   (the timer slack's is 1 ns, and `--lane-timer-slack-ns 0` keeps the inherited slack),
 //!   see [`fps_agent::backend::Tuning`]) runs a plan without a controller and prints one
 //!   counter snapshot per second as JSON lines. It exits with
 //!   [`EXIT_PASS`] when every criterion holds, [`EXIT_FAIL`] when one fails,
@@ -686,6 +687,14 @@ mod tests {
                 ..base.clone()
             }
         );
+        // 0 is the inherited slack, a diagnostic value; 1 written out is the
+        // default (TRN-45).
+        let t = run_args(&["--lane-timer-slack-ns", "0"]).unwrap().tuning;
+        assert_eq!(t.lane_timer_slack_ns, 0);
+        assert!(!t.is_default());
+        let t = run_args(&["--lane-timer-slack-ns", "1"]).unwrap().tuning;
+        assert_eq!(t, base);
+        assert!(t.is_default());
         // All six together, in any order, next to the old flags.
         let t = run_args(&[
             "--lanes",

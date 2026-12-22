@@ -375,7 +375,8 @@ fn the_stack_second_line_carries_the_lock_figures_and_each_lane_has_one_lock_lin
 
 /// TRN-41 round 4, step 4: the stack second line carries the measured time of
 /// the lane sleeps, each lane line the sleeps of its lane, their time and the
-/// timer slack its thread read back (the inherited slack by default, the flag sets it), and
+/// timer slack its thread read back (1 ns by default, the flag sets it, 0 keeps the inherited
+/// slack), and
 /// the lane line at the end of the run the same two.
 #[test]
 fn the_lines_carry_the_measured_sleep_and_the_timer_slack_of_the_lane() {
@@ -383,7 +384,8 @@ fn the_lines_carry_the_measured_sleep_and_the_timer_slack_of_the_lane() {
     let plan = plan_json(N as u32, "BACKEND_AF_XDP");
     for (name, slack) in [
         ("slack-default.json", None),
-        ("slack-flag.json", Some(1u32)),
+        ("slack-flag.json", Some(2_500u32)),
+        ("slack-inherited.json", Some(0u32)),
     ] {
         let mut opts = options(name, &plan);
         if let Some(ns) = slack {
@@ -392,10 +394,14 @@ fn the_lines_carry_the_measured_sleep_and_the_timer_slack_of_the_lane() {
                 ..Tuning::default()
             };
         }
-        // With no flag the lane threads keep the slack of the thread that starts
-        // them, which is a thread of this process that has the slack of this one.
+        // With 0 the lane threads keep the slack of the thread that starts them,
+        // which is a thread of this process that has the slack of this one.
         let inherited = fps_backend_afxdp::timer_slack_ns().expect("the own slack") as f64;
-        let want = slack.map_or(inherited, f64::from);
+        let want = match slack {
+            None => 1.0,
+            Some(0) => inherited,
+            Some(ns) => f64::from(ns),
+        };
         let log = run_on_memory(&opts).expect("the run");
         let lines = stack_lines(&log);
         assert!(lines.len() >= N, "{log}");
@@ -445,7 +451,7 @@ fn the_log_names_the_settings_in_force_at_the_start() {
         .unwrap_or_else(|| panic!("no settings line in {log}"));
     assert_eq!(
         line,
-        "fps-agent: stack settings lane_spin_passes 64 lane_idle_sleep_us 30 lane_timer_slack_ns 0 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
+        "fps-agent: stack settings lane_spin_passes 64 lane_idle_sleep_us 30 lane_timer_slack_ns 1 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 0"
     );
     // It comes before the first stack line.
     let at = |needle: &str| log.find(needle).unwrap();
@@ -460,7 +466,21 @@ fn the_log_names_the_settings_in_force_at_the_start() {
     let log = run_on_memory(&opts).expect("the run with flags");
     assert!(
         log.contains(
-            "fps-agent: stack settings lane_spin_passes 128 lane_idle_sleep_us 30 lane_timer_slack_ns 0 tcp_backlog 4096 tcp_rto_ms 1000 lanes 0 diagnostic 1"
+            "fps-agent: stack settings lane_spin_passes 128 lane_idle_sleep_us 30 lane_timer_slack_ns 1 tcp_backlog 4096 tcp_rto_ms 1000 lanes 0 diagnostic 1"
+        ),
+        "{log}"
+    );
+
+    // 0 keeps the inherited slack and is the diagnostic value (TRN-45).
+    let mut opts = options("settings-slack-0.json", &plan);
+    opts.tuning = Tuning {
+        lane_timer_slack_ns: 0,
+        ..Tuning::default()
+    };
+    let log = run_on_memory(&opts).expect("the run with slack 0");
+    assert!(
+        log.contains(
+            "fps-agent: stack settings lane_spin_passes 64 lane_idle_sleep_us 30 lane_timer_slack_ns 0 tcp_backlog 4096 tcp_rto_ms 200 lanes 0 diagnostic 1"
         ),
         "{log}"
     );
