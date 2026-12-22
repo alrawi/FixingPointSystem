@@ -543,12 +543,14 @@ The first runs of the stage passed while its three agents opened every connectio
 Deliverables.
 
 - The two checks in gate3_report.py, their negative proof, unit tests, README, and the Gates page.
+- A discarded warm up run at the start of the gate profile of stage t1 (vetting of the trial, 2026-12-22): one short throughput level, listed in the attempts and in the report, and judged by nothing. In the rehearsal and in the trial the first level of the first run was slower (9.84 and 10.13 Gbit/s against 16.6 to 16.9 in the later runs). It changes no bar and no row.
 
 Acceptance.
 
 - [ ] For each pair of agents, from the TCP connection requests of the two captures counted from the first of each, the median distance of the n-th starts is at least the mean gap of the first agent. The report shows both numbers and says that the rule holds for equal shares, which test-config.yaml gives.
 - [ ] No two agents sent the same final counters. The sentence on equal counters leaves the report and the README.
 - [ ] Unit tests on record files: the start offsets of run 51045238544 fail, independent ones pass, equal final counters fail. prove-failure.sh copies the starts of one agent over another, and the gate fails and names the check.
+- [ ] The report lists the warm up run and says that it is discarded. No row reads it, its result changes no verdict, and a gate profile without it fails the check that every run is accounted for. Unit tests cover the three.
 - [ ] The qa-gate3 workflow passes on the push to main. Then bug 875 closes.
 
 ## ENG Agent engine

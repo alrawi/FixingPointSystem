@@ -22,9 +22,10 @@ No session failed in any run and no frame was dropped between lanes in a through
 ## What a reader should know
 
 - **The readings that the sign-off carries** are listed in `report.md`: both directions are added, the bar runs send fill bytes and no HTTP/1.1 message, one agent carries both sides, and a concurrency level opens at 100,000 sessions a second.
-- **The first level of the first run is slower.** 16 flows gave 10.13 Gbit/s in run 1 and 16.91 and 16.82 in runs 2 and 3. A rehearsal of the same profile earlier that day (commit `bf73b4a6`) had 9.84, 16.60 and 16.59. The row takes the best level, so no verdict depends on it. The cause is not known.
+- **The first level of the first run is slower.** 16 flows gave 10.13 Gbit/s in run 1 and 16.91 and 16.82 in runs 2 and 3. A rehearsal of the same profile earlier that day (commit `bf73b4a6`) had 9.84, 16.60 and 16.59. 10.13 is just above the bar of 10, and the 9.84 of the rehearsal was below it; the row passes on its other levels, because it takes the best level. The cause is not known. QA-16 adds a discarded warm up run before the run of record.
 - **The three agents of `multiagent` sent equal final counters** and opened their sessions in step (bug #875). The stage does not check that yet; QA-16 adds the check before the run of record.
 - **No format was booted on Hyper-V, VMware or Azure.** The images booted under QEMU with KVM.
+- **What was checked again.** The vetting agent recomputed the three rows of tier T1 from the snapshot lines and the steal file, and its figures equal those of the records. It did not recompute the checks of the other three stages.
 - **Nothing here proves that the guest was alone on its host.** Steal is the only measure of it.
 
 ## Files
