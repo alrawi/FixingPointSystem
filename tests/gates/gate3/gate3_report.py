@@ -10,17 +10,17 @@ writes ``report.md`` and ``summary.json``.
     multiagent/  one run on three real agents (multiagent.sh)
     images/      the appliance disk formats and their boots (images.sh)
     ui/          the browser tests of the web UI (ui.sh)
-    t1/          the T1 tier, which QA-07 adds
+    t1/          the three rows of tier T1 (t1.sh)
 
 The script exits with 0 when every check of every selected stage passes, with
 1 when a check fails, and with 2 when an input file is unreadable. A stage that
 is selected and has no files fails its checks, so a stage cannot pass by being
 absent.
 
-Gate 3 holds only with the t1 stage and its gate profile on the reference host
-that the plan names. The plan names no such host yet and the suite has no t1
-stage yet (QA-07), so every report says NOT A GATE RESULT in its first and last
-line.
+A report is a gate result only when the t1 stage ran its gate profile on
+REFERENCE_HOST, the host that the plan names as the reference host, with 16
+vCPUs under KVM. Every other report says NOT A GATE RESULT in its first and
+last line. The plan names no host yet, so today every report says it.
 """
 
 from __future__ import annotations
@@ -34,6 +34,22 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+HERE = Path(__file__).resolve().parent
+# `python3 -I` leaves the directory of the script out of the import path. The
+# readings of a level are those of bench/qa06, imported and not written again.
+sys.path[:0] = [str(HERE), str(HERE.parents[2] / "bench" / "qa06")]
+
+import qa06_defs as defs  # type: ignore[import-not-found, unused-ignore]
+import qa06_parse as parse  # type: ignore[import-not-found, unused-ignore]
+import qa06_report as qa06  # type: ignore[import-not-found, unused-ignore]
+import t1_plan
+
+# The host that the plan names as the reference host, by its host name. The plan
+# names none. The answer of the owner is this one line.
+REFERENCE_HOST: str | None = None
+REFERENCE_VCPUS = 16
+REFERENCE_HYPERVISOR = "kvm"
 
 NOTICE = "NOT A GATE RESULT"
 STAGES = ("multiagent", "images", "ui", "t1")
@@ -488,9 +504,552 @@ def ui_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
     return checks, facts
 
 
+# Stage t1.
+
+BOUND_KEYS = (
+    "port",
+    "interface",
+    "attach",
+    "xdp_driver_mode",
+    "zero_copy_queues",
+    "queues",
+)
+ADDRESSES = re.compile(
+    r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])"
+    r"|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"
+    r"|(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])"
+    r"|(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?(?![\w:])"
+)
+
+
+def redact(value: Any) -> Any:
+    """Removes MAC and IP addresses from every string, the repository being public."""
+    if isinstance(value, str):
+        return ADDRESSES.sub("<removed>", value)
+    if isinstance(value, dict):
+        return {redact(k): redact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    return value
+
+
+def steal_rows(path: Path) -> list[tuple[int, int, int]]:
+    """The rows of steal.sh as (uptime in microseconds, steal, total jiffies)."""
+    out: list[tuple[int, int, int]] = []
+    for line in (read_text(path) or "").splitlines()[1:]:
+        parts = line.split("\t")
+        # The last line can be half written while the sampler runs.
+        if len(parts) >= 4 and all(p.isdigit() for p in parts[1:4]):
+            out.append((int(parts[1]), int(parts[2]), int(parts[3])))
+    return out
+
+
+def steal_pct(
+    rows: Sequence[tuple[int, int, int]], start: int, end: int
+) -> float | None:
+    """The steal share over the window of one run, or None when no rows cover it.
+
+    The window runs from the last row at or before `start` to the first row at or
+    after `end`, so it covers the whole run.
+    """
+    before = [r for r in rows if r[0] <= start]
+    after = [r for r in rows if r[0] >= end]
+    if not before or not after or end <= start:
+        return None
+    total = after[0][2] - before[-1][2]
+    if total <= 0:
+        return None
+    return 100.0 * (after[0][1] - before[-1][1]) / total
+
+
+def read_attempts(stage: Path) -> list[dict[str, Any]]:
+    """The finished runs of attempts.jsonl."""
+    out = []
+    for line in (read_text(stage / "attempts.jsonl") or "").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError as e:
+            raise GateInputError(f"{stage}/attempts.jsonl is not readable: {e}") from e
+        out.append(entry)
+    return out
+
+
+def counted_attempt(
+    slot: t1_plan.Slot,
+    attempts: Sequence[dict[str, Any]],
+    rows: Sequence[tuple[int, int, int]],
+) -> tuple[dict[str, Any] | None, list[str], list[dict[str, Any]]]:
+    """The run of a slot that counts, why there is none, and every run of the slot.
+
+    A void run is one whose steal is above the limit. The run that counts is the
+    one run after the void ones. It is never a void one.
+    """
+    mine = [a for a in attempts if a["slot"] == slot.name]
+    listed: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for n, a in enumerate(mine, 1):
+        pct = steal_pct(rows, a["start_us"], a["end_us"])
+        void = pct is not None and pct > t1_plan.STEAL_LIMIT_PCT
+        listed.append(
+            {
+                "slot": slot.name,
+                "attempt": n,
+                "steal_pct": None if pct is None else round(pct, 3),
+                "void": void,
+                "exit_code": a["exit_code"],
+                "dir": a["dir"],
+            }
+        )
+        if a["attempt"] != n or a["dir"] != f"{slot.name}.a{n}":
+            problems.append("the attempts are not numbered in order")
+        if pct is None:
+            problems.append(f"the steal of attempt {n} was not read")
+        elif n < len(mine) and not void:
+            problems.append(f"attempt {n} was not void and ran again")
+    if not mine:
+        return None, ["no run"], listed
+    if listed[-1]["void"]:
+        voids = sum(1 for r in listed if r["void"])
+        problems.append(
+            f"void: steal above {t1_plan.STEAL_LIMIT_PCT:g}% in {voids} of {len(mine)} "
+            "attempts, and no run that counts"
+        )
+        return None, problems, listed
+    return mine[-1], problems, listed
+
+
+def present(path: Path) -> bool:
+    """Whether a file of a run is there, as written or gzipped for a commit."""
+    return path.is_file() or path.with_name(path.name + ".gz").is_file()
+
+
+def record_problems(
+    record: dict[str, Any], slot: t1_plan.Slot, vcpus: int, directory: Path
+) -> list[str]:
+    """Why one level of a bar run does not pass as bench/qa06 reads it."""
+    out: list[str] = []
+    level = record["level"]
+    if not record.get("exit_codes"):
+        out.append("no exit code")
+    for side, code in qa06.bad_exits(record).items():
+        out.append(f"the {side} process ended with {code}")
+    if record.get("error") != "":
+        out.append(f"error: {record.get('error', 'not recorded')}")
+    if record.get("workers") != vcpus:
+        out.append(f"{record.get('workers')} workers on {vcpus} vCPUs")
+    guard = record.get("memory_guard") or []
+    if not any(parse.guard_figures(line) for line in guard):
+        out.append("no end line of the memory guard")
+    if parse.guard_refused(guard) or record.get("memory_bound") is not False:
+        out.append("the memory guard refused sessions")
+    if not record.get("lanes") or record.get("lanes_panicked") != 0:
+        out.append("no lane line, or a lane panicked")
+    bound = {b["port"] for b in record.get("bound") or [] if b.get("xdp_driver_mode")}
+    if bound != {"client0", "server0"}:
+        out.append("the bound XDP mode of both ports is not recorded")
+    metrics = record["metrics"]
+    ratio = metrics.get("failed_ratio")
+    if ratio is None:
+        out.append("no failed ratio")
+    elif ratio > defs.MAX_FAILED_RATIO:
+        out.append(f"{100 * ratio:.3f}% of the sessions failed")
+
+    if slot.row == "throughput":
+        if metrics.get("failed") != 0:
+            out.append(f"{metrics.get('failed')} failed sessions")
+        lanes = record.get("lane_stats") or []
+        if not lanes or any("handoff_dropped" not in lane for lane in lanes):
+            out.append("the frames dropped between lanes are not reported")
+        elif dropped := sum(lane["handoff_dropped"] for lane in lanes):
+            out.append(f"{dropped} frames dropped between lanes")
+    elif slot.row == "session_rate":
+        if record.get("hold_seconds") != slot.steady:
+            out.append(f"held for {record.get('hold_seconds')} s, not {slot.steady} s")
+        event = qa06.hold_event(record, "af_xdp") or record.get("overload_event")
+        if event:
+            out.append(f"not held: {event}")
+    else:
+        low = record.get("held_low")
+        if low is None or low < parse.HELD_SHARE * level:
+            out.append(f"held_low {'not read' if low is None else f'{low:,.0f}'}")
+        share = record.get("offered_share")
+        if share is None or qa06.ramp_offer_bound(share, record.get("ramp")):
+            out.append("offer bound, or the share that the client started is not read")
+        ramp = defs.level_timing(
+            slot.row, level, defs.Timing(), defs.CONCURRENCY_OPEN_RATE
+        ).ramp
+        if record.get("ramp") != ramp:
+            out.append(f"ramp {record.get('ramp')} s, not {ramp} s")
+        if (
+            record.get("open_rate") != defs.CONCURRENCY_OPEN_RATE
+            or record.get("diagnostic") is not False
+        ):
+            out.append(f"another open rate ({record.get('open_rate')})")
+
+    if (
+        not qa06.level_passed(slot.row, level, record)
+        or record.get("passed") is not True
+    ):
+        out.append("bench/qa06 does not pass the level")
+    return out
+
+
+def document_problems(
+    doc: dict[str, Any], slot: t1_plan.Slot, context: dict[str, Any]
+) -> list[str]:
+    """Why the result document of a bar run is not one of this stage."""
+    out: list[str] = []
+    options = doc.get("options") or {}
+    if doc.get("backend") != "af_xdp":
+        out.append("not the AF_XDP backend")
+    if options.get("agent_flags") != {}:
+        out.append(f"agent flags {options.get('agent_flags')}")
+    if "memory_limit" not in options or options["memory_limit"] is not None:
+        out.append("a memory limit was set")
+    if options.get("concurrency_open_rate") != defs.CONCURRENCY_OPEN_RATE:
+        out.append(f"another open rate ({options.get('concurrency_open_rate')})")
+    if options.get("max_extensions") != 0 or doc.get("diagnostic") is not False:
+        out.append("an extended or diagnostic run")
+    if doc.get("smoke") is not (context["profile"] == "small"):
+        out.append("smoke levels do not match the profile")
+    if (doc.get("provenance") or {}).get("commit") != context.get("commit"):
+        out.append("the run names another commit than the stage")
+    if (doc.get("timing") or {}).get("steady") != (
+        defs.Timing.steady if slot.row == "session_rate" else slot.steady
+    ):
+        out.append("another steady phase")
+    return out
+
+
+def judge_slot(
+    stage: Path,
+    slot: t1_plan.Slot,
+    entry: dict[str, Any],
+    context: dict[str, Any],
+) -> tuple[list[str], dict[str, Any]]:
+    """Judges the counted run of one slot and takes its measured values."""
+    directory = stage / "runs" / entry["dir"]
+    problems: list[str] = []
+    # A figure has no bar: only what it takes to show it is checked.
+    bar = slot.kind == "bar"
+    if bar and entry["exit_code"] not in (0, 1):
+        problems.append(f"bench/qa06 ended with {entry['exit_code']}")
+    doc = load_object(directory / "af_xdp.json")
+    if not doc:
+        return [*problems, "no af_xdp.json"], {}
+    if bar:
+        problems += document_problems(doc, slot, context)
+    series = "steady" if slot.row == "session_rate" else "vcpu"
+    records = doc.get("runs") or []
+    levels = [r.get("level") for r in records]
+    if sorted(levels) != sorted(slot.levels) or any(
+        r.get("bench") != slot.row or r.get("series") != series for r in records
+    ):
+        return [*problems, f"records of levels {levels}, not {list(slot.levels)}"], {}
+    scenario = (
+        t1_plan.HTTP_FIGURES[slot.row][0]
+        if slot.kind == "figure"
+        else defs.BENCHMARKS[slot.row].scenario
+    )
+    values: dict[str, Any] = {
+        "scenario": f"http1/{scenario}",
+        "levels": [],
+        "bound": [],
+    }
+    for record in records:
+        files = (record.get("files") or {}).get("both") or []
+        missing = [n for n in files if not present(directory / "af_xdp" / n)]
+        if len(files) != 2 or missing:
+            problems.append(f"missing files of level {record['level']:g}")
+        else:
+            stem = files[0].removesuffix(".both.jsonl")
+            plan = load_object(directory / "af_xdp" / f"{stem}.plan.json")
+            mix = (plan.get("mix") or [{}])[0]
+            if mix.get("scenario") != f"http1/{scenario}":
+                problems.append(f"the plan does not run http1/{scenario}")
+            values["params"] = mix.get("params")
+        if bar:
+            found = record_problems(record, slot, context["vcpus"], directory)
+            problems += [f"level {record['level']:g}: {p}" for p in found]
+        metrics = record.get("metrics") or {}
+        values["levels"].append(
+            {
+                "level": record["level"],
+                "gbps": metrics.get("gbps"),
+                "sessions_per_s": metrics.get("sessions_per_s"),
+                "failed": metrics.get("failed"),
+                "failed_ratio": metrics.get("failed_ratio"),
+                "held_low": record.get("held_low"),
+                "offered_share": record.get("offered_share"),
+                "kib_per_side": (record.get("memory") or {}).get("kib_per_side"),
+                "overload_event": record.get("overload_event", ""),
+                "error": record.get("error", ""),
+            }
+        )
+        values["bound"] += record.get("bound") or []
+    if slot.row == "throughput":
+        best = qa06.best_levels("throughput", records)
+        values["row_gbps"] = best["sustained"] if best["sustained_level"] else None
+        if (
+            bar
+            and context["profile"] == "gate"
+            and (values["row_gbps"] or 0.0) < t1_plan.THROUGHPUT_BAR_GBPS
+        ):
+            shown = values["row_gbps"]
+            problems.append(
+                "no level passed"
+                if shown is None
+                else f"{shown:.2f} Gbit/s, below {t1_plan.THROUGHPUT_BAR_GBPS:g}"
+            )
+    return problems, values
+
+
+def measure(slot: t1_plan.Slot, values: dict[str, Any]) -> str:
+    """The measure of one run, in the words of its row."""
+    levels = values.get("levels") or []
+    if not levels:
+        return "no value"
+    if slot.row == "throughput":
+        each = ", ".join(
+            f"{lv['level']:g} flows "
+            + ("n/a" if lv["gbps"] is None else f"{lv['gbps']:.2f}")
+            for lv in levels
+        )
+        row = values.get("row_gbps")
+        return (
+            "no level passed" if row is None else f"{row:.2f} Gbit/s"
+        ) + f" ({each})"
+    lv = levels[0]
+    ratio = lv["failed_ratio"]
+    failed = "n/a" if ratio is None else f"{100 * ratio:.3f}%"
+    if slot.row == "session_rate":
+        rate = lv["sessions_per_s"]
+        shown = "n/a" if rate is None else f"{rate:,.0f}"
+        event = lv["overload_event"]
+        return (
+            f"{shown} sessions/s of {lv['level']:,.0f} offered, {slot.steady} s, "
+            f"failed {failed}" + (f", overload event: {event}" if event else "")
+        )
+    low, share = lv["held_low"], lv["offered_share"]
+    return (
+        f"held_low {'n/a' if low is None else f'{low:,.0f}'} of {lv['level']:,.0f}, "
+        f"started {'n/a' if share is None else f'{100 * share:.1f}%'}, failed {failed}"
+    )
+
+
 def t1_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
-    """The T1 tier has no stage yet, so selecting it fails."""
-    return [Check("t1", "T1 tier", False, "absent", "QA-07 adds the t1 stage")], {}
+    """Judge the three rows of tier T1."""
+    out = out_dir / "t1"
+    context = load_object(out / "context.json")
+    if context.get("profile") not in t1_plan.PROFILES:
+        return [Check("t1", "T1 tier", False, "absent", "t1/context.json")], {}
+    profile = context["profile"]
+    attempts = read_attempts(out)
+    rows = steal_rows(out / "steal.tsv")
+    plan = t1_plan.slots(profile)
+    host = ("hostname", "vcpus", "hypervisor", "memory_gib", "kernel")
+    unrecorded = [k for k in (*host, "commit", "agent_sha256") if not context.get(k)]
+    if profile == "gate" and not context.get("ports"):
+        unrecorded.append("ports")
+    same = (
+        bool(context.get("ended"))
+        and context.get("agent_sha256_end") == context.get("agent_sha256")
+        and context.get("commit_end") == context.get("commit")
+    )
+    checks = [
+        Check(
+            "t1",
+            "Host, commit and agent recorded",
+            not unrecorded,
+            "all recorded" if not unrecorded else f"no {', '.join(unrecorded)}",
+            "host name, vCPUs, hypervisor, memory, kernel, ports, commit, agent sha256",
+        ),
+        Check(
+            "t1",
+            "Stage ran to its end with one agent",
+            same,
+            "ended, agent and commit unchanged"
+            if same
+            else "not ended, or the agent or the commit changed",
+            "the agent sha256 and the commit at the end are those of the start",
+        ),
+    ]
+    listed = {a["dir"] for a in attempts}
+    on_disk = (
+        {p.name for p in (out / "runs").iterdir()} if (out / "runs").is_dir() else set()
+    )
+    names = {s.name for s in plan}
+    unknown = sorted({a["slot"] for a in attempts} - names)
+    stray = sorted(listed ^ on_disk) + unknown
+    checks.append(
+        Check(
+            "t1",
+            "Every run is accounted for",
+            bool(listed) and not stray,
+            f"{len(on_disk)} run directories, {len(listed)} listed"
+            + (f", not accounted for: {', '.join(stray)}" if stray else ""),
+            "every run directory is listed, every listed run has one, none unplanned",
+        )
+    )
+    runs: list[dict[str, Any]] = []
+    every: list[dict[str, Any]] = []
+    bound: dict[tuple[Any, ...], dict[str, Any]] = {}
+    ran = True
+    for slot in plan:
+        entry, problems, tried = counted_attempt(slot, attempts, rows)
+        every += tried
+        values: dict[str, Any] = {}
+        if entry is not None:
+            found, values = judge_slot(out, slot, entry, context)
+            problems += found
+        ran = ran and (slot.kind == "figure" or bool(values))
+        title = t1_plan.ROW_TITLES[slot.row]
+        shown = measure(slot, values) if values else "absent"
+        rule = slot_rule(slot, profile)
+        name = (
+            f"{title} run {slot.number}"
+            if slot.kind == "bar"
+            else f"HTTP/1.1 figure of {title} recorded"
+        )
+        passed = bool(values) and not problems
+        checks.append(
+            Check(
+                "t1",
+                name,
+                passed,
+                redact(shown + (f"; {'; '.join(problems)}" if problems else "")),
+                rule,
+            )
+        )
+        runs.append(
+            {
+                "slot": slot.name,
+                "row": slot.row,
+                "kind": slot.kind,
+                "scenario": values.get("scenario", ""),
+                "params": values.get("params"),
+                "measure": shown,
+                "passed": passed,
+                "levels": values.get("levels", []),
+            }
+        )
+        for b in values.get("bound", []):
+            bound[tuple(b.get(k) for k in BOUND_KEYS)] = b
+    facts = {
+        "context": context,
+        "readings": readings(context),
+        "runs": runs,
+        "attempts": every,
+        "bound": [dict(zip(BOUND_KEYS, key)) for key in sorted(bound, key=str)],
+        "ran": ran and same,
+    }
+    return checks, redact(facts)
+
+
+def slot_rule(slot: t1_plan.Slot, profile: str) -> str:
+    """The rule of one run."""
+    if slot.kind == "figure":
+        return "recorded with the HTTP/1.1 scenario; the value has no bar"
+    base = "as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    if slot.row == "throughput":
+        bar = (
+            f"at least {t1_plan.THROUGHPUT_BAR_GBPS:g} Gbit/s, "
+            if profile == "gate"
+            else ""
+        )
+        return f"{bar}no failed session, no frame dropped between lanes, {base}"
+    if slot.row == "session_rate":
+        return (
+            f"{slot.levels[0]:,} sessions/s held for {slot.steady} s (round 5), {base}"
+        )
+    level = slot.levels[0]
+    return (
+        f"held_low at least {parse.HELD_SHARE * level:,.0f}, at most 0.1% failed, not "
+        f"offer bound, no memory guard refusal, {base}"
+    )
+
+
+def readings(context: dict[str, Any]) -> list[str]:
+    """The readings that the sign-off carries, one line each."""
+    if context["profile"] == "small":
+        first = (
+            "The small profile runs the smoke levels on a veth pair: no bar of tier "
+            "T1 is judged, and throughput counts both directions."
+        )
+    else:
+        speeds = [p.get("speed_mbit") for p in (context.get("ports") or {}).values()]
+        ports = (
+            "the ports run at 10G"
+            if speeds == [10_000, 10_000]
+            else "the ports report "
+            + " and ".join("no speed" if s is None else f"{s} Mbit/s" for s in speeds)
+        )
+        first = f"Throughput counts both directions added, and {ports}."
+    return [
+        first,
+        (
+            "Every row is measured with the scenarios of bench/qa06, which send fill "
+            "bytes over TCP and no HTTP/1.1 message, where the specification says "
+            "cleartext HTTP/1.1."
+        ),
+        "One agent carries both sides.",
+        f"A concurrency level opens at {defs.CONCURRENCY_OPEN_RATE:,} sessions a second.",
+    ]
+
+
+def render_t1(found: dict[str, Any]) -> list[str]:
+    """The readings, the rows with their figures, every run, and the XDP modes."""
+    lines = [""]
+    lines += [f"- {line}" for line in found["readings"]]
+    for row in t1_plan.ROWS:
+        lines += ["", f"### {t1_plan.ROW_TITLES[row]}", ""]
+        lines += table(
+            ("Run", "Scenario", "Variables", "Measured", "Bar"),
+            [
+                (
+                    r["slot"],
+                    r["scenario"] or "absent",
+                    ", ".join(f"{k}={v}" for k, v in (r["params"] or {}).items()),
+                    r["measure"],
+                    "none, a figure"
+                    if r["kind"] == "figure"
+                    else ("pass" if r["passed"] else "FAIL"),
+                )
+                for r in found["runs"]
+                if r["row"] == row
+            ],
+        )
+        if row in t1_plan.NO_FIGURE:
+            lines += ["", f"HTTP/1.1 figure: {t1_plan.NO_FIGURE[row]}"]
+    lines += ["", "### Every run and its steal", ""]
+    lines += table(
+        ("Run", "Attempt", "Steal %", "Void", "Exit"),
+        [
+            (
+                a["slot"],
+                str(a["attempt"]),
+                "not read" if a["steal_pct"] is None else f"{a['steal_pct']:.2f}",
+                "VOID" if a["void"] else "no",
+                str(a["exit_code"]),
+            )
+            for a in found["attempts"]
+        ],
+    )
+    lines += ["", "### Bound XDP modes", ""]
+    lines += table(
+        ("Port", "Interface", "Attach", "XDP driver mode", "Zero copy queues"),
+        [
+            (
+                str(b["port"]),
+                str(b["interface"]),
+                str(b["attach"]),
+                str(b["xdp_driver_mode"]),
+                f"{b['zero_copy_queues']} of {b['queues']}",
+            )
+            for b in found["bound"]
+        ],
+    )
+    return lines
 
 
 JUDGES = {
@@ -518,6 +1077,20 @@ def evaluate(
     return checks, facts
 
 
+def gate_result(facts: dict[str, Any]) -> bool:
+    """Whether the t1 stage ran its gate profile on the reference host."""
+    found = facts.get("t1") or {}
+    context = found.get("context") or {}
+    return bool(
+        REFERENCE_HOST
+        and found.get("ran")
+        and context.get("profile") == "gate"
+        and context.get("hostname") == REFERENCE_HOST
+        and context.get("vcpus") == REFERENCE_VCPUS
+        and context.get("hypervisor") == REFERENCE_HYPERVISOR
+    )
+
+
 def table(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     """Render one Markdown table."""
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
@@ -534,17 +1107,23 @@ def render(
     """Render the report in Markdown."""
     word = "PASS" if all(c.passed for c in checks) else "FAIL"
     left = [s for s in STAGES if s not in stages]
+    notice = [] if gate_result(facts) else [NOTICE, ""]
     lines = [
-        NOTICE,
-        "",
+        *notice,
         "# Gate 3 report",
         "",
         f"**Stages {', '.join(stages)}: {word}**"
         + (f" (not run: {', '.join(left)})" if left else ""),
         "",
         (
-            "Gate 3 also needs the T1 tier on the reference host that the plan names. "
-            "No such host is named yet, and QA-07 adds that stage."
+            "A gate result needs the gate profile of the t1 stage on the reference "
+            "host that the plan names, with "
+            f"{REFERENCE_VCPUS} vCPUs under KVM. "
+            + (
+                "The plan names no such host yet."
+                if REFERENCE_HOST is None
+                else f"The plan names {REFERENCE_HOST}."
+            )
         ),
     ]
     for stage in stages:
@@ -587,24 +1166,30 @@ def render(
                 ("Test", "Passed"),
                 [(n, "yes" if ok else "NO") for n, ok in found["tests"].items()],
             )
+        if stage == "t1" and context:
+            lines += render_t1(found)
         if context:
             lines += [""]
             lines += table(
                 ("Context", "Value"),
                 [(k, str(v)) for k, v in sorted(context.items())],
             )
-    lines += ["", NOTICE]
+    if notice:
+        lines += ["", NOTICE]
     return "\n".join(lines) + "\n"
 
 
 def summary_json(
     checks: Sequence[Check], facts: dict[str, Any], stages: Sequence[str]
 ) -> str:
-    """Return summary.json, whose first and last lines carry the notice."""
+    """Return summary.json.
+
+    Unless it is a gate result, its first and last lines carry the notice.
+    """
     body = json.dumps(
         {
             "gate": 3,
-            "gate_result": False,
+            "gate_result": gate_result(facts),
             "passed": all(c.passed for c in checks),
             "stages": list(stages),
             "checks": [c.__dict__ for c in checks],
@@ -612,6 +1197,8 @@ def summary_json(
         },
         indent=2,
     )
+    if gate_result(facts):
+        return body + "\n"
     inner = body[body.index("\n") + 1 : body.rindex("\n")]
     return f'{{"notice": "{NOTICE}",\n{inner},\n  "notice_end": "{NOTICE}"}}\n'
 
@@ -653,7 +1240,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"rule {c.rule}",
                 file=sys.stderr,
             )
-    print(f"gate3_report.py: {NOTICE}", file=sys.stderr)
+    if not gate_result(facts):
+        print(f"gate3_report.py: {NOTICE}", file=sys.stderr)
     return 0 if all(c.passed for c in checks) else 1
 
 

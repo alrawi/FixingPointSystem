@@ -3,7 +3,7 @@
 #
 # Negative proofs of the Gate 3 suite on the files of a passing run.
 #
-#   tests/gates/gate3/prove-failure.sh [--only multiagent|images|ui] OUT_DIR
+#   tests/gates/gate3/prove-failure.sh [--only multiagent|images|ui|t1] OUT_DIR
 #
 # Each proof copies the files of one stage, damages the copy, and passes only
 # when the report then fails the gate with exit code 1 and names the check that
@@ -17,6 +17,9 @@
 #             boots the damaged disk, so it needs QEMU and the disks that
 #             images.sh left in OUT_DIR/images/disks
 # ui          a report with one failed test, and one with one skipped test
+# t1          the result of a concurrency run removed, the steal samples left
+#             out, and a throughput run with an agent flag. Not a default proof:
+#             it needs the files of a t1 run, so ask for it with --only t1
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -118,6 +121,30 @@ prove_images() {
   expect images "a raw disk whose first MiB is zeroed" "SHA256SUMS verifies" "Boot raw"
 }
 
+# counted SLOT prints the directory of the last attempt of SLOT in the copy.
+counted() {
+  find "$copy/t1/runs" -mindepth 1 -maxdepth 1 -name "$1.a*" | sort -V | tail -n 1
+}
+
+prove_t1() {
+  local run
+  fresh t1
+  run=$(counted concurrency-1)
+  rm "$run/af_xdp.json"
+  expect t1 "a removed concurrency result" "Concurrent sessions run 1"
+  fresh t1
+  sed -i '2,$d' "$copy/t1/steal.tsv"
+  expect t1 "left out steal samples" "Throughput run 1"
+  fresh t1
+  run=$(counted throughput-1)
+  python3 -I -c 'import json, sys
+path = sys.argv[1]
+doc = json.load(open(path))
+doc["options"]["agent_flags"] = {"lanes": "1"}
+json.dump(doc, open(path, "w"))' "$run/af_xdp.json"
+  expect t1 "a throughput run with an agent flag" "Throughput run 1"
+}
+
 prove_ui() {
   local status
   for status in failed skipped; do
@@ -148,6 +175,7 @@ case $only in
   multiagent) prove_multiagent ;;
   images) prove_images ;;
   ui) prove_ui ;;
+  t1) prove_t1 ;;
   "")
     prove_multiagent
     prove_images

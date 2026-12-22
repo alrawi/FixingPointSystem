@@ -1,0 +1,651 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Unit tests of the T1 stage. They need no root and no network.
+
+The records are those of real runs on fps-qa06 under bench/qa06/results/, with
+the level, the hold time and the steady phase of the stage written over them.
+"""
+
+from __future__ import annotations
+
+import copy
+import gzip
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import gate3_report as g
+import pytest
+import qa06  # type: ignore[import-not-found, unused-ignore]
+import qa06_defs as defs  # type: ignore[import-not-found, unused-ignore]
+import t1_http
+import t1_plan
+import t1_run
+
+RESULTS = Path(__file__).resolve().parents[3] / "bench" / "qa06" / "results"
+E810 = RESULTS / "2026-12-19-fps-qa06-e810-16vcpu" / "af_xdp.json"
+QA14 = RESULTS / "2026-12-22-fps-qa06-concurrency" / "raw" / "qa14"
+COMMIT = "0" * 40
+MAC = "02:11:22:33:44:55"
+
+Change = Callable[[dict[str, Any]], None]
+
+
+def load(path: Path) -> dict[str, Any]:
+    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return doc
+
+
+E810_DOC = load(E810)
+
+
+def real_record(row: str, seconds: int = 0) -> dict[str, Any]:
+    """A record of a real run that passed, or all the throughput levels."""
+    if row == "concurrency":
+        doc = load(QA14 / "x-r1-2000000-X" / "af_xdp.json")
+        return dict(copy.deepcopy(doc["runs"][0]))
+    for r in E810_DOC["runs"]:
+        if (
+            r["bench"] == row
+            and r["series"] == "steady"
+            and r["passed"]
+            and r["hold_seconds"] == seconds
+        ):
+            return dict(copy.deepcopy(r))
+    raise AssertionError(f"no real record of {row} held {seconds} s")
+
+
+def records(slot: t1_plan.Slot, profile: str) -> list[dict[str, Any]]:
+    out = []
+    if slot.row == "throughput":
+        real = [
+            r
+            for r in E810_DOC["runs"]
+            if r["bench"] == "throughput" and r["series"] == "vcpu"
+        ]
+        for level, r in zip(slot.levels, copy.deepcopy(real)):
+            r["level"] = level
+            out.append(r)
+    elif slot.row == "session_rate":
+        seconds = 600 if slot.steady == 600 else 120
+        r = real_record(slot.row, seconds)
+        r.update(level=slot.levels[0], hold_seconds=slot.steady, hold_runs=1)
+        r["metrics"]["sessions_per_s"] = float(slot.levels[0])
+        out.append(r)
+    else:
+        r = real_record(slot.row)
+        r.update(level=slot.levels[0])
+        if profile == "small":
+            r.update(ramp=3, held_low=float(slot.levels[0]))
+            r["metrics"]["peak_concurrent"] = float(slot.levels[0])
+        out.append(r)
+    for r in out:
+        name = f"{r['bench']}-{r['level']:g}"
+        if r["series"] == "steady":
+            name += f".steady{slot.steady}"
+        r["files"] = {"both": [f"{name}.both.jsonl", f"{name}.both.log"]}
+    return out
+
+
+def document(slot: t1_plan.Slot, profile: str, vcpus: int = 16) -> dict[str, Any]:
+    doc = {
+        k: copy.deepcopy(v) for k, v in E810_DOC.items() if k not in ("runs", "metrics")
+    }
+    doc["options"].update(
+        max_extensions=0, concurrency_open_rate=defs.CONCURRENCY_OPEN_RATE
+    )
+    doc["host"]["vcpus"] = vcpus
+    doc["smoke"] = profile == "small"
+    doc["provenance"]["commit"] = COMMIT
+    doc["timing"]["steady"] = 10 if slot.row == "session_rate" else slot.steady
+    doc["runs"] = records(slot, profile)
+    for r in doc["runs"]:
+        r["workers"] = vcpus
+    return doc
+
+
+def write_run(directory: Path, slot: t1_plan.Slot, doc: dict[str, Any]) -> None:
+    arm = directory / "af_xdp"
+    arm.mkdir(parents=True)
+    scenario = (
+        t1_plan.HTTP_FIGURES[slot.row][0]
+        if slot.kind == "figure"
+        else defs.BENCHMARKS[slot.row].scenario
+    )
+    for r in doc["runs"]:
+        jsonl, log = r["files"]["both"]
+        (arm / jsonl).write_text("{}\n")
+        (arm / log).write_text("log\n")
+        plan = {"mix": [{"scenario": f"http1/{scenario}", "params": {}}]}
+        (arm / f"{jsonl.removesuffix('.both.jsonl')}.plan.json").write_text(
+            json.dumps(plan)
+        )
+    (directory / "af_xdp.json").write_text(json.dumps(doc))
+
+
+def write_steal(stage: Path, steal_at: dict[int, int] | None = None) -> None:
+    """One row a second, 1600 jiffies a row. `steal_at` adds steal in a second."""
+    rows = ["second\tuptime_us\tsteal\tcpu_total"]
+    steal = 0
+    for second in range(2000):
+        steal += (steal_at or {}).get(second, 0)
+        rows.append(f"{second}\t{second * 1_000_000}\t{steal}\t{second * 1600}")
+    (stage / "steal.tsv").write_text("\n".join(rows) + "\n")
+
+
+def window(n: int) -> tuple[int, int]:
+    return (n * 40 + 1) * 1_000_000, (n * 40 + 21) * 1_000_000
+
+
+def write_stage(
+    out: Path,
+    profile: str = "gate",
+    vcpus: int = 16,
+    host: str = "fps-qa06",
+    hypervisor: str = "kvm",
+) -> Path:
+    stage = out / "t1"
+    stage.mkdir(parents=True)
+    context = {
+        "profile": profile,
+        "hostname": host,
+        "vcpus": vcpus,
+        "hypervisor": hypervisor,
+        "memory_gib": 125.0,
+        "kernel": "7.0.0",
+        "commit": COMMIT,
+        "commit_end": COMMIT,
+        "agent_sha256": "ab" * 32,
+        "agent_sha256_end": "ab" * 32,
+        "started": "2026-12-22T00:00:00Z",
+        "ended": "2026-12-22T00:40:00Z",
+    }
+    if profile == "gate":
+        context["ports"] = {
+            s: {"interface": f"port-{s}", "speed_mbit": 10000}
+            for s in ("client", "server")
+        }
+    (stage / "context.json").write_text(json.dumps(context))
+    write_steal(stage)
+    with (stage / "attempts.jsonl").open("w") as ledger:
+        for n, slot in enumerate(t1_plan.slots(profile)):
+            name = f"{slot.name}.a1"
+            write_run(stage / "runs" / name, slot, document(slot, profile, vcpus))
+            start, end = window(n)
+            entry = {"slot": slot.name, "attempt": 1, "dir": name,
+                     "start_us": start, "end_us": end, "exit_code": 0}  # fmt: skip
+            ledger.write(json.dumps(entry) + "\n")
+    return out
+
+
+def judge(out: Path) -> tuple[int, dict[str, str]]:
+    """The exit code of the report, and the failed checks with their values."""
+    code = g.main(["--out-dir", str(out), "--stages", "t1"])
+    summary = load(out / "summary.json")
+    return code, {
+        c["name"]: c["measured"] for c in summary["checks"] if not c["passed"]
+    }
+
+
+def is_noticed(out: Path) -> bool:
+    lines = (out / "report.md").read_text().splitlines()
+    noticed = lines[0] == g.NOTICE
+    assert (lines[-1] == g.NOTICE) is noticed
+    assert load(out / "summary.json")["gate_result"] is not noticed
+    return noticed
+
+
+def edit_doc(out: Path, name: str, change: Change) -> None:
+    path = out / "t1" / "runs" / f"{name}.a1" / "af_xdp.json"
+    doc = load(path)
+    change(doc)
+    path.write_text(json.dumps(doc))
+
+
+def edit_record(out: Path, name: str, change: Change, index: int = -1) -> None:
+    edit_doc(out, name, lambda d: change(d["runs"][index]))
+
+
+def ledger(out: Path) -> list[dict[str, Any]]:
+    text = (out / "t1" / "attempts.jsonl").read_text()
+    return [json.loads(x) for x in text.splitlines()]
+
+
+def write_ledger(out: Path, entries: list[dict[str, Any]]) -> None:
+    text = "".join(json.dumps(e) + "\n" for e in entries)
+    (out / "t1" / "attempts.jsonl").write_text(text)
+
+
+@pytest.fixture
+def stage(tmp_path: Path) -> Path:
+    return write_stage(tmp_path)
+
+
+def test_a_passing_stage(stage: Path) -> None:
+    assert judge(stage) == (0, {})
+    assert is_noticed(stage)  # the plan names no reference host
+    text = (stage / "report.md").read_text()
+    for line in (
+        "Throughput counts both directions added, and the ports run at 10G.",
+        "which send fill bytes over TCP and no HTTP/1.1 message",
+        "One agent carries both sides.",
+        "A concurrency level opens at 100,000 sessions a second.",
+        "No scenario of the http1 module fits",
+        "XDP_MODE_ZERO_COPY",
+        "http1/single_fetch",
+    ):
+        assert line in text
+    assert g.REFERENCE_HOST is None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "noticed"),
+    [
+        ({}, False),
+        ({"host": "another"}, True),
+        ({"vcpus": 8}, True),
+        ({"hypervisor": "none"}, True),
+    ],
+)
+def test_the_notice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kwargs: dict[str, Any],
+    noticed: bool,
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    out = write_stage(tmp_path, **kwargs)
+    assert judge(out) == (0, {})
+    assert is_noticed(out) is noticed
+
+
+def test_the_small_profile_is_never_a_gate_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    out = write_stage(tmp_path, profile="small")
+    assert judge(out) == (0, {})
+    assert is_noticed(out)
+    assert "no bar of tier T1 is judged" in (out / "report.md").read_text()
+
+
+def test_the_small_profile_has_no_throughput_bar(tmp_path: Path) -> None:
+    out = write_stage(tmp_path, profile="small")
+    edit_record(out, "throughput-1", lambda r: r["metrics"].update(gbps=0.5))
+    assert judge(out) == (0, {})
+
+
+def test_no_stage_files(tmp_path: Path) -> None:
+    assert judge(tmp_path) == (1, {"T1 tier": "absent"})
+    assert is_noticed(tmp_path)
+
+
+def slow(doc: dict[str, Any]) -> None:
+    for r in doc["runs"]:
+        r["metrics"]["gbps"] = 9.99
+
+
+def metric(**kv: Any) -> Change:
+    return lambda r: r["metrics"].update(kv)
+
+
+def record(**kv: Any) -> Change:
+    return lambda r: r.update(kv)
+
+
+def dropped(r: dict[str, Any]) -> None:
+    r["lane_stats"][3]["handoff_dropped"] = 7
+
+
+def unreported(r: dict[str, Any]) -> None:
+    del r["lane_stats"][3]["handoff_dropped"]
+
+
+def refused(r: dict[str, Any]) -> None:
+    r["memory_guard"] = [
+        line.replace("refused 0 (", "refused 5 (") for line in r["memory_guard"]
+    ]
+
+
+RECORD_CASES: list[tuple[str, Change, str]] = [
+    ("throughput-1", metric(failed=1), "1 failed sessions"),
+    ("throughput-2", dropped, "7 frames dropped between lanes"),
+    ("throughput-2", unreported, "not reported"),
+    ("throughput-3", record(exit_codes={"both": -9}), "ended with -9"),
+    ("throughput-3", record(error="boom"), "boom"),
+    ("throughput-3", record(passed=False), "does not pass"),
+    ("throughput-3", record(memory_guard=[]), "no end line"),
+    ("throughput-3", record(bound=[]), "XDP mode"),
+    ("throughput-3", record(workers=8), "8 workers"),
+    ("throughput-3", record(lanes_panicked=1), "panicked"),
+    ("session_rate-1", record(server_seconds={}), "not held"),
+    (
+        "session_rate-2",
+        record(server_seconds={"seconds": 120, "longest": 3}),
+        "3 seconds in a row",
+    ),
+    ("session_rate-2", record(stack_totals={"syn_dropped_backlog": 4}), "4 SYN"),
+    ("session_rate-3", metric(failed_ratio=0.002), "0.200% of the sessions"),
+    ("session_rate-3", metric(sessions_per_s=80_000.0), "does not pass"),
+    ("session_rate-4", record(hold_seconds=120), "not 600 s"),
+    ("concurrency-1", record(held_low=1_997_999.0), "held_low 1,997,999"),
+    ("concurrency-1", record(held_low=None), "held_low not read"),
+    ("concurrency-2", metric(failed_ratio=0.002), "0.200% of the sessions"),
+    ("concurrency-2", record(offered_share=0.5), "offer bound"),
+    ("concurrency-2", record(offered_share=None), "offer bound"),
+    ("concurrency-3", refused, "refused sessions"),
+    ("concurrency-3", record(memory_bound=True), "refused sessions"),
+    ("concurrency-3", record(open_rate=0, diagnostic=True), "another open rate"),
+    ("concurrency-3", record(ramp=3), "ramp 3 s, not 20 s"),
+]
+
+
+def check_name(slot_name: str) -> str:
+    row, _, number = slot_name.rpartition("-")
+    return f"{t1_plan.ROW_TITLES[row]} run {number}"
+
+
+@pytest.mark.parametrize(("name", "change", "reason"), RECORD_CASES)
+def test_a_row_fails_for_its_record(
+    stage: Path, name: str, change: Change, reason: str
+) -> None:
+    edit_record(stage, name, change)
+    code, failed = judge(stage)
+    assert code == 1
+    assert list(failed) == [check_name(name)]
+    assert reason in failed[check_name(name)]
+
+
+DOC_CASES: list[tuple[str, Change, str]] = [
+    ("throughput-1", slow, "9.99 Gbit/s, below 10"),
+    (
+        "throughput-1",
+        lambda d: d["options"].update(agent_flags={"lanes": "8"}),
+        "agent flags",
+    ),
+    (
+        "session_rate-1",
+        lambda d: d["options"].update(memory_limit="off"),
+        "memory limit",
+    ),
+    (
+        "concurrency-1",
+        lambda d: d["options"].update(concurrency_open_rate=0),
+        "another open rate",
+    ),
+    (
+        "concurrency-1",
+        lambda d: d.update(backend="kernel"),
+        "not the AF_XDP backend",
+    ),
+    ("concurrency-1", lambda d: d["provenance"].update(commit=""), "another commit"),
+    ("concurrency-1", lambda d: d["timing"].update(steady=10), "steady phase"),
+    ("throughput-1", lambda d: d["runs"].pop(), "records of levels"),
+]
+
+
+@pytest.mark.parametrize(("name", "change", "reason"), DOC_CASES)
+def test_a_row_fails_for_its_document(
+    stage: Path, name: str, change: Change, reason: str
+) -> None:
+    edit_doc(stage, name, change)
+    code, failed = judge(stage)
+    assert code == 1
+    assert reason in failed[check_name(name)]
+
+
+def test_real_failed_runs_fail(stage: Path) -> None:
+    """A hold run that fell, and the fixed ramp of 2,000,000."""
+    fell = next(
+        r for r in E810_DOC["runs"] if r.get("series") == "steady" and not r["passed"]
+    )
+    ramp = load(QA14 / "xr-fixed-2000000-X" / "af_xdp.json")["runs"][0]
+    for name, real, level in (
+        ("session_rate-1", fell, 100_000),
+        ("concurrency-1", ramp, 2_000_000),
+    ):
+
+        def replace(d: dict[str, Any], real: Any = real, level: int = level) -> None:
+            files = d["runs"][0]["files"]
+            d["runs"] = [dict(copy.deepcopy(real), level=level, files=files)]
+
+        edit_doc(stage, name, replace)
+    code, failed = judge(stage)
+    assert code == 1
+    assert "SYN(s) dropped" in failed["New sessions per second run 1"]
+    assert "held_low 743,017" in failed["Concurrent sessions run 1"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "af_xdp.json",
+        "af_xdp/concurrency-2e+06.both.jsonl",
+        "af_xdp/concurrency-2e+06.both.log",
+        "af_xdp/concurrency-2e+06.plan.json",
+    ],
+)
+def test_a_missing_file(stage: Path, path: str) -> None:
+    (stage / "t1" / "runs" / "concurrency-1.a1" / path).unlink()
+    code, failed = judge(stage)
+    assert code == 1
+    assert "Concurrent sessions run 1" in failed
+
+
+def test_a_missing_steal_file(stage: Path) -> None:
+    (stage / "t1" / "steal.tsv").unlink()
+    code, failed = judge(stage)
+    assert code == 1
+    assert "was not read" in failed["Throughput run 1"]
+
+
+def test_a_missing_run(stage: Path) -> None:
+    write_ledger(stage, [e for e in ledger(stage) if e["slot"] != "concurrency-3"])
+    code, failed = judge(stage)
+    assert code == 1
+    assert "no run" in failed["Concurrent sessions run 3"]
+    assert "concurrency-3.a1" in failed["Every run is accounted for"]
+
+
+@pytest.mark.parametrize("code_of_run", [-9, 2, 137])
+def test_a_runner_that_did_not_end_well(stage: Path, code_of_run: int) -> None:
+    entries = ledger(stage)
+    entries[0]["exit_code"] = code_of_run
+    write_ledger(stage, entries)
+    code, failed = judge(stage)
+    assert code == 1
+    assert f"ended with {code_of_run}" in failed["Throughput run 1"]
+
+
+@pytest.mark.parametrize(
+    "key", ["ended", "agent_sha256_end", "hypervisor", "ports", "commit_end"]
+)
+def test_an_incomplete_context(stage: Path, key: str) -> None:
+    path = stage / "t1" / "context.json"
+    context = load(path)
+    del context[key]
+    path.write_text(json.dumps(context))
+    assert judge(stage)[0] == 1
+
+
+def second_attempt(out: Path, name: str) -> None:
+    """Adds a second run of a slot, after all the others."""
+    source = out / "t1" / "runs" / f"{name}.a1"
+    target = out / "t1" / "runs" / f"{name}.a2"
+    for path in source.rglob("*"):
+        if path.is_file():
+            to = target / path.relative_to(source)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            to.write_bytes(path.read_bytes())
+    start, end = window(30)
+    entry = {"slot": name, "attempt": 2, "dir": f"{name}.a2",
+             "start_us": start, "end_us": end, "exit_code": 0}  # fmt: skip
+    write_ledger(out, [*ledger(out), entry])
+
+
+# The first slot runs from second 1 to second 21, 32,000 jiffies: 321 are above 1%.
+def test_a_void_run_runs_again(stage: Path) -> None:
+    write_steal(stage / "t1", {10: 321})
+    second_attempt(stage, "throughput-1")
+    assert judge(stage) == (0, {})
+    attempts = load(stage / "summary.json")["facts"]["t1"]["attempts"]
+    assert [a["void"] for a in attempts if a["slot"] == "throughput-1"] == [True, False]
+    assert "VOID" in (stage / "report.md").read_text()
+
+
+def test_one_percent_of_steal_is_not_void(stage: Path) -> None:
+    write_steal(stage / "t1", {10: 320})
+    assert judge(stage) == (0, {})
+
+
+def test_a_void_run_alone_does_not_pass(stage: Path) -> None:
+    write_steal(stage / "t1", {10: 321})
+    code, failed = judge(stage)
+    assert code == 1
+    assert "void" in failed["Throughput run 1"]
+
+
+def test_a_void_that_never_clears(stage: Path) -> None:
+    write_steal(stage / "t1", {10: 321, 1210: 321})
+    second_attempt(stage, "throughput-1")
+    code, failed = judge(stage)
+    assert code == 1
+    assert "2 of 2 attempts" in failed["Throughput run 1"]
+
+
+def test_a_run_that_was_not_void_does_not_run_again(stage: Path) -> None:
+    second_attempt(stage, "throughput-1")
+    code, failed = judge(stage)
+    assert code == 1
+    assert "was not void" in failed["Throughput run 1"]
+
+
+def test_a_figure(stage: Path) -> None:
+    name = "HTTP/1.1 figure of Throughput recorded"
+    edit_record(stage, "throughput-http-1", metric(gbps=0.1, failed_ratio=0.5))
+    edit_record(stage, "throughput-http-1", record(passed=False))
+    assert judge(stage) == (0, {})  # no bar
+    run = stage / "t1" / "runs" / "throughput-http-1.a1" / "af_xdp"
+    for plan in run.glob("*.plan.json"):
+        plan.write_text(json.dumps({"mix": [{"scenario": "http1/bulk"}]}))
+    code, failed = judge(stage)
+    assert code == 1 and "does not run http1/single_fetch" in failed[name]
+
+
+def test_no_address_in_the_report(stage: Path) -> None:
+    edit_record(
+        stage,
+        "throughput-1",
+        record(error=f"connect to 192.0.2.7 from {MAC} and 2001:db8::1 failed"),
+    )
+    assert judge(stage)[0] == 1
+    for name in ("report.md", "summary.json"):
+        text = (stage / name).read_text()
+        assert "192.0.2.7" not in text and MAC not in text and "2001:db8" not in text
+        assert "<removed>" in text
+
+
+def test_the_plan_of_the_gate_profile() -> None:
+    plan = t1_plan.slots("gate")
+    bars = [(s.row, s.steady) for s in plan if s.kind == "bar"]
+    assert bars == [
+        *[("throughput", 10)] * 3,
+        *[("session_rate", s) for s in (120, 120, 120, 600)],
+        *[("concurrency", 60)] * 3,
+    ]
+    assert [s.row for s in plan if s.kind == "figure"] == ["throughput", "session_rate"]
+    assert sum(t1_run.planned_seconds(s) for s in plan) == 1771
+
+
+@pytest.mark.parametrize("profile", t1_plan.PROFILES)
+def test_bench_qa06_takes_every_run(profile: str, tmp_path: Path) -> None:
+    common = t1_plan.common_args(profile, "c0", "s0", "/agent")
+    for slot in t1_plan.slots(profile):
+        args = qa06.parse_args([str(tmp_path), *common, *slot.args])
+        assert args.backends == "af_xdp" and args.max_extensions == 0
+        assert args.agent_flags == {} and args.memory_limit is None
+        assert args.concurrency_open_rate == 100_000
+        assert args.smoke is (profile == "small")
+
+
+def test_the_figures_use_the_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("MODULE_TREE", "SCENARIO_DIR", "module_version"):
+        monkeypatch.setattr(defs, name, getattr(defs, name))
+    monkeypatch.setattr(defs, "BENCHMARKS", dict(defs.BENCHMARKS))
+    for row, (scenario, params) in t1_plan.HTTP_FIGURES.items():
+        t1_http.substitute(row)
+        plan = defs.build_plan(
+            defs.BENCHMARKS[row], 4, "af_xdp", "c0", "s0", 2, 2, defs.Timing()
+        )
+        assert plan["mix"][0]["scenario"] == f"http1/{scenario}"
+        assert plan["mix"][0]["params"] == params
+        assert "http1.response" in plan["scenarios"][0]["source"]
+        assert plan["modules"][0]["digest"] == defs.tree_digest(t1_http.HTTP_TREE)
+
+
+@pytest.mark.parametrize(
+    ("steal", "attempts"), [({}, 1), ({10: 321}, 2), ({10: 321, 50: 321, 90: 321}, 3)]
+)
+def test_the_driver_runs_a_void_run_again(
+    tmp_path: Path, steal: dict[int, int], attempts: int
+) -> None:
+    write_steal(tmp_path, steal)
+    ticks = iter(x for n in range(3) for x in window(n))
+    calls = []
+
+    def runner(argv: Any, log: Path, timeout: float) -> int:
+        calls.append(list(argv))
+        return 0
+
+    t1_run.make_runs(
+        tmp_path,
+        t1_plan.slots("gate")[:1],
+        ("--agent", "/agent"),
+        runner=runner,
+        clock=lambda: next(ticks),
+        wait=lambda path, at: None,
+    )
+    assert len(calls) == attempts
+    assert calls[0][0] == str(t1_run.QA06_SH)
+    written = (tmp_path / "attempts.jsonl").read_text().splitlines()
+    assert len(written) == attempts
+    assert len(list((tmp_path / "runs").iterdir())) == attempts
+
+
+@pytest.mark.parametrize(
+    ("dirty", "committed", "reason"),
+    [(" M file", 0, "dirty"), ("", 2**40, "older than the commit"), ("", 0, "")],
+)
+def test_the_driver_refuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dirty: str,
+    committed: int,
+    reason: str,
+) -> None:
+    agent = tmp_path / "fps-agent"
+    agent.write_text("#!/bin/sh\n")
+    agent.chmod(0o755)
+    answers = {"status": dirty, "rev-parse": COMMIT, "show": str(committed)}
+    monkeypatch.setattr(t1_run, "git", lambda *a: answers[a[0]])
+    if not reason:
+        assert t1_run.checkout_commit(agent) == COMMIT
+        return
+    with pytest.raises(t1_run.CannotRun, match=reason):
+        t1_run.checkout_commit(agent)
+
+
+def test_a_published_copy(stage: Path, tmp_path: Path) -> None:
+    run = stage / "t1" / "runs" / "concurrency-1.a1"
+    edit_record(stage, "concurrency-1", record(note=f"port {MAC}"))
+    (run / "modules").mkdir()
+    (run / "modules" / "manifest.yaml").write_text("name: http1\n")
+    dest = tmp_path / "published"
+    assert t1_run.main(["publish", str(stage), str(dest)]) == 0
+    published = dest / "t1" / "runs" / "concurrency-1.a1"
+    assert not (published / "modules").exists()
+    assert MAC not in (published / "af_xdp.json").read_text()
+    log = published / "af_xdp" / "concurrency-2e+06.both.log.gz"
+    assert gzip.decompress(log.read_bytes()) == b"log\n"
+    assert judge(dest) == (0, {})
+    assert t1_run.main(["publish", str(stage), str(dest)]) == 2
