@@ -144,9 +144,10 @@ for entry in raw:raw vhdx:vhdx vhd:vpc ova:vmdk; do
 done
 
 commit=$(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+ran_on=$(python3 -I "$here/ran_on.py")
 python3 -I -c 'import json, sys
-json.dump({"accelerator": sys.argv[1], "built_by_stage": sys.argv[2], "image_sha256": sys.argv[3],
+json.dump({"ran_on": json.loads(sys.argv[7]), "accelerator": sys.argv[1], "built_by_stage": sys.argv[2], "image_sha256": sys.argv[3],
            "sha256sum_exit": int(sys.argv[4]), "commit": sys.argv[5]},
           open(sys.argv[6] + "/context.json", "w"), indent=2)' \
-  "$accel" "$built" "$(sha256sum "$image" | cut -d' ' -f1)" "$sums_rc" "$commit" "$out"
+  "$accel" "$built" "$(sha256sum "$image" | cut -d' ' -f1)" "$sums_rc" "$commit" "$out" "$ran_on"
 exit "$failed"

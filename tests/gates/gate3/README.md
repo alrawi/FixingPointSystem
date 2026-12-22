@@ -1,6 +1,6 @@
 # Gate 3 acceptance suite
 
-**Every report of this suite says NOT A GATE RESULT today.** A report is a gate result only when all four stages are selected and made every check on their own files, they record one commit, and the t1 stage ran its gate profile on the reference host that the plan names, with 16 vCPUs under KVM. A failed gate result is still a gate result. The plan names no such host yet; `REFERENCE_HOST` in `gate3_report.py` is the one line that takes the owner's answer. QA-15 added the stages that need no reference host, and QA-07 the t1 stage. The wiki page [Gates](../../../docs/wiki/Gates.md) explains the design.
+**Every report of this suite says NOT A GATE RESULT today.** A report is a gate result only when all four stages are selected and made every check on their own files, they record one commit and where they ran, and the t1 stage ran its gate profile on the reference host that the plan names, with 16 vCPUs under KVM. A failed gate result is still a gate result. The plan names no such host yet; `REFERENCE_HOST` in `gate3_report.py` is the one line that takes the owner's answer. QA-15 added the stages that need no reference host, and QA-07 the t1 stage. The wiki page [Gates](../../../docs/wiki/Gates.md) explains the design.
 
 ## Files
 
@@ -14,9 +14,10 @@
 | `t1.sh` | Stage t1: the three rows of tier T1, gate or small profile |
 | `t1_run.py`, `t1_plan.py` | The driver of stage t1 (checks, steal sampling, void runs, publishing) and its planned runs |
 | `t1_http.py` | One bench/qa06 run with a scenario of `modules/http1`, for a figure with no bar |
+| `ran_on.py` | Where a stage runs, the `ran_on` field of its `context.json` |
 | `gate3_report.py` | Judges the files of the stages and writes `report.md` and `summary.json` |
 | `prove-failure.sh` | The negative proofs on the files of a passing run |
-| `test_gate3_report.py`, `test_gate3_t1.py`, `test_agent_finals.py` | Unit tests, which need no root |
+| `test_gate3_report.py`, `test_gate3_t1.py`, `test_gate3_ran_on.py`, `test_agent_finals.py` | Unit tests, which need no root |
 
 ## Commands
 
@@ -45,6 +46,23 @@ tests/gates/gate3/prove-failure.sh [--only STAGE] OUT
 | `FPS_NETNS` | `gate3` | Name prefix of the harness |
 | `FPS_ACCEL` | by `/dev/kvm` | `kvm` or `tcg`, the accelerator of the images stage |
 | `FPS_GATE3_PROOF_BOOT_WAIT` | `90` | `FPS_TEST_BOOT_WAIT` of the boot of the damaged disk in the proof, which takes about 8 minutes |
+
+## Joining the four stages
+
+The workflow never runs t1, so the report of a trial or of the run of record is written from the artifacts of the workflow and the files of a t1 run on the host. Every `context.json` has a field `ran_on`: the run id, the run attempt and the runner image in a workflow, and the host name outside one. The report prints it for each stage, and is a gate result only when multiagent, images and ui name one workflow run.
+
+1. On the host, run t1 from a clean checkout of the commit: `tests/gates/gate3/t1.sh T1 --profile gate --client-if IF --server-if IF`.
+2. Copy its files without MAC addresses: `python3 -I tests/gates/gate3/t1_run.py publish T1 PUB`.
+3. Download the three artifacts of the `qa-gate3` push run of the same commit into a new directory OUT, each into the directory of its stage:
+
+```
+run=$(gh run list --workflow qa-gate3.yml --event push --commit FULL_SHA --json databaseId --jq '.[0].databaseId')
+for stage in multiagent images ui; do gh run download "$run" -n "gate3-$stage" -D "OUT/$stage"; done
+cp -r PUB/t1 OUT/t1
+FPS_GATE3_STAGES=multiagent,images,ui,t1 tests/gates/gate3/run.sh --report OUT
+```
+
+The push run exists when the commit changed a path that the workflow names. The report has to come from a checkout of the same commit, so that it judges with the rules of that commit.
 
 ## Stages and checks
 

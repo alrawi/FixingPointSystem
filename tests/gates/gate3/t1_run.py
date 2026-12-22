@@ -297,6 +297,7 @@ def run(args: argparse.Namespace) -> None:
     stage.mkdir(parents=True)
     context: dict[str, Any] = {
         "profile": profile,
+        "ran_on": {"host": facts["hostname"]},
         "commit": commit,
         "agent_sha256": sha256(agent),
         "expected_seconds": expected,
