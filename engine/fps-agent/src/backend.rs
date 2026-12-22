@@ -749,7 +749,7 @@ fn own_config(l: &Layout<'_>) -> Result<OwnConfig, BackendError> {
 /// side the stack keeps reading its peers from the pools, as before.
 ///
 /// A client pool that leases (AGT-23) turns the DHCP clients of the datapath
-/// on, with the seed of the run. The route and the neighbor table of its arm
+/// on, with the seed of the agent. The route and the neighbor table of its arm
 /// follow the leases inside the datapath (TRN-37), so the agent builds none,
 /// and the router of a leased host is a next hop that the datapath resolves,
 /// so a leasing pool turns the resolution on too.
@@ -910,7 +910,7 @@ pub fn start_af_xdp(
         queues,
         rx_only,
         ports,
-        plan.seed,
+        plan.agent_seed(),
         &settings.tuning,
     )
 }
@@ -978,7 +978,7 @@ pub fn start_on_queues_tuned(
         queues,
         rx_only,
         Vec::new(),
-        plan.seed,
+        plan.agent_seed(),
         tuning,
     )
 }

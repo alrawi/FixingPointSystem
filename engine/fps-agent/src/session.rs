@@ -464,7 +464,7 @@ struct Live {
     ports: Vec<String>,
     /// The host pool prefixes of the plan by port, which a capture port name selects.
     pools: Vec<PortNets>,
-    /// The seed of the plan, which seeds the capture.
+    /// The seed of the agent, which seeds the capture.
     seed: u64,
     /// Where the live lease boards go once the backend started (AGT-23).
     leases: Option<portfilter::LeaseCell>,
@@ -1191,7 +1191,7 @@ impl Shared {
                 .collect(),
             leases: leases_of(&pools),
             pools,
-            seed: prepared.plan().seed,
+            seed: prepared.plan().agent_seed(),
             rates: None,
         });
         let start_at = cmd

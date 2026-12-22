@@ -7,7 +7,7 @@ The contracts in [`contracts/`](https://github.com/alrawi/FixingPointSystem/tree
 | File | Contract |
 |---|---|
 | `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.14.0 |
-| `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.7, unreleased |
+| `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.8, unreleased |
 | `schemas/` | Module manifest, scenario, and test configuration schemas, scenario contract v0.6, test configuration v0.4, module manifest v0.5 |
 | `extension/fps-extension.wit` | Extension interface `fps:extension@0.1.0` |
 | `metrics/catalog.yaml` | Metric catalog 0.8.0 |
@@ -387,6 +387,19 @@ CON-35 moves the controller API from 0.13.0 to 0.14.0 and the agent protocol fro
 | `Run.agents`, schema `AgentRun` | The REST mirror. Per agent of the run: `backend`, the `selected_backend` that the inventory listed at the start, and `ports` with `xdp_mode`. A `backend` that differs from `selected_backend` is a run that did not measure the backend that the inventory promised. Absent for an agent of 0.2.6 or earlier |
 
 The values sit on the heartbeat and not on the start result, because the start result is sent once and a controller that lost the stream during the run would never learn them, while the heartbeat repeats on every session. AGT-29 fills the fields and CTL-55 stores and shows them.
+
+## The index of an agent in its run
+
+CON-37 moves the agent protocol from 0.2.7 to 0.2.8 with one field, `Plan.agent_index` (19, `uint32`). The vetting agent decides it under decision D13, as an additive change (bug #875). Every agent of a run used the run seed, and worker ids count from 0 in every agent, so all agents drew the same streams and started their sessions in step.
+
+| Rule | Text |
+|---|---|
+| Who sets it | The controller (CTL-56), to the place of the agent among the agents of the run, ordered by agent id and counted from 0 |
+| What the agent does | It derives the seed of its generators from `seed` and the index. The authority of the TLS certificates of a run still derives from `seed` alone |
+| Index 0 or absent | Every stream stays as it was, so a run on one agent and a plan file without the field keep their streams |
+| An older agent | It skips the field and draws the streams of index 0 |
+
+`contracts/changes/CON-37.md` records why the field is an index and lists the consumers.
 
 ## Two mix entries on one server port
 

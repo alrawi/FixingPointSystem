@@ -20,6 +20,19 @@ use serde_json::Value as Json;
 
 use crate::run::RunError;
 
+/// "fps_agnt", which separates the derivation of [`Plan::agent_seed`] from
+/// the other users of the run seed.
+const AGENT_DOMAIN: u64 = 0x6670_735f_6167_6e74;
+
+/// The finalizer of SplitMix64, a bijection that spreads nearby inputs over
+/// the whole output range, as `fps-interp` uses it for session generators.
+fn splitmix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
 /// Mirrors `fps.agent.v1.Plan`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -34,7 +47,9 @@ pub struct Plan {
     pub test_name: String,
     /// The contract version that the plan targets.
     pub engine_api: String,
-    /// The run seed.
+    /// The run seed, equal in every plan of a run. The generators of the
+    /// agent derive from [`Plan::agent_seed`], and only the TLS authority of
+    /// the run derives from this field itself.
     #[serde(deserialize_with = "uint64")]
     pub seed: u64,
     /// The topology of the test configuration.
@@ -62,6 +77,8 @@ pub struct Plan {
     pub warmup: Duration,
     /// Pass and fail rules.
     pub criteria: Vec<Criterion>,
+    /// The place of the agent among the agents of the run, counted from 0.
+    pub agent_index: u32,
 }
 
 /// Mirrors `fps.agent.v1.Topology`.
@@ -465,6 +482,20 @@ impl Plan {
         })?;
         plan.check()?;
         Ok(plan)
+    }
+
+    /// Returns the seed of every generator of this agent, so the agents of a
+    /// run draw different streams (bug #875).
+    ///
+    /// It is [`Plan::seed`] for index 0, so a run on one agent keeps its
+    /// streams, and a mix of the seed and [`Plan::agent_index`] otherwise.
+    /// The TLS authority of the run does not use it, because both sides of a
+    /// session must agree on the authority and may run on different agents.
+    pub fn agent_seed(&self) -> u64 {
+        if self.agent_index == 0 {
+            return self.seed;
+        }
+        splitmix64(self.seed ^ splitmix64(AGENT_DOMAIN ^ u64::from(self.agent_index)))
     }
 
     /// Applies the reference and range rules of the plan contract that the

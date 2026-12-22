@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Agent control protocol, contract version 0.2.7.
+// Agent control protocol, contract version 0.2.8.
 //
 // The controller compiles a test configuration into one Plan per agent. Each
 // agent dials the controller, so an agent behind NAT or in a cloud needs no
@@ -59,6 +59,14 @@
 // version leaves them out: run_backend is BACKEND_UNSPECIFIED and run_ports is
 // empty, and a reader treats both as "not reported". The controller keeps
 // admitting agents by the major and minor part of engine_api.
+//
+// Version 0.2.8 adds Plan.agent_index, the place of the agent among the agents
+// of its run. It only adds a field. The agent derives the seed of its
+// generators from Plan.seed and the index, so the agents of a run draw
+// different streams, and index 0 leaves the seed as it is. An agent of an
+// earlier version skips the field and draws the streams of index 0. The
+// controller sends the field to every agent and keeps admitting agents by the
+// major and minor part of engine_api.
 
 syntax = "proto3";
 
@@ -827,8 +835,11 @@ message Plan {
   string test_name = 4;
   // engine_api is the contract version that the plan targets, such as 0.1.0.
   string engine_api = 5;
-  // seed is the run seed. Each worker derives its generators from the seed,
-  // the worker id, and the session id, so a replay reproduces every session.
+  // seed is the run seed, and it is equal in every plan of a run. Each worker
+  // derives its generators from the seed, agent_index, the worker id, and the
+  // session id, so a replay with the same seed and the same agents reproduces
+  // every session. What both sides of a run must agree on, which is the
+  // authority of its TLS certificates, derives from the seed alone.
   uint64 seed = 6;
   // topology copies the topology of the test configuration.
   Topology topology = 7;
@@ -855,6 +866,14 @@ message Plan {
   // criteria are pass and fail rules. Only the standalone agent mode
   // evaluates them. The controller evaluates criteria over all agents.
   repeated Criterion criteria = 18;
+  // agent_index is the place of the agent among the agents of the run,
+  // ordered by the UTF-8 bytes of their agent ids and counted from 0. The
+  // controller sets it, and no two plans of a run carry the same index. The
+  // agent mixes it into the seed of its generators, so the agents of a run
+  // draw different streams. Zero leaves the seed as it is, so a run on one
+  // agent and a plan file without the field keep their streams. Added in
+  // 0.2.8.
+  uint32 agent_index = 19;
 }
 
 // ModuleRef pins one module by name, version, and digest.

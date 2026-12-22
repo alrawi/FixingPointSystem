@@ -515,12 +515,18 @@ fn client_worker(
             )))
         }
     };
-    let mut schedule = ScheduleConfig::new(objective, profile.clone(), plan.seed);
+    let mut schedule = ScheduleConfig::new(objective, profile.clone(), plan.agent_seed());
     let mix = u32::try_from(mix_index).map_err(|_| too_many())?;
     schedule.stream = stream_id(w.worker_id, mix);
     let id = engine_worker_id(w.worker_id, mix_index, false).ok_or_else(too_many)?;
-    let selector = HostSelector::new(&cslice.name, crange, Selection::RoundRobin, plan.seed, id)
-        .map_err(|e| RunError::rule(format!("worker {}: {e}", w.worker_id)))?;
+    let selector = HostSelector::new(
+        &cslice.name,
+        crange,
+        Selection::RoundRobin,
+        plan.agent_seed(),
+        id,
+    )
+    .map_err(|e| RunError::rule(format!("worker {}: {e}", w.worker_id)))?;
     let cfg = WorkerConfig {
         id,
         core: usize::try_from(w.core).ok(),

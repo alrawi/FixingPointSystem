@@ -376,6 +376,8 @@ pub fn prepare_selected(
     }))?;
     let assembly = assemble(&plan, &loaded, sides, backend)?;
     let profile = load_profile(&plan)?;
+    // The run seed and not the seed of the agent: the client and the server of
+    // a session may run on different agents and must share the authority.
     let tls = tls::build(plan.seed, &needs, keys)?;
     let reports = if assembly.has_clients() {
         Side::Client
@@ -595,7 +597,7 @@ impl Prepared {
             tap_servers,
         };
         let servers = SideRun::start(
-            plan.seed,
+            plan.agent_seed(),
             interval,
             assembly.tcp_servers,
             assembly.udp_servers,
@@ -611,7 +613,7 @@ impl Prepared {
             }
         };
         let clients = match SideRun::start(
-            plan.seed,
+            plan.agent_seed(),
             interval,
             assembly.tcp_clients,
             assembly.udp_clients,
