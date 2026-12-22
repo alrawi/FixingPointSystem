@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 63 work packages. Packages marked critical path gate the phase.
+This page lists 65 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -51,6 +51,8 @@ flowchart LR
   UI_07["UI-07<br/>Web UI end to end suite"]
   QA_06["QA-06<br/>Benchmark suite per hypervisor"]
   QA_07["QA-07<br/>Gate 3 acceptance suite"]
+  QA_14["QA-14<br/>The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it"]
+  QA_15["QA-15<br/>Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite)"]
   TRN_17["TRN-17<br/>TCP stack bench harness with a kernel reference stack"]
   TRN_20["TRN-20<br/>smoltcp on the TCP stack bench harness"]
   TRN_18["TRN-18<br/>A minimal own TCP stack on the bench harness"]
@@ -181,6 +183,12 @@ flowchart LR
   TRN_31 --> QA_07
   HST_03 --> QA_07
   TRN_46 --> QA_07
+  QA_14 --> QA_07
+  QA_15 --> QA_07
+  QA_06 --> QA_14
+  TRN_46 --> QA_14
+  CTL_52 --> QA_15
+  UI_07 --> QA_15
   TRN_17 --> TRN_20
   TRN_17 --> TRN_18
   TRN_11 --> TRN_19
@@ -217,7 +225,7 @@ flowchart LR
   CON_32 --> CTL_53
   AGT_22 --> CTL_53
   classDef critical stroke-width:3px
-  class QA_07 critical
+  class QA_07,QA_14,QA_15 critical
 ```
 
 ## Summary
@@ -263,7 +271,9 @@ flowchart LR
 | [CTL-16](#ctl-16-multi-agent-runs) | Multi agent runs | M | CTL-07, CTL-08, CTL-12 |  |
 | [UI-07](#ui-07-web-ui-end-to-end-suite) | Web UI end to end suite | M | UI-03, UI-04, UI-05, UI-06, CTL-08 |  |
 | [QA-06](#qa-06-benchmark-suite-per-hypervisor) | Benchmark suite per hypervisor | M | TRN-14, QA-03, AGT-22, TRN-12, TRN-34, AGT-30, AGT-31 |  |
-| [QA-07](#qa-07-gate-3-acceptance-suite) | Gate 3 acceptance suite | M | QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46 | yes |
+| [QA-07](#qa-07-gate-3-acceptance-suite) | Gate 3 acceptance suite | M | QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46, QA-14, QA-15 | yes |
+| [QA-14](#qa-14-the-concurrency-levels-of-qa-06-open-at-the-t1-session-rate-and-a-level-counts-only-when-the-server-side-holds-it) | The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it | S | QA-06, TRN-46 | yes |
+| [QA-15](#qa-15-gate-3-suite-the-report-and-the-stages-that-need-no-reference-host-multi-agent-runs-image-formats-ui-suite) | Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite) | M | QA-05, CTL-52, IMG-03, IMG-04, UI-07 | yes |
 | [TRN-17](#trn-17-tcp-stack-bench-harness-with-a-kernel-reference-stack) | TCP stack bench harness with a kernel reference stack | M | TRN-01 |  |
 | [TRN-20](#trn-20-smoltcp-on-the-tcp-stack-bench-harness) | smoltcp on the TCP stack bench harness | S | TRN-17 |  |
 | [TRN-18](#trn-18-a-minimal-own-tcp-stack-on-the-bench-harness) | A minimal own TCP stack on the bench harness | M | TRN-17 |  |
@@ -418,11 +428,11 @@ Acceptance.
 
 Phase 3 · size M · workstream QA · critical path
 
-- **Depends on.** QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46
+- **Depends on.** QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46, QA-14, QA-15
 - **Paths.** `tests/gates/gate3/`
 - **Owner action.** The owner names the reference KVM host, which gives one guest 16 vCPUs without overcommit, and signs off Gate 3. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs.
 
-Automate the v1 release criteria. The memory guard of bug #754 caps the held sessions by the available memory. At 76 KiB a session side, 2,000,000 held sessions with both sides in one AF_XDP agent need about 332 GiB available, and bug #759 is expected to lower that several times. The reference host must give the guest that memory, so the owner needs the figure before naming the host. It is restated once bug #759 is measured.
+Automate the v1 release criteria. The memory guard of bug #754 caps the held sessions by the available memory. Restated on 2026-12-22, as this entry promised for after bug #759: at the measured 15.7 KiB a session side (3,991,073 live sides, results trn46/guest-2026-12-21), 2,000,000 held sessions with both sides in one AF_XDP agent hold about 60 GiB, and the guard at its default admits them when about 69 GiB are available. fps-qa06 has about 122 GiB available. The vetting of 2026-12-22 set the order. QA-15 writes the report and the stages that run in CI and need no owner. This package adds the T1 stage, which reads the concurrency row as QA-14 defines it, and the small profile, and it runs the suite on the reference host once the owner has named it. The run of record waits for reading (4) of QA-14. Until the owner names the host, every report of the suite says NOT A GATE RESULT.
 
 Deliverables.
 
@@ -431,6 +441,58 @@ Deliverables.
 Acceptance.
 
 - [ ] The suite passes on the reference KVM host and records every measured value, and its small profile on fat-nuc prints NOT A GATE RESULT.
+
+### QA-14 The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it
+
+Phase 3 · size S · workstream QA · critical path
+
+- **Depends on.** QA-06, TRN-46
+- **Paths.** `bench/qa06/`
+
+Bug #850. On fps-qa06 at 16 vCPUs with the E810 ports and 16 workers, AF_XDP on main passes 484,000 held sessions three of three and 1,000,000 once, and fails 2,000,000 with 6.6 and 6.5% of the sessions failed (1.06 and 1.21% with lanes 8; results trn46/guest-2026-12-20 and guest-2026-12-21). The kernel backend passed 2,000,000 there on 2026-12-20 (bug #839). The vetting of 2026-12-22 read the raw files of the three levels. Every level of the concurrency benchmark has the same phases, 3 s of ramp, 10 s steady and 2 s of drain, and every session holds 13 s. The plan of 2,000,000 therefore asks for 666,667 new sessions a second, where tier T1 asks for 100,000 and the highest rate that AF_XDP holds is 248,018. In the run of 2026-12-21 the client started about 125,000 sessions a second during the ramp. At second 3 the other 1,619,394 were due at once and started at about 240,000 a second, where the server workers took 161,000 to 181,000. From second 4 the lane backlogs (4,096 each) and the call queues (1,024 each) were full, up to 369,830 connects waited in SYN-SENT, and all 139,446 failed connects are connects that the open timeout of the interpreter ended after 5 s (Limits::open_timeout in engine/fps-interp/src/session.rs; CONNECT_TIMEOUT in engine/fps-agent/src/session.rs is the dial to the controller, and the connect timeout of the datapath is 10 s). No session failed while it was held, the memory guard refused none at 15.7 KiB a side, and the hub reset none. A level counts as reached from the gauge of the client side, which counts a connect in flight: at second 10 it read 1,985,752 where the server side held 1,559,606. At 484,000, where the same ramp asks for 161,333 a second, the client followed the ramp and no SYN was dropped in three runs. So above about 500,000 the ladder measures how fast a guest opens sessions against a timeout of 5 s, and at 2,000,000 the full level could stand for 2 s at most with no failure at all, because the first sessions end at second 13.
+One change is taken, and it is in the benchmark and not in the engine: a concurrency level opens at 100,000 sessions a second, the T1 figure for new sessions, and it counts only when the server side holds it through the steady phase. This makes nothing in the product better. A plan whose ramp asks for more connects than the server side takes still fills the backlogs and fails connects after 5 s, and that is the answer such a plan gets. The change makes the test easier in one respect, the rate of opening above 300,000 held sessions, which no row of T1 asks at more than 100,000, and stricter in another, since a level that the client only started no longer passes. The other two directions are not taken. A bound on the connects that a closed loop has in flight makes the load follow the peer: a slow device under test would slow the test and hide its limit, the bound would need a default that no run has, and with the phases of today 2,000,000 would still hang on an opening above 153,846 a second (2,000,000 in 13 s). Faster accepts are a rate above the 100,000 that T1 asks and that AF_XDP holds 2.5 times over.
+The package is on the path of QA-07 and waits for no other package. Two things that the same files show are bugs of their own, off the gate path. When the ramp ended with the closed loop behind it, every missing session was due at once, and the sessions that had connected were served late: nearly all first replies were read after second 13, so the holds ended together and the close ran at more than 500,000 sessions a second with 668,112 frames dropped between lanes. And 39 client sessions failed as internal in that close.
+
+Deliverables.
+
+- bench/qa06/qa06_defs.py: CONCURRENCY_OPEN_RATE is 100,000 sessions a second, with T1_SOURCE as its source (the row New sessions per second per agent). The ramp of a level of the benchmark concurrency is the larger of --ramp and the level over the open rate, rounded up to a whole second: 3 s up to 300,000, 5 s at 484,000, 10 s at 1,000,000 and 20 s at 2,000,000. Steady and drain stay as given, and hold_ms stays the ramp plus the steady phase of that level (30 s at 2,000,000), so every session is open from the end of the ramp to the end of the steady phase. The rule is the same for both backends and for every series; the rows with one worker stay at 3 s on their ladder, which ends at 85,742. The plan of every other benchmark, of every hold run and overload run, and of every concurrency level up to 300,000 is the same byte for byte as before.
+- bench/qa06/qa06.py: every level carries its own timing (the ladder and its repeats, the refining rungs, the extensions, the rows with one worker), the time estimate and --dry-run show it, and the record of a level states its ramp and its open rate. --concurrency-open-rate N sets the rate and 0 gives the fixed ramp of before; a level run with a value other than the default is marked diagnostic and is never compared, as a level run with an agent flag is. A concurrency level whose ramp is longer than 28 s (above 2,800,000) is refused before it runs with a message that names CLIENT_GRACE, because fps-agent run resets the client sessions that are open 30 s after the load phases and the last sessions of such a level would be among them; an extension stops there and its cell is marked top of ladder.
+- The held reading, in qa06_parse.py and qa06_report.py. The record of a concurrency level carries held_low, the lowest sessions.concurrent of the server side over the snapshots that fall in the steady phase of the client after its first 2 s, read from the server side snapshots as server_seconds reads its seconds (the server process of the kernel arm, the one process of AF_XDP); the seconds from the start to the first snapshot in which the server side holds 99.9% of the level; and the share of the level that the client had started at its first snapshot of the steady phase. level_passed asks of a concurrency level, beside what it asks now, that held_low is at least 99.9% of the level and that this share is at least 97% (OFFER_SHARE); a level below it is marked offer bound, as a session rate level is. The summary shows the three figures for every concurrency level, and its text says how a concurrency level opens and what counts as held.
+- The concurrency ladder of the series with one worker per vCPU gets the rungs 800,000, 1,600,000 and 2,000,000 after 400,000, for both backends, so that a full run measures the T1 level. The sentence of the summary that the concurrency levels stop below the target is printed only when they do.
+- Tests in bench/qa06/test_qa06.py. (a) The plans of throughput, session_rate and tls, of the hold runs and the overload run, of the rows with one worker and of the concurrency levels 20,000 to 300,000 equal those of the commit before; the test states the SHA-256 of each, taken at that commit. (b) The ramps and hold_ms of 484,000, 1,000,000 and 2,000,000, the refusal of 2,900,000, and the diagnostic mark of a level run with --concurrency-open-rate 0. (c) The held reading on snapshot lines built in the test: lines in which both sides hold the level through the steady phase pass with held_low equal to the level; lines in which the gauge of the client reaches the level while the server side holds 97% of it do not pass; lines in which the client had started 94% of the level at its first steady snapshot are offer bound. (b) and (c) fail at the commit before the package or do not build there, and the handoff quotes which.
+- The Benchmarks page says how a concurrency level opens, what counts as held, from which date the cells are measured this way, and that the change is in the benchmark and not in the engine. No published file changes.
+- The PR stays open and unmerged until the vetting agent reads the session.
+- One guest session that the coordinator runs under the rule below, in a new directory on the guest, in this order: the discarded run, the AF_XDP rounds, the AF_XDP readings, the kernel rounds, the kernel readings.
+- Results under bench/qa06/results/ in a directory named for the session, with a README that gives for every run the verdict, the failed sessions by reason, held_low, the seconds of the opening, the share that the client had started at the end of the ramp, syn_dropped_backlog, accept_full, hub_reset_queue_full, handoff_dropped during the opening and during the close, the closes per second at their peak, the guard line and the KiB per side, the lane CPU, the run queue waits and the steal; the sha256 of the agent binary; parts (i) to (v) of the raw files deliverable of TRN-46 with the jsonl of every run under (iii), not more than 40 MB; and a log entry.
+
+Acceptance.
+
+- [ ] Rule, written before the session. Shape: fps-qa06 at 16 vCPUs (0 to 7 on P-cores, 8 to 15 on E-cores), 128 GiB, the two E810 ports (ice, 16 combined queues, 10G through the switch), 16 workers with worker i on vCPU i, the memory guard at its default, no agent flag, --max-extensions 0, steal.sh running, no other session on the guest, built before the session with no build during it. The agent is main at the commit the branch is rebased on, and bench/qa06 is the head of this package. The open rate is 100,000, and no other value runs in the session but 0 in the readings. A discarded run of AF_XDP at 484,000 comes first. A level passes as bench/qa06 reads it with this package: at most 0.1% failed, 90% of the level reached, no refusal of the memory guard, no exit code outside 0 and 1, held_low at least 99.9% of the level, and not offer bound. Rounds: the AF_XDP backend forced at 484,000, 1,000,000 and 2,000,000, three rounds with the levels in that order in each; then the kernel backend forced at 1,000,000 and 2,000,000, three rounds. The package merges when all of these hold. (1) AF_XDP passes 484,000 and 1,000,000 in three of three with hub_reset_queue_full 0: the levels that pass on main today pass under the profile. (2) The kernel backend passes 1,000,000 and 2,000,000 in three of three: the backend that passed them with the fixed ramp on 2026-12-20 passes them under the profile. (3) The tests of the fifth deliverable pass, lint and the tests of bench pass, and the diff touches nothing outside bench/qa06, the handoff, the log entry and the Benchmarks page. The reading that decides bug #850, and not the merge: (4) AF_XDP passes 2,000,000 in three of three, with held_low at least 1,998,000 and hub_reset_queue_full 0 in each. Readings, stated and no bar: every figure that the README lists; with the fixed ramp of before (--concurrency-open-rate 0, diagnostic) 2,000,000 once for each backend, after the rounds of that backend, so that one session shows both shapes; and 2,200,000 once for each backend under the profile. SYNs dropped at a full backlog are stated and are no miss, as in the rule of TRN-46.
+- [ ] When (1), (2) or (3) misses, the package returns to the vetting agent with the session's figures and nothing merges; it comes back only in a new session under a new plan line, never by a second run of a clause in the same session. The open rate is not changed in the session and is not fitted to a session afterwards: another rate needs its reason from the tier table. When (1) to (3) hold, the package returns to the vetting agent with the result before it merges. When (4) holds too, bug #850 closes with the sentence that AF_XDP holds 2,000,000 sessions through the steady phase when they open at the T1 session rate, and that the plan of before asked for 666,667 a second; the coordinator then files the two bugs that the summary names. When (4) misses in any round, bug #850 stays open, the results name the bound from the lines (the queue of a call, the backlog, the open timeout, the memory guard, the CPU), and the vetting agent plans what follows. The profile merges all the same when (1) to (3) hold, because it is the definition of the benchmark and not a fix.
+- [ ] No source of the engine changes, so no held rate, no throughput row and no latency figure can move, and the session measures none of them: test (a) shows that their plans are the same bytes, and H stays 248,018. No published cell is restated or removed. From the merge on a concurrency cell above 300,000 is measured with the open rate, and it is never put in one table or one ratio with a cell above 300,000 of an earlier date (440,000 and 484,000 of 2026-12-19, 308,442 of 2026-12-14). The cells up to 300,000 keep their plan and are read with the held reading from then on. The runs of this session are readings of this package and no cell of QA-06. The next full run of bench/qa06 with the preset trn31 on main, the run that TRN-46 names for the T1 rows, measures the concurrency rows of both backends again under the profile, and the T1 stage of QA-07 reads the concurrency row this way. The package closes when the results are committed and the vetting agent has compared their figures with the raw files.
+
+### QA-15 Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite)
+
+Phase 3 · size M · workstream QA · critical path
+
+- **Depends on.** QA-05, CTL-52, IMG-03, IMG-04, UI-07
+- **Paths.** `tests/gates/gate3/`
+
+The part of the Gate 3 suite that needs neither the owner nor the T1 concurrency target, split from QA-07 by the vetting of 2026-12-22. tests/gates/gate3/ gets the layout of gate2: run.sh with stages, one script a stage, gate3_report.py, negative proofs and unit tests. The T1 stage, the small profile and the run on the reference host stay in QA-07. No test of the repository runs one run on two or more real agents (CTL-52 and UI-07 use fake agents, and the gates and the container lab start one run an agent), so the multi agent stage is the open risk and is written first. A bug that it finds in the controller or the agent is filed and fixed where it lies, and the stage has no waiver.
+
+Deliverables.
+
+- run.sh and gate3_report.py with the stages multiagent, images, ui and t1, the exit codes of gate2 (0 passes, 1 a check fails, 2 the suite cannot run), a selected stage without files fails, and no waiver variable. report.md and summary.json carry every measured value. Their first and last line say NOT A GATE RESULT unless the t1 stage ran its gate profile on the host that the plan names as the reference host; until QA-07 lands, every report says it.
+- Stage multiagent: in the QA-01 harness one POST /v1/runs of one configuration on three real agents with the kernel backend, each in a namespace of its own with the hosts of its slices, through a real controller. Checks: the run completed and passed, every agent attempted sessions, the totals of the run (sessions attempted, succeeded and failed, bytes) equal the sum of the final counters of the three agents exactly, and the capture of each agent holds 99 to 100% of the sessions that the agent attempted, as in gate1.
+- Stage images: image/convert.sh writes raw, vhdx, vhd and ova from the qcow2 of image/build.sh; SHA256SUMS verifies; and the all in one role boots from the qcow2 and from each of the four (the vmdk of the ova) under QEMU with image/boot-test.sh --run, each through a qcow2 overlay whose backing file is the disk in its own format. The report names the accelerator and says that no format was booted on Hyper-V, VMware or Azure.
+- Stage ui: the Playwright suite of UI-07 (npm run e2e:controller) with the JSON reporter. Checks: every test that playwright --list names at the commit ran and passed on Chromium, none skipped, with retries 0.
+- prove-failure.sh on the files of a passing run: the totals with the counters of one agent left out, one capture removed, one format left out, a disk whose first MiB is zeroed, and a UI report with one failed and with one skipped test must each fail the gate and name the check.
+- mk/qa-gate3.mk and the workflow qa-gate3 on GitHub hosted runners only (a coordinator commit; no self hosted label, and the t1 stage never runs in a workflow), README.md, and the Gate 3 section of the Gates page.
+
+Acceptance.
+
+- [ ] The workflow passes three times in a row with the stages multiagent, images and ui, and its report says NOT A GATE RESULT. The unit tests cover a passing directory, each stage failing, an absent stage and the NOT A GATE RESULT lines, and every negative proof fails the gate for its reason.
+- [ ] When one run on three real agents does not complete or its totals do not add up, the package files the bug with the files of the run and blocks on it; no check is weakened and no waiver is added.
 
 ## ENG Agent engine
 
