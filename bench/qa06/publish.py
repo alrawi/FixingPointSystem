@@ -205,7 +205,8 @@ def read_documents(
                 raise PublishError(f"{path} is a smoke run, which is not a result")
             if doc.get("diagnostic"):
                 raise PublishError(
-                    f"{path} is a diagnostic run (agent flags), which is never published"
+                    f"{path} is a diagnostic run (agent flags or --concurrency-open-rate), "
+                    "which is never published"
                 )
             parts.setdefault(backend, []).append((doc, outdir))
     if not parts:
@@ -272,6 +273,12 @@ def caveats(
             out.append(
                 f"{o['backend']} {o['tag']} is offer bound: the client started "
                 f"{100 * (o['offered_share'] or 0):.1f}% of the planned sessions."
+            )
+    for c in summ.get("concurrency", []):
+        if c["offer_bound"]:
+            out.append(
+                f"{c['backend']} {c['tag']} is offer bound: the client had started "
+                f"{100 * (c['offered_share'] or 0):.1f}% of the level at the end of the ramp."
             )
     for ov in summ.get("overload", []):
         if not ov["returned"]:

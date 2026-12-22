@@ -301,6 +301,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--concurrency-open-rate",
+        type=int,
+        default=defs.CONCURRENCY_OPEN_RATE,
+        metavar="N",
+        help=(
+            "sessions a second at which a concurrency level opens: its ramp is the larger of "
+            "--ramp and the level over N, rounded up (default %(default)s; 0: --ramp for every "
+            "level). A concurrency level run with another value is diagnostic and never compared"
+        ),
+    )
+    p.add_argument(
         "--server-linger",
         type=int,
         default=0,
@@ -345,6 +356,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         args.benchmarks = ""
         if args.sustain_level is None and args.overload_level is None:
             p.error("--benchmarks none needs --sustain-level or --overload-level")
+    if args.concurrency_open_rate < 0:
+        p.error("--concurrency-open-rate must be 0 or more")
     if args.max_extensions < 0:
         p.error("--max-extensions must be 0 or more")
     if args.refine is not None:
@@ -476,6 +489,16 @@ def repeats_of(args: argparse.Namespace, name: str) -> int:
     return int(args.repeat) if (not only or name in only) else 1
 
 
+def level_timing(
+    args: argparse.Namespace, bench: str, level: float, timing: defs.Timing
+) -> defs.Timing:
+    """The timing of one level, or a stop for a level whose ramp is too long to run."""
+    own = defs.level_timing(bench, level, timing, args.concurrency_open_rate)
+    if refusal := defs.ramp_refusal(bench, level, own):
+        raise SystemExit(f"qa06: {refusal}")
+    return own
+
+
 def plan_items(
     args: argparse.Namespace,
     names: list[str],
@@ -495,10 +518,16 @@ def plan_items(
     for name in names:
         times = repeats_of(args, name)
         for rep in range(1, times + 1):
-            items += [Item("vcpu", name, v, rep, workers, timing) for v in ladder[name]]
+            items += [
+                Item("vcpu", name, v, rep, workers, level_timing(args, name, v, timing))
+                for v in ladder[name]
+            ]
     if args.one_worker:
         for name in names:
-            items += [Item("one_worker", name, v, 1, 1, timing) for v in single[name]]
+            items += [
+                Item("one_worker", name, v, 1, 1, level_timing(args, name, v, timing))
+                for v in single[name]
+            ]
     return items
 
 
@@ -610,10 +639,16 @@ def extension_items(
         if best["sustained_level"] is None or best["none_passed_above"] is not None:
             continue
         level = refine.next_rung(float(best["top_level"]))
+        own = defs.level_timing(bench, level, timing, args.concurrency_open_rate)
+        if refusal := defs.ramp_refusal(bench, level, own):
+            # The ladder stops here, and its cell stays at the top of the ladder.
+            counts[key] = args.max_extensions
+            print(f"qa06: {bench} is not extended: {refusal}", flush=True)
+            continue
         counts[key] = counts.get(key, 0) + 1
         w = 1 if series == "one_worker" else workers
         return [
-            Item(series, bench, level, rep, w, timing, extended=True)
+            Item(series, bench, level, rep, w, own, extended=True)
             for rep in range(1, int(best["repeats"]) + 1)
         ]
     return []
@@ -648,12 +683,39 @@ def backend_plan(
             f"qa06: --refine {args.refine}: its agent flags {prev_flags} differ from this run's "
             f"{args.agent_flags}, so a diagnostic ladder never refines a published one"
         )
+    prev_rate = (prev.get("options") or {}).get("concurrency_open_rate")
+    if prev_rate is not None and prev_rate != args.concurrency_open_rate:
+        raise SystemExit(
+            f"qa06: --refine {args.refine}: its --concurrency-open-rate {prev_rate} differs "
+            f"from this run's {args.concurrency_open_rate}"
+        )
     carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.hold))
+    base_ramp = (prev.get("timing") or {}).get("ramp", defs.Timing.ramp)
+    for r in carried:
+        if r["bench"] != "concurrency":
+            continue
+        had = r.get("ramp", base_ramp)
+        now = defs.level_timing(
+            r["bench"], r["level"], timing, args.concurrency_open_rate
+        ).ramp
+        if had != now:
+            raise SystemExit(
+                f"qa06: --refine {args.refine}: its concurrency level {r['level']:g} ramped for "
+                f"{had} s and this run would ramp it for {now} s, so the two are never put in "
+                "one table; run the first pass again"
+            )
     benches = [b for b in args.refine_benchmarks.split(",") if b]
     plans = refine.plan_backend({"runs": carried}, benches)
     # The rungs are repeated as often as the ladder of their benchmark.
     items = [
-        Item("refine", p["bench"], rung, rep, workers, timing)
+        Item(
+            "refine",
+            p["bench"],
+            rung,
+            rep,
+            workers,
+            level_timing(args, p["bench"], rung, timing),
+        )
         for p in plans
         for rep in range(1, repeats_of(args, p["bench"]) + 1)
         for rung in p["rungs"]
@@ -892,10 +954,16 @@ def run_level(
             None,
         ),
         **report.offer(defs.planned_sessions(plan), metrics.get("attempted")),
+        "ramp": timing.ramp,
     }
     if bench.kind == "rate":
         # Each second of the steady phase that the server side completed (round 5).
         record["server_seconds"] = parse.server_seconds(server_snaps, snaps, level)
+    if bench.id == "concurrency":
+        record["open_rate"] = args.concurrency_open_rate
+        record["diagnostic"] = args.concurrency_open_rate != defs.CONCURRENCY_OPEN_RATE
+        record.update(parse.held_reading(server_snaps, snaps, level))
+        record["offer_bound"] = report.short_of_offer(record["offered_share"])
     if server_record is not None:
         record["server"] = server_record
     if not snaps:
@@ -1007,6 +1075,7 @@ def run_backend(
             print(
                 f"qa06:   exit {rec['exit_codes']} passed {rec['passed']} "
                 f"achieved {report.achieved(item.bench, m)} failed_ratio {m.get('failed_ratio')} "
+                f"{report.held_text(rec)}"
                 f"{rec['error']}{rec.get('overload_event', '')}",
                 flush=True,
             )
@@ -1163,7 +1232,7 @@ def dry_run(args: argparse.Namespace, names: list[str],
                 )
             )
             print(f"qa06: {backend} {n}/{len(items)} {item.series} {item.bench} {item.level:g} "
-                  f"workers {item.workers} repeat {item.repeat} steady {item.timing.steady} s, about {expected} s{note}")  # fmt: skip
+                  f"workers {item.workers} repeat {item.repeat} ramp {item.timing.ramp} s steady {item.timing.steady} s, about {expected} s{note}")  # fmt: skip
             for side in ["both"] if backend == "af_xdp" else ["server", "client"]:
                 where = "" if backend == "af_xdp" else (
                     f"ip netns exec {net.NS_SERVER if side == 'server' else net.NS_CLIENT} "
@@ -1189,10 +1258,15 @@ def dry_run(args: argparse.Namespace, names: list[str],
                 for name in refine.EXTEND_BENCHMARKS
                 if name in names and (series == "vcpu" or args.one_worker)
             ]
-            one_level = estimate(
-                args, backend, Item("vcpu", "session_rate", 1, 1, workers, timing)
-            )[1]
-            for _name, reps in cells:
+            for name, reps in cells:
+                # An extension of the concurrency ladder ramps longer, up to the limit.
+                longest = timing
+                if name == "concurrency" and args.concurrency_open_rate:
+                    ramp = max(timing.ramp, defs.MAX_CONCURRENCY_RAMP)
+                    longest = defs.Timing(ramp, timing.steady, timing.drain)
+                one_level = estimate(
+                    args, backend, Item("vcpu", name, 1, 1, workers, longest)
+                )[1]
                 extra_worst += args.max_extensions * reps * one_level
             if cells:
                 print(
@@ -1326,14 +1400,15 @@ def main(argv: list[str]) -> int:
                 {"bound_modes": list(unique.values()), "workers": workers,
                  "timing": {"ramp": timing.ramp, "steady": timing.steady, "drain": timing.drain},
                  "smoke": args.smoke,
-                 "diagnostic": bool(args.agent_flags),
+                 "diagnostic": bool(args.agent_flags) or any(r.get("diagnostic") for r in runs),
                  "options": {"agent_flags": args.agent_flags, "repeat": args.repeat, "repeat_only": args.repeat_only,
                              "one_worker": args.one_worker, "sustain": list(args.hold),
                              "overload_step": args.overload_step, "overload_level": args.overload_level,
                              "preset": args.preset, "memory_limit": args.memory_limit,
                              "refine": str(args.refine) if args.refine else None,
                              "max_extensions": args.max_extensions,
-                             "server_linger": linger_of(args)},
+                             "server_linger": linger_of(args),
+                             "concurrency_open_rate": args.concurrency_open_rate},
                  "refinements": bp.refinements,
                  "provenance": {"argv": ["qa06.py", *argv], "commit": commit_of()}},
             )  # fmt: skip

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,11 @@ T1_TARGETS: dict[str, dict[str, Any]] = {
         ),
     },
 }
+
+# How fast a level of the concurrency benchmark opens (bug #850, QA-14): the T1 figure
+# for new sessions, the row "New sessions per second per agent".
+CONCURRENCY_OPEN_RATE = int(T1_TARGETS["session_rate"]["value"])
+CONCURRENCY_OPEN_RATE_SOURCE = T1_SOURCE
 
 # A level whose failed session ratio is above this did not sustain its load.
 MAX_FAILED_RATIO = 0.001
@@ -158,7 +164,16 @@ BENCHMARKS: dict[str, Benchmark] = {
         title="Concurrency: sessions held open for the whole run",
         scenario="hold",
         kind="concurrent",
-        levels=(20_000, 50_000, 100_000, 200_000, 400_000),
+        levels=(
+            20_000,
+            50_000,
+            100_000,
+            200_000,
+            400_000,
+            800_000,
+            1_600_000,
+            2_000_000,
+        ),
         one_worker_levels=(2_500, 5_000, 10_000, 20_000, 40_000),
         bracket=2.0,
         smoke_levels=(200,),
@@ -190,6 +205,19 @@ class Timing:
 
     def total(self) -> int:
         return self.ramp + self.steady + self.drain
+
+
+def level_timing(bench: str, level: float, timing: Timing, open_rate: int) -> Timing:
+    """The timing of one level of a benchmark.
+
+    A level of `concurrency` ramps for the larger of the given ramp and the level over
+    the open rate, rounded up to a whole second; an open rate of 0 keeps the given
+    ramp. Every other benchmark keeps the timing as it is.
+    """
+    if bench != "concurrency" or open_rate <= 0:
+        return timing
+    ramp = max(timing.ramp, math.ceil(level / open_rate))
+    return Timing(ramp, timing.steady, timing.drain)
 
 
 # The overload step of TRN-41 (QA-06 round 5): the level for 30 s, 1.25 times the
@@ -495,6 +523,24 @@ SERIES = ("vcpu", "one_worker", "steady", "overload")
 CLIENT_GRACE = 30
 CLIENT_LINGER = 2
 CLIENT_START_MARGIN = 8
+
+
+# `fps-agent run` resets the client sessions that are open CLIENT_GRACE after the load
+# phases. A held session lives ramp + steady, so the last ones end a ramp after the
+# steady phase does, and a longer ramp than this would put them into that reset.
+MAX_CONCURRENCY_RAMP = CLIENT_GRACE - CLIENT_LINGER
+
+
+def ramp_refusal(bench: str, level: float, timing: Timing) -> str:
+    """Why a level cannot run with its ramp, or "" when it can."""
+    if bench != "concurrency" or timing.ramp <= MAX_CONCURRENCY_RAMP:
+        return ""
+    return (
+        f"concurrency level {level:g} needs a ramp of {timing.ramp} s, more than "
+        f"{MAX_CONCURRENCY_RAMP} s: fps-agent run resets the client sessions that are open "
+        f"CLIENT_GRACE ({CLIENT_GRACE} s) after the load phases, and its last sessions "
+        "would be among them"
+    )
 
 
 def server_linger() -> int:

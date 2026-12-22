@@ -63,6 +63,10 @@ STACK_TOTALS = (
 # the low seconds in a row that make an overload event (QA-06 round 5, TRN-41).
 LOW_SHARE = 0.90
 LOW_RUN = 3
+# The held reading of a concurrency level (QA-14): the share of the level that the
+# server side must hold, and the seconds of the steady phase that are not read.
+HELD_SHARE = 0.999
+HELD_SKIP = 2.0
 
 
 @dataclass
@@ -526,3 +530,44 @@ def overload_check(
         "min_share": (min(r for _, r in rates) / level) if rates and level else None,
         "reason": "" if rates else "no second of the server side to check",
     }
+
+
+def held_reading(
+    server: list[Snapshot], client: list[Snapshot], level: float
+) -> dict[str, float | None]:
+    """Whether the server side held a concurrency level (QA-14).
+
+    The phases are those of the client snapshots, and the server snapshots are read by
+    their time, as in `server_seconds` (on AF_XDP both lists are the one file).
+    `held_low` is the lowest `sessions.concurrent` of the server side over the snapshots
+    of the steady phase after its first HELD_SKIP seconds (with half a second for the
+    jitter of the snapshot clock). `held_after_seconds` counts from the start of the
+    client, one snapshot interval before its first line, to the first server snapshot
+    that holds HELD_SHARE of the level. `offered_share` is the share of the level that
+    the client had started at its first snapshot of the steady phase. A figure that the
+    lines do not give is None.
+    """
+    key = ("sessions.concurrent", "server")
+    steady = [s for s in client if s.phase == "steady"]
+    low: float | None = None
+    share: float | None = None
+    after: float | None = None
+    if steady and level:
+        share = steady[0].counters.get(("sessions.attempted", "client"), 0.0) / level
+    if steady and any(key in s.gauges for s in server):
+        lo = steady[0].time + HELD_SKIP - 0.5
+        hi = steady[-1].time + 0.01
+        # A line without the gauge holds no session.
+        low = min((s.gauges.get(key, 0.0) for s in server if lo <= s.time <= hi),
+                  default=None)  # fmt: skip
+    if client:
+        start = client[0].time - 1.0
+        after = next(
+            (
+                round(s.time - start, 1)
+                for s in server
+                if s.gauges.get(key, 0.0) >= HELD_SHARE * level
+            ),
+            None,
+        )
+    return {"held_low": low, "held_after_seconds": after, "offered_share": share}
