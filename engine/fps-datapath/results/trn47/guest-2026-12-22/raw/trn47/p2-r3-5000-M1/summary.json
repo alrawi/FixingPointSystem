@@ -1,0 +1,21 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "diagnostic": {
+    "af_xdp": {
+      "lane-timer-slack-ns": "1"
+    }
+  },
+  "measured_vcpus": 16,
+  "t1_vcpus": 16,
+  "memory": [],
+  "t1_memory": null,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {},
+  "offer": [],
+  "overload": [],
+  "connect_timeouts": {},
+  "suspects": {},
+  "queues": []
+}

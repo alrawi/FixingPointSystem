@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TRN-47 part 3: how late single sleeps end and how long a woken thread waits
+// for a CPU, by class of thread, for the threads of one fps-agent process.
+//   bpftrace wake.bt PID SECONDS
+// late: now - the latest expiry the kernel accepted for the sleep (the time
+//       asked plus the slack), at the interrupt that ended it.
+// start: wake up to the switch to the thread on a CPU.
+BEGIN { @n = 0; printf("start %lld\n", nsecs(boot)); }
+tracepoint:timer:hrtimer_start /pid == $1/ {
+  @hard[args.hrtimer] = args.expires; @own[args.hrtimer] = comm;
+}
+tracepoint:timer:hrtimer_cancel /@hard[args.hrtimer]/ { delete(@hard[args.hrtimer]); delete(@own[args.hrtimer]); }
+tracepoint:timer:hrtimer_expire_entry /@hard[args.hrtimer]/ {
+  $l = args.now - @hard[args.hrtimer]; $c = @own[args.hrtimer];
+  $u = $l > 0 ? (uint64)$l / 1000 : (uint64)0;
+  @sleep_late_us[$c] = lhist($u, 0, 1500, 50); @sleeps[$c] = count();
+  if ($u >= 200) { @sleep_late200[$c] = count(); @sleep_late200_cpu[cpu] = count(); }
+  if ($u >= 500) { @sleep_late500[$c] = count(); @sec_sleep500[@n, $c] = count(); }
+  if ($u >= 900) { @sleep_late900[$c] = count(); }
+  delete(@hard[args.hrtimer]); delete(@own[args.hrtimer]);
+}
+tracepoint:sched:sched_waking /@mine[args.pid]/ { @woke[args.pid] = nsecs; }
+tracepoint:sched:sched_switch /pid == $1/ { @mine[args.prev_pid] = 1; }
+tracepoint:sched:sched_switch /@woke[args.next_pid]/ {
+  $u = (nsecs - @woke[args.next_pid]) / 1000; $c = args.next_comm;
+  @start_us[$c] = lhist($u, 0, 1500, 50); @starts[$c] = count();
+  if ($u >= 200) { @start200[$c] = count(); @start200_cpu[cpu] = count(); @start200_behind[$c, args.prev_comm, args.prev_state] = count(); }
+  if ($u >= 500) { @start500[$c] = count(); @sec_start500[@n, $c] = count(); }
+  if ($u >= 900) { @start900[$c] = count(); }
+  delete(@woke[args.next_pid]);
+}
+interval:s:1 { if (@n++ >= $2) { exit(); } }
+END { clear(@hard); clear(@own); clear(@woke); clear(@mine); clear(@n); }
