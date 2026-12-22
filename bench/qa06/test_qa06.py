@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -408,6 +409,9 @@ def make_run(
         "bench": bench, "backend": backend, "level": level, "metrics": metrics,
         "exit_code": code, "loadavg_after": [0.5, 0.4, 0.3], "cpu": {"busy_pct": 50.0, "steal_pct": 1.0},
     }  # fmt: skip
+    if bench == "concurrency":
+        # The server side holds what the client reached, and the client kept its ramp.
+        run.update(held_low=value, offered_share=1.0)
     run["passed"] = report.level_passed(bench, level, run)
     return run
 
@@ -999,7 +1003,10 @@ def test_both_namespaces_sysctls_are_read(monkeypatch: pytest.MonkeyPatch) -> No
 def test_ladders_are_the_fine_ones_and_one_worker_ladders_start_low() -> None:
     b = defs.BENCHMARKS
     assert b["session_rate"].levels == (50_000, 60_000, 70_000, 80_000, 90_000, 100_000)
-    assert b["concurrency"].levels == (20_000, 50_000, 100_000, 200_000, 400_000)
+    assert b["concurrency"].levels == (
+        *(20_000, 50_000, 100_000, 200_000, 400_000),
+        *(800_000, 1_600_000, 2_000_000),
+    )
     assert b["session_rate"].one_worker_levels == (
         5_000,
         10_000,
@@ -1044,7 +1051,7 @@ def test_repeat_runs_each_ladder_n_times_and_one_worker_rows_run_once(
     _, only = plan_for(tmp_path, "--repeat", "2", "--repeat-only", "tls")
     assert (
         sum(1 for i in only if i.bench == "tls") == 6
-        and sum(1 for i in only if i.bench == "concurrency") == 5
+        and sum(1 for i in only if i.bench == "concurrency") == 8
     )
 
 
@@ -1121,7 +1128,7 @@ def test_preset_trn31_plan_and_dry_run(
         and args.hold == (120, 120, 120, 600)
         and args.one_worker
     )
-    assert len(items) == 3 + 3 + 18 + 5 + 15 + 5 + 3 + 5
+    assert len(items) == 3 + 3 + 18 + 5 + 24 + 5 + 3 + 5
     assert sum(1 for i in items if i.series == "vcpu" and i.bench == "throughput") == 3
     explicit = qa06.parse_args([str(tmp_path), "--preset", "trn31", "--repeat", "1"])
     assert explicit.repeat == 1
@@ -1143,7 +1150,7 @@ def test_preset_trn31_plan_and_dry_run(
     )
     printed = capsys.readouterr().out
     # Four hold runs per backend, and the AF_XDP session rate ladder runs to 140,000.
-    assert "kernel: 61 levels" in printed and "af_xdp: 73 levels" in printed
+    assert "kernel: 70 levels" in printed and "af_xdp: 82 levels" in printed
     assert "expected total" in printed and "worst case" in printed
     assert "--memory-limit auto" in printed and "steady 120 s" in printed
     assert "--linger 40" in printed
@@ -3073,3 +3080,348 @@ def test_raise_fs_floor_lifts_nr_open_and_file_max(tmp_path: Path) -> None:
 
 def test_host_records_file_max() -> None:
     assert "fs.file-max" in host.SYSCTLS
+
+
+# ---- QA-14: concurrency opens at the T1 session rate and counts when held ----
+
+# The SHA-256 of the plan files at cf536857, the commit before QA-14, written by the dry
+# run of the test below in a clean checkout of that commit.
+PLANS_BEFORE_QA14 = {
+    "af_xdp/concurrency-10000.w1": "47cbfc5060b6750a65beb1f8abf33f3d41b148db4168bbca3b9a3f5cbeb9d5b7",
+    "af_xdp/concurrency-100000": "0a0dbdd6dedb88a3dfe3f72981e7ec0741980b63db97fa4aa6022320dff01ceb",
+    "af_xdp/concurrency-20000": "806c3f5a7cef818f9cc47a5f0df4773265173d1067a317032da9e9b7647ec47b",
+    "af_xdp/concurrency-20000.w1": "7e2872d47289589793647726072c838b6a3da97ef5d8248db4510aff57542d33",
+    "af_xdp/concurrency-200000": "105d714d5b683244dba0960b36b5ad5f606d225b75b5427aa7125d94f328bd38",
+    "af_xdp/concurrency-2500.w1": "71b1f3b4440c76f36de43115cefa898d74f589eda159ce24fb6712e35de24f69",
+    "af_xdp/concurrency-300000": "8e499c466182d464a05bb1e065f99606dd9294047b8a41e12b2f0f948c8d0a80",
+    "af_xdp/concurrency-40000.w1": "67ef5d5ccf3434a1fae97d59a653a6ac5ef49b7ecba3e6b47013e3c6cf59ec88",
+    "af_xdp/concurrency-5000.w1": "036e0d801261b9058c3b20d6b0208342b2d803014855350cccd10a389d94c2d8",
+    "af_xdp/concurrency-50000": "10821b5f19738a4fe36b79456597e9845b6e3595b774a7f57f0d8e82bb74d087",
+    "af_xdp/session_rate-10000.w1": "4a3e4fb6daf07fd6a5803aa7208c4c6aa73964b367ab47a6e95b3977596aa766",
+    "af_xdp/session_rate-100000.overload": "96fb9ad5e9fd92e0a2734fe6a3cfbb17f91e8dc9c19a4c9504f70cb6c094768a",
+    "af_xdp/session_rate-100000": "3484ab609ba66ba5cd9535ea7c0ad3ded136270a4b0c9d68d803e144f278c3bf",
+    "af_xdp/session_rate-100000.steady120.h2": "9295feace23505c634130369e4dabf72da3407c168afe70b80dacbf42d1f8d05",
+    "af_xdp/session_rate-100000.steady120.h3": "618bfc03bd33c4239c807b96b2f07bd4a506509f50f00a6fec868d5972939a33",
+    "af_xdp/session_rate-100000.steady120": "5ad077078017e7d7bf44e6caea4edfe202c4efe10eff020ecb363745654ecbaf",
+    "af_xdp/session_rate-100000.steady600.h4": "e8ba23d284c27911ef8158d1fea3ed8f65b8276807146f5b27ec4b94be756a59",
+    "af_xdp/session_rate-110000": "6801171430a5a25225c9500c93fbf57e24c486532ba710f6f5b65878a6215697",
+    "af_xdp/session_rate-120000": "afbf9ffa8f958ddeee07d61a7a781d604ec81958b291e49cd35fe4234ccb97e6",
+    "af_xdp/session_rate-130000": "d57797d15e9c35c4103e361aeba9ae24b31eb1b2b1cfd9774fd4d4f0a33a83c7",
+    "af_xdp/session_rate-140000": "24716f26cbf4cb20a13e43a0f328654ca90c6714668182cdf344c50f6965dffa",
+    "af_xdp/session_rate-15000.w1": "a86c85d87a037a2b4bdf2895c643fa84b96ce9226f4c1c8b6072063815b13b5d",
+    "af_xdp/session_rate-20000.w1": "0dd56bbc130aba89b12f6ac34f501a4bb045c17f1c228c631730492fe17f921d",
+    "af_xdp/session_rate-25000.w1": "6f2210961d198e4090a3c290957f081b389b641d74e269352b0f95f9b97ea621",
+    "af_xdp/session_rate-5000.w1": "cfac8651e0c901438da513fea59df2e19b04538b0424a66ac340f7240e16478b",
+    "af_xdp/session_rate-50000": "682354bdddc807426b354e9e860c2530d32620e7b4d4374bb31fcaf5680a67b8",
+    "af_xdp/session_rate-60000": "e3363ff9ca6580d37116c72855906d5e392a946399b9f26509bef9489726e506",
+    "af_xdp/session_rate-70000": "f4fb457f77aebbe8cb2fb3b780cd70a28c99d50422fd8e9612d6ddd780ae7216",
+    "af_xdp/session_rate-80000": "59e5c626e6e45fd449237a90dcc3b77ec8a673a587ac129768e48d1aaed9b502",
+    "af_xdp/session_rate-90000": "3e614c70844e125d84e3b8aac21e0d4648efa2a01fc000853bec81a2a31cce1a",
+    "af_xdp/throughput-16": "d9269bf3f15c545e5649aacb5ea69a1106291e67c76e813a2efe0bf42e7ba7eb",
+    "af_xdp/throughput-16.w1": "f1cf74d38189da0db84a1883b8a90745e869beb56df1a89a2d2f0f6c4b57299f",
+    "af_xdp/throughput-256": "e53f32fd77ee5ba3edc980557f9171a9611219455e9959abffbfc5282c91c6bf",
+    "af_xdp/throughput-4.w1": "281f8888a201ebb4a3f20584299bd4469903b7dd66b2b7d1a00c78b7210e9357",
+    "af_xdp/throughput-64": "9c1b37ef40fa08d27cf3f4e63725a96952e9ae905d274b36b7cf758cb3e50a88",
+    "af_xdp/throughput-64.w1": "9e158574e6c885f4bd5173eaf918a1438eb7b368814f0c790425f98440d5f984",
+    "af_xdp/tls-1000.w1": "91f6d6ebd5422f11a366b5e2ee3d673c3f9a71b9934a7c7f31c7e03192b3933c",
+    "af_xdp/tls-10000": "880c1dcdcad3aea273f61cbd3da06b6ad28b425940ff32f753085c89e477cb4b",
+    "af_xdp/tls-1500.w1": "e6cb8e69f08da73e4c76fcba02c0598f69f9db05727fe03c3a5abd48781f0a6a",
+    "af_xdp/tls-19000": "7ce8a057aac8e6a94376c408974996c2455e2fca1324ad274a6e479963d90c35",
+    "af_xdp/tls-2000.w1": "f7944f947da2f0cb317afb8e7c3ef91e35274a0e9aa31152f172ab456f25e15e",
+    "af_xdp/tls-2500": "7c09b00b378ee3c5f32d7bdb6735afdb172a58d795a7ac4124cda091ae70cead",
+    "af_xdp/tls-2500.w1": "9ca9ec0d2d2e3fa93ed757ea7d6c8272d45b9d8d543f1141dc6a93a59df67ac1",
+    "af_xdp/tls-3000.w1": "157aad697fea4a647326b5e413022c26b1aa4f05987af3032c61776afd448a72",
+    "kernel/concurrency-10000.w1": "2fab2494d9cbd55c22debc3b68b18ecad79c42a5c6b775c4cda0bfb037f0d80e",
+    "kernel/concurrency-100000": "4776c89f526428eba5997a017325fb83e5f856552fb4082aa52fbb26dbe41eac",
+    "kernel/concurrency-20000": "75bdf43c1bed9e28963151ec410adf019fa577036f73ab9c1992c1742108bb57",
+    "kernel/concurrency-20000.w1": "1b3634b306809db8fb6298b2895cd9ab7e229a1bcf38aeeeb54ca2934568f920",
+    "kernel/concurrency-200000": "1b7602d49278105508f6a32566621146ea6943266f252811356544e83e59ce7b",
+    "kernel/concurrency-2500.w1": "25afafc69c8de7803ebc5202b88574aa3b81bd02dfaed3b2e20159fcba9c0add",
+    "kernel/concurrency-300000": "2d76dc20c23b6fbf1b518cd279d3c017b197c9ed5baf4dc78481d06a83153758",
+    "kernel/concurrency-40000.w1": "86224b29bb2c47d42a7dc201d4a939ab7295c9e57894b739840c5135049440b1",
+    "kernel/concurrency-5000.w1": "b031b4cd39361373dfbb44937beb641402acfcd193819dd8081ca02e2cd07845",
+    "kernel/concurrency-50000": "f4031abfebb608fb85f533cb2220ef914c6e94214b3e87352e0b8c0ed5e6754e",
+    "kernel/session_rate-10000.w1": "d4aa0a526e90adef6e586b961632dc106ab4d375d41eb74a03552229bfa1d036",
+    "kernel/session_rate-100000.overload": "83df0b98bd7c2618706742e7066f7650bb35603dc204961dc8ec6c9a58d4c76d",
+    "kernel/session_rate-100000": "962ba1b27b320e9a9f7808a9e60b50c7358ce5fcca544cbd5515256419851149",
+    "kernel/session_rate-100000.steady120.h2": "46b0e709875b858b13701297d0411e35cdfd62bc1efe2e24372ac5f704aa49c5",
+    "kernel/session_rate-100000.steady120.h3": "27350f2b6da0ef320ff566379b6e54bf088bca42f0899eb76eadcbce5c59ee67",
+    "kernel/session_rate-100000.steady120": "c716370f57ddd72bc800edaae3763d978816bf25affc93df1f8b19a55b08a778",
+    "kernel/session_rate-100000.steady600.h4": "c8dab877b9e7a933d6fc59f876667be6d9cb6e07b21daf6b1e356496cc1aa9dd",
+    "kernel/session_rate-15000.w1": "abf80eae6e8f1d169a6f46f1ab998a5c34a3d239f8f6b6ea7c57b85d48e953bd",
+    "kernel/session_rate-20000.w1": "a414b42684ad7576ed46884e5bbc4ac328fb0b800429d6c5650b2260a0653d34",
+    "kernel/session_rate-25000.w1": "d2b573eeca72a3dda2cbcbddbf900b3187eab6411623d80c81ac47b5d03ba7f6",
+    "kernel/session_rate-5000.w1": "41bade10e7acf1b23241d482660c7090cf3272ec04c0f1895b595182ac23bf71",
+    "kernel/session_rate-50000": "497e06b9e31d48ba5295f1d294fe2e97e7f8725f840e204ee88c04e5933592d2",
+    "kernel/session_rate-60000": "1ca419f883eb90dfc70945d3fc8549adede39ede214b61725be3925a264a5413",
+    "kernel/session_rate-70000": "b9fe22bed75125a3f2836e96ebf7c8320140706ae656bf1a4604e64e9e77a742",
+    "kernel/session_rate-80000": "552cc22675e480541d184f29e6467246657d49f322a81800bf34e7ffdd970eaa",
+    "kernel/session_rate-90000": "9fc6ecd9259e9d8f8a5fc2dd8772a71733a73f3801bd61751d4d4cda6b3d94e8",
+    "kernel/throughput-16": "0dc81c0d2ea3cc038ce0a0aa40c914592b5a2c499929f4e2127dad6e662fb648",
+    "kernel/throughput-16.w1": "40ce2776067ff20ec3f816dc44cec6527f77da5d3c2bc24f1b5d1aae838e1ea1",
+    "kernel/throughput-256": "5e7ac52635c4a2f8b90d20099509fdd8a06ab0ec9cfc1d4d3cc8e04f3231fa26",
+    "kernel/throughput-4.w1": "5005728963a625997c260f683b289a1381dde8de5f27e151990629cb73f7c91b",
+    "kernel/throughput-64": "a37c99e505cf8aad4293c70a7b0ac15c384f7c2d3356f8aeab2a0169bf001e31",
+    "kernel/throughput-64.w1": "8630cd24bd00add138ed567cf6afaf88a95fef5a091ead01c97320755e8aeba1",
+    "kernel/tls-1000.w1": "852962db81003c89bd10ce1ac358a908050a26b4c2d801a6f9c09e0070da5880",
+    "kernel/tls-10000": "504d156ca2bb719c9b919ec6df4517ecbbf0ad522382a1398d973130e2cc1624",
+    "kernel/tls-1500.w1": "606820489573426b0097d46054fd301609a3c7e8d94db66933871299adb60787",
+    "kernel/tls-19000": "0da20dc371911b50164aba5275703ee93b2f53e66ca74d1d1423fcd6388cc17f",
+    "kernel/tls-2000.w1": "42faec485db2dcf677adfa2c0bf6e4784431d866b63d808d0baf309570cffd85",
+    "kernel/tls-2500": "0ed3017d8cc0fad75e3dad9b48e8e924ca58cab3f459bce4dd58a2a7e4997e5d",
+    "kernel/tls-2500.w1": "24d84698b1f3eac6b9f64c777f69fd37246ea9cd79dc1c09361856047bbdaa10",
+    "kernel/tls-3000.w1": "4f80f88191391edeabf341ca88c8a7e725c2c3a9c3885e5c89c9549dca19c581",
+}
+
+
+def test_the_plans_of_everything_else_are_the_same_bytes_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A plan puts worker i on vCPU i modulo the count, so the count is fixed.
+    monkeypatch.setattr(host, "vcpus", lambda: 16)
+    out = tmp_path / "plans"
+    code = qa06.main([
+        str(out), "--preset", "trn31", "--repeat", "1", "--dry-run", "--workers", "16",
+        "--client-if", "enp8s0np0", "--server-if", "enp9s0np1", "--agent", "/nonexistent",
+        "--levels", "concurrency=20000,50000,100000,200000,300000",
+        "--sustain-level", "100000", "--overload-step",
+    ])  # fmt: skip
+    assert code == 0
+    found = {
+        p.relative_to(out).as_posix().removesuffix(".plan.json"): hashlib.sha256(
+            p.read_bytes()
+        ).hexdigest()
+        for p in out.glob("*/*.plan.json")
+    }
+    assert found == PLANS_BEFORE_QA14
+
+
+@pytest.mark.parametrize(
+    ("level", "ramp"),
+    [(300_000, 3), (400_000, 4), (484_000, 5), (1_000_000, 10), (2_000_000, 20),
+     (2_200_000, 22), (2_800_000, 28)],
+)  # fmt: skip
+def test_a_concurrency_level_ramps_at_the_open_rate(
+    tmp_path: Path, level: int, ramp: int
+) -> None:
+    assert defs.CONCURRENCY_OPEN_RATE == 100_000
+    assert defs.CONCURRENCY_OPEN_RATE_SOURCE == defs.T1_SOURCE
+    args, items = plan_for(
+        tmp_path, "--benchmarks", "concurrency", "--levels", f"concurrency={level}"
+    )
+    (item,) = items
+    assert item.timing == defs.Timing(ramp, 10, 2)
+    plan = defs.build_plan(
+        defs.BENCHMARKS["concurrency"], level, "af_xdp", "a", "b", 16, 16, item.timing
+    )
+    assert plan["load"]["phases"][0]["duration"] == f"{ramp}s"
+    assert plan["mix"][0]["params"]["hold_ms"] == (ramp + 10) * 1000
+    assert qa06.estimate(args, "af_xdp", item)[0] == 4 + ramp + 12 + 2
+
+
+def test_other_benchmarks_and_the_one_worker_rows_keep_their_ramp(
+    tmp_path: Path,
+) -> None:
+    _, items = plan_for(
+        tmp_path, "--preset", "trn31", "--concurrency-open-rate", "100000"
+    )
+    for item in items:
+        if item.bench != "concurrency" or item.series == "one_worker":
+            assert item.timing.ramp == 3, item
+    _, fixed = plan_for(tmp_path, "--preset", "trn31", "--concurrency-open-rate", "0")
+    assert {item.timing.ramp for item in fixed} == {3}
+
+
+def test_a_concurrency_ramp_above_28_s_is_refused_and_ends_an_extension(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused = ["--benchmarks", "concurrency", "--levels", "concurrency=2900000"]
+    with pytest.raises(SystemExit, match="CLIENT_GRACE"):
+        plan_for(tmp_path, *refused)
+    for extra in ([], ["--dry-run"]):
+        with pytest.raises(SystemExit, match="CLIENT_GRACE"):
+            qa06.main([str(tmp_path / "o"), "--agent", str(write_fake_agent(tmp_path)),
+                       "--no-net", *refused, *extra])  # fmt: skip
+    assert not list((tmp_path / "o").rglob("*.log"))
+    args = qa06.parse_args([str(tmp_path)])
+    top = 2_662_000.0  # the next rung is 2,928,200
+    runs = [make_run("concurrency", top, "kernel", top)]
+    counts: dict[tuple[str, str], int] = {}
+    targets = {("vcpu", "concurrency")}
+    assert qa06.extension_items(args, runs, targets, 16, defs.Timing(), counts) == []
+    assert "is not extended" in capsys.readouterr().out
+    assert report.best_levels("concurrency", runs)["top_of_ladder"] is True
+    below = [make_run("concurrency", 2_000_000.0, "kernel", 2_000_000.0)]
+    (item,) = qa06.extension_items(args, below, targets, 16, defs.Timing(), {})
+    assert item.level == 2_200_000 and item.timing.ramp == 22
+
+
+def held_lines(
+    level: int, client: float = 1.0, server: float = 1.0, started: float = 1.0
+) -> dict[str, str]:
+    """The snapshot lines of both sides of a level with 3 s of ramp and 10 s steady.
+
+    `client` and `server` are the shares of the level that each gauge holds through the
+    steady phase, and `started` the share that the client had started at its first
+    steady snapshot.
+    """
+    out = {}
+    for side in ("client", "server"):
+        rows = []
+        for t in range(1, 15):
+            phase = "ramp_up" if t < 3 else ("steady" if t < 13 else "drain")
+            share = t / 3 if t < 3 else (client if side == "client" else server)
+            begun = t / 3 if t < 3 else (started if t == 3 else 1.0)
+            counters: list[dict[str, Any]] = [
+                {"metric": "sessions.concurrent", "labels": {"side": side},
+                 "gauge": level * share},
+            ]  # fmt: skip
+            if side == "client":
+                counters.append(
+                    {"metric": "sessions.attempted", "labels": {"side": side},
+                     "count": str(int(level * begun))}
+                )  # fmt: skip
+            rows.append(
+                json.dumps({"sequence": str(t), "time": f"2026-12-22T10:00:{t:02d}Z",
+                            "phase": phase, "counters": counters})
+            )  # fmt: skip
+        out[side] = "\n".join(rows) + "\n"
+    out["both"] = "".join(
+        json.dumps({**json.loads(a), "counters": json.loads(a)["counters"] + json.loads(b)["counters"]}) + "\n"
+        for a, b in zip(out["client"].splitlines(), out["server"].splitlines(), strict=True)
+    )  # fmt: skip
+    return out
+
+
+def run_held(tmp_path: Path, lines: dict[str, str], *extra: str) -> dict[str, Any]:
+    """A run of the concurrency level 1000 of both backends with an agent that writes `lines`."""
+    conf = tmp_path / "lines.json"
+    conf.write_text(json.dumps(lines), encoding="utf-8")
+    agent = tmp_path / "held-agent"
+    agent.write_text(
+        "#!/usr/bin/env python3\nimport json, sys\n"
+        "side = sys.argv[sys.argv.index('--side') + 1]\n"
+        f"sys.stdout.write(json.load(open({str(conf)!r}))[side])\n",
+        encoding="utf-8",
+    )
+    agent.chmod(agent.stat().st_mode | stat.S_IXUSR)
+    out = tmp_path / "out"
+    qa06.main([str(out), "--agent", str(agent), "--no-net", "--workers", "2", "--benchmarks",
+               "concurrency", "--levels", "concurrency=1000", "--max-extensions", "0", *extra])  # fmt: skip
+    return {
+        b: json.loads((out / f"{b}.json").read_text(encoding="utf-8"))
+        for b in ("kernel", "af_xdp")
+    }
+
+
+@pytest.mark.parametrize(
+    ("shares", "held_low", "started", "passed", "offer_bound"),
+    [
+        ({}, 1000, 1.0, True, False),
+        ({"server": 0.97}, 970, 1.0, False, False),
+        # At a ramp of 3 s the ramp asked two thirds of the level one line earlier.
+        ({"started": 0.60}, 1000, 0.60, False, True),
+        ({"started": 0.94}, 1000, 0.94, True, False),
+    ],
+)
+def test_a_concurrency_level_counts_only_when_the_server_side_holds_it(
+    tmp_path: Path,
+    shares: dict[str, float],
+    held_low: int,
+    started: float,
+    passed: bool,
+    offer_bound: bool,
+) -> None:
+    docs = run_held(tmp_path, held_lines(1000, **shares))
+    for backend, doc in docs.items():
+        (run,) = doc["runs"]
+        assert run["metrics"]["peak_concurrent"] == 1000, backend
+        assert run["passed"] is passed, backend
+        assert run["held_low"] == pytest.approx(held_low)
+        assert run["offered_share"] == pytest.approx(started)
+        assert run["offer_bound"] is offer_bound
+        assert run["ramp"] == 3 and run["open_rate"] == 100_000
+        assert doc["diagnostic"] is False and run["diagnostic"] is False
+    assert docs["kernel"]["runs"][0]["held_after_seconds"] == (
+        None if shares.get("server") else 3.0
+    )
+    text = (tmp_path / "out" / "summary.md").read_text(encoding="utf-8")
+    assert "## Concurrency: opening and holding" in text
+    assert "opens at 100,000 sessions a second" in text
+    assert ("(offer bound)" in text) is offer_bound
+    assert "Concurrency levels stop below the 2,000,000 target" in text
+
+
+def test_the_held_reading_skips_the_first_2_s_of_the_steady_phase() -> None:
+    lines = held_lines(1000)
+    # The lines at 3 s and 4 s are short of the level, the line at 5 s is read.
+    for t, gauge, low in ((4, 500, 1000), (5, 998, 998)):
+        rows = [json.loads(x) for x in lines["server"].splitlines()]
+        rows[t - 1]["counters"][0]["gauge"] = gauge
+        server = parse.parse_snapshots("\n".join(json.dumps(r) for r in rows))
+        client = parse.parse_snapshots(lines["client"])
+        assert parse.held_reading(server, client, 1000)["held_low"] == low
+    run = make_run("concurrency", 1000, "kernel", 1000)
+    for held, passed in ((999, True), (998.9, False), (None, False)):
+        assert (
+            report.level_passed("concurrency", 1000, {**run, "held_low": held})
+            is passed
+        )
+    assert parse.held_reading([], [], 1000) == {
+        "held_low": None,
+        "held_after_seconds": None,
+        "offered_share": None,
+    }
+
+
+def test_another_open_rate_marks_the_run_diagnostic(tmp_path: Path) -> None:
+    docs = run_held(tmp_path, held_lines(1000), "--concurrency-open-rate", "0")
+    for doc in docs.values():
+        assert doc["diagnostic"] is True and doc["runs"][0]["diagnostic"] is True
+        assert doc["runs"][0]["open_rate"] == 0
+        assert doc["options"]["concurrency_open_rate"] == 0
+    out = tmp_path / "out"
+    summ = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summ["rows"] == [] and len(summ["concurrency"]) == 2
+    text = (out / "summary.md").read_text(encoding="utf-8")
+    assert text.startswith("DIAGNOSTIC RUN, NOT A RESULT: --concurrency-open-rate 0\n")
+    assert publish.main([str(out), str(tmp_path / "pub")]) != 0
+
+
+def test_the_stop_below_the_target_sentence_needs_levels_below_it() -> None:
+    sentence = "Concurrency levels stop below"
+    for level, printed in ((400_000.0, True), (2_000_000.0, False)):
+        runs = [make_run("concurrency", level, "kernel", level)]
+        docs = {"kernel": report.result_document("kernel", fake_host(), runs, "t", "t")}
+        assert (
+            sentence in report.render_markdown(docs, report.summary(docs))
+        ) is printed
+
+
+def test_refine_refuses_a_first_pass_that_ramped_a_level_otherwise(
+    tmp_path: Path,
+) -> None:
+    prev = tmp_path / "pass1"
+    prev.mkdir()
+    runs = [make_run("concurrency", 440_000, "kernel", 440_000)]
+    doc = report.result_document("kernel", fake_host(), runs, "t", "t", {})
+    (prev / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="ramped for 3 s"):
+        qa06.main([
+            str(tmp_path / "o"), "--refine", str(prev), "--backends", "kernel",
+            "--dry-run",
+        ])  # fmt: skip
+
+
+def test_refine_refuses_a_first_pass_without_a_held_reading(tmp_path: Path) -> None:
+    prev = tmp_path / "pass1"
+    prev.mkdir()
+    run = make_run("concurrency", 50_000, "kernel", 50_000)
+    del run["held_low"]
+    doc = report.result_document("kernel", fake_host(), [run], "t", "t", {})
+    (prev / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="no held reading"):
+        qa06.main([
+            str(tmp_path / "o"), "--refine", str(prev), "--backends", "kernel",
+            "--dry-run",
+        ])  # fmt: skip
