@@ -54,7 +54,7 @@ done
 
 mkdir -p "$out"
 [[ ! -e $out/t1.done && ! -e $out/t1 ]] || die "$out holds an earlier t1 run, give a new directory"
-# shellcheck disable=SC2329 # the trap below calls it
+# shellcheck disable=SC2317,SC2329 # the trap below calls it
 done_marker() {
   local rc=$?
   echo "$rc" >"$out/t1.done"
