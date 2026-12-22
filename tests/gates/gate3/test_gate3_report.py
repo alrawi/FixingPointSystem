@@ -162,6 +162,21 @@ def test_report_names_the_accelerator_and_what_was_not_booted(passing: Path) -> 
     assert g.NOT_BOOTED in text
 
 
+def test_report_says_what_equal_final_counters_do_not_show(passing: Path) -> None:
+    run(passing)
+    text = (passing / "report.md").read_text(encoding="utf-8")
+    assert g.OWN_SLICES in text
+    assert g.EQUAL_FINALS in text
+    path = passing / "multiagent" / "agents" / "gate3-b.final.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["counters"].append({"metric": "tcp.retransmits", "labels": {}, "count": 1})
+    write(path, doc)
+    assert run(passing) == (0, set())
+    text = (passing / "report.md").read_text(encoding="utf-8")
+    assert g.OWN_SLICES in text
+    assert g.EQUAL_FINALS not in text
+
+
 @pytest.mark.parametrize(
     ("stage", "check"),
     [

@@ -45,6 +45,8 @@ tests/gates/gate3/prove-failure.sh [--only STAGE] OUT
 
 The final counters come from the agents: the stage records the plain gRPC traffic to the controller, and `agent_finals.py` decodes the last snapshot that each agent sent. The controller's own sums are therefore not compared with themselves.
 
+Each agent runs both sides of its own slices inside its namespace. No session crosses from one agent to another, and no device under test is between them. The stage shows that one run splits over three real agents and that their counters add up. The agents of a run draw from the same random streams, so on equal shares they send equal final counters, and then the sums do not tell the sum of three agents from three times one agent. The report says so when it happens, and the captures count the sessions of each agent on their own.
+
 **images.** `image/convert.sh` writes raw, vhdx, vhd, and ova from the qcow2 of `image/build.sh`. The checks: `SHA256SUMS` lists all four and verifies, and the all in one role boots with `image/boot-test.sh --run` from the qcow2 and from each of the four (the vmdk of the ova), each through a qcow2 overlay whose backing file is the disk in its own format, with every check of the boot test and a completed, passed run inside the VM. The report names the accelerator. No format was booted on Hyper-V, VMware, or Azure.
 
 **ui.** `npm run e2e:controller` of UI-07 with the JSON reporter. The checks: every test that `playwright --list` names at the commit ran and passed, none was skipped, and the project was Chromium with retries 0.

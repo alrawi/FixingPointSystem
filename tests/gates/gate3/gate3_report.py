@@ -60,6 +60,17 @@ BACKING = {
     "ova": "vmdk",
 }
 NOT_BOOTED = "No format was booted on Hyper-V, VMware, or Azure."
+OWN_SLICES = (
+    "Each agent runs both sides of its own slices inside its namespace. No session "
+    "crosses from one agent to another, and no device under test is between them. The "
+    "stage shows that one run splits over three real agents and that their counters "
+    "add up."
+)
+EQUAL_FINALS = (
+    "The agents sent the same final counters, so these sums do not tell the sum of "
+    "three agents from three times one agent. The captures count the sessions of each "
+    "agent on their own."
+)
 
 
 class GateInputError(Exception):
@@ -269,7 +280,17 @@ def multiagent_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
             "each capture holds addresses, and no two captures share one",
         )
     )
-    return checks, {"context": context, "totals": totals, "captured": captured}
+    counters = [
+        sorted(json.dumps(c, sort_keys=True) for c in doc.get("counters", []))
+        for doc in finals.values()
+    ]
+    equal = len(counters) > 1 and all(c == counters[0] for c in counters)
+    return checks, {
+        "context": context,
+        "totals": totals,
+        "captured": captured,
+        "equal_final_counters": equal,
+    }
 
 
 # Stage images.
@@ -538,6 +559,10 @@ def render(
         )
         found = facts.get(stage) or {}
         context = found.get("context") or {}
+        if stage == "multiagent" and context:
+            lines += ["", OWN_SLICES]
+            if found.get("equal_final_counters"):
+                lines += ["", EQUAL_FINALS]
         if stage == "images" and context:
             lines += [
                 "",
