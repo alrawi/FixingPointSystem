@@ -1,6 +1,6 @@
 # TRN-44: main against the slack flag with no flag (M, P) and slack 0 against 1 (P, S), on the guest, 2026-12-20
 
-**Provisional until the raw files land.** The package returned to the vetting agent under acceptance 3 (M outside the range of P at two levels by one and two histogram buckets); the vetting found no difference, and TRN-44 closes when the raw files land (log 2026-12-20T2030). The raw files are on the guest; `SHA256SUMS` will hold the SHA-256 of every raw file as written (the SHA-256 of that list is `1d932ec13e80930c818a40a2184b77d5c8ee3adb7f555f1f666d900c51b20adc`).
+The package returned to the vetting agent under acceptance 3 (M outside the range of P at two levels by one and two histogram buckets); the vetting found no difference (log 2026-12-20T2030). The raw files are under `raw/trn44/` (MAC addresses replaced by `<removed>`, which changes 87 of the 523 files; jsonl gzipped), with `raw/SHA256SUMS` (the SHA-256 of every file as the runs wrote it; the SHA-256 of that list is `1d932ec13e80930c818a40a2184b77d5c8ee3adb7f555f1f666d900c51b20adc`), `raw/analyze.out` and `raw/counts.out`.
 
 ## Session
 
