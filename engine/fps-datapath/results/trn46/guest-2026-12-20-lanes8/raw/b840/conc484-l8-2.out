@@ -1,0 +1,8 @@
+qa06: af_xdp vcpu concurrency-484000
+qa06:   exit {'both': 1} passed False achieved 484000.0 failed_ratio 0.24182613381455442 
+DIAGNOSTIC RUN, NOT A RESULT: agent flags lanes=8
+
+# QA-06 benchmark summary
+
+No level of a diagnostic run is compared.
+

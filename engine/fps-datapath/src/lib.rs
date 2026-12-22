@@ -45,7 +45,9 @@
 //! [`Datapath::listen`] returns a [`Listener`] whose `accept` gives the
 //! sessions that arrived at any server host of the datapath, each with its
 //! peer address, as `KernelListener::accept` does. Dropping the listener
-//! frees the port.
+//! frees the port. [`Datapath::listen_sink`] is the form with no accept task
+//! (TRN-46): the thread of each lane offers its accepted sessions to a
+//! [`AcceptSink`] in its own pass.
 //!
 //! # UDP
 //!
@@ -129,8 +131,8 @@ use fps_tcp_own::clock::{Clock, MonotonicClock};
 use fps_tcp_own::host::HostCounters;
 use fps_tcp_own::net::Station;
 pub use fps_tcp_own::{
-    monotonic_us, LockBook, LockCaller, LockMax, LockStats, SendStats, HOLD_BUCKETS, LOCK_CALLERS,
-    LOCK_CALLER_ALL,
+    monotonic_us, AcceptPermit, AcceptSink, LockBook, LockCaller, LockMax, LockStats, Reserve,
+    SendStats, HOLD_BUCKETS, LOCK_CALLERS, LOCK_CALLER_ALL,
 };
 use fps_tcp_own::{
     Blocks, HostSlice, LeaseBoard, Leases, OwnConfig, OwnSession, OwnStack, OwnState, OwnStats,
@@ -960,6 +962,50 @@ impl Datapath {
         Ok(listener)
     }
 
+    /// Starts listening on `port` at every server host of every lane with a
+    /// sink, and no accept task (TRN-46).
+    ///
+    /// The thread of each lane, in its pass and with no second thread, offers
+    /// every connection of the port that finished its handshake to `sink`
+    /// with its local and its peer address: [`AcceptSink::reserve`] answers
+    /// whether the sink has room for a connection of that host, and the pass
+    /// delivers the session through the permit after it let go of the lock of
+    /// the stack. A connection that the sink has no room for stays in the
+    /// accept queue of its lane, counts in its backlog, and is offered again
+    /// in a later pass; the connections of the other hosts of the lane do not
+    /// wait for it, and a lane that holds only such connections stays idle.
+    /// The call needs no Tokio runtime.
+    ///
+    /// Dropping the [`SinkListener`] stops the listening on every lane and
+    /// frees the port, as dropping a [`Listener`] does: the connections that
+    /// were not handed over are reset (TRN-33), and sessions that were handed
+    /// over keep running.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DatapathError::Stack`] when a lane already listens on the
+    /// port. The lanes that started before the failure stop listening again.
+    pub fn listen_sink(
+        &self,
+        port: u16,
+        sink: Arc<dyn AcceptSink>,
+    ) -> Result<SinkListener, DatapathError> {
+        let mut listener = SinkListener {
+            port,
+            stacks: Vec::with_capacity(self.lanes.len()),
+        };
+        for lane in self.lanes.iter() {
+            lane.stack
+                .listen_sink(port, Arc::clone(&sink))
+                .map_err(|source| DatapathError::Stack {
+                    op: "listen",
+                    source,
+                })?;
+            listener.stacks.push(lane.stack.clone());
+        }
+        Ok(listener)
+    }
+
     /// Starts listening for UDP on `port` at every server host of every
     /// lane. The listener gives a session for each peer that sends to the
     /// port, whatever the lane and the host, as [`Datapath::listen`] does
@@ -1434,6 +1480,38 @@ impl Connector {
                 op: "connect_udp",
                 source,
             })
+    }
+}
+
+/// The port of a [`Datapath::listen_sink`] call. Dropping it stops the
+/// listening on every lane.
+pub struct SinkListener {
+    port: u16,
+    stacks: Vec<OwnStack>,
+}
+
+impl std::fmt::Debug for SinkListener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SinkListener")
+            .field("port", &self.port)
+            .field("lanes", &self.stacks.len())
+            .finish()
+    }
+}
+
+impl SinkListener {
+    /// The port that the listener serves.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for SinkListener {
+    fn drop(&mut self) {
+        for stack in &self.stacks {
+            stack.unlisten(self.port);
+        }
     }
 }
 

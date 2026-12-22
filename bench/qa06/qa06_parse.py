@@ -49,9 +49,16 @@ STACK = re.compile(r"fps-agent: stack second (?P<rest>.*)")
 STACK_PAIR = re.compile(r"([a-z][a-z0-9_]*) (-?\d+(?:\.\d+)?)")
 # Keys of the stack second line that are totals since the start (run.rs, transport.rs):
 # the SYNs that the server host dropped at a full backlog, and the sessions that the
-# hub reset because the queue of their call was full. The largest value over the
-# lines is the count of the run.
-STACK_TOTALS = ("syn_dropped_backlog", "hub_reset_queue_full")
+# hub reset because the queue of their call was full, and (TRN-46) the sessions that
+# the lanes handed to the queue of a call and the offers that found it full. The
+# largest value over the lines is the count of the run. An agent from before TRN-46
+# prints no accept_handed and no accept_full, which leaves them out of the record.
+STACK_TOTALS = (
+    "syn_dropped_backlog",
+    "hub_reset_queue_full",
+    "accept_handed",
+    "accept_full",
+)
 # The share of the offered rate below which a second of the steady phase is low, and
 # the low seconds in a row that make an overload event (QA-06 round 5, TRN-41).
 LOW_SHARE = 0.90

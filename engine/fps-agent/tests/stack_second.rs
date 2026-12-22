@@ -474,3 +474,55 @@ fn a_flag_on_the_kernel_backend_is_refused() {
     let e = run_on_memory(&opts).expect_err("a flag on the kernel backend");
     assert!(e.to_string().contains("AF_XDP backend"), "{e}");
 }
+
+/// TRN-46: the stack second line and each `stack lock lane` line end with the
+/// sessions that the lanes handed to the calls and the sessions that waited in
+/// an accept queue for a call with room, as totals, and no field before them
+/// was renamed or moved.
+#[test]
+fn the_lines_end_with_the_sessions_handed_over_and_the_offers_at_a_full_queue() {
+    const N: usize = 2;
+    let plan = plan_json(N as u32, "BACKEND_AF_XDP");
+    let log = run_on_memory(&options("accept-figures.json", &plan)).expect("the run");
+    let lines = stack_lines(&log);
+    assert!(lines.len() >= N, "{log}");
+    for line in &lines {
+        let (_, kv) = pairs(line);
+        let tail: Vec<&str> = kv.iter().rev().take(2).map(|(k, _)| k.as_str()).collect();
+        assert_eq!(tail, ["accept_full", "accept_handed"], "{line}");
+        let at = |k: &str| kv.iter().rev().find(|(n, _)| n == k).map(|(_, v)| *v);
+        // `rss_kib` was the last field before this package: it is the one
+        // before the new two.
+        assert_eq!(kv[kv.len() - 3].0, "rss_kib", "{line}");
+        assert!(at("accept_full").is_some_and(|v| v >= 0.0));
+    }
+    let lane_lines: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("fps-agent: stack lock lane "))
+        .collect();
+    assert!(!lane_lines.is_empty());
+    for line in &lane_lines {
+        let (_, _, kv) = lane_pairs(line);
+        let tail: Vec<&str> = kv.iter().rev().take(2).map(|(k, _)| k.as_str()).collect();
+        assert_eq!(tail, ["accept_full", "accept_handed"], "{line}");
+        assert_eq!(kv[kv.len() - 3].0, "lk_pass_hold_b15", "{line}");
+    }
+    // The sessions of the run reached their calls through the lane threads.
+    let (_, last) = pairs(lines[lines.len() - 1]);
+    let handed = last
+        .iter()
+        .find(|(k, _)| k == "accept_handed")
+        .map(|(_, v)| *v)
+        .unwrap();
+    let routed = last
+        .iter()
+        .find(|(k, _)| k == "hub_routed")
+        .map(|(_, v)| *v)
+        .unwrap();
+    assert!(handed > 0.0, "{}", lines[lines.len() - 1]);
+    // A session that a lane handed over and the port parked is routed later.
+    assert!(
+        handed >= routed,
+        "every routed session was handed by a lane"
+    );
+}

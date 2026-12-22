@@ -1,0 +1,10 @@
+conc484-l8-1 exit=1
+conc484-l16-1 exit=1
+sr204974-l8-1 exit=0
+sr204974-l16-1 exit=1
+sr248018-l8-1 exit=0
+conc484-l8-2 exit=1
+conc484-l16-2 exit=1
+sr204974-l8-2 exit=0
+sr204974-l16-2 exit=0
+sr248018-l8-2 exit=0

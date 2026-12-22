@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::task::Waker;
 
 use super::cubic::AckContext;
@@ -22,6 +23,7 @@ use super::net::{
 use super::profile::OsProfile;
 use super::rack;
 use super::recovery::{self, AckView, Action, NewReno, Recovery, SlowStartEnd, TimerKind};
+use super::sink::{AcceptPermit, AcceptSink, Reserve};
 use super::wire::{self, flags, Header, Options, Style};
 use super::OwnConfig;
 
@@ -573,6 +575,46 @@ struct Listener {
     /// The connections that are not accepted yet, handshaking or queued.
     pending: usize,
     next_waiter: u64,
+    /// The consumer that the thread of the lane offers the queue to, for a
+    /// listener that has no accept task (TRN-46).
+    sink: Option<Arc<dyn AcceptSink>>,
+    /// The connections that a sink had no room for, by local host, in arrival
+    /// order. They are part of the accept queue and of the backlog.
+    held: HashMap<IpAddr, VecDeque<(u32, u32)>>,
+    /// The connections in `held`.
+    held_len: usize,
+}
+
+impl Listener {
+    /// The connections that wait for an accept, handshake done.
+    fn waiting(&self) -> usize {
+        self.queue.len() + self.held_len
+    }
+}
+
+/// A connection that a sink kept room for, which the pass delivers when it
+/// has let go of the lock of the stack (TRN-46).
+pub struct Offered {
+    permit: Box<dyn AcceptPermit>,
+    handle: (u32, u32),
+    addrs: (SocketAddr, SocketAddr),
+}
+
+impl Offered {
+    /// The handle of the connection and its two addresses (local, peer).
+    pub fn parts(self) -> (Box<dyn AcceptPermit>, (u32, u32), (SocketAddr, SocketAddr)) {
+        (self.permit, self.handle, self.addrs)
+    }
+}
+
+/// What one offer to a sink came to.
+enum Offer {
+    /// The sink kept room: the connection left the queue.
+    Taken,
+    /// The sink has no room for the host.
+    Full,
+    /// The connection is gone, or the sink refused it and it was reset.
+    Gone,
 }
 
 /// The counters of one host.
@@ -656,6 +698,14 @@ pub struct HostCounters {
     pub port_exhausted: u64,
     /// SYNs that replaced a connection in TIME-WAIT (RFC 9293) (TRN-41).
     pub time_wait_reused: u64,
+    /// Connections that a pass of the lane handed to the sink of their
+    /// listener (TRN-46), a total.
+    pub accept_handed: u64,
+    /// Connections that found the sink of their listener without room for
+    /// their host, or waited behind one that did, and stayed in the accept
+    /// queue (TRN-46). Each connection counts once, however many passes
+    /// offer it again.
+    pub accept_full: u64,
     /// Entries that the timer heaps popped without a timer to fire: the
     /// connection was gone, its generation had changed, or its timer was
     /// off or later (TRN-41).
@@ -845,6 +895,9 @@ pub struct Host {
     /// It is not a counter: [`Host::take_first_accept_queue_us`] reads it and
     /// resets it, once a second.
     first_accept_queue_us: u64,
+    /// The ports of the listeners that have a sink, so a pass without one
+    /// costs a test (TRN-46).
+    sink_ports: Vec<u16>,
 }
 
 /// The mixing function of the initial sequence number, splitmix64.
@@ -882,6 +935,7 @@ impl Host {
             },
             counters: HostCounters::default(),
             first_accept_queue_us: 0,
+            sink_ports: Vec::new(),
         }
     }
 
@@ -955,7 +1009,7 @@ impl Host {
             timer_heap: self.timers.len() as u64,
             pace_heap: self.pace_timers.len() as u64,
             backlog_pending: self.listeners.values().map(|l| l.pending as u64).sum(),
-            accept_queued: self.listeners.values().map(|l| l.queue.len() as u64).sum(),
+            accept_queued: self.listeners.values().map(|l| l.waiting() as u64).sum(),
             accept_waiters: self
                 .listeners
                 .values()
@@ -1108,6 +1162,18 @@ impl Host {
         Ok(())
     }
 
+    /// Starts listening on `port` with a sink: the pump offers every
+    /// connection that finished its handshake to `sink` (TRN-46), and there is
+    /// no accept task.
+    pub fn listen_sink(&mut self, port: u16, sink: Arc<dyn AcceptSink>) -> io::Result<()> {
+        self.listen(port)?;
+        if let Some(l) = self.listeners.get_mut(&port) {
+            l.sink = Some(sink);
+        }
+        self.sink_ports.push(port);
+        Ok(())
+    }
+
     /// Stops listening on `port`, as closing a listening socket does: the
     /// connections that wait in the backlog, handshaking or established and
     /// not accepted yet, are reset, the tasks that wait in an accept are
@@ -1119,6 +1185,7 @@ impl Host {
         let Some(listener) = self.listeners.remove(&port) else {
             return false;
         };
+        self.sink_ports.retain(|p| *p != port);
         for waker in listener.waiters.into_values() {
             waker.wake();
         }
@@ -1264,6 +1331,132 @@ impl Host {
     pub fn cancel_accept(&mut self, port: u16, ticket: u64) {
         if let Some(listener) = self.listeners.get_mut(&port) {
             listener.waiters.remove(&ticket);
+        }
+    }
+
+    /// Offers the connections that wait in the accept queues of the listeners
+    /// that have a sink to their sinks, and moves the ones that a sink kept
+    /// room for into `out` (TRN-46). The pass of the lane thread calls it with
+    /// the lock of the stack held, and delivers `out` after it let go.
+    ///
+    /// The connections that a sink had no room for are kept per local host in
+    /// arrival order. Each call asks once for each such host, with its oldest
+    /// connection, and scans no further, and then offers what arrived since.
+    /// A connection of a host that holds some goes to the back of them, so a
+    /// host's sessions stay in order. Returns the number of connections that
+    /// left the queue (handed over or reset), which is what the pass moved.
+    pub fn take_offers(&mut self, out: &mut Vec<Offered>) -> usize {
+        let mut moved = 0;
+        for n in 0..self.sink_ports.len() {
+            let Some(&port) = self.sink_ports.get(n) else {
+                break;
+            };
+            // A listener that nothing waits at stays in its map.
+            if !self
+                .listeners
+                .get(&port)
+                .is_some_and(|l| l.sink.is_some() && l.waiting() > 0)
+            {
+                continue;
+            }
+            let Some(mut l) = self.listeners.remove(&port) else {
+                continue;
+            };
+            if let Some(sink) = l.sink.take() {
+                if l.waiting() > 0 {
+                    moved += self.offer_listener(&mut l, &*sink, out);
+                }
+                l.sink = Some(sink);
+            }
+            self.listeners.insert(port, l);
+        }
+        moved
+    }
+
+    fn offer_listener(
+        &mut self,
+        l: &mut Listener,
+        sink: &dyn AcceptSink,
+        out: &mut Vec<Offered>,
+    ) -> usize {
+        let mut left = 0;
+        // The connections that waited longest: ask once for each host.
+        if l.held_len > 0 {
+            let mut gone = 0;
+            l.held.retain(|_, q| {
+                while let Some(&handle) = q.front() {
+                    let offer = match self.addrs(handle.0, handle.1) {
+                        Some((local, peer)) => self.offer(sink, handle, local, peer, out),
+                        None => Offer::Gone,
+                    };
+                    if matches!(offer, Offer::Full) {
+                        break;
+                    }
+                    q.pop_front();
+                    gone += 1;
+                }
+                !q.is_empty()
+            });
+            l.held_len -= gone;
+            l.pending = l.pending.saturating_sub(gone);
+            left += gone;
+        }
+        // What arrived since.
+        while let Some(handle) = l.queue.pop_front() {
+            let Some((local, peer)) = self.addrs(handle.0, handle.1) else {
+                // Freed already, as `accept` skips it.
+                l.pending = l.pending.saturating_sub(1);
+                left += 1;
+                continue;
+            };
+            if let Some(q) = l.held.get_mut(&local.ip()) {
+                // Behind the ones of its host that wait.
+                q.push_back(handle);
+                l.held_len += 1;
+                self.counters.accept_full += 1;
+                continue;
+            }
+            match self.offer(sink, handle, local, peer, out) {
+                Offer::Taken | Offer::Gone => {
+                    l.pending = l.pending.saturating_sub(1);
+                    left += 1;
+                }
+                Offer::Full => {
+                    l.held.entry(local.ip()).or_default().push_back(handle);
+                    l.held_len += 1;
+                    self.counters.accept_full += 1;
+                }
+            }
+        }
+        left
+    }
+
+    fn offer(
+        &mut self,
+        sink: &dyn AcceptSink,
+        handle: (u32, u32),
+        local: SocketAddr,
+        peer: SocketAddr,
+        out: &mut Vec<Offered>,
+    ) -> Offer {
+        match sink.reserve(local, peer) {
+            Reserve::Room(permit) => {
+                if let Some(conn) = self.conn(handle.0) {
+                    conn.set(O_BACKLOG, false);
+                }
+                self.counters.accept_handed += 1;
+                out.push(Offered {
+                    permit,
+                    handle,
+                    addrs: (local, peer),
+                });
+                Offer::Taken
+            }
+            Reserve::Full => Offer::Full,
+            Reserve::Refuse => {
+                self.abort(handle.0, handle.1);
+                Offer::Gone
+            }
         }
     }
 
@@ -1817,7 +2010,7 @@ impl Host {
                 let listener = conn.listener;
                 if let Some(l) = self.listeners.get_mut(&listener) {
                     l.queue.push_back((id, gen));
-                    if l.queue.len() > super::lockstat::FIRST_ACCEPT_QUEUE {
+                    if l.waiting() > super::lockstat::FIRST_ACCEPT_QUEUE {
                         super::lockstat::note_first(&mut self.first_accept_queue_us);
                     }
                     if let Some((_, waker)) = l.waiters.pop_first() {
@@ -1938,7 +2131,7 @@ impl Host {
                 let handle = (id, gen);
                 if let Some(l) = self.listeners.get_mut(&listener) {
                     l.queue.push_back(handle);
-                    if l.queue.len() > super::lockstat::FIRST_ACCEPT_QUEUE {
+                    if l.waiting() > super::lockstat::FIRST_ACCEPT_QUEUE {
                         super::lockstat::note_first(&mut self.first_accept_queue_us);
                     }
                     if let Some((_, waker)) = l.waiters.pop_first() {

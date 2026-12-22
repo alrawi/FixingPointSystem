@@ -393,3 +393,84 @@ async fn a_call_must_name_one_port_and_at_least_one_address() {
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     r.transport.shutdown();
 }
+
+/// TRN-46 (e): a server call that stalls for 200 ms under a rate that fills
+/// its queue (1,024 sessions) loses no session. The sessions that the queue
+/// has no room for wait in the accept queue of their lane, the stack's
+/// backlog holds them, and they reach the call when it takes sessions again.
+/// On the hub that reset them (bug #840) the sessions past the 1,024th failed.
+#[tokio::test(flavor = "current_thread")]
+async fn a_call_that_stalls_for_200_ms_under_a_full_queue_loses_no_session() {
+    tokio::task::LocalSet::new()
+        .run_until(a_stalled_call_loses_no_session())
+        .await;
+}
+
+async fn a_stalled_call_loses_no_session() {
+    const SESSIONS: usize = 2_500;
+    let r = rig();
+    let t = &r.transport;
+    let mut call = t.listen(&[at(r.servers[0], 8090)]).expect("listen");
+    // The clients dial at once, so the call's queue fills while it takes none.
+    let mut dials = Vec::new();
+    for i in 0..SESSIONS {
+        let (t, source) = (t.clone(), r.clients[i % r.clients.len()]);
+        let to = at(r.servers[0], 8090);
+        dials.push(tokio::task::spawn_local(async move {
+            t.connect(source, to).await
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut clients = Vec::new();
+    let mut failed_connects = 0;
+    for d in dials {
+        match within("connect", d).await.expect("the task") {
+            Ok(c) => clients.push(c),
+            Err(_) => failed_connects += 1,
+        }
+    }
+    assert_eq!(failed_connects, 0, "no connect failed");
+    // The call takes sessions again: all of them arrive, and each carries a byte.
+    let mut servers = Vec::new();
+    for n in 0..SESSIONS {
+        let s = within("accept", call.accept())
+            .await
+            .unwrap_or_else(|e| panic!("accept {n}: {e}"));
+        servers.push(s);
+    }
+    let mut failed = 0;
+    for (n, (c, s)) in clients.iter_mut().zip(servers.iter_mut()).enumerate() {
+        let mut buf = [0u8; 1];
+        let ok = async {
+            c.write_all(&[7]).await?;
+            s.read_exact(&mut buf).await
+        };
+        match within("one byte", ok).await {
+            Ok(_) if buf == [7] => {}
+            other => {
+                failed += 1;
+                eprintln!("session {n}: {other:?}");
+            }
+        }
+    }
+    assert_eq!(failed, 0, "no session failed");
+    let hub = t.take_hub_figures();
+    assert_eq!(hub.reset_queue_full, 0, "{hub:?}");
+    assert_eq!(hub.reset_no_call, 0, "{hub:?}");
+    assert_eq!(hub.routed, SESSIONS as u64, "{hub:?}");
+    let lanes = r.datapath.stats();
+    let full: u64 = lanes.iter().map(|l| l.server_host.accept_full).sum();
+    let handed: u64 = lanes.iter().map(|l| l.server_host.accept_handed).sum();
+    assert!(
+        full >= (SESSIONS - 1024) as u64,
+        "the queue was full: {full}"
+    );
+    assert_eq!(handed, SESSIONS as u64);
+    assert_eq!(
+        lanes.iter().map(|l| l.server_host.resets_sent).sum::<u64>(),
+        0,
+        "the stack reset nothing"
+    );
+    drop((clients, servers, call));
+    r.transport.shutdown();
+}

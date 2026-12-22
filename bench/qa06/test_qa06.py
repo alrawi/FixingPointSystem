@@ -2616,6 +2616,34 @@ def test_a_syn_dropped_at_a_full_backlog_marks_an_af_xdp_run_not_held() -> None:
     assert report.hold_row(resets)["hub_reset_queue_full"] == 9
 
 
+def test_the_accept_figures_of_the_lanes_are_parsed_and_listed_in_the_hold_table() -> (
+    None
+):
+    # TRN-46: the stack second line ends with the sessions that the lanes handed
+    # to a call and the offers that found its queue full, as totals.
+    log = parse.parse_log(
+        "fps-agent: stack second 1.000 lanes 2 hub_reset_queue_full 0 syn_dropped_backlog 0 "
+        "accept_handed 10 accept_full 0\n"
+        "fps-agent: stack second 2.001 lanes 2 hub_reset_queue_full 0 syn_dropped_backlog 0 "
+        "accept_handed 25 accept_full 7\n"
+        "fps-agent: stack second 3.000 lanes 2 hub_reset_queue_full 0 syn_dropped_backlog 0 "
+        "accept_handed 40 accept_full 7\n"
+    )
+    assert log.stack_totals == {
+        "hub_reset_queue_full": 0,
+        "syn_dropped_backlog": 0,
+        "accept_handed": 40,
+        "accept_full": 7,
+    }
+    run = hold_record([1000.0] * 30, stack_totals=log.stack_totals)
+    row = report.hold_row(run)
+    assert (row["accept_handed"], row["accept_full"]) == (40, 7)
+    # A record from before the package has neither.
+    old = report.hold_row(hold_record([1000.0] * 30, stack_totals={}))
+    assert (old["accept_handed"], old["accept_full"]) == (None, None)
+    # The table lists both (see the hold test with a fake agent).
+
+
 def test_offer_bound_marks_a_level_whose_client_started_below_97_percent() -> None:
     plan = defs.build_plan(
         defs.BENCHMARKS["session_rate"], 1000, "af_xdp", "eth1", "eth2", 2, 2,
@@ -2773,8 +2801,8 @@ for i in range(len(timeline) + 1):
         srv += timeline[i][1] * (0.5 if i in dips else 1.0)
 sys.stdout.write("\\n".join(rows) + "\\n")
 for s in range(1, 4):
-    sys.stderr.write("fps-agent: stack second %d.000 lanes 1 hub_reset_queue_full %d syn_dropped_backlog %d\\n"
-                     % (s, 2 * s, syn if s == 3 else 0))
+    sys.stderr.write("fps-agent: stack second %d.000 lanes 1 hub_reset_queue_full %d syn_dropped_backlog %d accept_handed %d accept_full %d\\n"
+                     % (s, 2 * s, syn if s == 3 else 0, 1000 * s, 5 * s))
 sys.stderr.write("fps-agent: verdict pass\\n")
 """
 
@@ -2823,6 +2851,8 @@ def test_the_hold_runs_hold_a_level_in_three_runs_of_120_s_and_one_of_600_s(
     assert runs[0]["stack_totals"] == {
         "hub_reset_queue_full": 6,
         "syn_dropped_backlog": 0,
+        "accept_handed": 3000,
+        "accept_full": 15,
     }
     held = report.held_steady(doc["runs"])
     assert (
@@ -2833,8 +2863,9 @@ def test_the_hold_runs_hold_a_level_in_three_runs_of_120_s_and_one_of_600_s(
     summ = report.summary({"af_xdp": doc})
     text = report.render_markdown({"af_xdp": doc}, summ)
     assert "held 2,000 sessions/s** in 4 run(s) (120 s, 120 s, 120 s, 600 s" in text
+    assert "| Sessions handed over | Offers at a full queue |" in text
     assert (
-        "| af_xdp | 2,000 | 1 | 2 | 120 | 2,000 | 0.0 | 4 | 2 | 6 | 0 | 100.0% | yes |"
+        "| af_xdp | 2,000 | 1 | 2 | 120 | 2,000 | 0.0 | 4 | 2 | 6 | 0 | 3,000 | 15 | 100.0% | yes |"
         in text
     )
 

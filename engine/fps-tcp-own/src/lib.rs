@@ -96,6 +96,7 @@ pub mod profile;
 pub mod rack;
 pub mod recovery;
 pub mod sack;
+pub mod sink;
 pub mod wire;
 
 use std::collections::VecDeque;
@@ -129,6 +130,7 @@ use net::{ETH_LEN, VLAN_TAG_LEN};
 pub use pools::{Blocks, HostSlice, PoolError, Pools, Tables};
 pub use profile::{OsProfile, ProfileError};
 pub use recovery::CongestionControl;
+pub use sink::{AcceptPermit, AcceptSink, Reserve};
 
 /// The frames that one call of the link moves at most.
 const BATCH: usize = 64;
@@ -569,6 +571,12 @@ impl Inner {
         self.client.host.has_dirty() || self.server.host.has_dirty()
     }
 
+    /// Offers the accepted connections of the listeners that have a sink to
+    /// their sinks (TRN-46). Returns what left the accept queues.
+    fn offer(&mut self, out: &mut Vec<host::Offered>) -> usize {
+        self.server.host.take_offers(out)
+    }
+
     /// True when a pass has something to do for the hosts that no frame and no
     /// timer tells it: connections that await work, and frames that a call
     /// queued at once without marking one (the reset of an abort, of an
@@ -843,6 +851,7 @@ impl OwnStack {
     pub fn pumper(&self) -> Pumper<'_> {
         Pumper {
             shared: &self.shared,
+            offers: Vec::new(),
             links: self
                 .shared
                 .links
@@ -889,7 +898,10 @@ struct Pumped {
 /// the stack lock released, and takes the lock again for the next batch, so a
 /// slow send holds up this thread and nobody else.
 pub struct Pumper<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
+    /// The connections that sinks kept room for in the batch that ran, which
+    /// the pass delivers outside the lock (TRN-46).
+    offers: Vec<host::Offered>,
     links: MutexGuard<'a, LinkLane>,
 }
 
@@ -906,14 +918,20 @@ impl Pumper<'_> {
         shared.pumped.fetch_add(1, Ordering::Relaxed);
         let mut moved = false;
         loop {
-            let (built, next) = {
+            let (built, left, next) = {
                 let mut inner = shared.lock_from(LockCaller::Pass, began.take());
                 let built = inner.gather(&mut self.links, &*shared.clock);
-                if built == 0 {
+                // The connections that a sink has room for leave the accept
+                // queues here, in the hold that received them. A pass that
+                // finds only connections that no sink has room for moves
+                // nothing, so the lane stays idle (TRN-46).
+                let left = inner.offer(&mut self.offers);
+                if built == 0 && left == 0 {
                     inner.untimed();
                 }
                 (
                     built,
+                    left,
                     if deadline {
                         inner.next_deadline()
                     } else {
@@ -921,8 +939,9 @@ impl Pumper<'_> {
                     },
                 )
             };
-            // The stack lock is free from here: the send and its kick run
-            // without it.
+            // The stack lock is free from here: the send, its kick, and the
+            // delivery run without it. The frames go first, so the link has
+            // them before the session reaches its call (TRN-46).
             let (sent, bad) = if self.links.blocked() {
                 let began = Instant::now();
                 let out = self.links.send();
@@ -931,13 +950,18 @@ impl Pumper<'_> {
             } else {
                 (0, [0, 0])
             };
+            for offered in self.offers.drain(..) {
+                let (permit, handle, addrs) = offered.parts();
+                let peer = addrs.1;
+                permit.send(session_of(shared, handle, addrs), peer);
+            }
             if bad != [0, 0] {
                 let mut inner = shared.lock_from(LockCaller::Pass, None);
                 inner.client.host.counters.bad_frames += bad[0];
                 inner.server.host.counters.bad_frames += bad[1];
                 inner.untimed();
             }
-            if built + sent == 0 {
+            if built + sent + left == 0 {
                 return Pumped {
                     moved,
                     blocked: self.links.blocked(),
@@ -946,6 +970,20 @@ impl Pumper<'_> {
             }
             moved = true;
         }
+    }
+}
+
+/// The session of a server side connection that a pass hands over.
+fn session_of(
+    shared: &Arc<Shared>,
+    handle: (u32, u32),
+    addrs: (SocketAddr, SocketAddr),
+) -> OwnSession {
+    OwnSession {
+        shared: Arc::clone(shared),
+        side: Side::Server,
+        handle: Some(handle),
+        addrs,
     }
 }
 
@@ -983,6 +1021,21 @@ impl OwnStack {
             .lock(LockCaller::Accept)
             .endpoint(Side::Server)
             .listen(port)
+    }
+
+    /// Starts listening on `port` at the server host with a sink (TRN-46).
+    ///
+    /// There is no accept task: the thread that pumps the stack offers each
+    /// connection that finished its handshake to `sink` in its pass (see the
+    /// [`sink`] module), so [`OwnStack::accept`] has nothing to take on this
+    /// port. Fails with `AddrInUse` as [`OwnStack::listen`] does, and
+    /// [`OwnStack::unlisten`] stops it and resets the connections that the sink
+    /// did not take.
+    pub fn listen_sink(&self, port: u16, sink: Arc<dyn AcceptSink>) -> io::Result<()> {
+        self.shared
+            .lock(LockCaller::Accept)
+            .endpoint(Side::Server)
+            .listen_sink(port, sink)
     }
 
     /// Stops listening on `port` at the server host and frees the port, as
@@ -1365,6 +1418,175 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+
+    /// A sink for the tests of `listen_sink`: room for `room` sessions.
+    struct Counting {
+        room: std::sync::atomic::AtomicUsize,
+        got: Mutex<Vec<OwnSession>>,
+        asked: AtomicU64,
+    }
+
+    struct Permit(Arc<Counting>);
+
+    impl AcceptPermit for Permit {
+        fn send(self: Box<Self>, session: OwnSession, _peer: SocketAddr) {
+            self.0.got.lock().expect("the lock").push(session);
+        }
+    }
+
+    struct Sink(Arc<Counting>);
+
+    impl AcceptSink for Sink {
+        fn reserve(&self, _local: SocketAddr, _peer: SocketAddr) -> Reserve {
+            self.0.asked.fetch_add(1, Ordering::Relaxed);
+            let room = &self.0.room;
+            let mut now = room.load(Ordering::Acquire);
+            while now > 0 {
+                match room.compare_exchange(now, now - 1, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => return Reserve::Room(Box::new(Permit(Arc::clone(&self.0)))),
+                    Err(seen) => now = seen,
+                }
+            }
+            Reserve::Full
+        }
+    }
+
+    /// TRN-46: a pass hands a connection to the sink of its listener, keeps the
+    /// ones that the sink has no room for in the accept queue and the backlog,
+    /// asks once for each host that has none, and hands them over in order when
+    /// room appears; an unlisten resets what it holds.
+    #[test]
+    fn a_pass_offers_accepted_connections_to_the_sink_and_keeps_the_rest() {
+        let stack = OwnStack::default();
+        let sink = Arc::new(Counting {
+            room: std::sync::atomic::AtomicUsize::new(1),
+            got: Mutex::new(Vec::new()),
+            asked: AtomicU64::new(0),
+        });
+        stack
+            .listen_sink(8080, Arc::new(Sink(Arc::clone(&sink))))
+            .expect("listen");
+        assert!(stack
+            .listen_sink(8080, Arc::new(Sink(Arc::clone(&sink))))
+            .is_err());
+        let mut clients = Vec::new();
+        let mut pumper = stack.pumper();
+        for _ in 0..3 {
+            let connecting = stack.connect(8080);
+            let mut connecting = Box::pin(connecting);
+            let waker = std::task::Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            let session = loop {
+                if let Poll::Ready(done) = connecting.as_mut().poll(&mut cx) {
+                    break done.expect("connect");
+                }
+                pumper.pump_timed(Instant::now());
+            };
+            clients.push(session);
+        }
+        // One connection was handed over, two are held, and they count.
+        for _ in 0..4 {
+            pumper.pump_timed(Instant::now());
+        }
+        assert_eq!(sink.got.lock().expect("the lock").len(), 1);
+        let sizes = stack.state().server.sizes;
+        assert_eq!((sizes.accept_queued, sizes.backlog_pending), (2, 2));
+        let counters = stack.counters().server;
+        assert_eq!((counters.accept_handed, counters.accept_full), (1, 2));
+        // A pass that finds no room moves nothing, and asks once for the host.
+        let asked = sink.asked.load(Ordering::Relaxed);
+        assert!(!pumper.pump_timed(Instant::now()));
+        assert_eq!(sink.asked.load(Ordering::Relaxed), asked + 1);
+        // Room for one: the oldest held connection is next.
+        sink.room.store(1, Ordering::Release);
+        assert!(pumper.pump_timed(Instant::now()));
+        let got = sink.got.lock().expect("the lock");
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            got[1].peer_addr().expect("a peer").port(),
+            clients[1].local_addr().expect("a local").port()
+        );
+        drop(got);
+        // The unlisten resets the connection that is still held.
+        drop(pumper);
+        assert!(stack.unlisten(8080));
+        assert_eq!(stack.state().server.sizes.accept_queued, 0);
+    }
+
+    /// TRN-46 (revision of 2026-12-20): in a pass that has frames to send and
+    /// a session to deliver, the frames reach the link before the sink sees the
+    /// session.
+    #[test]
+    fn a_pass_sends_its_frames_before_it_delivers_its_sessions() {
+        struct Watch {
+            shared: Arc<Shared>,
+            room: std::sync::atomic::AtomicUsize,
+            /// The frames that the link had taken when the session arrived.
+            frames_at_send: Mutex<Vec<u64>>,
+            got: Mutex<Vec<OwnSession>>,
+        }
+        struct WatchPermit(Arc<Watch>);
+        impl AcceptPermit for WatchPermit {
+            fn send(self: Box<Self>, session: OwnSession, _peer: SocketAddr) {
+                let frames = self.0.shared.send.frames.load(Ordering::Relaxed);
+                self.0.frames_at_send.lock().expect("the lock").push(frames);
+                self.0.got.lock().expect("the lock").push(session);
+            }
+        }
+        struct WatchSink(Arc<Watch>);
+        impl AcceptSink for WatchSink {
+            fn reserve(&self, _local: SocketAddr, _peer: SocketAddr) -> Reserve {
+                if self.0.room.swap(0, Ordering::AcqRel) > 0 {
+                    Reserve::Room(Box::new(WatchPermit(Arc::clone(&self.0))))
+                } else {
+                    Reserve::Full
+                }
+            }
+        }
+
+        let stack = OwnStack::default();
+        let watch = Arc::new(Watch {
+            shared: Arc::clone(&stack.shared),
+            room: std::sync::atomic::AtomicUsize::new(0),
+            frames_at_send: Mutex::new(Vec::new()),
+            got: Mutex::new(Vec::new()),
+        });
+        stack
+            .listen_sink(8080, Arc::new(WatchSink(Arc::clone(&watch))))
+            .expect("listen");
+        let mut pumper = stack.pumper();
+        let mut connecting = Box::pin(stack.connect(8080));
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut client = loop {
+            if let Poll::Ready(done) = connecting.as_mut().poll(&mut cx) {
+                break done.expect("connect");
+            }
+            pumper.pump_timed(Instant::now());
+        };
+        // The connection waits in the accept queue: the sink has no room.
+        for _ in 0..4 {
+            pumper.pump_timed(Instant::now());
+        }
+        assert!(watch.got.lock().expect("the lock").is_empty());
+        assert_eq!(stack.state().server.sizes.accept_queued, 1);
+
+        // Room appears in the pass that also has a frame to send: the client
+        // wrote.
+        watch.room.store(1, Ordering::Release);
+        let frames_before = stack.stats().send.frames;
+        let written = Pin::new(&mut client).poll_write(&mut cx, b"hello");
+        assert!(matches!(written, Poll::Ready(Ok(5))));
+        assert!(pumper.pump_timed(Instant::now()));
+        let seen = watch.frames_at_send.lock().expect("the lock").clone();
+        assert_eq!(seen.len(), 1, "the session was delivered in the pass");
+        assert!(
+            seen[0] > frames_before,
+            "the frames of the pass reached the link first: {} frames before, {} when \
+             the sink saw the session",
+            frames_before,
+            seen[0]
+        );
+    }
 
     /// TRN-41: the hub asked a session for its addresses under the lock of
     /// the stack, which a busy lane holds. The addresses are known at accept
