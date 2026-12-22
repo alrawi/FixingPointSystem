@@ -1,0 +1,124 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 186340.0,
+      "series": "overload",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 940,
+      "available_mib": 126499,
+      "least_available_mib": 126311,
+      "kib_per_side": 204.8,
+      "processes": {
+        "both": {
+          "peak_live": 940,
+          "available_mib": 126499,
+          "least_available_mib": 126311,
+          "kib_per_side": 204.8
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 16,
+  "t1_vcpus": 16,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {
+    "af_xdp": null
+  },
+  "offer": [
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 186340 overload",
+      "bench": "session_rate",
+      "level": 186340.0,
+      "series": "overload",
+      "repeat": 1,
+      "planned_sessions": 17702300.0,
+      "offered_share": 1.0003487117493206,
+      "offer_bound": false
+    }
+  ],
+  "overload": [
+    {
+      "backend": "af_xdp",
+      "level": 186340.0,
+      "returned": true,
+      "checked_seconds": 44,
+      "low_seconds": [],
+      "min_share": 0.9935123600408099,
+      "reason": "",
+      "memory_bound": false,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "passed": true
+    }
+  ],
+  "connect_timeouts": {
+    "af_xdp": []
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "enp8s0np0",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "rx_only": [],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "enp9s0np1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "rx_only": [],
+      "reports_queue_numbers": true
+    }
+  ],
+  "diagnostic": {}
+}

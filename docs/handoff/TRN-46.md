@@ -152,3 +152,8 @@ Vetting agent: read the PR, then the coordinator runs the guest session under th
 | 2026-12-20T20:45Z | claude-t46a1f | checkpoint | 085f0b1c | code, tests, checks; PR next |
 | 2026-12-20T21:25Z | claude-t46a1f | review | 8f486120 | PR #848, CI green |
 | 2026-12-20T23:59Z | claude-trn46rev | revision | (this commit) | three changes after the return of 2026-12-20; bench/qa06 parse |
+
+## Results committed (2026-12-21, results only)
+
+The raw files that the plan deliverable "Raw files, changed 2026-12-22" names, with a README for each of the three sessions, are under `engine/fps-datapath/results/trn46/`: `guest-2026-12-20-lanes8/`, `guest-2026-12-20/` (returned head `9de2203b`) and `guest-2026-12-21/` (`2b411f30`, put to the owner, not merged). `extract.py` beside them writes the tables. No code changed. Open: the log entry of the results deliverable is not part of this step; the archives stay outside the repository until a release the owner publishes or allows.
+

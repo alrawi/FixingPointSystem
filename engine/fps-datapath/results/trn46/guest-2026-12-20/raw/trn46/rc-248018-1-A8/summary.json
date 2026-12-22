@@ -1,0 +1,21 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "diagnostic": {
+    "af_xdp": {
+      "lanes": "8"
+    }
+  },
+  "measured_vcpus": 16,
+  "t1_vcpus": 16,
+  "memory": [],
+  "t1_memory": null,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {},
+  "offer": [],
+  "overload": [],
+  "connect_timeouts": {},
+  "suspects": {},
+  "queues": []
+}
