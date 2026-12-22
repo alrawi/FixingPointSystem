@@ -243,7 +243,9 @@ pub fn parse_frame(ts: u64, f: &[u8]) -> Packet {
     }
 }
 
-/// All packets of a file, parsed, with non decreasing timestamps checked.
+/// All packets of a file, parsed. The timestamps of one session do not go back.
+/// Those of two sessions can: the writer appends a session when it ends, so a
+/// session that opened before the end of another one is written after it.
 pub fn packets(file: &Pcapng) -> Vec<Packet> {
     assert_eq!(
         file.interfaces,
@@ -255,10 +257,15 @@ pub fn packets(file: &Pcapng) -> Vec<Packet> {
         .iter()
         .map(|(ts, f)| parse_frame(*ts, f))
         .collect();
-    assert!(
-        parsed.windows(2).all(|w| w[0].ts <= w[1].ts),
-        "timestamps do not go back"
-    );
+    let mut last = std::collections::BTreeMap::new();
+    for p in &parsed {
+        let (a, b) = ((p.src, p.sport), (p.dst, p.dport));
+        let before = last.insert((a.min(b), a.max(b), p.udp), p.ts);
+        assert!(
+            before.is_none_or(|t| t <= p.ts),
+            "timestamps of a session do not go back: {p:?}"
+        );
+    }
     parsed
 }
 

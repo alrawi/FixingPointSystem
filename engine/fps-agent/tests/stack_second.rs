@@ -508,21 +508,22 @@ fn the_lines_end_with_the_sessions_handed_over_and_the_offers_at_a_full_queue() 
         assert_eq!(kv[kv.len() - 3].0, "lk_pass_hold_b15", "{line}");
     }
     // The sessions of the run reached their calls through the lane threads.
-    let (_, last) = pairs(lines[lines.len() - 1]);
-    let handed = last
-        .iter()
-        .find(|(k, _)| k == "accept_handed")
-        .map(|(_, v)| *v)
-        .unwrap();
-    let routed = last
-        .iter()
-        .find(|(k, _)| k == "hub_routed")
-        .map(|(_, v)| *v)
-        .unwrap();
-    assert!(handed > 0.0, "{}", lines[lines.len() - 1]);
-    // A session that a lane handed over and the port parked is routed later.
-    assert!(
-        handed >= routed,
-        "every routed session was handed by a lane"
-    );
+    let figure = |line: &str, name: &str| {
+        let (_, kv) = pairs(line);
+        kv.iter().find(|(k, _)| k == name).map(|(_, v)| *v).unwrap()
+    };
+    let last = lines[lines.len() - 1];
+    assert!(figure(last, "accept_handed") > 0.0, "{last}");
+    // Every routed session was handed by a lane before (one that the port
+    // parked is routed later). A line takes the lane figures first and the
+    // routed total after them, while sessions still arrive, so the two of one
+    // line do not compare (bug #872): the lane figures of the next line do.
+    for w in lines.windows(2) {
+        assert!(
+            figure(w[1], "accept_handed") >= figure(w[0], "hub_routed"),
+            "every routed session was handed by a lane: {} then {}",
+            w[0],
+            w[1]
+        );
+    }
 }
