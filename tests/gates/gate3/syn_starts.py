@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Write when one capture of the multiagent stage opened its TCP connections.
 
-multiagent.sh takes the times of the connection requests (SYN without ACK) with
-tshark and pipes them, one epoch time a line, to this script:
+multiagent.sh takes the times of the connection requests (SYN without ACK, and
+not one that was sent again) with tshark and pipes them, one epoch time a line, to this script:
 
-    tshark -r PCAP -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' \\
+    tshark -r PCAP \\
+        -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0 && !tcp.analysis.retransmission' \\
         -T fields -e frame.time_epoch | python3 -I syn_starts.py PCAP OUT_FILE
 
 OUT_FILE holds the SHA-256 of PCAP and the times as seconds since the first one,

@@ -826,22 +826,40 @@ def document_problems(
     return out
 
 
-def warmup_measure(stage: Path, entry: dict[str, Any]) -> str:
-    """The value of the discarded run. No file of it can stop or fail the report."""
+def warmup_facts(stage: Path, entry: dict[str, Any]) -> dict[str, str]:
+    """What the discarded run did. No file of it can stop or fail the report."""
+    found = {
+        "measure": "",
+        "exit_code": str(entry.get("exit_code", "not recorded")),
+        "failed": "not read",
+        "dropped": "not read",
+    }
     try:
-        doc = load_object(stage / "runs" / str(entry["dir"]) / "af_xdp.json")
-        record = doc["runs"][0]
+        doc = load(stage / "runs" / str(entry.get("dir")) / "af_xdp.json")
+    except GateInputError:
+        return {**found, "measure": "af_xdp.json is not readable"}
+    if doc is None:
+        return {**found, "measure": "no af_xdp.json"}
+    try:
+        record = dict(doc["runs"][0])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return {**found, "measure": "no record of a level in af_xdp.json"}
+    try:
         gbps = float(record["metrics"]["gbps"])
-        return f"{gbps:.2f} Gbit/s at {float(record['level']):g} flows"
-    except (
-        GateInputError,
-        AttributeError,
-        IndexError,
-        KeyError,
-        TypeError,
-        ValueError,
-    ):
-        return "no value"
+        found["measure"] = f"{gbps:.2f} Gbit/s at {float(record['level']):g} flows"
+    except (KeyError, TypeError, ValueError, OverflowError):
+        found["measure"] = "no throughput value in af_xdp.json"
+    try:
+        found["failed"] = str(int(record["metrics"]["failed"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        found["failed"] = "not recorded"
+    try:
+        lanes = record["lane_stats"]
+        dropped = sum(int(lane["handoff_dropped"]) for lane in lanes)
+        found["dropped"] = str(dropped) if lanes else "not recorded"
+    except (KeyError, TypeError, ValueError, OverflowError):
+        found["dropped"] = "not recorded"
+    return found
 
 
 def judge_slot(
@@ -1040,11 +1058,7 @@ def t1_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
         every += tried
         if slot.kind == "warmup":
             warmup += [
-                {
-                    "run": slot.name,
-                    "measure": warmup_measure(out, a),
-                    "use": "discarded",
-                }
+                {"run": slot.name, **warmup_facts(out, a), "use": "discarded"}
                 for a in attempts
                 if a["slot"] == slot.name
             ]
@@ -1189,8 +1203,21 @@ def render_t1(found: dict[str, Any]) -> list[str]:
     if found["warmup"]:
         lines += ["", "### Warm up run, discarded", "", WARMUP_WHY, ""]
         lines += table(
-            ("Run", "Measured", "Use"),
-            [(w["run"], w["measure"], w["use"]) for w in found["warmup"]],
+            (
+                "Run",
+                "Measured",
+                "Exit",
+                "Failed sessions",
+                "Dropped between lanes",
+                "Use",
+            ),
+            [
+                tuple(
+                    w[k]
+                    for k in ("run", "measure", "exit_code", "failed", "dropped", "use")
+                )
+                for w in found["warmup"]
+            ],
         )
     lines += ["", "### Every run and its steal", ""]
     lines += table(

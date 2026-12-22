@@ -265,7 +265,9 @@ for id in "${agents[@]}"; do
   # When the agent opened its TCP connections, for the check that the agents do
   # not send in step.
   starts=$out/captures/$id.starts.json
-  tshark -r "$pcap" -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' -T fields -e frame.time_epoch |
+  # A request that was sent again is left out: the check compares by position.
+  tshark -r "$pcap" -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0 && !tcp.analysis.retransmission' \
+    -T fields -e frame.time_epoch |
     python3 -I "$here/syn_starts.py" "$pcap" "$starts" || {
     rm -f "$starts"
     log "the connection starts of $pcap could not be read"

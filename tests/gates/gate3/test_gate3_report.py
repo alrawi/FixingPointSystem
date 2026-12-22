@@ -6,6 +6,10 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
+import shutil
+import struct
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -483,3 +487,46 @@ def test_unknown_stage(passing: Path) -> None:
     with pytest.raises(SystemExit) as e:
         g.main(["--out-dir", str(passing), "--stages", "mix"])
     assert e.value.code == 2
+
+
+def syn_filter() -> str:
+    """The tshark filter of the connection starts in multiagent.sh."""
+    script = Path(__file__).resolve().parent / "multiagent.sh"
+    found = re.findall(r"-Y '(tcp\.flags\.syn[^']*)'", script.read_text("utf-8"))
+    assert len(found) == 1
+    return str(found[0])
+
+
+def test_the_filter_of_the_starts_is_the_documented_one() -> None:
+    assert syn_filter().endswith("&& !tcp.analysis.retransmission")
+    assert f"'{syn_filter()}'" in (syn_starts.__doc__ or "")
+
+
+@pytest.mark.skipif(shutil.which("tshark") is None, reason="needs tshark")
+def test_a_request_that_was_sent_again_is_not_a_start(tmp_path: Path) -> None:
+    def syn(port: int, number: int) -> bytes:
+        ip = struct.pack(
+            "!BBHHHBBH4s4s", 0x45, 0, 40, 0, 0, 64, 6, 0,
+            bytes([198, 18, 0, 1]), bytes([198, 19, 0, 1]),
+        )  # fmt: skip
+        tcp = struct.pack("!HHIIBBHHH", port, 80, number, 0, 0x50, 2, 65535, 0, 0)
+        return bytes(12) + b"\x08\x00" + ip + tcp
+
+    data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    # A request, the same again, another connection, and the first port reused.
+    for second, port, number in (
+        (0, 1000, 5),
+        (1, 1000, 5),
+        (2, 1001, 7),
+        (3, 1000, 900_000),
+    ):
+        frame = syn(port, number)
+        data += struct.pack("<IIII", 100 + second, 0, len(frame), len(frame)) + frame
+    pcap = tmp_path / "syn.pcap"
+    pcap.write_bytes(data)
+    done = subprocess.run(
+        ["tshark", "-r", str(pcap), "-Y", syn_filter(), "-T", "fields",
+         "-e", "frame.time_epoch"],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert syn_starts.offsets(done.stdout.splitlines()) == [0.0, 2.0, 3.0]

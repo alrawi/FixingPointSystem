@@ -864,13 +864,20 @@ def test_the_report_lists_the_warm_up_run_as_discarded(stage: Path) -> None:
     assert judge(stage) == (0, {})
     facts = load(stage / "summary.json")["facts"]["t1"]
     assert facts["warmup"] == [
-        {"run": "warmup", "measure": "10.13 Gbit/s at 16 flows", "use": "discarded"}
+        {
+            "run": "warmup",
+            "measure": "10.13 Gbit/s at 16 flows",
+            "exit_code": "0",
+            "failed": "0",
+            "dropped": "0",
+            "use": "discarded",
+        }
     ]
     assert "warmup" not in [r["slot"] for r in facts["runs"]]
     assert "warmup" in [a["slot"] for a in facts["attempts"]]
     text = report_text(stage)
     assert "### Warm up run, discarded" in text
-    assert "| warmup | 10.13 Gbit/s at 16 flows | discarded |" in text
+    assert "| warmup | 10.13 Gbit/s at 16 flows | 0 | 0 | 0 | discarded |" in text
     assert "9.84 and 10.13 Gbit/s against 16.6 to 16.9 later" in text
 
 
@@ -961,3 +968,41 @@ def test_the_driver_runs_the_warm_up_once(
         json.loads(x) for x in (tmp_path / "attempts.jsonl").read_text().splitlines()
     ]
     assert first["discarded"] is True and "discarded" not in second
+
+
+def test_a_failed_warm_up_run_is_shown(stage: Path) -> None:
+    edit_record(stage, "warmup", metric(gbps=9.84, failed=9))
+    edit_record(stage, "warmup", lambda r: r["lane_stats"][3].update(handoff_dropped=7))
+    entries = ledger(stage)
+    entries[0]["exit_code"] = 1
+    write_ledger(stage, entries)
+    assert judge(stage) == (0, {})
+    row = "| warmup | 9.84 Gbit/s at 16 flows | 1 | 9 | 7 | discarded |"
+    assert row in report_text(stage)
+
+
+@pytest.mark.parametrize(
+    ("content", "row"),
+    [
+        (None, "no af_xdp.json | 0 | not read | not read"),
+        ("{", "af_xdp.json is not readable | 0 | not read | not read"),
+        (
+            '{"runs": []}',
+            "no record of a level in af_xdp.json | 0 | not read | not read",
+        ),
+        (
+            '{"runs": [{"metrics": {}}]}',
+            "no throughput value in af_xdp.json | 0 | not recorded | not recorded",
+        ),
+    ],
+)
+def test_a_warm_up_run_says_what_cannot_be_read(
+    stage: Path, content: str | None, row: str
+) -> None:
+    path = stage / "t1" / "runs" / "warmup.a1" / "af_xdp.json"
+    if content is None:
+        path.unlink()
+    else:
+        path.write_text(content)
+    assert judge(stage) == (0, {})
+    assert f"| warmup | {row} | discarded |" in report_text(stage)
