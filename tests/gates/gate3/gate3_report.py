@@ -29,8 +29,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
+import math
 import re
+import statistics
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -60,6 +63,9 @@ DEFAULT_STAGES = ("multiagent", "images", "ui")
 
 AGENTS = 3
 CAPTURE_TOLERANCE = 0.01
+# Fewer TCP connection starts than this in a capture are too few to tell
+# whether two agents send in step.
+MIN_STARTS = 100
 # Field of the run summary and the counter of an agent that it sums.
 TOTALS = (
     ("sessions_attempted", "sessions.attempted"),
@@ -84,10 +90,15 @@ OWN_SLICES = (
     "stage shows that one run splits over three real agents and that their counters "
     "add up."
 )
-EQUAL_FINALS = (
-    "The agents sent the same final counters, so these sums do not tell the sum of "
-    "three agents from three times one agent. The captures count the sessions of each "
-    "agent on their own."
+EQUAL_SHARES = (
+    "The check that two agents are not in step compares the n-th TCP connection "
+    "starts of their captures with the mean gap of the first agent. The rule holds "
+    "for equal shares, which test-config.yaml gives."
+)
+WARMUP_WHY = (
+    "This run is there because in the rehearsal and in the trial of 2026-12-22 the "
+    "first level of the first run was slower (9.84 and 10.13 Gbit/s against 16.6 to "
+    "16.9 later). No row reads it and its result changes no verdict."
 )
 
 
@@ -187,6 +198,90 @@ def capture_sessions(out: Path, agent: str) -> tuple[dict[str, int], str]:
                 for a in check.get("applications", [])
             }, ""
     return {}, "the realism report has no conformance check"
+
+
+def connection_starts(out: Path, agent: str) -> tuple[list[float], str]:
+    """Return when one capture opened its connections, or why that is not known."""
+    pcap = out / "captures" / f"{agent}.pcapng"
+    text = read_text(out / "captures" / f"{agent}.starts.json")
+    if not pcap.is_file():
+        return [], "no capture"
+    if text is None:
+        return [], "no start times of the capture"
+    try:
+        doc = json.loads(text)
+        digest, starts = doc["capture_sha256"], doc["starts_s"]
+        ordered = (
+            isinstance(starts, list)
+            and all(type(t) in (int, float) and math.isfinite(t) for t in starts)
+            and starts == sorted(starts)
+        )
+    except (ValueError, KeyError, TypeError):
+        return [], "the start times cannot be read"
+    with pcap.open("rb") as f:
+        if digest != hashlib.file_digest(f, "sha256").hexdigest():
+            return [], "the start times are of another capture"
+    if not ordered or (starts and starts[0] != 0):
+        return [], "the start times are not offsets from the first one, in order"
+    if len(starts) < MIN_STARTS:
+        return [], f"{len(starts)} connection starts, fewer than {MIN_STARTS}"
+    return [float(t) for t in starts], ""
+
+
+def step_check(out: Path, first: str, second: str) -> tuple[Check, dict[str, Any]]:
+    """Judge whether two agents opened their connections in step (bug 875)."""
+    x, problem_x = connection_starts(out, first)
+    y, problem_y = connection_starts(out, second)
+    name = f"Agents {first} and {second} are not in step"
+    rule = (
+        "the median distance of the n-th TCP connection starts, counted from the "
+        f"first of each capture, at least the mean gap of {first}"
+    )
+    problems = [f"{a}: {p}" for a, p in ((first, problem_x), (second, problem_y)) if p]
+    if problems:
+        return Check("multiagent", name, False, "; ".join(problems), rule), {}
+    n = min(len(x), len(y))
+    median = statistics.median(abs(b - a) for a, b in zip(x[:n], y[:n]))
+    gap = x[-1] / (len(x) - 1)
+    facts = {"starts": n, "median_distance_s": median, "mean_gap_s": gap}
+    measured = (
+        f"median distance {1000 * median:.1f} ms of {n} starts, mean gap "
+        f"{1000 * gap:.1f} ms"
+        + (f", ratio {median / gap:.2f}" if gap > 0 else ", no gap")
+    )
+    return Check("multiagent", name, gap > 0 and median >= gap, measured, rule), facts
+
+
+def equal_finals_check(
+    finals: dict[str, dict[str, Any]], agents: Sequence[str], run_id: str
+) -> Check:
+    """Judge that the final counters of this run differ from agent to agent."""
+    counters: dict[str, list[str]] = {}
+    for agent in agents:
+        doc = finals.get(agent) or {}
+        if run_id and doc.get("plan_id") == f"{run_id}/{agent}" and doc.get("counters"):
+            counters[agent] = sorted(
+                json.dumps(c, sort_keys=True) for c in doc["counters"]
+            )
+    absent = [a for a in agents if a not in counters]
+    same = [
+        f"{a} and {b}"
+        for a, b in itertools.combinations(counters, 2)
+        if counters[a] == counters[b]
+    ]
+    if absent:
+        measured = f"no final counters of this run from {', '.join(absent)}"
+    elif same:
+        measured = f"the same counters: {', '.join(same)}"
+    else:
+        measured = f"{len(counters)} different sets of counters"
+    return Check(
+        "multiagent",
+        "No two agents sent the same final counters",
+        len(agents) == AGENTS and len(counters) == AGENTS and not same,
+        measured,
+        "the final counters of this run of the three agents all differ",
+    )
 
 
 def multiagent_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
@@ -298,16 +393,16 @@ def multiagent_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
             "each capture holds addresses, and no two captures share one",
         )
     )
-    counters = [
-        sorted(json.dumps(c, sort_keys=True) for c in doc.get("counters", []))
-        for doc in finals.values()
-    ]
-    equal = len(counters) > 1 and all(c == counters[0] for c in counters)
+    steps: dict[str, Any] = {}
+    for first, second in itertools.combinations(agents, 2):
+        check, steps[f"{first} {second}"] = step_check(out, first, second)
+        checks.append(check)
+    checks.append(equal_finals_check(finals, agents, str(context.get("run_id", ""))))
     return checks, {
         "context": context,
         "totals": totals,
         "captured": captured,
-        "equal_final_counters": equal,
+        "connection_starts": steps,
     }
 
 
@@ -731,6 +826,24 @@ def document_problems(
     return out
 
 
+def warmup_measure(stage: Path, entry: dict[str, Any]) -> str:
+    """The value of the discarded run. No file of it can stop or fail the report."""
+    try:
+        doc = load_object(stage / "runs" / str(entry["dir"]) / "af_xdp.json")
+        record = doc["runs"][0]
+        gbps = float(record["metrics"]["gbps"])
+        return f"{gbps:.2f} Gbit/s at {float(record['level']):g} flows"
+    except (
+        GateInputError,
+        AttributeError,
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ):
+        return "no value"
+
+
 def judge_slot(
     stage: Path,
     slot: t1_plan.Slot,
@@ -900,6 +1013,12 @@ def t1_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
     names = {s.name for s in plan}
     unknown = sorted({a["slot"] for a in attempts} - names)
     stray = sorted(listed ^ on_disk) + unknown
+    # The warm up run decides no row, so only here does the gate see that it ran.
+    for slot in plan:
+        if slot.kind == "warmup":
+            times = sum(1 for a in attempts if a["slot"] == slot.name)
+            if times != 1:
+                stray.append(f"{slot.name} ran {times} times, not once")
     checks.append(
         Check(
             "t1",
@@ -907,16 +1026,29 @@ def t1_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
             bool(listed) and not stray,
             f"{len(on_disk)} run directories, {len(listed)} listed"
             + (f", not accounted for: {', '.join(stray)}" if stray else ""),
-            "every run directory is listed, every listed run has one, none unplanned",
+            "every run directory is listed, every listed run has one, none unplanned, "
+            "and a planned warm up run ran once",
         )
     )
     runs: list[dict[str, Any]] = []
     every: list[dict[str, Any]] = []
     bound: dict[tuple[Any, ...], dict[str, Any]] = {}
     ran = True
+    warmup: list[dict[str, str]] = []
     for slot in plan:
         entry, problems, tried = counted_attempt(slot, attempts, rows)
         every += tried
+        if slot.kind == "warmup":
+            warmup += [
+                {
+                    "run": slot.name,
+                    "measure": warmup_measure(out, a),
+                    "use": "discarded",
+                }
+                for a in attempts
+                if a["slot"] == slot.name
+            ]
+            continue
         values: dict[str, Any] = {}
         if entry is not None:
             found, values = judge_slot(out, slot, entry, context)
@@ -958,6 +1090,7 @@ def t1_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
         "context": context,
         "readings": readings(context),
         "runs": runs,
+        "warmup": warmup,
         "attempts": every,
         "bound": [dict(zip(BOUND_KEYS, key)) for key in sorted(bound, key=str)],
         "ran": ran and same,
@@ -1053,6 +1186,12 @@ def render_t1(found: dict[str, Any]) -> list[str]:
         )
         if row in t1_plan.NO_FIGURE:
             lines += ["", f"HTTP/1.1 figure: {t1_plan.NO_FIGURE[row]}"]
+    if found["warmup"]:
+        lines += ["", "### Warm up run, discarded", "", WARMUP_WHY, ""]
+        lines += table(
+            ("Run", "Measured", "Use"),
+            [(w["run"], w["measure"], w["use"]) for w in found["warmup"]],
+        )
     lines += ["", "### Every run and its steal", ""]
     lines += table(
         ("Run", "Attempt", "Steal %", "Void", "Exit"),
@@ -1231,9 +1370,7 @@ def render(
         found = facts.get(stage) or {}
         context = found.get("context") or {}
         if stage == "multiagent" and context:
-            lines += ["", OWN_SLICES]
-            if found.get("equal_final_counters"):
-                lines += ["", EQUAL_FINALS]
+            lines += ["", OWN_SLICES, "", EQUAL_SHARES]
         if stage == "images" and context:
             lines += [
                 "",

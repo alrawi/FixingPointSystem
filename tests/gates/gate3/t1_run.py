@@ -8,7 +8,8 @@
 ``run`` checks the checkout and the agent, records the host, samples the steal
 time with steal.sh of TRN-41, and makes the runs of t1_plan.py. A run whose
 steal is above 1% is void and runs again in a directory of its own, so every
-run stays on disk. It judges nothing else: gate3_report.py reads the files.
+run stays on disk. The warm up run that starts the gate profile runs once, void
+or not. It judges nothing else: gate3_report.py reads the files.
 
 ``publish`` copies the files of a finished run for a commit: it gzips the logs
 and the snapshot lines, leaves out the module copies, and removes every MAC
@@ -203,9 +204,9 @@ def wait_for_sample(steal: Path, at: int) -> None:
 
 def command(slot: t1_plan.Slot, out: Path, common: Sequence[str]) -> list[str]:
     args = [str(out), *common, *slot.args]
-    if slot.kind == "bar":
-        return [str(QA06_SH), *args]
-    return [sys.executable, "-I", str(HERE / "t1_http.py"), slot.row, *args]
+    if slot.kind == "figure":
+        return [sys.executable, "-I", str(HERE / "t1_http.py"), slot.row, *args]
+    return [str(QA06_SH), *args]
 
 
 def make_runs(
@@ -241,6 +242,9 @@ def make_runs(
                 "end_us": end,
                 "exit_code": code,
             }
+            discarded = slot.kind == "warmup"
+            if discarded:
+                entry["discarded"] = True
             with ledger.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
             shown = "not read" if pct is None else f"{pct:.2f}%"
@@ -248,7 +252,7 @@ def make_runs(
                 f"t1: {slot.name} attempt {attempt} exit {code}, steal {shown}",
                 flush=True,
             )
-            if pct is None or pct <= t1_plan.STEAL_LIMIT_PCT:
+            if discarded or pct is None or pct <= t1_plan.STEAL_LIMIT_PCT:
                 break
             print(f"t1: {slot.name} attempt {attempt} is void", flush=True)
 

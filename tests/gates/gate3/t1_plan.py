@@ -4,7 +4,8 @@
 A run is one call of bench/qa06 with one row of tier T1. The runs of kind
 ``bar`` use the scenarios of bench/qa06 and decide the row. The runs of kind
 ``figure`` show the same measure with a scenario of modules/http1 and have no
-bar. The gate profile runs the T1 levels on two ports. The small profile runs
+bar. The run of kind ``warmup`` starts the gate profile: its result is
+discarded, no row reads it, and it does not run again. The gate profile runs the T1 levels on two ports. The small profile runs
 the smoke levels of bench/qa06 on the veth pair that ``--smoke`` builds.
 """
 
@@ -66,7 +67,7 @@ class Slot:
 
     name: str
     row: str
-    kind: str  # "bar" or "figure"
+    kind: str  # "bar", "figure" or "warmup"
     number: int
     # The arguments of bench/qa06 that name the row and its level.
     args: tuple[str, ...]
@@ -92,6 +93,13 @@ def _throughput(profile: str, kind: str, number: int, vcpus: int) -> Slot:
         levels,
         10,
     )
+
+
+def _warmup() -> Slot:
+    """One throughput level before the first run that counts, the slowest to start."""
+    level = THROUGHPUT_LEVELS[0]
+    args = ("--benchmarks", "throughput", "--levels", f"throughput={level}")
+    return Slot("warmup", "throughput", "warmup", 1, args, (level,), 10)
 
 
 def _session_rate(profile: str, kind: str, number: int, seconds: int) -> Slot:
@@ -135,7 +143,8 @@ def slots(profile: str, vcpus: int) -> list[Slot]:
     gate = profile == "gate"
     runs = 3 if gate else 1
     holds = HOLD_SECONDS if gate else SMOKE_HOLD_SECONDS
-    out = [_throughput(profile, "bar", n, vcpus) for n in range(1, runs + 1)]
+    out = [_warmup()] if gate else []
+    out += [_throughput(profile, "bar", n, vcpus) for n in range(1, runs + 1)]
     out.append(_throughput(profile, "figure", 1, vcpus))
     out += [_session_rate(profile, "bar", n, s) for n, s in enumerate(holds, 1)]
     out.append(_session_rate(profile, "figure", 1, holds[0]))

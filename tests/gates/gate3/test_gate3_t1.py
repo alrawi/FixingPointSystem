@@ -171,7 +171,14 @@ def write_stage(
     (stage / "context.json").write_text(json.dumps(context))
     write_steal(stage)
     with (stage / "attempts.jsonl").open("w") as ledger:
-        for n, slot in enumerate(t1_plan.slots(profile, vcpus)):
+        counted = 0
+        for slot in t1_plan.slots(profile, vcpus):
+            # The windows of the tests count the runs from the first one that
+            # counts, and the warm up run gets a window after all of them.
+            if slot.kind == "warmup":
+                n = 40
+            else:
+                n, counted = counted, counted + 1
             name = f"{slot.name}.a1"
             write_run(stage / "runs" / name, slot, document(slot, profile, vcpus))
             start, end = window(n)
@@ -584,7 +591,7 @@ def test_a_missing_run(stage: Path) -> None:
 @pytest.mark.parametrize("code_of_run", [-9, 2, 137])
 def test_a_runner_that_did_not_end_well(stage: Path, code_of_run: int) -> None:
     entries = ledger(stage)
-    entries[0]["exit_code"] = code_of_run
+    next(e for e in entries if e["slot"] == "throughput-1")["exit_code"] = code_of_run
     write_ledger(stage, entries)
     code, failed = judge(stage)
     assert code == 1
@@ -742,7 +749,12 @@ def test_the_plan_of_the_gate_profile() -> None:
         *[("concurrency", 60)] * 3,
     ]
     assert [s.row for s in plan if s.kind == "figure"] == ["throughput", "session_rate"]
-    assert sum(t1_run.planned_seconds(s) for s in plan) == 1771
+    warmup = plan[0]
+    assert (warmup.name, warmup.kind, warmup.levels) == ("warmup", "warmup", (16,))
+    assert [s.kind for s in plan].count("warmup") == 1
+    assert "warmup" not in [s.kind for s in t1_plan.slots("small", 16)]
+    assert t1_run.planned_seconds(warmup) == 31
+    assert sum(t1_run.planned_seconds(s) for s in plan) == 1771 + 31
 
 
 @pytest.mark.parametrize("profile", t1_plan.PROFILES)
@@ -787,7 +799,7 @@ def test_the_driver_runs_a_void_run_again(
 
     t1_run.make_runs(
         tmp_path,
-        t1_plan.slots("gate", 16)[:1],
+        t1_plan.slots("gate", 16)[1:2],
         ("--agent", "/agent"),
         runner=runner,
         clock=lambda: next(ticks),
@@ -837,3 +849,115 @@ def test_a_published_copy(stage: Path, tmp_path: Path) -> None:
     assert gzip.decompress(log.read_bytes()) == b"log\n"
     assert judge(dest) == (0, {})
     assert t1_run.main(["publish", str(stage), str(dest)]) == 2
+
+
+ACCOUNTED = "Every run is accounted for"
+
+
+def checks_of(out: Path) -> list[tuple[str, bool]]:
+    doc = load(out / "summary.json")
+    return [(c["name"], c["passed"]) for c in doc["checks"]]
+
+
+def test_the_report_lists_the_warm_up_run_as_discarded(stage: Path) -> None:
+    edit_record(stage, "warmup", metric(gbps=10.13))
+    assert judge(stage) == (0, {})
+    facts = load(stage / "summary.json")["facts"]["t1"]
+    assert facts["warmup"] == [
+        {"run": "warmup", "measure": "10.13 Gbit/s at 16 flows", "use": "discarded"}
+    ]
+    assert "warmup" not in [r["slot"] for r in facts["runs"]]
+    assert "warmup" in [a["slot"] for a in facts["attempts"]]
+    text = report_text(stage)
+    assert "### Warm up run, discarded" in text
+    assert "| warmup | 10.13 Gbit/s at 16 flows | discarded |" in text
+    assert "9.84 and 10.13 Gbit/s against 16.6 to 16.9 later" in text
+
+
+def slow_and_failed(out: Path) -> None:
+    edit_record(out, "warmup", metric(gbps=0.01, failed=9, failed_ratio=0.5))
+    edit_record(out, "warmup", record(passed=False, error="boom", exit_codes={}))
+    entries = ledger(out)
+    entries[0]["exit_code"] = -9
+    write_ledger(out, entries)
+
+
+def no_result(out: Path) -> None:
+    (out / "t1" / "runs" / "warmup.a1" / "af_xdp.json").unlink()
+
+
+def not_json(out: Path) -> None:
+    (out / "t1" / "runs" / "warmup.a1" / "af_xdp.json").write_text("{")
+
+
+def another_shape(out: Path) -> None:
+    (out / "t1" / "runs" / "warmup.a1" / "af_xdp.json").write_text('{"runs": {}}')
+
+
+def void(out: Path) -> None:
+    write_steal(out / "t1", {40 * 40 + 10: 321})
+
+
+@pytest.mark.parametrize(
+    "damage", [slow_and_failed, no_result, not_json, another_shape, void]
+)
+def test_the_warm_up_run_changes_no_verdict(
+    stage: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: Callable[[Path], None],
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage)
+    assert judge(stage, ALL) == (0, {})
+    before = checks_of(stage)
+    damage(stage)
+    assert judge(stage, ALL) == (0, {})
+    assert checks_of(stage) == before
+    assert not is_noticed(stage)
+
+
+def test_a_gate_profile_without_a_warm_up_run(stage: Path) -> None:
+    write_ledger(stage, [e for e in ledger(stage) if e["slot"] != "warmup"])
+    shutil.rmtree(stage / "t1" / "runs" / "warmup.a1")
+    code, failed = judge(stage)
+    assert code == 1
+    assert list(failed) == [ACCOUNTED]
+    assert "warmup ran 0 times, not once" in failed[ACCOUNTED]
+
+
+def test_a_warm_up_run_that_ran_again(stage: Path) -> None:
+    another_attempt(stage, "warmup", 2, 41)
+    code, failed = judge(stage)
+    assert code == 1
+    assert "warmup ran 2 times, not once" in failed[ACCOUNTED]
+
+
+@pytest.mark.parametrize(("steal", "exit_code"), [({10: 321}, 0), ({}, -9)])
+def test_the_driver_runs_the_warm_up_once(
+    tmp_path: Path, steal: dict[int, int], exit_code: int
+) -> None:
+    write_steal(tmp_path, steal)
+    ticks = iter(x for n in range(2) for x in window(n))
+    calls = []
+
+    def runner(argv: Any, log: Path, timeout: float) -> int:
+        calls.append(list(argv))
+        return exit_code if len(calls) == 1 else 0
+
+    t1_run.make_runs(
+        tmp_path,
+        t1_plan.slots("gate", 16)[:2],
+        ("--agent", "/agent"),
+        runner=runner,
+        clock=lambda: next(ticks),
+        wait=lambda path, at: None,
+    )
+    assert [Path(c[1]).name for c in calls] == ["warmup.a1", "throughput-1.a1"]
+    assert calls[0][0] == str(t1_run.QA06_SH)
+    assert calls[0][-4:] == [
+        "--benchmarks", "throughput", "--levels", "throughput=16",
+    ]  # fmt: skip
+    first, second = [
+        json.loads(x) for x in (tmp_path / "attempts.jsonl").read_text().splitlines()
+    ]
+    assert first["discarded"] is True and "discarded" not in second
