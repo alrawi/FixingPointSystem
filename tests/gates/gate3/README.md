@@ -1,6 +1,6 @@
 # Gate 3 acceptance suite
 
-**Every report of this suite says NOT A GATE RESULT.** Gate 3 also needs the T1 tier on the reference host that the plan names. The plan names no such host yet, and QA-07 adds that stage. QA-15 added the stages here, which need no reference host. The wiki page [Gates](../../../docs/wiki/Gates.md) explains the design.
+**Every report of this suite says NOT A GATE RESULT today.** A report is a gate result only when the t1 stage ran its gate profile on the reference host that the plan names, with 16 vCPUs under KVM. The plan names no such host yet; `REFERENCE_HOST` in `gate3_report.py` is the one line that takes the owner's answer. QA-15 added the stages that need no reference host, and QA-07 the t1 stage. The wiki page [Gates](../../../docs/wiki/Gates.md) explains the design.
 
 ## Files
 
@@ -11,9 +11,12 @@
 | `agent_finals.py` | Takes the final counters of each agent from its own control messages |
 | `images.sh` | Converts the appliance image into the other disk formats and boots all five |
 | `ui.sh` | The browser tests of the web UI, against a real controller with fake agents |
+| `t1.sh` | Stage t1: the three rows of tier T1, gate or small profile |
+| `t1_run.py`, `t1_plan.py` | The driver of stage t1 (checks, steal sampling, void runs, publishing) and its planned runs |
+| `t1_http.py` | One bench/qa06 run with a scenario of `modules/http1`, for a figure with no bar |
 | `gate3_report.py` | Judges the files of the stages and writes `report.md` and `summary.json` |
 | `prove-failure.sh` | The negative proofs on the files of a passing run |
-| `test_gate3_report.py`, `test_agent_finals.py` | Unit tests, which need no root |
+| `test_gate3_report.py`, `test_gate3_t1.py`, `test_agent_finals.py` | Unit tests, which need no root |
 
 ## Commands
 
@@ -24,6 +27,9 @@ make e2e-qa-gate3-ui                 # the UI stage (needs make ui-deps, Chromiu
 make e2e-qa-gate3-images             # the images stage (needs Packer, QEMU, Go, and KVM)
 make lint-qa-gate3 test-qa-gate3     # shellcheck, ruff, mypy, and the unit tests
 sudo tests/gates/gate3/run.sh CONTROLLER AGENT OUT [QCOW2]
+tests/gates/gate3/t1.sh OUT --profile gate --client-if IF --server-if IF [--agent PATH]
+tests/gates/gate3/t1.sh OUT --profile small [--agent PATH]
+python3 -I tests/gates/gate3/t1_run.py publish OUT DEST
 tests/gates/gate3/run.sh --report OUT
 tests/gates/gate3/prove-failure.sh [--only STAGE] OUT
 ```
@@ -32,7 +38,8 @@ tests/gates/gate3/prove-failure.sh [--only STAGE] OUT
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FPS_GATE3_STAGES` | `multiagent,images,ui` | Stages that `run.sh` runs and that the report judges. `t1` fails until QA-07 adds it |
+| `FPS_GATE3_STAGES` | `multiagent,images,ui` | Stages that `run.sh` runs and that the report judges. `t1` is not a default and never runs in a workflow |
+| `FPS_GATE3_T1_PROFILE`, `FPS_GATE3_T1_CLIENT_IF`, `FPS_GATE3_T1_SERVER_IF` | `gate`, none, none | Profile and ports of stage t1 under `run.sh` |
 | `FPS_GATE3_RATE` | `90` | Sessions per second of the multiagent run |
 | `FPS_GATE3_STEADY_S` | `20` | Seconds of its steady phase |
 | `FPS_NETNS` | `gate3` | Name prefix of the harness |
@@ -51,6 +58,27 @@ Each agent runs both sides of its own slices inside its namespace. No session cr
 
 **ui.** `npm run e2e:controller` of UI-07 with the JSON reporter. The checks: every test that `playwright --list` names at the commit ran and passed, none was skipped, and the project was Chromium with retries 0.
 
+## Stage t1
+
+Run `t1.sh` on the host from a clean checkout, with `fps-agent` built from that commit (`cargo build --release -p fps-agent`). It refuses a dirty checkout and an agent file older than the commit; `cargo` does not rebuild an agent whose sources did not change, so build into a new target directory. It needs root and calls `sudo -n` itself. The output directory must not hold an earlier t1 run. At its end it writes `OUT/t1.done` with the exit code, so it can run under `nohup`.
+
+| Profile | Where | Runs | Expected |
+|---|---|---|---|
+| `gate` | two ports joined outside the host | throughput 3 times; 100,000 sessions/s held for 120, 120, 120 and 600 s; 2,000,000 sessions 3 times with 60 s steady; one HTTP/1.1 figure each for throughput and new sessions | about 30 min, and three times that when every run takes its three attempts |
+| `small` | a veth pair that bench/qa06 builds and deletes | the smoke levels, once each | about 3 min |
+
+Every run is one call of bench/qa06 with `--backends af_xdp --max-extensions 0` and no other setting of the agent. The stage sets nothing on the ports, so bring them to the state of the session (link, promiscuous mode, queue count) before it.
+
+**Rules.** A throughput run is one pass of the bench/qa06 ladder (16, 64 and 256 flows). Its value is the best level that passed, at least 10 Gbit/s in the gate profile, and no level of it may hold a failed session or a frame dropped between lanes. A hold run is held as round 5 of QA-06 reads it; a client that started less than 97% of the planned sessions is marked offer bound and not failed, as there. A concurrency run is read as QA-14 reads a level. A signal exit, an agent flag, a memory limit, another open rate or a missing file fails the run. The small profile judges the same things at smoke levels and no throughput bar. There is no waiver.
+
+**Steal.** `engine/fps-datapath/results/trn41/steal.sh` samples once a second. The steal of a run is taken from the last sample before its call of bench/qa06 to the first after it, so the setup of the call counts too. Above 1% the run is void and runs again, at most three attempts in all. Every attempt keeps its directory and is listed in the report. This holds for the figures as well.
+
+**HTTP/1.1 figures.** bench/qa06 has no option for another scenario, so `t1_http.py` replaces, in its own process, the module tree, the scenario directory and the scenario of one row. Both figures use `single_fetch`: `body_size=1048576` for throughput, which moves the body in one direction only, and `body_size=64` for new sessions (one hold run of 120 s). No scenario of the module keeps a session open for a set time, so concurrent sessions have no figure. A figure has no bar; the stage fails when it is not recorded.
+
+**Publishing.** `t1_run.py publish OUT DEST` copies a finished run for a commit: logs and snapshot lines gzipped, module copies left out, MAC addresses removed. `report.md` and `summary.json` name no MAC or IP address.
+
+`prove-failure.sh --only t1 OUT` damages a passing run: a removed concurrency result, left out steal samples and a throughput run with an agent flag.
+
 ## Output
 
 | Path in OUT | Content |
@@ -64,6 +92,8 @@ Each agent runs both sides of its own slices inside its namespace. No session cr
 | `images/boot-FORMAT/` | `disk.json`, `boot-test.log`, and the files of the run in the VM |
 | `images/disks/` | The disk images, which the workflow does not upload |
 | `ui/list.json`, `report.json`, `context.json` | The tests that the commit has and what ran |
+| `t1/context.json`, `attempts.jsonl`, `steal.tsv` | Host, commit and agent of stage t1, every finished run, and the steal samples |
+| `t1/runs/SLOT.aN/` | The output of bench/qa06 of attempt N of a run, with `runner.log` |
 
 ## Negative proofs
 

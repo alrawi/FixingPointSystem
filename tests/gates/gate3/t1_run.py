@@ -151,21 +151,44 @@ def uptime_us() -> int:
 
 def run_process(argv: Sequence[str], log: Path, timeout: float) -> int:
     """Runs one command with its output in `log`, and returns its exit code."""
+    # bench/qa06 asks git for the commit, and may run as root in a checkout of
+    # another user.
+    env = {
+        **os.environ,
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "safe.directory",
+        "GIT_CONFIG_VALUE_0": str(ROOT),
+    }
     with log.open("wb") as out:
         proc = subprocess.Popen(
-            list(argv), stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+            list(argv),
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=env,
         )
         try:
             return proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            # SIGINT first, so the runner restores the ports and removes its veth.
-            os.killpg(proc.pid, signal.SIGINT)
-            try:
-                proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+            stop(proc)
             return -int(signal.SIGKILL)
+        except BaseException:
+            stop(proc)
+            raise
+
+
+def stop(proc: subprocess.Popen[bytes]) -> None:
+    """Stops a run. SIGINT first, so the runner restores the ports and its veth."""
+    os.killpg(proc.pid, signal.SIGINT)
+    try:
+        proc.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
+def interrupted(number: int, frame: object) -> None:
+    raise KeyboardInterrupt
 
 
 def wait_for_sample(steal: Path, at: int) -> None:
@@ -279,6 +302,8 @@ def run(args: argparse.Namespace) -> None:
             for side, port in (("client", args.client_if), ("server", args.server_if))
         }
     write_context(stage, context)
+    # A stopped stage still stops its run and its sampler.
+    signal.signal(signal.SIGTERM, interrupted)
     common = t1_plan.common_args(
         profile, args.client_if or "", args.server_if or "", str(agent)
     )

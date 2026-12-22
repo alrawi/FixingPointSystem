@@ -62,7 +62,7 @@ done_marker() {
 trap done_marker EXIT
 
 rc=0
-python3 -I "$here/t1_run.py" run "$out" "${args[@]}" || rc=$?
+python3 -I "$here/t1_run.py" run "$out" "${args[@]}" || rc=2
 # Without the files of a stage there is nothing to report.
 [[ -d $out/t1 ]] || exit 2
 if [[ $report -eq 1 ]]; then

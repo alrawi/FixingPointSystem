@@ -751,8 +751,9 @@ def judge_slot(
         if slot.kind == "figure"
         else defs.BENCHMARKS[slot.row].scenario
     )
+    source = "modules/http1" if slot.kind == "figure" else "bench/qa06"
     values: dict[str, Any] = {
-        "scenario": f"http1/{scenario}",
+        "scenario": f"{source} {scenario}",
         "levels": [],
         "bound": [],
     }
@@ -787,6 +788,9 @@ def judge_slot(
             }
         )
         values["bound"] += record.get("bound") or []
+    key = "gbps" if slot.row == "throughput" else "sessions_per_s"
+    if not bar and any(lv[key] is None for lv in values["levels"]):
+        problems.append("no value was measured")
     if slot.row == "throughput":
         best = qa06.best_levels("throughput", records)
         values["row_gbps"] = best["sustained"] if best["sustained_level"] else None
@@ -826,6 +830,10 @@ def measure(slot: t1_plan.Slot, values: dict[str, Any]) -> str:
         rate = lv["sessions_per_s"]
         shown = "n/a" if rate is None else f"{rate:,.0f}"
         event = lv["overload_event"]
+        share = lv["offered_share"]
+        if share is not None:
+            failed += f", started {100 * share:.1f}%"
+            failed += " (offer bound)" if qa06.short_of_offer(share) else ""
         return (
             f"{shown} sessions/s of {lv['level']:,.0f} offered, {slot.steady} s, "
             f"failed {failed}" + (f", overload event: {event}" if event else "")

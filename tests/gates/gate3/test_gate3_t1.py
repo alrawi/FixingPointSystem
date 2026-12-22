@@ -232,7 +232,8 @@ def test_a_passing_stage(stage: Path) -> None:
         "A concurrency level opens at 100,000 sessions a second.",
         "No scenario of the http1 module fits",
         "XDP_MODE_ZERO_COPY",
-        "http1/single_fetch",
+        "modules/http1 single_fetch",
+        "bench/qa06 bulk",
     ):
         assert line in text
     assert g.REFERENCE_HOST is None
@@ -530,6 +531,14 @@ def test_a_figure(stage: Path) -> None:
         plan.write_text(json.dumps({"mix": [{"scenario": "http1/bulk"}]}))
     code, failed = judge(stage)
     assert code == 1 and "does not run http1/single_fetch" in failed[name]
+
+
+@pytest.mark.parametrize("row", ["throughput", "session_rate"])
+def test_a_figure_without_a_value(stage: Path, row: str) -> None:
+    edit_record(stage, f"{row}-http-1", metric(gbps=None, sessions_per_s=None), index=0)
+    code, failed = judge(stage)
+    assert code == 1
+    assert list(failed) == [f"HTTP/1.1 figure of {t1_plan.ROW_TITLES[row]} recorded"]
 
 
 def test_no_address_in_the_report(stage: Path) -> None:
