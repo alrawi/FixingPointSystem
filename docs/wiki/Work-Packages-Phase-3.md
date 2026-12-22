@@ -443,9 +443,9 @@ Deliverables.
 
 Acceptance.
 
-- [ ] The suite passes on the reference KVM host and records every measured value, and its small profile on fat-nuc prints NOT A GATE RESULT.
+- [ ] The t1 stage passes its gate profile on the reference KVM host, and the stages multiagent, images and ui pass in the qa-gate3 workflow run on the push of the same commit of main, on a GitHub hosted runner. run.sh --report joins the four from their files, as the workflow joins its own jobs, and the report records every measured value and names for every stage the host or the workflow run that made it. The small profile on fat-nuc prints NOT A GATE RESULT.
 - [ ] T1 stage. A row passes when every run of it passes as bench/qa06 reads it: throughput at or above 10 Gbit/s with no failed session and no frame dropped between lanes; 100,000 new sessions a second held as round 5 of QA-06 reads a held level; 2,000,000 sessions held as QA-14 reads a held level (held_low at least 1,998,000, at most 0.1% failed, not offer bound, no refusal of the memory guard). A run with an agent flag, another open rate, a signal exit or a missing file fails its row, a run whose steal is above 1% is void and runs again, and the stage has no waiver. Unit tests on record files cover a passing stage, each row failing for each of its reasons, a void run, fewer than 16 vCPUs, another host and the small profile.
-- [ ] Before the run of record the whole suite runs once on fps-qa06 and says NOT A GATE RESULT; its files and its report are committed as a trial. The run of record follows the owner's answer on the reference host and is made at one commit of main, and the owner signs off Gate 3 on its report.
+- [ ] Before the run of record the suite is made once this way, with the t1 stage on fps-qa06, and says NOT A GATE RESULT; its files and its report are committed as a trial. The run of record follows the owner's answer on the reference host and is made at one commit of main, and the owner signs off Gate 3 on its report. The stages multiagent, images and ui do not run on the reference host, by the vetting of 2026-12-22: the gate names a host for tier T1 only, and their tools would add load to the measured host.
 
 ### QA-14 The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it
 
