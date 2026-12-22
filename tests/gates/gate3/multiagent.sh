@@ -265,9 +265,11 @@ for id in "${agents[@]}"; do
 done
 
 commit=$(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+ran_on=$(python3 -I "$here/ran_on.py")
 python3 -I -c 'import json, sys
 keys = ("run_id", "run_state", "rate", "steady_s", "commit")
 doc = dict(zip(keys, sys.argv[1:6]))
-doc["agents"] = sys.argv[7:]
+doc["ran_on"] = json.loads(sys.argv[7])
+doc["agents"] = sys.argv[8:]
 json.dump(doc, open(sys.argv[6] + "/context.json", "w"), indent=2)' \
-  "$run" "${state:-unknown}" "$rate" "$steady" "$commit" "$out" "${agents[@]}"
+  "$run" "${state:-unknown}" "$rate" "$steady" "$commit" "$out" "$ran_on" "${agents[@]}"

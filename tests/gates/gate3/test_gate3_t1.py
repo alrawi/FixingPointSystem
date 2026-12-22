@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import gzip
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -150,6 +151,7 @@ def write_stage(
     context = {
         "profile": profile,
         "hostname": host,
+        "ran_on": {"host": host},
         "vcpus": vcpus,
         "hypervisor": hypervisor,
         "memory_gib": 125.0,
@@ -243,6 +245,9 @@ def test_a_passing_stage(stage: Path) -> None:
 ALL = "multiagent,images,ui,t1"
 
 
+RAN_ON = {"run_id": "1234", "run_attempt": "1", "image": "ubuntu24 20261215.1"}
+
+
 def write_others(out: Path, commits: dict[str, str | None] | None = None) -> None:
     """Passing files of the three other stages, each with a commit."""
     other.write_multiagent(out)
@@ -251,6 +256,7 @@ def write_others(out: Path, commits: dict[str, str | None] | None = None) -> Non
     for name in ("multiagent", "images", "ui"):
         path = out / name / "context.json"
         context = load(path)
+        context["ran_on"] = dict(RAN_ON)
         context["commit"] = (commits or {}).get(name, COMMIT[:8])
         if context["commit"] is None:
             del context["commit"]
@@ -297,6 +303,78 @@ def test_the_stages_name_one_commit(
     write_others(stage, {name: commit})
     assert judge(stage, ALL) == (0, {})
     assert is_noticed(stage)
+
+
+def set_ran_on(out: Path, name: str, value: dict[str, str] | None) -> None:
+    path = out / name / "context.json"
+    context = load(path)
+    del context["ran_on"]
+    if value is not None:
+        context["ran_on"] = value
+    path.write_text(json.dumps(context))
+
+
+def report_text(out: Path) -> str:
+    return (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_every_stage_says_where_it_ran(
+    stage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage)
+    set_ran_on(stage, "ui", {**RAN_ON, "run_attempt": "2"})
+    assert judge(stage, ALL) == (0, {})
+    assert not is_noticed(stage)
+    lines = [n for n in report_text(stage).splitlines() if n.startswith("Ran on:")]
+    run = "Ran on: workflow run 1234, attempt {}, runner image ubuntu24 20261215.1"
+    assert lines == [
+        run.format(1),
+        run.format(1),
+        run.format(2),
+        "Ran on: host fps-qa06",
+    ]
+
+
+@pytest.mark.parametrize("name", ["multiagent", "images", "ui", "t1"])
+def test_a_stage_without_ran_on(
+    stage: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage)
+    set_ran_on(stage, name, None)
+    assert judge(stage, ALL) == (0, {})
+    assert is_noticed(stage)
+    assert "Ran on: not recorded" in report_text(stage)
+
+
+@pytest.mark.parametrize("name", ["multiagent", "images", "ui"])
+@pytest.mark.parametrize("value", [{**RAN_ON, "run_id": "99"}, {"host": "a-host"}])
+def test_a_stage_from_another_run(
+    stage: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    value: dict[str, str],
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage)
+    set_ran_on(stage, name, value)
+    assert judge(stage, ALL) == (0, {})
+    assert is_noticed(stage)
+
+
+def test_published_t1_files_join_the_other_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    run = write_stage(tmp_path / "run")
+    t1_run.publish(run, tmp_path / "published")
+    out = tmp_path / "joined"
+    write_others(out)
+    shutil.copytree(tmp_path / "published" / "t1", out / "t1")
+    assert list((out / "t1" / "runs").rglob("*.jsonl.gz"))
+    assert judge(out, ALL) == (0, {})
+    assert not is_noticed(out)
 
 
 def test_a_failed_check_is_a_gate_result_and_an_absent_file_is_not(

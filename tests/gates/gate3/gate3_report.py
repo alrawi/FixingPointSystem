@@ -18,7 +18,8 @@ is selected and has no files fails its checks, so a stage cannot pass by being
 absent.
 
 A report is a gate result only when all four stages are selected and made every
-check on their files, they name one commit, and the t1 stage ran its gate
+check on their files, they name one commit and where they ran (multiagent,
+images and ui in one workflow run), and the t1 stage ran its gate
 profile on REFERENCE_HOST, the host that the plan names as the reference host,
 with 16 vCPUs under KVM. Every other report says NOT A GATE RESULT in its first and
 last line. The plan names no host yet, so today every report says it.
@@ -1123,16 +1124,49 @@ def one_commit(facts: dict[str, Any]) -> bool:
     )
 
 
+def ran_on(facts: dict[str, Any], stage: str) -> dict[str, str]:
+    """The ran_on field of a stage, empty when the stage records none."""
+    found = ((facts.get(stage) or {}).get("context") or {}).get("ran_on")
+    if not isinstance(found, dict):
+        return {}
+    return {str(k): str(v) for k, v in found.items() if v}
+
+
+def ran_on_line(facts: dict[str, Any], stage: str) -> str:
+    """Where a stage ran, as the report prints it."""
+    found = ran_on(facts, stage)
+    if "run_id" in found:
+        text = (
+            f"workflow run {found['run_id']}, attempt "
+            f"{found.get('run_attempt', 'not recorded')}, runner image "
+            f"{found.get('image', 'not recorded')}"
+        )
+    elif "host" in found:
+        text = f"host {found['host']}"
+    else:
+        text = "not recorded"
+    return f"Ran on: {redact(text)}"
+
+
+def joined(facts: dict[str, Any]) -> bool:
+    """Whether every stage records where it ran, the three of QA-15 in one run.
+
+    multiagent, images and ui have to come from one workflow run.
+    """
+    runs = {ran_on(facts, s).get("run_id", "") for s in STAGES if s != "t1"}
+    return len(runs) == 1 and "" not in runs and "host" in ran_on(facts, "t1")
+
+
 def gate_result(
     checks: Sequence[Check], facts: dict[str, Any], stages: Sequence[str]
 ) -> bool:
     """Whether a report is a result of Gate 3, passed or failed.
 
     All stages are selected, every check was made on the files of its stage,
-    the stages name one commit, and the t1 stage ran its gate profile on the
-    reference host.
+    the stages name one commit and where they ran, and the t1 stage ran its
+    gate profile on the reference host.
     """
-    if set(stages) != set(STAGES) or not one_commit(facts):
+    if set(stages) != set(STAGES) or not one_commit(facts) or not joined(facts):
         return False
     if any(c.measured == "absent" or c.measured.startswith("absent;") for c in checks):
         return False
@@ -1173,7 +1207,8 @@ def render(
         + (f" (not run: {', '.join(left)})" if left else ""),
         "",
         (
-            "A gate result needs all four stages at one commit, with the gate "
+            "A gate result needs all four stages at one commit, multiagent, images "
+            "and ui from one workflow run, and the gate "
             "profile of the t1 stage on the reference host that the plan names, with "
             f"{REFERENCE_VCPUS} vCPUs under KVM. "
             + (
@@ -1184,7 +1219,7 @@ def render(
         ),
     ]
     for stage in stages:
-        lines += ["", f"## Stage {stage}", ""]
+        lines += ["", f"## Stage {stage}", "", ran_on_line(facts, stage), ""]
         lines += table(
             ("Check", "Measured", "Rule", "Result"),
             [
@@ -1229,7 +1264,7 @@ def render(
             lines += [""]
             lines += table(
                 ("Context", "Value"),
-                [(k, str(v)) for k, v in sorted(context.items())],
+                [(k, str(v)) for k, v in sorted(context.items()) if k != "ran_on"],
             )
     if notice:
         lines += ["", NOTICE]

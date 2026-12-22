@@ -46,7 +46,8 @@ PLAYWRIGHT_JSON_OUTPUT_NAME="$out/report.json" \
 [[ -s $out/report.json ]] || die "Playwright wrote no report"
 
 commit=$(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+ran_on=$(python3 -I "$here/ran_on.py")
 python3 -I -c 'import json, sys
-json.dump({"playwright_exit": int(sys.argv[1]), "commit": sys.argv[2]},
-          open(sys.argv[3] + "/context.json", "w"), indent=2)' "$rc" "$commit" "$out"
+json.dump({"ran_on": json.loads(sys.argv[4]), "playwright_exit": int(sys.argv[1]), "commit": sys.argv[2]},
+          open(sys.argv[3] + "/context.json", "w"), indent=2)' "$rc" "$commit" "$out" "$ran_on"
 [[ $rc -eq 0 ]] || exit 1
