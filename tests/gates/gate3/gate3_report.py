@@ -17,9 +17,10 @@ The script exits with 0 when every check of every selected stage passes, with
 is selected and has no files fails its checks, so a stage cannot pass by being
 absent.
 
-A report is a gate result only when the t1 stage ran its gate profile on
-REFERENCE_HOST, the host that the plan names as the reference host, with 16
-vCPUs under KVM. Every other report says NOT A GATE RESULT in its first and
+A report is a gate result only when all four stages are selected and made every
+check on their files, they name one commit, and the t1 stage ran its gate
+profile on REFERENCE_HOST, the host that the plan names as the reference host,
+with 16 vCPUs under KVM. Every other report says NOT A GATE RESULT in its first and
 last line. The plan names no host yet, so today every report says it.
 """
 
@@ -608,6 +609,8 @@ def counted_attempt(
             problems.append(f"attempt {n} was not void and ran again")
     if not mine:
         return None, ["no run"], listed
+    if len(mine) > t1_plan.MAX_ATTEMPTS:
+        problems.append(f"{len(mine)} attempts, more than {t1_plan.MAX_ATTEMPTS}")
     if listed[-1]["void"]:
         voids = sum(1 for r in listed if r["void"])
         problems.append(
@@ -668,6 +671,12 @@ def record_problems(
         event = qa06.hold_event(record, "af_xdp") or record.get("overload_event")
         if event:
             out.append(f"not held: {event}")
+        # Stricter than round 5 of QA-06: a rate the client did not offer is not held.
+        share = record.get("offered_share")
+        if share is None:
+            out.append("the share that the client started is not read")
+        elif qa06.short_of_offer(share):
+            out.append(f"offer bound: the client started {100 * share:.1f}%")
     else:
         low = record.get("held_low")
         if low is None or low < parse.HELD_SHARE * level:
@@ -854,7 +863,8 @@ def t1_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
     profile = context["profile"]
     attempts = read_attempts(out)
     rows = steal_rows(out / "steal.tsv")
-    plan = t1_plan.slots(profile)
+    vcpus = context.get("vcpus")
+    plan = t1_plan.slots(profile, vcpus if isinstance(vcpus, int) else REFERENCE_VCPUS)
     host = ("hostname", "vcpus", "hypervisor", "memory_gib", "kernel")
     unrecorded = [k for k in (*host, "commit", "agent_sha256") if not context.get(k)]
     if profile == "gate" and not context.get("ports"):
@@ -965,10 +975,14 @@ def slot_rule(slot: t1_plan.Slot, profile: str) -> str:
             if profile == "gate"
             else ""
         )
-        return f"{bar}no failed session, no frame dropped between lanes, {base}"
+        return (
+            f"{bar}no failed session and no frame dropped between lanes at ANY level "
+            f"of the ladder (stricter than the row of bench/qa06), {base}"
+        )
     if slot.row == "session_rate":
         return (
-            f"{slot.levels[0]:,} sessions/s held for {slot.steady} s (round 5), {base}"
+            f"{slot.levels[0]:,} sessions/s held for {slot.steady} s (round 5) and "
+            f"not offer bound, {base}"
         )
     level = slot.levels[0]
     return (
@@ -999,6 +1013,15 @@ def readings(context: dict[str, Any]) -> list[str]:
             "Every row is measured with the scenarios of bench/qa06, which send fill "
             "bytes over TCP and no HTTP/1.1 message, where the specification says "
             "cleartext HTTP/1.1."
+        ),
+        (
+            "The HTTP/1.1 figure of throughput carries its data in one direction (a "
+            "1 MiB response to a short request), where the row adds both; on 10G ports "
+            "it cannot read above about 10 Gbit/s."
+        ),
+        (
+            "A hold run that is offer bound fails, which is stricter than round 5 of "
+            "QA-06."
         ),
         "One agent carries both sides.",
         f"A concurrency level opens at {defs.CONCURRENCY_OPEN_RATE:,} sessions a second.",
@@ -1085,8 +1108,34 @@ def evaluate(
     return checks, facts
 
 
-def gate_result(facts: dict[str, Any]) -> bool:
-    """Whether the t1 stage ran its gate profile on the reference host."""
+def one_commit(facts: dict[str, Any]) -> bool:
+    """Whether every stage records a commit and they name the same one.
+
+    The stages of QA-15 record the short hash and the t1 stage the full one.
+    """
+    commits = [
+        str(((facts.get(stage) or {}).get("context") or {}).get("commit") or "")
+        for stage in STAGES
+    ]
+    longest = max(commits, key=len)
+    return all(
+        re.fullmatch(r"[0-9a-f]{7,40}", c) and longest.startswith(c) for c in commits
+    )
+
+
+def gate_result(
+    checks: Sequence[Check], facts: dict[str, Any], stages: Sequence[str]
+) -> bool:
+    """Whether a report is a result of Gate 3, passed or failed.
+
+    All stages are selected, every check was made on the files of its stage,
+    the stages name one commit, and the t1 stage ran its gate profile on the
+    reference host.
+    """
+    if set(stages) != set(STAGES) or not one_commit(facts):
+        return False
+    if any(c.measured == "absent" or c.measured.startswith("absent;") for c in checks):
+        return False
     found = facts.get("t1") or {}
     context = found.get("context") or {}
     return bool(
@@ -1115,7 +1164,7 @@ def render(
     """Render the report in Markdown."""
     word = "PASS" if all(c.passed for c in checks) else "FAIL"
     left = [s for s in STAGES if s not in stages]
-    notice = [] if gate_result(facts) else [NOTICE, ""]
+    notice = [] if gate_result(checks, facts, stages) else [NOTICE, ""]
     lines = [
         *notice,
         "# Gate 3 report",
@@ -1124,8 +1173,8 @@ def render(
         + (f" (not run: {', '.join(left)})" if left else ""),
         "",
         (
-            "A gate result needs the gate profile of the t1 stage on the reference "
-            "host that the plan names, with "
+            "A gate result needs all four stages at one commit, with the gate "
+            "profile of the t1 stage on the reference host that the plan names, with "
             f"{REFERENCE_VCPUS} vCPUs under KVM. "
             + (
                 "The plan names no such host yet."
@@ -1197,7 +1246,7 @@ def summary_json(
     body = json.dumps(
         {
             "gate": 3,
-            "gate_result": gate_result(facts),
+            "gate_result": gate_result(checks, facts, stages),
             "passed": all(c.passed for c in checks),
             "stages": list(stages),
             "checks": [c.__dict__ for c in checks],
@@ -1205,7 +1254,7 @@ def summary_json(
         },
         indent=2,
     )
-    if gate_result(facts):
+    if gate_result(checks, facts, stages):
         return body + "\n"
     inner = body[body.index("\n") + 1 : body.rindex("\n")]
     return f'{{"notice": "{NOTICE}",\n{inner},\n  "notice_end": "{NOTICE}"}}\n'
@@ -1248,7 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"rule {c.rule}",
                 file=sys.stderr,
             )
-    if not gate_result(facts):
+    if not gate_result(checks, facts, args.stages):
         print(f"gate3_report.py: {NOTICE}", file=sys.stderr)
     return 0 if all(c.passed for c in checks) else 1
 

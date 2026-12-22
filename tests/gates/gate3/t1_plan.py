@@ -28,8 +28,12 @@ CONCURRENCY = 2_000_000
 # concurrency run (the QA-07 entry).
 HOLD_SECONDS = (120, 120, 120, 600)
 CONCURRENCY_STEADY_S = 60
-# The smoke ladders of bench/qa06, and short runs on them.
-SMOKE_THROUGHPUT_LEVELS = (4,)
+# The smoke levels of bench/qa06, and short runs on them. A level of a closed
+# loop row is split over one worker a vCPU, and the agent refuses a plan that
+# gives a worker no session. So the small profile has its own levels: at least
+# these, and never below the vCPU count. The smoke throughput level of
+# bench/qa06 is 4, which fails on a host with more than 4 vCPUs.
+SMOKE_THROUGHPUT_LEVEL = 16
 SMOKE_SESSION_RATE = 100
 SMOKE_CONCURRENCY = 200
 SMOKE_HOLD_SECONDS = (10,)
@@ -72,15 +76,19 @@ class Slot:
     steady: int
 
 
-def _throughput(profile: str, kind: str, number: int) -> Slot:
-    levels = THROUGHPUT_LEVELS if profile == "gate" else SMOKE_THROUGHPUT_LEVELS
+def _throughput(profile: str, kind: str, number: int, vcpus: int) -> Slot:
+    args: tuple[str, ...] = ("--benchmarks", "throughput")
+    levels: tuple[int, ...] = THROUGHPUT_LEVELS
+    if profile == "small":
+        levels = (max(SMOKE_THROUGHPUT_LEVEL, vcpus),)
+        args += ("--levels", f"throughput={levels[0]}")
     suffix = "-http" if kind == "figure" else ""
     return Slot(
         f"throughput{suffix}-{number}",
         "throughput",
         kind,
         number,
-        ("--benchmarks", "throughput"),
+        args,
         levels,
         10,
     )
@@ -107,29 +115,31 @@ def _session_rate(profile: str, kind: str, number: int, seconds: int) -> Slot:
     )
 
 
-def _concurrency(profile: str, number: int) -> Slot:
+def _concurrency(profile: str, number: int, vcpus: int) -> Slot:
     args: tuple[str, ...] = ("--benchmarks", "concurrency")
-    level, steady = SMOKE_CONCURRENCY, 10
     if profile == "gate":
         level, steady = CONCURRENCY, CONCURRENCY_STEADY_S
         args += ("--levels", f"concurrency={level}", "--steady", str(steady))
+    else:
+        level, steady = max(SMOKE_CONCURRENCY, vcpus), 10
+        args += ("--levels", f"concurrency={level}")
     return Slot(
         f"concurrency-{number}", "concurrency", "bar", number, args, (level,), steady
     )
 
 
-def slots(profile: str) -> list[Slot]:
-    """The planned runs of a profile, in the order they run."""
+def slots(profile: str, vcpus: int) -> list[Slot]:
+    """The planned runs of a profile on a host of `vcpus`, in the order they run."""
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}")
     gate = profile == "gate"
     runs = 3 if gate else 1
     holds = HOLD_SECONDS if gate else SMOKE_HOLD_SECONDS
-    out = [_throughput(profile, "bar", n) for n in range(1, runs + 1)]
-    out.append(_throughput(profile, "figure", 1))
+    out = [_throughput(profile, "bar", n, vcpus) for n in range(1, runs + 1)]
+    out.append(_throughput(profile, "figure", 1, vcpus))
     out += [_session_rate(profile, "bar", n, s) for n, s in enumerate(holds, 1)]
     out.append(_session_rate(profile, "figure", 1, holds[0]))
-    out += [_concurrency(profile, n) for n in range(1, runs + 1)]
+    out += [_concurrency(profile, n, vcpus) for n in range(1, runs + 1)]
     return out
 
 

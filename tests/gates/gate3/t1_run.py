@@ -278,7 +278,14 @@ def run(args: argparse.Namespace) -> None:
         raise CannotRun(f"{stage} exists, give a new output directory")
     agent: Path = args.agent.resolve()
     commit = checkout_commit(agent)
-    plan = t1_plan.slots(profile)
+    facts = host_facts()
+    lowest = min(t1_plan.THROUGHPUT_LEVELS)
+    if profile == "gate" and facts["vcpus"] > lowest:
+        raise CannotRun(
+            f"{facts['vcpus']} vCPUs: the throughput level of {lowest} flows gives a "
+            "worker no session, and the agent refuses such a plan"
+        )
+    plan = t1_plan.slots(profile, facts["vcpus"])
     expected = sum(planned_seconds(s) for s in plan)
     print(
         f"t1: {profile} profile, {len(plan)} runs, expected total "
@@ -294,7 +301,7 @@ def run(args: argparse.Namespace) -> None:
         "agent_sha256": sha256(agent),
         "expected_seconds": expected,
         "started": now(),
-        **host_facts(),
+        **facts,
     }
     if profile == "gate":
         context["ports"] = {

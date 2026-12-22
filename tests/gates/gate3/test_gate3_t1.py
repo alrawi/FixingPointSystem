@@ -21,6 +21,7 @@ import qa06_defs as defs  # type: ignore[import-not-found, unused-ignore]
 import t1_http
 import t1_plan
 import t1_run
+import test_gate3_report as other
 
 RESULTS = Path(__file__).resolve().parents[3] / "bench" / "qa06" / "results"
 E810 = RESULTS / "2026-12-19-fps-qa06-e810-16vcpu" / "af_xdp.json"
@@ -168,7 +169,7 @@ def write_stage(
     (stage / "context.json").write_text(json.dumps(context))
     write_steal(stage)
     with (stage / "attempts.jsonl").open("w") as ledger:
-        for n, slot in enumerate(t1_plan.slots(profile)):
+        for n, slot in enumerate(t1_plan.slots(profile, vcpus)):
             name = f"{slot.name}.a1"
             write_run(stage / "runs" / name, slot, document(slot, profile, vcpus))
             start, end = window(n)
@@ -178,9 +179,9 @@ def write_stage(
     return out
 
 
-def judge(out: Path) -> tuple[int, dict[str, str]]:
+def judge(out: Path, stages: str = "t1") -> tuple[int, dict[str, str]]:
     """The exit code of the report, and the failed checks with their values."""
-    code = g.main(["--out-dir", str(out), "--stages", "t1"])
+    code = g.main(["--out-dir", str(out), "--stages", stages])
     summary = load(out / "summary.json")
     return code, {
         c["name"]: c["measured"] for c in summary["checks"] if not c["passed"]
@@ -239,6 +240,23 @@ def test_a_passing_stage(stage: Path) -> None:
     assert g.REFERENCE_HOST is None
 
 
+ALL = "multiagent,images,ui,t1"
+
+
+def write_others(out: Path, commits: dict[str, str | None] | None = None) -> None:
+    """Passing files of the three other stages, each with a commit."""
+    other.write_multiagent(out)
+    other.write_images(out)
+    other.write_ui(out)
+    for name in ("multiagent", "images", "ui"):
+        path = out / name / "context.json"
+        context = load(path)
+        context["commit"] = (commits or {}).get(name, COMMIT[:8])
+        if context["commit"] is None:
+            del context["commit"]
+        path.write_text(json.dumps(context))
+
+
 @pytest.mark.parametrize(
     ("kwargs", "noticed"),
     [
@@ -256,8 +274,42 @@ def test_the_notice(
 ) -> None:
     monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
     out = write_stage(tmp_path, **kwargs)
-    assert judge(out) == (0, {})
+    write_others(out)
+    assert judge(out, ALL) == (0, {})
     assert is_noticed(out) is noticed
+
+
+def test_the_t1_stage_alone_is_no_gate_result(
+    stage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage)
+    assert judge(stage) == (0, {})
+    assert is_noticed(stage)
+
+
+@pytest.mark.parametrize("name", ["multiagent", "images", "ui"])
+@pytest.mark.parametrize("commit", [None, "unknown", "1234567"])
+def test_the_stages_name_one_commit(
+    stage: Path, monkeypatch: pytest.MonkeyPatch, name: str, commit: str | None
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage, {name: commit})
+    assert judge(stage, ALL) == (0, {})
+    assert is_noticed(stage)
+
+
+def test_a_failed_check_is_a_gate_result_and_an_absent_file_is_not(
+    stage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
+    write_others(stage)
+    edit_record(stage, "throughput-1", metric(failed=1))
+    assert judge(stage, ALL)[0] == 1
+    assert not is_noticed(stage)
+    (stage / "images" / "boot-vhdx" / "boot-test.log").unlink()
+    assert judge(stage, ALL)[0] == 1
+    assert is_noticed(stage)
 
 
 def test_the_small_profile_is_never_a_gate_result(
@@ -265,7 +317,8 @@ def test_the_small_profile_is_never_a_gate_result(
 ) -> None:
     monkeypatch.setattr(g, "REFERENCE_HOST", "fps-qa06")
     out = write_stage(tmp_path, profile="small")
-    assert judge(out) == (0, {})
+    write_others(out)
+    assert judge(out, ALL) == (0, {})
     assert is_noticed(out)
     assert "no bar of tier T1 is judged" in (out / "report.md").read_text()
 
@@ -329,6 +382,8 @@ RECORD_CASES: list[tuple[str, Change, str]] = [
     ("session_rate-3", metric(failed_ratio=0.002), "0.200% of the sessions"),
     ("session_rate-3", metric(sessions_per_s=80_000.0), "does not pass"),
     ("session_rate-4", record(hold_seconds=120), "not 600 s"),
+    ("session_rate-1", record(offered_share=0.969), "offer bound"),
+    ("session_rate-1", record(offered_share=None), "is not read"),
     ("concurrency-1", record(held_low=1_997_999.0), "held_low 1,997,999"),
     ("concurrency-1", record(held_low=None), "held_low not read"),
     ("concurrency-2", metric(failed_ratio=0.002), "0.200% of the sessions"),
@@ -469,19 +524,23 @@ def test_an_incomplete_context(stage: Path, key: str) -> None:
     assert judge(stage)[0] == 1
 
 
-def second_attempt(out: Path, name: str) -> None:
-    """Adds a second run of a slot, after all the others."""
+def another_attempt(out: Path, name: str, attempt: int, at: int) -> None:
+    """Adds a run of a slot, in window `at`, after all the others."""
     source = out / "t1" / "runs" / f"{name}.a1"
-    target = out / "t1" / "runs" / f"{name}.a2"
+    target = out / "t1" / "runs" / f"{name}.a{attempt}"
     for path in source.rglob("*"):
         if path.is_file():
             to = target / path.relative_to(source)
             to.parent.mkdir(parents=True, exist_ok=True)
             to.write_bytes(path.read_bytes())
-    start, end = window(30)
-    entry = {"slot": name, "attempt": 2, "dir": f"{name}.a2",
+    start, end = window(at)
+    entry = {"slot": name, "attempt": attempt, "dir": f"{name}.a{attempt}",
              "start_us": start, "end_us": end, "exit_code": 0}  # fmt: skip
     write_ledger(out, [*ledger(out), entry])
+
+
+def second_attempt(out: Path, name: str) -> None:
+    another_attempt(out, name, 2, 30)
 
 
 # The first slot runs from second 1 to second 21, 32,000 jiffies: 321 are above 1%.
@@ -521,6 +580,16 @@ def test_a_run_that_was_not_void_does_not_run_again(stage: Path) -> None:
     assert "was not void" in failed["Throughput run 1"]
 
 
+def test_more_attempts_than_the_limit(stage: Path) -> None:
+    """Three void runs and a fourth that would pass."""
+    write_steal(stage / "t1", {10: 321, 1210: 321, 1250: 321})
+    for attempt, at in ((2, 30), (3, 31), (4, 32)):
+        another_attempt(stage, "throughput-1", attempt, at)
+    code, failed = judge(stage)
+    assert code == 1
+    assert "4 attempts, more than 3" in failed["Throughput run 1"]
+
+
 def test_a_figure(stage: Path) -> None:
     name = "HTTP/1.1 figure of Throughput recorded"
     edit_record(stage, "throughput-http-1", metric(gbps=0.1, failed_ratio=0.5))
@@ -554,8 +623,40 @@ def test_no_address_in_the_report(stage: Path) -> None:
         assert "<removed>" in text
 
 
+@pytest.mark.parametrize(
+    ("profile", "vcpus"),
+    [
+        ("gate", 8),
+        ("gate", 16),
+        ("small", 2),
+        ("small", 8),
+        ("small", 16),
+        ("small", 64),
+        ("small", 256),
+    ],
+)
+def test_every_worker_of_a_closed_loop_level_has_a_session(
+    profile: str, vcpus: int, tmp_path: Path
+) -> None:
+    common = t1_plan.common_args(profile, "c0", "s0", "/agent")
+    closed = [s for s in t1_plan.slots(profile, vcpus) if s.row != "session_rate"]
+    assert {s.row for s in closed} == {"throughput", "concurrency"}
+    for slot in closed:
+        args = qa06.parse_args([str(tmp_path), *common, *slot.args])
+        # What bench/qa06 runs, with --smoke and --levels together.
+        ladder = qa06.ladders(args, "af_xdp")[slot.row]
+        assert ladder == slot.levels or ladder == tuple(map(float, slot.levels))
+        for level in ladder:
+            plan = defs.build_plan(
+                defs.BENCHMARKS[slot.row], level, "af_xdp", "c0", "s0", vcpus,
+                vcpus, defs.Timing(),
+            )  # fmt: skip
+            targets = [w["rates"][0]["concurrentSessions"] for w in plan["workers"]]
+            assert len(targets) == vcpus and min(targets) > 0
+
+
 def test_the_plan_of_the_gate_profile() -> None:
-    plan = t1_plan.slots("gate")
+    plan = t1_plan.slots("gate", 16)
     bars = [(s.row, s.steady) for s in plan if s.kind == "bar"]
     assert bars == [
         *[("throughput", 10)] * 3,
@@ -569,7 +670,7 @@ def test_the_plan_of_the_gate_profile() -> None:
 @pytest.mark.parametrize("profile", t1_plan.PROFILES)
 def test_bench_qa06_takes_every_run(profile: str, tmp_path: Path) -> None:
     common = t1_plan.common_args(profile, "c0", "s0", "/agent")
-    for slot in t1_plan.slots(profile):
+    for slot in t1_plan.slots(profile, 16):
         args = qa06.parse_args([str(tmp_path), *common, *slot.args])
         assert args.backends == "af_xdp" and args.max_extensions == 0
         assert args.agent_flags == {} and args.memory_limit is None
@@ -608,7 +709,7 @@ def test_the_driver_runs_a_void_run_again(
 
     t1_run.make_runs(
         tmp_path,
-        t1_plan.slots("gate")[:1],
+        t1_plan.slots("gate", 16)[:1],
         ("--agent", "/agent"),
         runner=runner,
         clock=lambda: next(ticks),
