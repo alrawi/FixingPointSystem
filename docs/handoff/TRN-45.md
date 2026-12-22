@@ -4,8 +4,8 @@
 |---|---|
 | Issue | #845 |
 | Branch | `wp/TRN-45` |
-| Pull request | not yet |
-| Status | in progress |
+| Pull request | #859 |
+| Status | ready for review |
 | Progress | 100% (3 of 3 plan steps) |
 | Current holder | claude worker, lease per the card on #845 |
 | Last verified commit | 5d287b73 |
@@ -79,3 +79,4 @@ cargo test -p fps-datapath --test timer_slack   # 5 passed
 |---|---|---|---|---|
 | 2026-12-22T03:22 | worker | claim | caec9189 | branch from main |
 | 2026-12-22T03:35 | worker | deliverables 1 and 2, checks | 5d287b73 | |
+| 2026-12-22T03:50 | worker | PR #859, CI green | 6f26518e | afxdp job included |
