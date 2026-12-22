@@ -262,6 +262,16 @@ for id in "${agents[@]}"; do
   (cd "$root" && python3 -m realism score --pcap "$pcap" --labels "$root/tests/gates/gate1/expected.yaml" \
     --parsers none --output "$out/captures/$id.realism.json" >/dev/null) || rc=$?
   [[ $rc -ne 2 ]] || log "the realism runner could not score $pcap"
+  # When the agent opened its TCP connections, for the check that the agents do
+  # not send in step.
+  starts=$out/captures/$id.starts.json
+  # A request that was sent again is left out: the check compares by position.
+  tshark -r "$pcap" -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0 && !tcp.analysis.retransmission' \
+    -T fields -e frame.time_epoch |
+    python3 -I "$here/syn_starts.py" "$pcap" "$starts" || {
+    rm -f "$starts"
+    log "the connection starts of $pcap could not be read"
+  }
 done
 
 commit=$(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)

@@ -10,8 +10,9 @@
 # the damage breaks. Before the damage, the copy of the stage must pass, so a
 # failure comes from the damage and from nothing else.
 #
-# multiagent  the totals with the counters of one agent left out, and one
-#             capture removed
+# multiagent  the totals with the counters of one agent left out, one capture
+#             removed, the connection starts of one agent copied over another,
+#             and the final counters of one agent copied over another
 # images      one format left out, and a raw disk whose first MiB is zeroed,
 #             which must fail its checksum and must not boot. The second proof
 #             boots the damaged disk, so it needs QEMU and the disks that
@@ -79,10 +80,21 @@ sys.exit(0 if failed else 1)' "$copy/summary.json" "$name" || {
   echo "prove-failure.sh: PASS $what fails the gate"
 }
 
+# copy_key FROM TO KEY copies one key of a JSON file over that of another. What
+# binds the second file to its capture or its plan stays, so only the check of
+# the values can fail on the copy.
+copy_key() {
+  python3 -I -c 'import json, sys
+source, target, key = sys.argv[1:]
+doc = json.load(open(target))
+doc[key] = json.load(open(source))[key]
+json.dump(doc, open(target, "w"))' "$@"
+}
+
 prove_multiagent() {
-  local agent
-  agent=$(python3 -I -c 'import json, sys
-print(json.load(open(sys.argv[1]))["agents"][0])' "$out/multiagent/context.json")
+  local agent other
+  read -r agent other < <(python3 -I -c 'import json, sys
+print(*json.load(open(sys.argv[1]))["agents"][:2])' "$out/multiagent/context.json")
   fresh multiagent
   rm "$copy/multiagent/agents/$agent.final.json"
   expect multiagent "totals without the counters of $agent" \
@@ -90,6 +102,16 @@ print(json.load(open(sys.argv[1]))["agents"][0])' "$out/multiagent/context.json"
   fresh multiagent
   rm "$copy/multiagent/captures/$agent.pcapng"
   expect multiagent "a removed capture of $agent" "Capture of $agent"
+  fresh multiagent
+  copy_key "$copy/multiagent/captures/$agent.starts.json" \
+    "$copy/multiagent/captures/$other.starts.json" starts_s
+  expect multiagent "the connection starts of $agent copied over those of $other" \
+    "Agents $agent and $other are not in step"
+  fresh multiagent
+  copy_key "$copy/multiagent/agents/$agent.final.json" \
+    "$copy/multiagent/agents/$other.final.json" counters
+  expect multiagent "the final counters of $agent copied over those of $other" \
+    "No two agents sent the same final counters"
 }
 
 prove_images() {
