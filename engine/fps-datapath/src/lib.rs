@@ -32,9 +32,9 @@
 //! frames from both queues, runs timers, and sends. The stack never waits for
 //! a frame by itself, so a thread that finds nothing to do spins for a few
 //! passes and then sleeps for [`DatapathConfig::idle_sleep`]. A lane thread
-//! keeps the timer slack that it inherits from the thread that started it
-//! (50 µs by default), unless [`DatapathConfig::lane_timer_slack_ns`] is set:
-//! then it sets that slack when it starts, a measurement flag (TRN-44).
+//! sets its own timer slack to [`DatapathConfig::lane_timer_slack_ns`] when it
+//! starts, 1 ns by default (TRN-45); with 0 it sets none and keeps the slack
+//! that it inherits from the thread that started it (50 µs by default).
 //!
 //! # What a caller sees
 //!
@@ -326,12 +326,11 @@ pub struct DatapathConfig {
     /// latency of an idle lane and the CPU that it burns.
     pub idle_sleep: Duration,
     /// The timer slack that each lane thread sets for itself when it starts
-    /// (`PR_SET_TIMERSLACK`), in nanoseconds: 0 by default, which sets
-    /// nothing and leaves the thread with the slack it inherits from the
-    /// thread that started it (50 µs for a default thread). A slack of 1
+    /// (`PR_SET_TIMERSLACK`), in nanoseconds: 1 by default (TRN-45), which
     /// makes a sleep of `idle_sleep` end when it is due and not up to the
-    /// default slack later (TRN-41 round 4, step 4); it is a flag for
-    /// measurement, and the default is the inherited slack (TRN-44).
+    /// inherited slack later (TRN-41 round 4, step 4). 0 sets nothing and
+    /// leaves the thread with the slack it inherits from the thread that
+    /// started it (50 µs for a default thread).
     /// `LoopStats::timer_slack_ns` reads it back.
     pub lane_timer_slack_ns: u64,
     /// The prefix of the thread names, with the lane number appended.
@@ -374,7 +373,7 @@ pub struct DatapathConfig {
 
 impl Default for DatapathConfig {
     /// The default stack, a connect timeout of 10 seconds, 64 spin passes (TRN-41 round 4),
-    /// a sleep of 30 microseconds, the inherited lane timer slack (0 sets none), the name `fps-dp`, no hooks, the default
+    /// a sleep of 30 microseconds, a lane timer slack of 1 ns (TRN-45), the name `fps-dp`, no hooks, the default
     /// UDP layer, and no next hop resolution.
     fn default() -> Self {
         Self {
@@ -382,7 +381,7 @@ impl Default for DatapathConfig {
             connect_timeout: Duration::from_secs(10),
             spin_passes: 64,
             idle_sleep: Duration::from_micros(30),
-            lane_timer_slack_ns: 0,
+            lane_timer_slack_ns: 1,
             name: "fps-dp".to_owned(),
             hooks: None,
             udp: Some(UdpConfig::default()),

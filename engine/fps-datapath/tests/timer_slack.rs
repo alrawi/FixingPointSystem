@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The timer slack of a lane thread (TRN-41 round 4, step 4; the default is 0
-//! since TRN-44): each lane thread sets its timer slack to
-//! `DatapathConfig::lane_timer_slack_ns` when it starts, and with 0, which is
-//! the default, it sets nothing and keeps the slack of the thread that
-//! started it. No root: the lane runs on memory ports, and the lane thread
+//! The timer slack of a lane thread (TRN-41 round 4, step 4; the default is 1
+//! since TRN-45): each lane thread sets its timer slack to
+//! `DatapathConfig::lane_timer_slack_ns` when it starts, 1 ns by default, and
+//! with 0 it sets nothing and keeps the slack of the thread that started it. No root: the lane runs on memory ports, and the lane thread
 //! reads its own slack back (`PR_GET_TIMERSLACK`) into
 //! `LoopStats::timer_slack_ns`. A thread may read its own
 //! `/proc/<tid>/timerslack_ns`; the file of another thread needs
@@ -13,7 +12,7 @@
 //! The tests of this file run in one process, each on a thread of its own, so
 //! each sets the slack of its own thread to `START_SLACK_NS`, a value that is
 //! neither the default of 50,000 nor 1, before it starts the lane. A lane that
-//! set a slack of its own with no flag, or none at all, would show.
+//! sets no slack with the default, or one with 0, would show.
 
 #![allow(unsafe_code)]
 
@@ -107,10 +106,29 @@ fn set_own_slack(ns: u64) {
 }
 
 #[test]
-fn with_no_flag_the_lane_thread_reads_back_the_slack_of_the_thread_that_started_it() {
+fn with_the_default_the_lane_thread_reads_back_a_slack_of_1_ns() {
     set_own_slack(START_SLACK_NS);
     let config = DatapathConfig {
         name: "slack-dflt".to_owned(),
+        ..DatapathConfig::default()
+    };
+    let (dp, tid) = idle(config, 5);
+    let slack = slack_of(&tid);
+    let reports = dp.stop();
+    assert!(reports.iter().all(|r| !r.panicked));
+    let l = reports[0].stats.lane_loop;
+    assert_eq!(l.timer_slack_ns, 1, "{l:?}");
+    if let Some(slack) = slack {
+        assert_eq!(slack, 1, "the timer slack of the lane thread in /proc");
+    }
+}
+
+#[test]
+fn with_a_slack_of_0_the_lane_thread_reads_back_the_slack_of_the_thread_that_started_it() {
+    set_own_slack(START_SLACK_NS);
+    let config = DatapathConfig {
+        name: "slack-zero".to_owned(),
+        lane_timer_slack_ns: 0,
         ..DatapathConfig::default()
     };
     let (dp, tid) = idle(config, 20);
@@ -131,8 +149,8 @@ fn with_no_flag_the_lane_thread_reads_back_the_slack_of_the_thread_that_started_
 }
 
 #[test]
-fn the_default_slack_is_0_which_sets_none() {
-    assert_eq!(DatapathConfig::default().lane_timer_slack_ns, 0);
+fn the_default_slack_is_1_ns() {
+    assert_eq!(DatapathConfig::default().lane_timer_slack_ns, 1);
 }
 
 #[test]
