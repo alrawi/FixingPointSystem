@@ -1,0 +1,17 @@
++ ip -br link
++ sed -E 's/([0-9a-f]{2}:){5}[0-9a-f]{2}/<removed>/g'
+lo               UNKNOWN        <removed> <LOOPBACK,UP,LOWER_UP> 
+eth0             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth1             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+eth2             UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+enp8s0np0        UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
+enp9s0np1        UP             <removed> <BROADCAST,MULTICAST,UP,LOWER_UP> 
++ cat /sys/class/net/enp8s0np0/flags /sys/class/net/enp9s0np1/flags
+0x1003
+0x1003
++ nproc
+16
++ free -g
+               total        used        free      shared  buff/cache   available
+Mem:             125           2         105           0          18         123
+Swap:              0           0           0
