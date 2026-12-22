@@ -1,0 +1,295 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# QA Gate 3 acceptance suite under tests/gates/gate3/, the stages that need no
+# reference host (QA-15): one run on three real agents, the appliance disk
+# formats and their boots, and the browser tests of the web UI. Every report of
+# the suite says NOT A GATE RESULT. The t1 stage of QA-07 never runs here. Each
+# stage has a job of its own, which also runs the negative proofs that need its
+# files, and the report job writes the report of the three stages to the job
+# summary and the gate3-report artifact and fails when a check fails.
+#
+# Security rules, which docs/wiki/Operations.md repeats: the jobs run on GitHub
+# hosted runners only, the token is read only, and the workflow uses no secret.
+# Event text never reaches a script through ${{ }}.
+name: qa-gate3
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - tests/gates/gate3/**
+      - tests/gates/gate1/expected.yaml
+      - tests/harness/**
+      - engine/**
+      - modules/**
+      - controller/**
+      - realism/**
+      - contracts/**
+      - image/**
+      - ui/**
+      - Cargo.lock
+      - mk/qa-gate3.mk
+      - .github/workflows/qa-gate3.yml
+  pull_request:
+    paths:
+      - tests/gates/gate3/**
+      - tests/gates/gate1/expected.yaml
+      - tests/harness/**
+      - engine/**
+      - modules/**
+      - controller/**
+      - realism/**
+      - contracts/**
+      - image/**
+      - ui/**
+      - Cargo.lock
+      - mk/qa-gate3.mk
+      - .github/workflows/qa-gate3.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-gate3-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r tests/gates/gate2/requirements.txt
+      - run: make lint-qa-gate3 test-qa-gate3 PYTHON=python
+
+  multiagent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: gate3-multiagent
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+      - name: Install the harness and realism tools
+        run: |
+          realism/ci/install-tools.sh
+          tools/ci/apt-install.sh curl
+      - name: Build the agent and the controller as the runner user
+        run: make build-qa-gate3
+      - name: One run on three real agents as root
+        run: sudo tests/gates/gate3/multiagent.sh target/fps-controller target/debug/fps-agent gate3-out
+      - name: Report of the stage and its negative proofs
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" gate3-out
+          FPS_GATE3_STAGES=multiagent tests/gates/gate3/run.sh --report gate3-out
+          tests/gates/gate3/prove-failure.sh --only multiagent gate3-out
+      - name: Keep the files readable
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" gate3-out 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate3-multiagent
+          path: gate3-out/multiagent/
+          if-no-files-found: warn
+          overwrite: true
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Choose the accelerator
+        id: accel
+        run: |
+          set -euo pipefail
+          accel=tcg
+          if [ -e /dev/kvm ]; then
+            # The standard rule that gives every user access to KVM on a hosted runner.
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sleep 1
+            ls -l /dev/kvm
+            if [ -w /dev/kvm ]; then accel=kvm; fi
+          else
+            echo "/dev/kvm does not exist on this runner"
+          fi
+          echo "accel=$accel" >> "$GITHUB_OUTPUT"
+          echo "accelerator: $accel"
+
+      - name: Install the host packages
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh \
+            qemu-system-x86 qemu-utils cloud-image-utils xorriso \
+            curl openssh-client openssl python3 file musl-tools
+
+      - name: Install Packer
+        run: |
+          set -euo pipefail
+          if command -v packer >/dev/null 2>&1; then
+            packer version
+            exit 0
+          fi
+          curl -fsSL https://apt.releases.hashicorp.com/gpg |
+            sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" |
+            sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
+          tools/ci/apt-install.sh --install-recommends packer
+          packer version
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: gate3-image-musl
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+
+      # The base image is cached by its checksum, so a new Ubuntu release builds a
+      # new cache entry and a pinned checksum guards the download.
+      - name: Find the checksum of the Ubuntu cloud image
+        id: base
+        run: |
+          set -euo pipefail
+          sums="$(curl -fsSL https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS)"
+          sha="$(printf '%s\n' "$sums" | awk '$2 ~ /^\*?ubuntu-24\.04-server-cloudimg-amd64\.img$/ { print $1; exit }')"
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "::error::SHA256SUMS has no checksum for the amd64 cloud image"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: image/.cache/packer
+          key: ubuntu-cloudimg-${{ steps.base.outputs.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: image/.cache/packer-plugins
+          key: packer-plugins-${{ hashFiles('image/fps.pkr.hcl') }}
+
+      - name: Build the image, convert it, and boot every format
+        env:
+          FPS_ACCEL: ${{ steps.accel.outputs.accel }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          set -euo pipefail
+          df -h /
+          export FPS_BASE_IMAGE_CHECKSUM="sha256:$BASE_SHA"
+          tests/gates/gate3/images.sh gate3-out
+      - name: Report of the stage and its negative proofs
+        env:
+          FPS_ACCEL: ${{ steps.accel.outputs.accel }}
+        run: |
+          FPS_GATE3_STAGES=images tests/gates/gate3/run.sh --report gate3-out
+          tests/gates/gate3/prove-failure.sh --only images gate3-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate3-images
+          path: |
+            gate3-out/images/
+            !gate3-out/images/disks/**
+          if-no-files-found: warn
+          overwrite: true
+
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+      - run: make ui-deps
+      - name: Install the Playwright browser
+        working-directory: ui
+        run: npx playwright install --with-deps chromium-headless-shell
+      - name: Run the browser suite of UI-07
+        run: tests/gates/gate3/ui.sh gate3-out
+      - name: Report of the stage and its negative proofs
+        run: |
+          FPS_GATE3_STAGES=ui tests/gates/gate3/run.sh --report gate3-out
+          tests/gates/gate3/prove-failure.sh --only ui gate3-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate3-ui
+          path: gate3-out/ui/
+          if-no-files-found: warn
+          overwrite: true
+
+  report:
+    needs: [test, multiagent, images, ui]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gate3-multiagent
+          path: gate3-out/multiagent
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gate3-images
+          path: gate3-out/images
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gate3-ui
+          path: gate3-out/ui
+      - name: Gate 3 report
+        run: |
+          mkdir -p gate3-out
+          rc=0
+          tests/gates/gate3/run.sh --report gate3-out || rc=$?
+          cat gate3-out/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate3-report
+          path: |
+            gate3-out/report.md
+            gate3-out/summary.json
+          overwrite: true

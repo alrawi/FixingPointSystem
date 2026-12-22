@@ -141,3 +141,20 @@ An earlier run of the mix with guessed byte estimates missed the limit by up to 
 - Every manifest of a module with scenarios carries `expected_bytes` (MOD-25). The suite still stages the module trees with the estimates of `mix.yaml` for the mix scenarios, and does not change the tracked manifests.
 - The suite runs two agent identities, one per side, as the Gate 1 suite does.
 - The image stage needs Packer, QEMU, and a runner with KVM or the patience for TCG.
+
+## Gate 3
+
+Gate 3 is the release gate of v1. QA-15 added the part of its suite that needs neither a reference host nor the T1 concurrency target, under [`tests/gates/gate3/`](https://github.com/alrawi/FixingPointSystem/tree/main/tests/gates/gate3), and its [README](https://github.com/alrawi/FixingPointSystem/blob/main/tests/gates/gate3/README.md) lists every file, check, setting, and output. QA-07 adds the T1 stage, the small profile, and the run on the reference host. **Until then every report says NOT A GATE RESULT**, and no run of the `qa-gate3` workflow is a sign that Gate 3 holds.
+
+| Stage | What it runs | What it checks |
+|---|---|---|
+| `multiagent` | One `POST /v1/runs` of one configuration on three real agents with the kernel backend through a real controller, each agent in a namespace of the QA-01 harness | The run completed and passed; every agent attempted sessions; the sessions attempted, succeeded, and failed and the bytes of the run equal the sum of the final counters that the three agents sent; each agent's capture holds 99 to 100% of its sessions |
+| `images` | `image/convert.sh` on the qcow2 of `image/build.sh`, then `image/boot-test.sh --run` on all five disks under QEMU | `SHA256SUMS` verifies; qcow2, raw, vhdx, vhd, and the vmdk of the ova each boot through an overlay in their own format and run a test. No format is booted on Hyper-V, VMware, or Azure |
+| `ui` | The Playwright suite of UI-07 | Every listed test ran and passed on Chromium, none skipped, without retries |
+
+```bash
+make build-qa-gate3 && sudo make e2e-qa-gate3   # the multiagent stage and its negative proofs
+make e2e-qa-gate3-ui e2e-qa-gate3-images        # the other two stages
+```
+
+The `qa-gate3` workflow runs each stage in a job on GitHub hosted runners, runs the negative proofs of the stage on its files, and writes the combined report in its last job.
