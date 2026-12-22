@@ -330,6 +330,59 @@ fn a_client_process_and_a_server_process_with_one_seed_trust_each_other() {
     );
 }
 
+/// Bug #875: the authority derives from the run seed and not from the seed of
+/// an agent, so a session can span the agents of a run.
+#[test]
+fn processes_of_two_agents_trust_each_other_only_with_one_run_seed() {
+    let plan = https_plan(
+        &[("https_fetch", 18_857)],
+        (111, 112),
+        2,
+        &no_criteria(),
+        str::to_owned,
+    );
+    let policy = ModulePolicy::default();
+    let run = |client_seed: &str| {
+        let parse = |agent_index: u32, seed: &str| {
+            let mut plan = plan.clone();
+            plan["agentIndex"] = agent_index.into();
+            plan["seed"] = seed.into();
+            Plan::parse(&plan.to_string()).expect("plan")
+        };
+        let server = prepare(
+            parse(0, "20261110"),
+            &repo_modules(),
+            Sides::Server,
+            &policy,
+        )
+        .expect("server prepare")
+        .start(Duration::from_millis(500))
+        .expect("server start");
+        let client = prepare(
+            parse(1, client_seed),
+            &repo_modules(),
+            Sides::Client,
+            &policy,
+        )
+        .expect("client prepare")
+        .start(Duration::from_millis(500))
+        .expect("client start");
+        let done = client.finish(Duration::ZERO).expect("client finish");
+        server
+            .finish(Duration::from_secs(1))
+            .expect("server finish");
+        let c = done.client.expect("client totals");
+        (
+            c.counter_total(metric::SESSIONS_SUCCEEDED),
+            c.counter_total(metric::SESSIONS_FAILED),
+        )
+    };
+    let (succeeded, failed) = run("20261110");
+    assert!(succeeded > 0 && failed == 0, "{succeeded} {failed}");
+    let (succeeded, failed) = run("20261111");
+    assert!(succeeded == 0 && failed > 0, "{succeeded} {failed}");
+}
+
 // Deliverable 2: the key log in the capture download. -----------------------
 
 /// Runs `plan` with a capture that starts before the first session and

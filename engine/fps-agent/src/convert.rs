@@ -356,6 +356,7 @@ pub fn plan_from_pb(p: &pb::Plan) -> Result<Plan, PlanError> {
         load,
         warmup: duration("warmup", p.warmup.as_ref())?,
         criteria,
+        agent_index: p.agent_index,
     };
     out.check()?;
     Ok(out)
@@ -637,6 +638,7 @@ pub fn plan_to_pb(p: &Plan) -> pb::Plan {
                     .collect(),
             })
             .collect(),
+        agent_index: p.agent_index,
     }
 }
 
