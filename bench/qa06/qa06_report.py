@@ -848,7 +848,7 @@ def concurrency_section(rows: list[dict[str, Any]]) -> list[str]:
             "a whole second (--concurrency-open-rate sets the rate, 0 keeps --ramp; another rate is "
             "diagnostic). A level counts as held when the server side holds at least "
             f"{100 * parse.HELD_SHARE:g}% of it in every snapshot of the steady phase after its first "
-            f"{parse.HELD_SKIP:g} s, and the client was not behind its ramp. A level is marked offer bound when, "
+            f"{parse.HELD_SKIP:g} s (half a second is allowed for the clock of the snapshots), and the client was not behind its ramp. A level is marked offer bound when, "
             f"at its first snapshot of the steady phase, the client had started less than {100 * OFFER_SHARE:.0f}% "
             f"of what its ramp asked one snapshot interval ({parse.SNAPSHOT_INTERVAL:g} s) earlier, level x "
             "(ramp - 1) / ramp, because a line can be one interval old; the share in the table is of the level."
