@@ -5,10 +5,10 @@
 | Issue | #882 (with the agent part of bug #875) |
 | Branch | `wp/CON-37` |
 | Pull request | #885 |
-| Status | in progress |
-| Progress | 90% (2 of 3 plan steps, CI pending) |
+| Status | ready for review |
+| Progress | 100% (3 of 3 plan steps) |
 | Current holder | claude-2dfdcf, lease until 2026-12-22T16:04:51Z |
-| Last verified commit | 4eb20f36 (local tests) |
+| Last verified commit | 44cc269f (CI, 95 of 95 checks passed) |
 
 ## Goal
 
@@ -18,7 +18,7 @@ Add `Plan.agent_index` (agent protocol 0.2.8, field 19) and let the agent derive
 
 - [x] 1. Contract: proto field, versions, README rule 6, change entry, contract tests, wiki page.
 - [x] 2. Agent: acceptance test 2 first (red), then `agent_seed()` and its readers.
-- [ ] 3. Handoff, log entry, CI, review.
+- [x] 3. Handoff, log entry, CI, review.
 
 ## Done and verified
 
@@ -29,11 +29,11 @@ Add `Plan.agent_index` (agent protocol 0.2.8, field 19) and let the agent derive
 
 ## Remaining
 
-CI on the pushed head, then review.
+none
 
 ## Next action
 
-Read the CI result of pull request #885.
+Review and merge pull request #885 (coordinator).
 
 ## Blockers and open questions
 
@@ -59,3 +59,4 @@ python3 -m pytest -q tools/contracts
 |---|---|---|---|---|
 | 2026-12-22 | claude-2dfdcf | claim | none | card on #882 |
 | 2026-12-22 | claude-2dfdcf | checkpoint | 4eb20f36 | contract and agent part pushed |
+| 2026-12-22 | claude-2dfdcf | finish | 44cc269f | CI green, ready for review |
