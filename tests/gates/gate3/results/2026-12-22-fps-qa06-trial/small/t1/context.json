@@ -1,0 +1,18 @@
+{
+  "profile": "small",
+  "ran_on": {
+    "host": "fps-qa06"
+  },
+  "commit": "6a41b7ac961637169982633d60fefcd11434c3ce",
+  "agent_sha256": "a7fb79df75384f2f6c216d2d19e897922625e7fe7b8ef82397e2c922d68e4515",
+  "expected_seconds": 155,
+  "started": "2026-12-22T14:21:37Z",
+  "hostname": "fps-qa06",
+  "vcpus": 16,
+  "hypervisor": "kvm",
+  "memory_gib": 125.8,
+  "kernel": "7.0.0-48-generic",
+  "agent_sha256_end": "a7fb79df75384f2f6c216d2d19e897922625e7fe7b8ef82397e2c922d68e4515",
+  "commit_end": "6a41b7ac961637169982633d60fefcd11434c3ce",
+  "ended": "2026-12-22T14:23:01Z"
+}

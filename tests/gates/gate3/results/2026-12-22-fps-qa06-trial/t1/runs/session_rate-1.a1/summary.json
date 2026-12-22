@@ -1,0 +1,169 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "steady",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 422,
+      "available_mib": 126398,
+      "least_available_mib": 126350,
+      "kib_per_side": 116.4739336492891,
+      "processes": {
+        "both": {
+          "peak_live": 422,
+          "available_mib": 126398,
+          "least_available_mib": 126350,
+          "kib_per_side": 116.4739336492891
+        }
+      }
+    }
+  ],
+  "t1_memory": {},
+  "measured_vcpus": 16,
+  "t1_vcpus": 16,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [
+    {
+      "backend": "af_xdp",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "attempt": 1,
+      "seconds_of_steady": 119.00331902503967,
+      "passed": true,
+      "hold": 1,
+      "hold_seconds": 120,
+      "achieved": 100037.8316969049,
+      "failed_ratio": 0.0,
+      "steady_seconds": 119.00331902503967,
+      "seconds_read": 119,
+      "below_90": 0,
+      "longest_below_90": 0,
+      "hub_reset_queue_full": 0,
+      "syn_dropped_backlog": 0,
+      "accept_handed": 12229699,
+      "accept_full": 0,
+      "overload_event": "",
+      "offered_share": 1.0003640816326531,
+      "offer_bound": false
+    }
+  ],
+  "held_120s": {
+    "af_xdp": {
+      "level": 100000.0,
+      "achieved": 100037.8316969049,
+      "attempts": [
+        {
+          "level": 100000.0,
+          "attempt": 1,
+          "passed": true,
+          "planned_runs": 1,
+          "achieved": 100037.8316969049,
+          "failed_ratio": 0.0,
+          "steady_seconds": 119.00331902503967,
+          "runs": [
+            {
+              "hold": 1,
+              "hold_seconds": 120,
+              "passed": true,
+              "achieved": 100037.8316969049,
+              "failed_ratio": 0.0,
+              "steady_seconds": 119.00331902503967,
+              "seconds_read": 119,
+              "below_90": 0,
+              "longest_below_90": 0,
+              "hub_reset_queue_full": 0,
+              "syn_dropped_backlog": 0,
+              "accept_handed": 12229699,
+              "accept_full": 0,
+              "overload_event": "",
+              "offered_share": 1.0003640816326531,
+              "offer_bound": false
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "offer": [
+    {
+      "backend": "af_xdp",
+      "tag": "session_rate 100000 steady",
+      "bench": "session_rate",
+      "level": 100000.0,
+      "series": "steady",
+      "repeat": 1,
+      "planned_sessions": 12250000.0,
+      "offered_share": 1.0003640816326531,
+      "offer_bound": false
+    }
+  ],
+  "concurrency": [],
+  "overload": [],
+  "connect_timeouts": {
+    "af_xdp": []
+  },
+  "suspects": {
+    "af_xdp": []
+  },
+  "queues": [
+    {
+      "backend": "af_xdp",
+      "port": "client0",
+      "interface": "enp8s0np0",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "rx_only": [],
+      "reports_queue_numbers": true
+    },
+    {
+      "backend": "af_xdp",
+      "port": "server0",
+      "interface": "enp9s0np1",
+      "rx_queues": 16,
+      "lane_queues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "rx_only": [],
+      "reports_queue_numbers": true
+    }
+  ],
+  "diagnostic": {}
+}

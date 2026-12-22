@@ -1,0 +1,9 @@
+{
+  "ran_on": {
+    "run_id": "51080424595",
+    "run_attempt": "1",
+    "image": "ubuntu24 20261129.29.1"
+  },
+  "playwright_exit": 0,
+  "commit": "6a41b7a"
+}

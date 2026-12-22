@@ -1,0 +1,115 @@
+{
+  "realism": [],
+  "run": {
+    "agents": [
+      {
+        "agent": "gate3-a",
+        "backend": "kernel",
+        "ports": [
+          {
+            "interface_name": "eth0",
+            "name": "client0"
+          },
+          {
+            "interface_name": "eth0",
+            "name": "server0"
+          }
+        ],
+        "selected_backend": "kernel"
+      },
+      {
+        "agent": "gate3-b",
+        "backend": "kernel",
+        "ports": [
+          {
+            "interface_name": "eth0",
+            "name": "client0"
+          },
+          {
+            "interface_name": "eth0",
+            "name": "server0"
+          }
+        ],
+        "selected_backend": "kernel"
+      },
+      {
+        "agent": "gate3-c",
+        "backend": "kernel",
+        "ports": [
+          {
+            "interface_name": "eth0",
+            "name": "client0"
+          },
+          {
+            "interface_name": "eth0",
+            "name": "server0"
+          }
+        ],
+        "selected_backend": "kernel"
+      }
+    ],
+    "config_id": "cfg_ab6958ce011026bc3052a774",
+    "created_at": "2026-12-22T14:22:00.5380122Z",
+    "ended_at": "2026-12-22T14:22:28.967659259Z",
+    "engine_version": "0.2.0",
+    "id": "run_668c7bc2cdaba4d50f39685d",
+    "module_versions": {
+      "dns": "0.1.0",
+      "http1": "0.1.0"
+    },
+    "phase": "steady",
+    "seed": 7,
+    "started_at": "2026-12-22T14:22:00.584434228Z",
+    "state": "completed",
+    "summary": {
+      "bytes_rx": 13386003,
+      "bytes_tx": 482595,
+      "concurrent_sessions": 0,
+      "sessions_attempted": 2184,
+      "sessions_failed": 0,
+      "sessions_succeeded": 2184
+    },
+    "verdict": {
+      "criteria": [
+        {
+          "metric": "sessions.failed_ratio",
+          "observed": 0,
+          "op": "<=",
+          "passed": true,
+          "reason": "observed 0 <= 0.01 holds for side=client",
+          "value": 0.01
+        }
+      ],
+      "passed": true
+    }
+  },
+  "scenarios": [
+    {
+      "application": "dns",
+      "bytes_rx": 49950,
+      "bytes_tx": 33966,
+      "scenario": "lookup_a",
+      "sessions_attempted": 999,
+      "sessions_failed": 0,
+      "sessions_succeeded": 999
+    },
+    {
+      "application": "http1",
+      "bytes_rx": 10391166,
+      "bytes_tx": 323508,
+      "scenario": "keepalive_browse",
+      "sessions_attempted": 486,
+      "sessions_failed": 0,
+      "sessions_succeeded": 486
+    },
+    {
+      "application": "http1",
+      "bytes_rx": 2944887,
+      "bytes_tx": 125121,
+      "scenario": "single_fetch",
+      "sessions_attempted": 699,
+      "sessions_failed": 0,
+      "sessions_succeeded": 699
+    }
+  ]
+}
