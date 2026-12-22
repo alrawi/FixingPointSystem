@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #882 (with the agent part of bug #875) |
 | Branch | `wp/CON-37` |
-| Pull request | not open yet |
+| Pull request | #885 |
 | Status | in progress |
-| Progress | 0% (0 of 3 plan steps) |
+| Progress | 90% (2 of 3 plan steps, CI pending) |
 | Current holder | claude-2dfdcf, lease until 2026-12-22T16:04:51Z |
-| Last verified commit | none |
+| Last verified commit | 4eb20f36 (local tests) |
 
 ## Goal
 
@@ -16,21 +16,24 @@ Add `Plan.agent_index` (agent protocol 0.2.8, field 19) and let the agent derive
 
 ## Plan
 
-- [ ] 1. Contract: proto field, versions, README rule 6, change entry, contract tests, wiki page.
-- [ ] 2. Agent: acceptance test 2 first (red), then `agent_seed()` and its readers.
+- [x] 1. Contract: proto field, versions, README rule 6, change entry, contract tests, wiki page.
+- [x] 2. Agent: acceptance test 2 first (red), then `agent_seed()` and its readers.
 - [ ] 3. Handoff, log entry, CI, review.
 
 ## Done and verified
 
-Nothing yet.
+- Contract: `validate.py`, `check_plans.py`, `pytest tools/contracts` (389 passed, 1 skipped), `buf format`, `buf lint`, and `buf breaking` against `main` pass. `contracts/examples/` has no diff.
+- Agent: with the field carried but not yet used, the schedule test and the fill test of `tests/agent_index.rs` failed (395 of 395 starts equal, 22 bodies shared); both pass with `agent_seed`.
+- `cargo test -p fps-agent` passes except `afxdp_dhcp`, `afxdp_router`, and `afxdp_veth`, which the sandbox refuses (no permission to create the XSK map). `clippy` and `fmt` are clean.
+- The coordinator renewed `controller/internal/agents/agentpb` in e8882d31.
 
 ## Remaining
 
-All steps.
+CI on the pushed head, then review.
 
 ## Next action
 
-Write the contract commit of step 1.
+Read the CI result of pull request #885.
 
 ## Blockers and open questions
 
@@ -55,3 +58,4 @@ python3 -m pytest -q tools/contracts
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-22 | claude-2dfdcf | claim | none | card on #882 |
+| 2026-12-22 | claude-2dfdcf | checkpoint | 4eb20f36 | contract and agent part pushed |
