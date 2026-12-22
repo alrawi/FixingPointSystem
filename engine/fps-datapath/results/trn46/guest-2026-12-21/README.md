@@ -1,6 +1,6 @@
-# TRN-46: the session of 2026-12-21, B = 2b411f30 (put to the owner, not merged)
+# TRN-46: the session of 2026-12-21, B = 2b411f30 (accepted by the owner)
 
-**Put to the owner, not merged** (`docs/wiki/log/2026-12-22T0119-decision-trn-46-trade-put-to-the-owner.md`). B misses clause (1) on the client p99 at 93,200 and 139,800 and on nothing else, and the trade goes to the owner with the figures of this session and of `../guest-2026-12-20/`. PR #848 stays open at `2b411f30` until there is an answer; this file records none. `9de2203b` did not run as a third arm, because main had moved.
+**Accepted by the owner on 2026-12-22** (`docs/wiki/log/2026-12-22T0221-decision-owner-accepts-trn-46-trade.md`). B misses clause (1) on the client p99 at 93,200 and 139,800 and on nothing else. The owner was asked with the figures of this session and of `../guest-2026-12-20/` and accepted the p99 at these two levels as measured, for this head and this session only. `9de2203b` did not run as a third arm, because main had moved.
 
 - 03:32 to 05:26 UTC (first and last snapshot). Reading (c) is B8 once at 2,000,000.
 - Clause (1): **missed** on the client p99 at 93,200 and 139,800. Clauses (2) to (5): met.

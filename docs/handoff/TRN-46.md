@@ -157,3 +157,7 @@ Vetting agent: read the PR, then the coordinator runs the guest session under th
 
 The raw files that the plan deliverable "Raw files, changed 2026-12-22" names, with a README for each of the three sessions, are under `engine/fps-datapath/results/trn46/`: `guest-2026-12-20-lanes8/`, `guest-2026-12-20/` (returned head `9de2203b`) and `guest-2026-12-21/` (`2b411f30`, put to the owner, not merged). `extract.py` beside them writes the tables. No code changed. Open: the log entry of the results deliverable is not part of this step; the archives stay outside the repository until a release the owner publishes or allows.
 
+
+## Accepted (2026-12-22)
+
+The owner accepted the client p99 at 93,200 and 139,800 as measured (log 2026-12-22T0221). The page text above is applied to the Agent and Transport pages, main is merged into the branch, and the vetting agent reads the raw files before the merge.
