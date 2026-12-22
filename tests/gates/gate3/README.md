@@ -37,7 +37,7 @@ tests/gates/gate3/prove-failure.sh [--only STAGE] OUT
 | `FPS_GATE3_STEADY_S` | `20` | Seconds of its steady phase |
 | `FPS_NETNS` | `gate3` | Name prefix of the harness |
 | `FPS_ACCEL` | by `/dev/kvm` | `kvm` or `tcg`, the accelerator of the images stage |
-| `FPS_GATE3_PROOF_BOOT_WAIT` | `90` | Seconds that the proof waits for the damaged disk |
+| `FPS_GATE3_PROOF_BOOT_WAIT` | `90` | `FPS_TEST_BOOT_WAIT` of the boot of the damaged disk in the proof, which takes about 8 minutes |
 
 ## Stages and checks
 

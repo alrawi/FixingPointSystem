@@ -329,7 +329,7 @@ def images_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
             stage,
             "SHA256SUMS verifies",
             not absent and not bad and context.get("sha256sum_exit") == 0,
-            f"{len(ok_files)} of {len(listed)} files OK"
+            f"{len(listed) - len(bad)} of {len(listed)} listed files OK"
             + (f", no {', '.join(absent)}" if absent else "")
             + (f", not OK {', '.join(bad)}" if bad else ""),
             "raw, vhdx, vhd, and ova listed, and sha256sum -c passes",
