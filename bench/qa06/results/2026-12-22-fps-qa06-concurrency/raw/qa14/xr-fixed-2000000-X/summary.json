@@ -1,0 +1,38 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "diagnostic": {
+    "af_xdp": {
+      "concurrency-open-rate": "0"
+    }
+  },
+  "measured_vcpus": 16,
+  "t1_vcpus": 16,
+  "memory": [],
+  "t1_memory": null,
+  "rows": [],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {},
+  "offer": [],
+  "concurrency": [
+    {
+      "backend": "af_xdp",
+      "tag": "concurrency 2e+06",
+      "level": 2000000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "ramp": 3,
+      "open_rate": 0,
+      "held_low": 743017.0,
+      "held_after_seconds": null,
+      "offered_share": 0.2019945,
+      "offer_bound": true,
+      "passed": false,
+      "diagnostic": true
+    }
+  ],
+  "overload": [],
+  "connect_timeouts": {},
+  "suspects": {},
+  "queues": []
+}

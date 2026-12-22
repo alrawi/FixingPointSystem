@@ -1,0 +1,118 @@
+{
+  "format": "fps-qa06-summary/v1",
+  "memory": [
+    {
+      "backend": "kernel",
+      "bench": "concurrency",
+      "level": 1000000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "memory_bound": false,
+      "refused": 0,
+      "peak_live": 2000000,
+      "available_mib": 126792,
+      "least_available_mib": 90822,
+      "kib_per_side": 18.41664,
+      "processes": {
+        "server": {
+          "peak_live": 1000000,
+          "available_mib": 126792,
+          "least_available_mib": 90822,
+          "kib_per_side": 36.83328
+        },
+        "client": {
+          "peak_live": 1000000,
+          "available_mib": 126790,
+          "least_available_mib": 90822,
+          "kib_per_side": 36.831232
+        }
+      }
+    }
+  ],
+  "t1_memory": {
+    "kernel": {
+      "sessions": 2000000.0,
+      "sides": 4000000.0,
+      "kib_per_side": 18.41664,
+      "measured_at_level": 1000000.0,
+      "measured_peak_live": 2000000,
+      "held_gib": 70.25390625,
+      "available_gib": 80.57589285714286
+    }
+  },
+  "measured_vcpus": 16,
+  "t1_vcpus": 16,
+  "rows": [
+    {
+      "benchmark": "concurrency",
+      "series": "vcpu",
+      "unit": "sessions",
+      "kernel": {
+        "memory_bound": false,
+        "memory_bound_levels": [],
+        "gap_above": null,
+        "sustained": 1000000.0,
+        "sustained_level": 1000000.0,
+        "peak": 1000000.0,
+        "peak_level": 1000000.0,
+        "repeats": 1,
+        "repeat_sustained": [
+          1000000.0
+        ],
+        "repeat_levels": [
+          1000000.0
+        ],
+        "range": [
+          1000000.0,
+          1000000.0
+        ],
+        "failed_above": null,
+        "none_passed_above": null,
+        "top_level": 1000000.0,
+        "top_of_ladder": true,
+        "bracketed": false
+      },
+      "kernel_workers": [
+        16
+      ],
+      "t1_target": 2000000.0,
+      "t1_vcpus": 16,
+      "t1_source": "docs/spec/specification.md, Non-Functional Requirements, row T1 (AF_XDP, KVM or cloud VM, 16 vCPU), and decision 0014 Context",
+      "t1_note": "Concurrent sessions per agent",
+      "measured_vcpus": 16,
+      "kernel_pct_of_t1": 50.0
+    }
+  ],
+  "one_worker_rows": [],
+  "steady": [],
+  "held_120s": {
+    "kernel": null
+  },
+  "offer": [],
+  "concurrency": [
+    {
+      "backend": "kernel",
+      "tag": "concurrency 1e+06",
+      "level": 1000000.0,
+      "series": "vcpu",
+      "repeat": 1,
+      "ramp": 10,
+      "open_rate": 100000,
+      "held_low": 1000000.0,
+      "held_after_seconds": 11.7,
+      "offered_share": 0.987482,
+      "offer_bound": false,
+      "passed": true,
+      "diagnostic": false
+    }
+  ],
+  "overload": [],
+  "connect_timeouts": {
+    "kernel": []
+  },
+  "suspects": {
+    "kernel": []
+  },
+  "queues": [],
+  "diagnostic": {}
+}

@@ -63,6 +63,14 @@ def level_passed(bench: str, offered: float, run: dict[str, Any]) -> bool:
     value = achieved(bench, metrics)
     if ratio is None or value is None or ratio > defs.MAX_FAILED_RATIO:
         return False
+    if bench == "concurrency":
+        # QA-14: reached on the client side is not held. The server side must hold the
+        # level through the steady phase, and the client must not be behind its ramp.
+        low, share = run.get("held_low"), run.get("offered_share")
+        if low is None or low < parse.HELD_SHARE * offered:
+            return False
+        if share is None or ramp_offer_bound(share, run.get("ramp")):
+            return False
     if bench in ("session_rate", "concurrency", "tls"):
         return value >= REACH * offered
     return True
@@ -80,13 +88,43 @@ def run_ok(run: dict[str, Any]) -> bool:
     )
 
 
+def short_of_offer(share: float | None) -> bool:
+    """Whether a client that started `share` of what it was asked for is offer bound."""
+    return share is not None and share < OFFER_SHARE
+
+
+def ramp_offer_bound(share: float | None, ramp: float | None) -> bool:
+    """Whether a concurrency level is offer bound.
+
+    `share` is what the client had started of the level at its first snapshot of the
+    steady phase. A line can be one snapshot interval old, so the share is held against
+    what a ramp of `ramp` seconds asked one interval earlier, level x (ramp - 1) / ramp.
+    Without a ramp it is held against the level.
+    """
+    if share is None:
+        return False
+    asked = (ramp - parse.SNAPSHOT_INTERVAL) / ramp if ramp else 1.0
+    return share < OFFER_SHARE * asked
+
+
+def held_text(run: dict[str, Any]) -> str:
+    """The held reading of a concurrency level for the line that the runner prints."""
+    if run["bench"] != "concurrency":
+        return ""
+    return (
+        f"held_low {_n(run.get('held_low'))} held after {run.get('held_after_seconds')} s "
+        f"started {_share(run.get('offered_share'))} "
+        + ("(offer bound) " if run.get("offer_bound") else "")
+    )
+
+
 def offer(planned: float | None, started: float | None) -> dict[str, Any]:
     """The share of the planned sessions that the client started, and the offer bound mark."""
     share = (started / planned) if planned and started is not None else None
     return {
         "planned_sessions": planned,
         "offered_share": share,
-        "offer_bound": share is not None and share < OFFER_SHARE,
+        "offer_bound": short_of_offer(share),
     }
 
 
@@ -769,6 +807,67 @@ def offer_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def concurrency_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """How each concurrency level opened and what the server side held (QA-14).
+
+    A record from before QA-14 has no held reading and is not listed.
+    """
+    return [
+        {
+            "backend": backend,
+            "tag": level_tag(r),
+            "level": r["level"],
+            "series": series_of(r),
+            "repeat": int(r.get("repeat", 1)),
+            "ramp": r.get("ramp"),
+            "open_rate": r.get("open_rate"),
+            "held_low": r.get("held_low"),
+            "held_after_seconds": r.get("held_after_seconds"),
+            "offered_share": r.get("offered_share"),
+            "offer_bound": bool(r.get("offer_bound")),
+            "passed": bool(run_ok(r)),
+            "diagnostic": bool(r.get("diagnostic")),
+        }
+        for backend, doc in docs.items()
+        for r in doc["runs"]
+        if r["bench"] == "concurrency" and "held_low" in r
+    ]
+
+
+def concurrency_section(rows: list[dict[str, Any]]) -> list[str]:
+    """The lines of the summary on how a concurrency level opens and what held."""
+    if not rows:
+        return []
+    lines = [
+        "",
+        "## Concurrency: opening and holding",
+        "",
+        (
+            f"A concurrency level opens at {defs.CONCURRENCY_OPEN_RATE:,} sessions a second, the T1 figure "
+            "for new sessions: its ramp is the larger of --ramp and the level over that rate, rounded up to "
+            "a whole second (--concurrency-open-rate sets the rate, 0 keeps --ramp; another rate is "
+            "diagnostic). A level counts as held when the server side holds at least "
+            f"{100 * parse.HELD_SHARE:g}% of it in every snapshot of the steady phase after its first "
+            f"{parse.HELD_SKIP:g} s (half a second is allowed for the clock of the snapshots), and the client was not behind its ramp. A level is marked offer bound when, "
+            f"at its first snapshot of the steady phase, the client had started less than {100 * OFFER_SHARE:.0f}% "
+            f"of what its ramp asked one snapshot interval ({parse.SNAPSHOT_INTERVAL:g} s) earlier, level x "
+            "(ramp - 1) / ramp, because a line can be one interval old; the share in the table is of the level."
+        ),
+        "",
+        "| Backend | Level | Ramp (s) | Open rate | Lowest held on the server side | Seconds to held | Started at the end of the ramp | Passed |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        after = row["held_after_seconds"]
+        lines.append(
+            f"| {row['backend']} | {row['tag']} | {_n(row['ramp'])} | {_n(row['open_rate'])} | "
+            f"{_n(row['held_low'])} | {'never' if after is None else f'{after:g}'} | "
+            f"{_share(row['offered_share'])}{' (offer bound)' if row['offer_bound'] else ''} | "
+            f"{'yes' if row['passed'] else 'NO'} |"
+        )
+    return lines
+
+
 def overload_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """The runs with the overload step of TRN-41 and whether each returned."""
     out = []
@@ -810,6 +909,10 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         for b, d in docs.items()
         if d.get("diagnostic")
     }
+    for b, d in docs.items():
+        rate = (d.get("options") or {}).get("concurrency_open_rate")
+        if b in diagnostic and rate not in (None, defs.CONCURRENCY_OPEN_RATE):
+            diagnostic[b] = {**diagnostic[b], "concurrency-open-rate": str(rate)}
     all_docs = docs
     docs = {b: d for b, d in docs.items() if not d.get("diagnostic")}
     if not docs:
@@ -826,6 +929,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "steady": [],
             "held_120s": {},
             "offer": [],
+            "concurrency": concurrency_rows(all_docs),
             "overload": [],
             "connect_timeouts": {},
             "suspects": {},
@@ -877,6 +981,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "steady": steady,
         "held_120s": {b: held_steady(d["runs"]) for b, d in docs.items()},
         "offer": offer_rows(docs),
+        "concurrency": concurrency_rows(docs),
         "overload": overload_rows(docs),
         "connect_timeouts": {b: timeout_failures(d) for b, d in docs.items()},
         "suspects": {b: suspects(d) for b, d in docs.items()},
@@ -888,16 +993,27 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
 def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> str:
     """The summary table, in Markdown, with the notes that a reader needs."""
     if summ.get("diagnostic"):
-        flags = ", ".join(
-            f"{name}={value}"
+        found = {
+            name: value
             for b in sorted(summ["diagnostic"])
             for name, value in summ["diagnostic"][b].items()
-        )
-        head = f"DIAGNOSTIC RUN, NOT A RESULT: agent flags {flags}\n\n"
+        }
+        rate = found.pop("concurrency-open-rate", None)
+        parts = []
+        if found:
+            parts.append(
+                "agent flags " + ", ".join(f"{n}={v}" for n, v in found.items())
+            )
+        if rate is not None:
+            parts.append(f"--concurrency-open-rate {rate}")
+        head = f"DIAGNOSTIC RUN, NOT A RESULT: {'; '.join(parts)}\n\n"
         if not summ["rows"] and not summ["one_worker_rows"]:
             return (
                 head
                 + "# QA-06 benchmark summary\n\nNo level of a diagnostic run is compared.\n"
+                + "".join(
+                    f"{x}\n" for x in concurrency_section(summ.get("concurrency", []))
+                )
             )
         return head + render_markdown(
             {b: d for b, d in docs.items() if not d.get("diagnostic")},
@@ -922,8 +1038,8 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
         "",
         (
             "A level counts as sustained when no more than 0.1% of its sessions failed and "
-            "it reached 90% of its offered load (throughput: no failures). The table shows "
-            "the best sustained level of each backend."
+            "it reached 90% of its offered load (throughput: no failures; concurrency: it must "
+            "also be held, see below). The table shows the best sustained level of each backend."
         ),
         "",
         "| Benchmark | Unit | Kernel | AF_XDP | AF_XDP / kernel | T1 target (16 vCPU) | Kernel % of T1 | AF_XDP % of T1 |",
@@ -1091,6 +1207,7 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             )
         if not bound:
             lines += ["", "No level is offer bound."]
+    lines += concurrency_section(summ.get("concurrency", []))
     lines += ["", "Targets quoted from:", ""]
     seen: set[str] = set()
     for row in summ["rows"]:
@@ -1098,14 +1215,26 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             continue
         seen.add(row["t1_source"])
         lines.append(f"- {row['t1_source']}")
+    note = (
+        "The TLS target is a proposal of Spike S2 (both sides emulated, full TLS 1.3, "
+        "ECDSA P-256), not a row of the specification table."
+    )
+    target = defs.T1_TARGETS["concurrency"]["value"]
+    tested = [
+        row[b]["top_level"]
+        for row in summ["rows"]
+        if row["benchmark"] == "concurrency"
+        for b in docs
+        if b in row
+    ]
+    if tested and max(tested) < target:
+        note += (
+            f" Concurrency levels stop below the {target:,.0f} target, so that row shows "
+            "how far the highest tested level went."
+        )
     lines += [
         "",
-        (
-            "The TLS target is a proposal of Spike S2 (both sides emulated, full TLS 1.3, "
-            "ECDSA P-256), not a row of the specification table. Concurrency levels stop "
-            "below the 2,000,000 target, so that row shows how far the highest tested "
-            "level went."
-        ),
+        note,
         "",
         "## Peak, regardless of failures",
         "",
