@@ -32,7 +32,10 @@ fn idle_lane() -> Lane {
     }
 }
 
-/// The thread id of the thread of this process called `name`.
+/// The thread id of the thread of this process called `name`, from one listing
+/// of `/proc/self/task`. A listing can miss a thread that lives: the kernel
+/// loses its place in the list when the thread it stands on exits, and the
+/// tests of this file start and end threads at the same time (bug #851).
 fn thread_id(name: &str) -> Option<String> {
     std::fs::read_dir("/proc/self/task")
         .ok()?
@@ -69,7 +72,19 @@ fn idle(config: DatapathConfig, sleeps: u64) -> (Datapath, String) {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-    let tid = thread_id(&name).unwrap_or_else(|| panic!("no thread called {name}"));
+    // The lane slept, so its thread lives. One listing can still miss it (see
+    // `thread_id`), so list again.
+    let began = Instant::now();
+    let tid = loop {
+        if let Some(tid) = thread_id(&name) {
+            break tid;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "no thread called {name}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
     (dp, tid)
 }
 
