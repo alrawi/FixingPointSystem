@@ -19,7 +19,9 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
 	golden "github.com/alrawi/FixingPointSystem/tests/golden/go"
 )
 
@@ -264,7 +266,10 @@ func checkInvariants(t *testing.T, plans []Plan) {
 	t.Helper()
 	covered := map[string]uint32{}
 	var objective float64
-	for _, p := range plans {
+	for i, p := range plans {
+		if int(p.AgentIndex) != i {
+			t.Errorf("%s: agent index %d, want %d", p.AgentID, p.AgentIndex, i)
+		}
 		objective += p.Load.ObjectiveValue
 		for _, s := range p.HostPools {
 			if s.Offset != covered[s.Name] {
@@ -406,6 +411,47 @@ func TestModuleSettingsAreCarriedInThePlan(t *testing.T) {
 		if got := m.Settings["zone_file"] == "zones/example.test.zone"; got != want {
 			t.Errorf("module %s carries settings %v", m.Name, m.Settings)
 		}
+	}
+}
+
+func TestAgentIndex(t *testing.T) {
+	tests := []struct {
+		name   string
+		agents []string // in request order
+		want   map[string]uint32
+	}{
+		{"one agent", []string{"a"}, map[string]uint32{"a": 0}},
+		{"sorted ids, not request order", []string{"c", "a", "b"}, map[string]uint32{"a": 0, "b": 1, "c": 2}},
+		{"byte order", []string{"agent-2", "agent-10", "Agent-3"}, map[string]uint32{"Agent-3": 0, "agent-10": 1, "agent-2": 2}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agents := make([]Agent, len(tt.agents))
+			for i, id := range tt.agents {
+				agents[i] = Agent{ID: id, Cores: 1}
+			}
+			plans := compileCase(t, goldenCase{config: filepath.Join("testdata", "two_agents.yaml")}, agents)
+			if len(plans) != len(tt.want) {
+				t.Fatalf("got %d plans, want %d", len(plans), len(tt.want))
+			}
+			for i, b := range render(t, plans) {
+				id, want := plans[i].AgentID, tt.want[plans[i].AgentID]
+				if got := plans[i].AgentIndex; got != want {
+					t.Errorf("agent %s has index %d, want %d", id, got, want)
+				}
+				if got := bytes.Contains(b, []byte(`"agentIndex"`)); got != (want != 0) {
+					t.Errorf("agent %s: JSON has agentIndex %v at index %d", id, got, want)
+				}
+				// The controller sends the plan through this mapping.
+				m := &agentpb.Plan{}
+				if err := protojson.Unmarshal(b, m); err != nil {
+					t.Fatalf("agent %s: proto mapping: %v", id, err)
+				}
+				if got := m.GetAgentIndex(); got != want {
+					t.Errorf("agent %s: proto agent_index %d, want %d", id, got, want)
+				}
+			}
+		})
 	}
 }
 

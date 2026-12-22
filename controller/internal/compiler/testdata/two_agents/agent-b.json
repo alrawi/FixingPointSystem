@@ -172,5 +172,6 @@
       "op": "CRITERION_OP_LT",
       "value": 0.001
     }
-  ]
+  ],
+  "agentIndex": 1
 }
