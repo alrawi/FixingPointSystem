@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Gate 3 acceptance suite, the stages that need no reference host.
+# Gate 3 acceptance suite.
 #
 #   sudo tests/gates/gate3/run.sh FPS_CONTROLLER FPS_AGENT OUT_DIR [QCOW2]
 #   tests/gates/gate3/run.sh --report OUT_DIR
@@ -12,7 +12,9 @@
 # 2. images.sh converts the appliance image into raw, vhdx, vhd, and ova and
 #    boots the qcow2 and each of the four under QEMU.
 # 3. ui.sh runs the browser tests of the web UI.
-# The t1 stage of the suite comes with QA-07.
+# 4. t1.sh measures the three rows of tier T1. It is not a default stage and
+#    never runs in a workflow. It needs a clean checkout, and takes its profile
+#    and ports from the variables below. For it, FPS_CONTROLLER is not used.
 #
 # A stage that fails does not stop the others. gate3_report.py then reads the
 # files of the selected stages and writes OUT_DIR/report.md and
@@ -22,7 +24,10 @@
 # Exit codes are 0 when every check passes, 1 when a check fails, and 2 when the
 # suite cannot run. A selected stage without files fails. No variable waives a
 # check.
-#   FPS_GATE3_STAGES  stages to run and to judge, default multiagent,images,ui
+#   FPS_GATE3_STAGES        stages to run and to judge, default multiagent,images,ui
+#   FPS_GATE3_T1_PROFILE    gate (default) or small
+#   FPS_GATE3_T1_CLIENT_IF  the two ports of the gate profile
+#   FPS_GATE3_T1_SERVER_IF
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -63,7 +68,12 @@ for stage in ${stages//,/ }; do
     multiagent) "$here/multiagent.sh" "$controller" "$agent" "$out" || rc=$? ;;
     images) "$here/images.sh" "$out" ${image:+"$image"} || rc=$? ;;
     ui) "$here/ui.sh" "$out" || rc=$? ;;
-    t1) echo "run.sh: the suite has no t1 stage yet (QA-07)" >&2 ;;
+    t1)
+      t1_args=(--profile "${FPS_GATE3_T1_PROFILE:-gate}" --agent "$agent" --no-report)
+      [[ -z ${FPS_GATE3_T1_CLIENT_IF:-} ]] || t1_args+=(--client-if "$FPS_GATE3_T1_CLIENT_IF")
+      [[ -z ${FPS_GATE3_T1_SERVER_IF:-} ]] || t1_args+=(--server-if "$FPS_GATE3_T1_SERVER_IF")
+      "$here/t1.sh" "$out" "${t1_args[@]}" || rc=$?
+      ;;
   esac
   echo "run.sh: stage $stage exited with $rc" >&2
   [[ $rc -ne 2 ]] || cannot="$cannot $stage"
