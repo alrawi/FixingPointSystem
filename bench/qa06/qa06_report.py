@@ -69,7 +69,7 @@ def level_passed(bench: str, offered: float, run: dict[str, Any]) -> bool:
         low, share = run.get("held_low"), run.get("offered_share")
         if low is None or low < parse.HELD_SHARE * offered:
             return False
-        if share is None or short_of_offer(share):
+        if share is None or ramp_offer_bound(share, run.get("ramp")):
             return False
     if bench in ("session_rate", "concurrency", "tls"):
         return value >= REACH * offered
@@ -91,6 +91,20 @@ def run_ok(run: dict[str, Any]) -> bool:
 def short_of_offer(share: float | None) -> bool:
     """Whether a client that started `share` of what it was asked for is offer bound."""
     return share is not None and share < OFFER_SHARE
+
+
+def ramp_offer_bound(share: float | None, ramp: float | None) -> bool:
+    """Whether a concurrency level is offer bound.
+
+    `share` is what the client had started of the level at its first snapshot of the
+    steady phase. A line can be one snapshot interval old, so the share is held against
+    what a ramp of `ramp` seconds asked one interval earlier, level x (ramp - 1) / ramp.
+    Without a ramp it is held against the level.
+    """
+    if share is None:
+        return False
+    asked = (ramp - parse.SNAPSHOT_INTERVAL) / ramp if ramp else 1.0
+    return share < OFFER_SHARE * asked
 
 
 def held_text(run: dict[str, Any]) -> str:
@@ -834,8 +848,10 @@ def concurrency_section(rows: list[dict[str, Any]]) -> list[str]:
             "a whole second (--concurrency-open-rate sets the rate, 0 keeps --ramp; another rate is "
             "diagnostic). A level counts as held when the server side holds at least "
             f"{100 * parse.HELD_SHARE:g}% of it in every snapshot of the steady phase after its first "
-            f"{parse.HELD_SKIP:g} s, and the client had started at least {100 * OFFER_SHARE:.0f}% of it at "
-            "its first snapshot of the steady phase; a level below that share is marked offer bound."
+            f"{parse.HELD_SKIP:g} s, and the client was not behind its ramp. A level is marked offer bound when, "
+            f"at its first snapshot of the steady phase, the client had started less than {100 * OFFER_SHARE:.0f}% "
+            f"of what its ramp asked one snapshot interval ({parse.SNAPSHOT_INTERVAL:g} s) earlier, level x "
+            "(ramp - 1) / ramp, because a line can be one interval old; the share in the table is of the level."
         ),
         "",
         "| Backend | Level | Ramp (s) | Open rate | Lowest held on the server side | Seconds to held | Started at the end of the ramp | Passed |",

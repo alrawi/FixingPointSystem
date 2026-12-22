@@ -690,6 +690,11 @@ def backend_plan(
             f"from this run's {args.concurrency_open_rate}"
         )
     carried = refine.carried_runs(prev, args.refine.resolve(), bool(args.hold))
+    if any(r["bench"] == "concurrency" and "held_low" not in r for r in carried):
+        raise SystemExit(
+            f"qa06: --refine {args.refine}: its concurrency records carry no held reading "
+            "(a pass from before QA-14); run the first pass again"
+        )
     base_ramp = (prev.get("timing") or {}).get("ramp", defs.Timing.ramp)
     for r in carried:
         if r["bench"] != "concurrency":
@@ -963,7 +968,9 @@ def run_level(
         record["open_rate"] = args.concurrency_open_rate
         record["diagnostic"] = args.concurrency_open_rate != defs.CONCURRENCY_OPEN_RATE
         record.update(parse.held_reading(server_snaps, snaps, level))
-        record["offer_bound"] = report.short_of_offer(record["offered_share"])
+        record["offer_bound"] = report.ramp_offer_bound(
+            record["offered_share"], timing.ramp
+        )
     if server_record is not None:
         record["server"] = server_record
     if not snaps:

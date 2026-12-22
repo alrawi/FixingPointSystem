@@ -3319,7 +3319,9 @@ def run_held(tmp_path: Path, lines: dict[str, str], *extra: str) -> dict[str, An
     [
         ({}, 1000, 1.0, True, False),
         ({"server": 0.97}, 970, 1.0, False, False),
-        ({"started": 0.94}, 1000, 0.94, False, True),
+        # At a ramp of 3 s the ramp asked two thirds of the level one line earlier.
+        ({"started": 0.60}, 1000, 0.60, False, True),
+        ({"started": 0.94}, 1000, 0.94, True, False),
     ],
 )
 def test_a_concurrency_level_counts_only_when_the_server_side_holds_it(
@@ -3405,6 +3407,20 @@ def test_refine_refuses_a_first_pass_that_ramped_a_level_otherwise(
     doc = report.result_document("kernel", fake_host(), runs, "t", "t", {})
     (prev / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="ramped for 3 s"):
+        qa06.main([
+            str(tmp_path / "o"), "--refine", str(prev), "--backends", "kernel",
+            "--dry-run",
+        ])  # fmt: skip
+
+
+def test_refine_refuses_a_first_pass_without_a_held_reading(tmp_path: Path) -> None:
+    prev = tmp_path / "pass1"
+    prev.mkdir()
+    run = make_run("concurrency", 50_000, "kernel", 50_000)
+    del run["held_low"]
+    doc = report.result_document("kernel", fake_host(), [run], "t", "t", {})
+    (prev / "kernel.json").write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="no held reading"):
         qa06.main([
             str(tmp_path / "o"), "--refine", str(prev), "--backends", "kernel",
             "--dry-run",

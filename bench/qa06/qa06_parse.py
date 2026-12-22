@@ -67,6 +67,9 @@ LOW_RUN = 3
 # server side must hold, and the seconds of the steady phase that are not read.
 HELD_SHARE = 0.999
 HELD_SKIP = 2.0
+# `fps-agent run` writes one snapshot line this often, and a line holds for each worker its
+# newest snapshot, which can be one interval old.
+SNAPSHOT_INTERVAL = 1.0
 
 
 @dataclass
@@ -561,7 +564,7 @@ def held_reading(
         low = min((s.gauges.get(key, 0.0) for s in server if lo <= s.time <= hi),
                   default=None)  # fmt: skip
     if client:
-        start = client[0].time - 1.0
+        start = client[0].time - SNAPSHOT_INTERVAL
         after = next(
             (
                 round(s.time - start, 1)

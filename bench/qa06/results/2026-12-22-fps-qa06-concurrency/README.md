@@ -26,8 +26,8 @@ Clause (3), the tests, lint and the paths of the diff, is a check of the branch 
 
 ## What a reader should know
 
-- **The kernel arm needs the seconds that are not read.** At the last server line before the client's first steady line its server side holds 96.2 to 98.6% of the level (AF_XDP under the profile: 99.5 to 99.9%). It first holds 99.9% at 11.7 s at 1,000,000 (ramp 10 s), 20.7 s at 2,000,000 (20 s) and 23.8 s at 2,200,000 (22 s). At 1,000,000 and 2,200,000 that line is the first one that the held reading takes, so these passes have less than one snapshot interval to spare; at 2,000,000 there is one line to spare.
-- **The kernel arm at 1,000,000** had started 98.75% of the level at the end of the ramp, 1.75 points above `OFFER_SHARE`.
+- **How the lines are read.** The first lines of the steady phase are not read, because a line can be one snapshot old: the window of `held_low` starts 1.5 s after the first steady line of the client. "Held after" (seconds to held) is the time of the first line that shows the level, so it is an upper bound to the nearest snapshot.
+- **Older counts, not missing sessions.** The kernel server side shows 96.2 to 98.6% of the level at the last server line before the client's first steady line (AF_XDP under the profile: 99.5 to 99.9%), and the kernel client shows 98.75% started at 1,000,000. These are counts that can be one snapshot old.
 - **The kernel arm prints no `stack second` line**, so it has no figure for SYN drops, offers at a full queue, hub resets, lane CPU or run queue waits. Those cells read n/a.
 - **`handoff_dropped`** is the total of the `stack second` line at ramp + 10 s (opening and hold: no held session ends before then) and what was added after it (close). Under the profile both are 0.
 - **Peak closes a second** is the largest gain of `sessions.succeeded` between two snapshot lines at least 0.5 s apart, divided by their distance.

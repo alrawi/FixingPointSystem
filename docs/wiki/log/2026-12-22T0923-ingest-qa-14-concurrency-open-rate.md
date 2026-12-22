@@ -6,4 +6,4 @@ Tried on the raw lines of the TRN-46 session of 2026-12-21 (fixed ramp of 3 s): 
 
 ### Shared page notes
 
-- `bench/README.md`, the QA-06 suite (outside the paths of QA-14): add "`--concurrency-open-rate N` (default 100,000, 0 for the fixed ramp of `--ramp`): a concurrency level ramps for the level over N seconds, at least `--ramp`; it passes only when the server side holds 99.9% of it through the steady phase after its first 2 s and the client had started 97% of it by then. See the Benchmarks page."
+- `bench/README.md`, the QA-06 suite (outside the paths of QA-14): add "`--concurrency-open-rate N` (default 100,000, 0 for the fixed ramp of `--ramp`): a concurrency level ramps for the level over N seconds, at least `--ramp`; it passes only when the server side holds 99.9% of it through the steady phase after its first 2 s and it is offer bound when the client had started less than 97% of what its ramp asked one second before the first steady snapshot. See the Benchmarks page."
