@@ -1,0 +1,17 @@
+{
+  "run_id": "run_668c7bc2cdaba4d50f39685d",
+  "run_state": "completed",
+  "rate": "90",
+  "steady_s": "20",
+  "commit": "6a41b7a",
+  "ran_on": {
+    "run_id": "51080424595",
+    "run_attempt": "1",
+    "image": "ubuntu24 20261129.29.1"
+  },
+  "agents": [
+    "gate3-a",
+    "gate3-b",
+    "gate3-c"
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "report": "fps-realism-report",
+  "version": "0.21.0",
+  "generator": "fps-realism 0.1.0",
+  "passed": true,
+  "capture": {
+    "file": "gate3-c.pcapng",
+    "sha256": "00c48808bea0d7c4832d79e5b3c6ab0b403ece83df669afff181cc62a439dfe1",
+    "format": "pcap",
+    "link_types": [
+      1
+    ],
+    "frames": 5788,
+    "skipped_frames": 0,
+    "sessions": 728
+  },
+  "labels": {
+    "file": "expected.yaml",
+    "sha256": "45a849cb64e544d98e8097b0dfaf277e00993c9f4bebfd08308f6bc4152d2651"
+  },
+  "checks": [
+    {
+      "check": "conformance",
+      "passed": true,
+      "classifier": "ndpi",
+      "classifier_version": "4.14.0-1-90090b9",
+      "threshold": 0.99,
+      "metrics": [
+        {
+          "name": "realism.conformance_ratio",
+          "labels": {
+            "application": "dns",
+            "classifier": "ndpi"
+          },
+          "value": 1.0
+        },
+        {
+          "name": "realism.conformance_ratio",
+          "labels": {
+            "application": "http1",
+            "classifier": "ndpi"
+          },
+          "value": 1.0
+        },
+        {
+          "name": "realism.check_failures",
+          "labels": {
+            "check": "conformance"
+          },
+          "value": 0
+        }
+      ],
+      "applications": [
+        {
+          "application": "dns",
+          "accepted": [
+            "DNS"
+          ],
+          "sessions": 333,
+          "conforming": 333,
+          "ratio": 1.0,
+          "passed": true,
+          "observed": {
+            "DNS": 333
+          }
+        },
+        {
+          "application": "http1",
+          "accepted": [
+            "HTTP"
+          ],
+          "sessions": 395,
+          "conforming": 395,
+          "ratio": 1.0,
+          "passed": true,
+          "observed": {
+            "HTTP": 395
+          }
+        }
+      ],
+      "unlabelled_sessions": 0,
+      "mismatches": [],
+      "mismatches_total": 0
+    }
+  ]
+}
