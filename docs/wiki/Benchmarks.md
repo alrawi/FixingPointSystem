@@ -55,6 +55,18 @@ A baseline changes only in a reviewed pull request that names the host and expla
 
 ## The QA-06 suite
 
+Since AGT-33 the suite and stage t1 of Gate 3 measure the agent that ships, the static musl build of `release.yml`, and no longer the glibc build of `cargo build --release`. Build it with `cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, which is the default of `--agent`. The runner reads the target from the file of the agent and the allocator from its start line, and writes both as `agent` into the host record of each result file and into the summary. It warns for another target, and the gate profile of t1 refuses one. Result files from before have no such record and are read as before. Their figures are those of a glibc build, so do not read a difference between them and a later run as a change of the engine alone. The overload step takes `--overload-factor`, `--overload-seconds` and `--overload-after` (defaults 1.25, 2 and 60), and the summary names the values used.
+
+The acceptance runs of AGT-33 compared the two builds on fps-qa06 on 2026-12-23 (AF_XDP, two 10G ports, three runs each, not a published result):
+
+| Throughput, both directions | glibc build, system allocator | Shipped build: static musl, jemalloc |
+|---|---|---|
+| 16 flows | 16.80, 17.06, 16.68 Gbit/s | 14.98, 15.05, 15.00 Gbit/s |
+| 64 flows | 17.62, 17.78, 17.78 | 17.91, 17.92, 17.89 |
+| 256 flows | 17.79, 17.78, 17.89 | 17.88, 17.89, 17.87 |
+
+The gap at 16 flows is the `memcpy` of musl, 24.5% of all samples there (AGT-34). About 17.9 Gbit/s looks like the limit of the ports, so a faster link may show it with more flows too.
+
 QA-06 added `bench/qa06/`, the benchmark set for one KVM guest. `bench/qa06/run.sh OUTDIR` runs throughput, session rate, concurrency, and TLS through `fps-agent run` with the kernel backend and then the AF_XDP backend, each forced in the plan, on the two data ports `eth1` (client arm) and `eth2` (server arm) that an isolated L2 bridge joins. It records the host (kernel, CPU, vCPUs, NIC driver, queues, offloads, MTU, load average, steal time) and the XDP mode that the agent reports for each bound port, writes one `fps-bench/v1` file per backend, and prints a summary of kernel against AF_XDP and against the tier T1 targets. The T1 targets are defined for 16 vCPU, so a smaller guest shows its measurement next to the unscaled target. The TLS target is the proposal of Spike S2. The coordinator runs the script on the guest, because workers cannot reach it, and publishes the results in a later commit. The [README](https://github.com/alrawi/FixingPointSystem/blob/main/bench/README.md#the-qa-06-suite-qa06) lists the options and the output files.
 
 Round 2 of QA-06 repaired the runner after the first full run (bug #746 follow up): the kernel arm server now outlives the client and its listen queue counters are recorded, a signal death of either side fails the level, both namespaces' sysctls are recorded, the ladders are finer with ladders of their own for one worker, `--repeat`, `--sustain 120`, `--preset trn31` with a dry run that prints the expected runtime, and `bench/qa06/publish.py` publishes an interim result without MAC addresses. The package stays open until a run on the guest meets the acceptance rows.

@@ -55,8 +55,8 @@ if [[ "$accel" == kvm && ! -w /dev/kvm ]]; then
 	fi
 fi
 # Both binaries are static, so the build host's C library does not matter. The agent
-# targets musl, which needs the rust-std component for that target and, when a
-# dependency compiles C code, musl-gcc.
+# targets musl, which needs the rust-std component for that target, musl-gcc for
+# the dependencies that compile C code, and make for jemalloc (AGT-33).
 musl_target=x86_64-unknown-linux-musl
 command -v rustup >/dev/null 2>&1 ||
 	die "rustup is missing. Distro cargo cannot add the musl target. Install rustup (image/README.md, Prerequisites)."
@@ -65,6 +65,8 @@ if ! rustup target list --installed 2>/dev/null | grep -qx "$musl_target"; then
 fi
 command -v musl-gcc >/dev/null 2>&1 ||
 	die "musl-gcc is missing, which a dependency may need to compile C code. Run: sudo apt install musl-tools"
+command -v make >/dev/null 2>&1 ||
+	die "make is missing, which the build of jemalloc needs. Run: sudo apt install make"
 
 step "Find or install Go"
 need_go="$(awk '/^go /{print $2; exit}' "$root/controller/go.mod")"

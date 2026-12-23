@@ -23,6 +23,7 @@ import t1_http
 import t1_plan
 import t1_run
 import test_gate3_report as other
+import test_qa06  # type: ignore[import-not-found, unused-ignore]
 
 RESULTS = Path(__file__).resolve().parents[3] / "bench" / "qa06" / "results"
 E810 = RESULTS / "2026-12-19-fps-qa06-e810-16vcpu" / "af_xdp.json"
@@ -1006,3 +1007,48 @@ def test_a_warm_up_run_says_what_cannot_be_read(
         path.write_text(content)
     assert judge(stage) == (0, {})
     assert f"| warmup | {row} | discarded |" in report_text(stage)
+
+
+@pytest.mark.parametrize(
+    ("interpreter", "profile", "refused"),
+    [(False, "gate", False), (True, "gate", True), (True, "small", False)],
+)
+def test_the_gate_profile_measures_only_the_shipped_agent(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    interpreter: bool,
+    profile: str,
+    refused: bool,
+) -> None:
+    agent = tmp_path / "fps-agent"
+    agent.write_bytes(test_qa06.elf(interpreter))
+    if refused:
+        with pytest.raises(t1_run.CannotRun, match="WARNING.*--target x86_64"):
+            t1_run.shipped_target(agent, profile)
+        return
+    target = t1_run.shipped_target(agent, profile)
+    assert ("WARNING" in capsys.readouterr().err) == interpreter
+    assert (target == "x86_64 static musl") != interpreter
+
+
+def test_the_report_names_the_agent_and_reads_a_stage_without_it(
+    tmp_path: Path,
+) -> None:
+    out = write_stage(tmp_path)
+    assert judge(out) == (0, {})
+    assert "Agent:" not in (out / "report.md").read_text()
+    path = out / "t1" / "context.json"
+    context = load(path)
+    context["agent_target"] = "x86_64 static musl"
+    context["agent_allocator"] = "jemalloc 5.3.0"
+    path.write_text(json.dumps(context))
+    assert judge(out) == (0, {})
+    line = "- Agent: x86_64 static musl, allocator jemalloc 5.3.0."
+    assert line in (out / "report.md").read_text()
+    summary = load(out / "summary.json")
+    assert "x86_64 static musl" in json.dumps(summary)
+    run = out / "t1" / "runs" / "session_rate-1.a1"
+    run.mkdir(parents=True, exist_ok=True)
+    host = {"agent": {"target": "unknown", "allocator": "system"}}
+    (run / "af_xdp.json").write_text(json.dumps({"host": host}))
+    assert t1_run.allocators(out / "t1") == "system"

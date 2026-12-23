@@ -242,7 +242,21 @@ OVERLOAD_RECOVER = 15
 OVERLOAD_PHASES = ("steady", "step", "recovery")
 
 
-def load_phases(timing: Timing, overload: bool = False) -> list[dict[str, Any]]:
+@dataclass(frozen=True)
+class Overload:
+    """The shape of the overload step: --overload-factor, --overload-seconds, --overload-after."""
+
+    factor: float = OVERLOAD_FACTOR
+    seconds: int = OVERLOAD_STEP
+    after: int = OVERLOAD_AFTER
+
+
+DEFAULT_SHAPE = Overload()
+
+
+def load_phases(
+    timing: Timing, overload: bool = False, step_shape: Overload = DEFAULT_SHAPE
+) -> list[dict[str, Any]]:
     """The load phases of a level: ramp, steady and drain, or with the overload step."""
     ramp = {
         "name": "ramp_up",
@@ -273,16 +287,18 @@ def load_phases(timing: Timing, overload: bool = False) -> list[dict[str, Any]]:
     return [
         ramp,
         hold(before, OVERLOAD_BEFORE, 1),
-        hold(step, OVERLOAD_STEP, OVERLOAD_FACTOR),
-        hold(after, OVERLOAD_AFTER, 1),
+        hold(step, step_shape.seconds, step_shape.factor),
+        hold(after, step_shape.after, 1),
         drain,
     ]
 
 
-def overload_timing(timing: Timing) -> Timing:
+def overload_timing(timing: Timing, step_shape: Overload = DEFAULT_SHAPE) -> Timing:
     """The timing of a run with the overload step: its load phases as one steady length."""
     return Timing(
-        timing.ramp, OVERLOAD_BEFORE + OVERLOAD_STEP + OVERLOAD_AFTER, timing.drain
+        timing.ramp,
+        OVERLOAD_BEFORE + step_shape.seconds + step_shape.after,
+        timing.drain,
     )
 
 
@@ -376,6 +392,7 @@ def build_plan(
     client_hosts: int = 2048,
     tag: str = "",
     overload: bool = False,
+    step_shape: Overload = DEFAULT_SHAPE,
 ) -> dict[str, Any]:
     """Builds the plan of one level, in the proto3 JSON mapping the agent reads.
 
@@ -416,7 +433,7 @@ def build_plan(
             plan_worker["workerId"] = i
         worker_plans.append(plan_worker)
         offset += count
-    phases = load_phases(timing, overload)
+    phases = load_phases(timing, overload, step_shape)
     objective = (
         "LOAD_OBJECTIVE_CONCURRENT_SESSIONS"
         if concurrent

@@ -5,7 +5,7 @@
 #   docker build -f image/containers/Dockerfile.agent -t fps-agent .
 #
 # The agent is the static musl binary of image/build.sh (cargo, release profile,
-# x86_64-unknown-linux-musl) on an empty root file system, as the non root user 10002.
+# x86_64-unknown-linux-musl, with jemalloc and the settings of .cargo/config.toml) on an empty root file system, as the non root user 10002.
 # The image holds the module trees http1 and dns under /usr/share/fps/modules, and
 # an empty state directory /var/lib/fps-agent for the key and the certificate of the
 # agent (mutual TLS). It holds no shell.
@@ -20,6 +20,7 @@
 FROM rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # ring and other dependencies compile C code, which the musl target compiles with musl-gcc.
+# jemalloc (AGT-33) also needs make, which the base image holds.
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends musl-tools \

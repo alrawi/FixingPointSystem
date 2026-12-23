@@ -38,7 +38,7 @@ Any x86_64 Linux host with KVM works. Ubuntu 24.04 and 26.04 are the tested or e
    packer version
    ```
 
-3. Install Rust with rustup, not with the distro cargo package, and add the musl target. `build.sh` needs `rustup target list --installed` to show `x86_64-unknown-linux-musl`, and `musl-gcc` (from `musl-tools`, installed in step 1) for dependencies that compile C code.
+3. Install Rust with rustup, not with the distro cargo package, and add the musl target. `build.sh` needs `rustup target list --installed` to show `x86_64-unknown-linux-musl`, `musl-gcc` (from `musl-tools`, installed in step 1) for dependencies that compile C code, and `make` (from `build-essential`, step 1) for jemalloc, which the agent links on x86_64 (AGT-33). Build from inside the checkout, because `.cargo/config.toml` there holds the settings of jemalloc.
 
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -309,6 +309,7 @@ Run the checks that need no KVM with `make lint-img test-img`, and the namespace
 | `FAIL /dev/kvm is not writable` | Run `sudo usermod -aG kvm "$USER"` (or `sudo gpasswd -a "$USER" kvm`), log out and back in, and check with `id` |
 | `FAIL the Rust target x86_64-unknown-linux-musl is not installed` | `rustup target add x86_64-unknown-linux-musl` |
 | `FAIL musl-gcc is missing` | `sudo apt install musl-tools` |
+| `FAIL make is missing` | `sudo apt install make` |
 | `FAIL rustup is missing` | Install rustup (Prerequisites, step 3). Distro cargo cannot add the musl target |
 | Packer waits for ssh until the timeout | Run with `FPS_PACKER_LOG=1` and set `headless = false` in `fps.pkr.hcl` locally to watch the console |
 | `qemu-system-x86_64: Could not set up host forwarding rule` | Another process uses the port. Set `FPS_TEST_API_PORT` or `FPS_TEST_SSH_PORT` |
