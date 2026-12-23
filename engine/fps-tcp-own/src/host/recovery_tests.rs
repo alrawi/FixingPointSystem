@@ -1851,3 +1851,52 @@ fn probes_leave_the_retransmission_timeout_alone() {
         .as_ref()
         .is_some_and(|r| r.persist_backoff >= 5));
 }
+
+/// Bug #866: a new SYN that replaces a connection in TIME-WAIT does not free
+/// the slot of a session that is still held.
+#[test]
+fn a_reused_time_wait_connection_keeps_the_slot_of_a_held_session() {
+    let mut pair = Pair::new(plain());
+    let (c, s) = (pair.c, pair.s);
+    // The server closes first, so it holds TIME-WAIT. It does not read what
+    // the client sends.
+    pair.s.0 = u32::MAX;
+    pair.server.shutdown(s.0, s.1).expect("shutdown");
+    pair.pump(&mut |_| false);
+    pair.write(b"unread");
+    pair.client.shutdown(c.0, c.1).expect("shutdown");
+    pair.pump(&mut |_| false);
+    assert_eq!(pair.server.conn(s.0).expect("held").state, State::TimeWait);
+    pair.client.drop_app(c.0, c.1, pair.now);
+
+    // The client takes the same port again, a second later, so that the
+    // sequence number of the SYN is above the old one.
+    let (local, peer) = pair.server.addrs(s.0, s.1).expect("addresses");
+    pair.now += 100_000;
+    pair.client.next_port = peer.port();
+    pair.client
+        .open(peer.ip(), local.ip(), SERVER_PORT, pair.now)
+        .expect("open");
+    pair.pump(&mut |_| false);
+    assert_eq!(pair.server.counters.time_wait_reused, 1);
+    let mut ticket = None;
+    let new = pair
+        .server
+        .accept(SERVER_PORT, &mut ticket, Waker::noop())
+        .expect("accept")
+        .expect("the new connection is queued");
+    assert_ne!(new.0, s.0, "the held session keeps its slot");
+
+    let mut buf = [0u8; 64];
+    let mut read = |server: &mut Host| {
+        server
+            .read(s.0, s.1, &mut buf, Waker::noop())
+            .expect("ready")
+            .expect("no error")
+    };
+    assert_eq!(read(&mut pair.server), 6, "the unread data");
+    assert_eq!(read(&mut pair.server), 0, "the end of the stream");
+    pair.server.drop_app(s.0, s.1, pair.now);
+    assert!(!pair.server.valid(s.0, s.1), "the drop frees the slot");
+    assert!(pair.server.valid(new.0, new.1));
+}

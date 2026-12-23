@@ -1786,13 +1786,8 @@ impl Host {
                 // RFC 9293 allows a new SYN to replace a TIME-WAIT connection
                 // when its sequence number is above the old one.
                 self.counters.time_wait_reused += 1;
-                self.table.remove(&key);
-                if let Some(conn) = self.conn(id) {
-                    conn.app_alive = false;
-                    conn.state = State::Closed;
-                    conn.armed = false;
-                }
-                self.free_if_orphan(id);
+                // A session that is still held keeps its slot (bug #866).
+                self.close_conn(id, None);
                 self.passive_open(&h, now);
                 return;
             }
@@ -2570,11 +2565,11 @@ impl Host {
                     return;
                 }
                 self.counters.holds_expired += 1;
+                // This ends the connection and not the session. A held
+                // session keeps its slot, as after every other close, and
+                // reads what is unread and then the end of the stream; the
+                // drop of the session frees the slot (bug #866).
                 self.close_conn(id, None);
-                if let Some(conn) = self.conn(id) {
-                    conn.app_alive = false;
-                }
-                self.free_if_orphan(id);
             }
             State::Closed => {}
             _ => {
