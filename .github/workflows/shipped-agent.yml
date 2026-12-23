@@ -76,7 +76,7 @@ jobs:
           # The line shows that jemalloc is linked, not that the agent allocates with
           # it (#927). An agent without the global allocator holds no _rjem_malloc:
           # the linker drops it, because nothing calls it.
-          nm "$bin" | grep -Eq ' T _rjem_malloc$'
+          nm "$bin" | grep -E ' T _rjem_malloc$'
       - name: Hold a session rate over AF_XDP on a veth pair
         run: |
           sudo bench/qa06/run.sh "$RUNNER_TEMP/qa06" --smoke --backends af_xdp \

@@ -107,7 +107,7 @@ jobs:
           mkdir -p dist
           bin=target/x86_64-unknown-linux-musl/release/fps-agent
           # The symbol is there only when the agent allocates with jemalloc (#927).
-          nm "$bin" | grep -Eq ' T _rjem_malloc$'
+          nm "$bin" | grep -E ' T _rjem_malloc$'
           strip "$bin"
           file "$bin"
           file "$bin" | grep -Eq 'statically linked|static-pie linked'
