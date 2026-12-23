@@ -1,0 +1,19 @@
+{
+  "run_id": "run_4d6c471d9d7c8e099ef60ea5",
+  "run_state": "completed",
+  "rate": "90",
+  "steady_s": "20",
+  "commit": "5154aee",
+  "ran_on": {
+    "run_id": "51397761896",
+    "run_attempt": "1",
+    "image": "ubuntu24 20261129.29.1"
+  },
+  "agent_target": "x86_64 static musl",
+  "agent_allocator": "jemalloc 5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7, dirty decay 10000 ms, muzzy decay 0 ms",
+  "agents": [
+    "gate3-a",
+    "gate3-b",
+    "gate3-c"
+  ]
+}

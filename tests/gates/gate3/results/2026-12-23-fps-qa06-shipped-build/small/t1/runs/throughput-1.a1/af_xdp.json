@@ -1,0 +1,397 @@
+{
+  "format": "fps-bench/v1",
+  "suite": "qa06-kvm",
+  "recorded": "2026-12-23T18:01:00Z",
+  "source": "bench/qa06 run of fps-agent with the backend af_xdp forced in the plan",
+  "backend": "af_xdp",
+  "host": {
+    "cpu": "<cpu model removed>",
+    "vcpus": 16,
+    "kernel": "7.0.0-48-generic",
+    "memory_gib": 125.8,
+    "hostname": "fps-qa06",
+    "agent": {
+      "target": "x86_64 static musl",
+      "allocator": "jemalloc 5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7, dirty decay 10000 ms, muzzy decay 0 ms"
+    },
+    "ports": {
+      "client": {
+        "interface": "q6e1",
+        "mtu": 1500,
+        "operstate": "UP",
+        "flags": [
+          "BROADCAST",
+          "MULTICAST",
+          "UP",
+          "LOWER_UP"
+        ],
+        "address": "<removed>",
+        "xdp_attached": false,
+        "xdp_mode": null,
+        "xdp_prog_id": null,
+        "driver": {
+          "driver": "veth",
+          "version": "1.0",
+          "firmware-version": "<removed>",
+          "bus-info": "<removed>"
+        },
+        "channels": {
+          "max": {
+            "rx": 16,
+            "tx": 16,
+            "other": null,
+            "combined": null
+          },
+          "current": {
+            "rx": 1,
+            "tx": 1,
+            "other": null,
+            "combined": null
+          }
+        },
+        "offloads": {
+          "rx-checksumming": false,
+          "tx-checksumming": false,
+          "scatter-gather": true,
+          "tcp-segmentation-offload": true,
+          "tx-tcp-segmentation": false,
+          "tx-tcp-ecn-segmentation": false,
+          "tx-tcp6-segmentation": false,
+          "generic-segmentation-offload": true,
+          "generic-receive-offload": false,
+          "large-receive-offload": false,
+          "rx-vlan-offload": true,
+          "tx-vlan-offload": true,
+          "rx-gro-list": false
+        }
+      },
+      "server": {
+        "interface": "q6e2",
+        "mtu": 1500,
+        "operstate": "UP",
+        "flags": [
+          "BROADCAST",
+          "MULTICAST",
+          "UP",
+          "LOWER_UP"
+        ],
+        "address": "<removed>",
+        "xdp_attached": false,
+        "xdp_mode": null,
+        "xdp_prog_id": null,
+        "driver": {
+          "driver": "veth",
+          "version": "1.0",
+          "firmware-version": "<removed>",
+          "bus-info": "<removed>"
+        },
+        "channels": {
+          "max": {
+            "rx": 16,
+            "tx": 16,
+            "other": null,
+            "combined": null
+          },
+          "current": {
+            "rx": 1,
+            "tx": 1,
+            "other": null,
+            "combined": null
+          }
+        },
+        "offloads": {
+          "rx-checksumming": false,
+          "tx-checksumming": false,
+          "scatter-gather": true,
+          "tcp-segmentation-offload": true,
+          "tx-tcp-segmentation": false,
+          "tx-tcp-ecn-segmentation": false,
+          "tx-tcp6-segmentation": false,
+          "generic-segmentation-offload": true,
+          "generic-receive-offload": false,
+          "large-receive-offload": false,
+          "rx-vlan-offload": true,
+          "tx-vlan-offload": true,
+          "rx-gro-list": false
+        }
+      }
+    },
+    "sysctl": {
+      "net.core.somaxconn": "4096",
+      "net.core.rmem_max": "4194304",
+      "net.core.wmem_max": "4194304",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.ipv4.tcp_tw_reuse": "2",
+      "net.ipv4.tcp_max_tw_buckets": "262144",
+      "net.ipv4.tcp_max_syn_backlog": "4096",
+      "net.ipv4.tcp_congestion_control": "cubic",
+      "net.ipv4.tcp_syncookies": "1",
+      "fs.nr_open": "2147483584",
+      "fs.file-max": "9223372036854775807"
+    },
+    "sysctl_server": {
+      "net.core.somaxconn": "4096",
+      "net.core.rmem_max": "4194304",
+      "net.core.wmem_max": "4194304",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.ipv4.tcp_tw_reuse": "2",
+      "net.ipv4.tcp_max_tw_buckets": "262144",
+      "net.ipv4.tcp_max_syn_backlog": "4096",
+      "net.ipv4.tcp_congestion_control": "cubic",
+      "net.ipv4.tcp_syncookies": "1",
+      "fs.nr_open": "2147483584",
+      "fs.file-max": "9223372036854775807"
+    }
+  },
+  "metrics": {
+    "throughput.sustained": {
+      "value": 4.533741732039992,
+      "better": "higher",
+      "tolerance": 0.1,
+      "unit": "Gbit/s"
+    },
+    "throughput.peak": {
+      "value": 4.533741732039992,
+      "better": "higher",
+      "tolerance": 0.1,
+      "unit": "Gbit/s"
+    }
+  },
+  "runs": [
+    {
+      "bench": "throughput",
+      "backend": "af_xdp",
+      "series": "vcpu",
+      "repeat": 1,
+      "level": 16.0,
+      "unit": "flows",
+      "kind": "concurrent",
+      "workers": 16,
+      "exit_code": 0,
+      "exit_codes": {
+        "both": 0
+      },
+      "error": "",
+      "verdict": "pass",
+      "seconds": 15.1,
+      "metrics": {
+        "attempted": 2720.0,
+        "succeeded": 2720.0,
+        "failed": 0.0,
+        "failed_ratio": 0.0,
+        "peak_concurrent": 16.0,
+        "steady_seconds": 8.999672174453735,
+        "sessions_per_s": 270.232065441608,
+        "gbps": 4.533741732039992,
+        "handshakes_per_s": 0.0
+      },
+      "loadavg_before": [
+        2.91,
+        1.52,
+        0.66
+      ],
+      "loadavg_after": [
+        2.42,
+        1.48,
+        0.66
+      ],
+      "cpu": {
+        "busy_pct": 6.4,
+        "steal_pct": 0.1,
+        "softirq_pct": 3.0
+      },
+      "bound": [
+        {
+          "port": "client0",
+          "interface": "q6e1",
+          "attach": "native",
+          "queue_modes": [
+            "copy"
+          ],
+          "queues": 1,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0
+          ],
+          "rx_only": [],
+          "rx_queues": 1,
+          "reports_queue_numbers": true
+        },
+        {
+          "port": "server0",
+          "interface": "q6e2",
+          "attach": "native",
+          "queue_modes": [
+            "copy"
+          ],
+          "queues": 1,
+          "zero_copy_queues": 0,
+          "xdp_driver_mode": "XDP_MODE_NATIVE",
+          "lane_queues": [
+            0
+          ],
+          "rx_only": [],
+          "rx_queues": 1,
+          "reports_queue_numbers": true
+        }
+      ],
+      "lanes": 1,
+      "lane_stats": [
+        {
+          "lane": 0,
+          "panicked": false,
+          "tcp_frames": 5964786,
+          "udp_datagrams_sent": 0,
+          "delivered": 0,
+          "accepted": 0,
+          "handoff_out": 0,
+          "handoff_in": 0,
+          "handoff_dropped": 0,
+          "unowned": 0,
+          "rx_only_frames": 0,
+          "ring_high_water": 0,
+          "dropped_owner_idle": 0,
+          "drop_owner_age_max_us": 0,
+          "kernel_rx_dropped": 0,
+          "kernel_rx_ring_full": 0,
+          "kernel_rx_fill_empty": 0
+        }
+      ],
+      "memory_guard": [
+        "ceiling 6265739 session sides of 18 KiB (budget 110139 MiB of 126166 MiB available); --memory-limit SIZE or off changes it",
+        "ceiling 6265739 session sides of 18 KiB (budget 110139 MiB of 126166 MiB available), peak live 32, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1479 probes, least available 126156 MiB, process grew 155 MiB at most, refusals waiting 0 at most"
+      ],
+      "memory_guard_by_side": {
+        "both": [
+          "ceiling 6265739 session sides of 18 KiB (budget 110139 MiB of 126166 MiB available); --memory-limit SIZE or off changes it",
+          "ceiling 6265739 session sides of 18 KiB (budget 110139 MiB of 126166 MiB available), peak live 32, refused 0 (ceiling 0, memory pressure 0, process memory 0, of them accepts 0, never started 0, held back by the open loop cap 0), 1479 probes, least available 126156 MiB, process grew 155 MiB at most, refusals waiting 0 at most"
+        ]
+      },
+      "memory": {
+        "available_mib": 126166,
+        "least_available_mib": 126156,
+        "peak_live": 32,
+        "drop_mib": 10,
+        "kib_per_side": 320.0,
+        "refused": 0,
+        "processes": {
+          "both": {
+            "refused": 0,
+            "least_available_mib": 126156,
+            "side_kib": 18,
+            "available_mib": 126166,
+            "budget_mib": 110139,
+            "peak_live": 32,
+            "drop_mib": 10,
+            "kib_per_side": 320.0
+          }
+        }
+      },
+      "failed_reasons": {},
+      "lanes_panicked": 0,
+      "files": {
+        "both": [
+          "throughput-16.both.jsonl",
+          "throughput-16.both.log"
+        ]
+      },
+      "stack_totals": {
+        "syn_dropped_backlog": 0,
+        "hub_reset_queue_full": 0,
+        "accept_handed": 2720,
+        "accept_full": 0
+      },
+      "syn_drop_second": null,
+      "planned_sessions": null,
+      "offered_share": null,
+      "offer_bound": false,
+      "ramp": 3,
+      "allocator": "jemalloc 5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7, dirty decay 10000 ms, muzzy decay 0 ms",
+      "memory_bound": false,
+      "passed": true,
+      "extended": false
+    }
+  ],
+  "bound_modes": [
+    {
+      "port": "client0",
+      "interface": "q6e1",
+      "attach": "native",
+      "queue_modes": [
+        "copy"
+      ],
+      "queues": 1,
+      "zero_copy_queues": 0,
+      "xdp_driver_mode": "XDP_MODE_NATIVE",
+      "lane_queues": [
+        0
+      ],
+      "rx_only": [],
+      "rx_queues": 1,
+      "reports_queue_numbers": true
+    },
+    {
+      "port": "server0",
+      "interface": "q6e2",
+      "attach": "native",
+      "queue_modes": [
+        "copy"
+      ],
+      "queues": 1,
+      "zero_copy_queues": 0,
+      "xdp_driver_mode": "XDP_MODE_NATIVE",
+      "lane_queues": [
+        0
+      ],
+      "rx_only": [],
+      "rx_queues": 1,
+      "reports_queue_numbers": true
+    }
+  ],
+  "workers": 16,
+  "timing": {
+    "ramp": 3,
+    "steady": 10,
+    "drain": 2
+  },
+  "smoke": true,
+  "diagnostic": false,
+  "options": {
+    "agent_flags": {},
+    "repeat": 1,
+    "repeat_only": "",
+    "one_worker": false,
+    "sustain": [],
+    "overload_step": false,
+    "overload_level": null,
+    "overload_factor": 1.25,
+    "overload_seconds": 2,
+    "overload_after": 60,
+    "preset": null,
+    "memory_limit": null,
+    "refine": null,
+    "max_extensions": 0,
+    "server_linger": 40,
+    "concurrency_open_rate": 100000
+  },
+  "refinements": null,
+  "provenance": {
+    "argv": [
+      "qa06.py",
+      "/home/user/record2-small/t1/runs/throughput-1.a1",
+      "--agent",
+      "/home/user/tgt-record/x86_64-unknown-linux-musl/release/fps-agent",
+      "--backends",
+      "af_xdp",
+      "--max-extensions",
+      "0",
+      "--smoke",
+      "--benchmarks",
+      "throughput",
+      "--levels",
+      "throughput=16"
+    ],
+    "commit": "5154aeeeba797359d447479804203c67c1439433"
+  }
+}
