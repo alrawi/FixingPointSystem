@@ -2936,7 +2936,7 @@ work_packages:
     workstream: QA
     size: M
     critical: true
-    owner_action: "The owner signs off Gate 3 on the report of the run of record. On 2026-12-22 the owner named the reference host: fps-qa06, the KVM guest with 16 vCPUs on rtx4k-01, as it is. Its vCPUs are pinned and not reserved, so a run with more than 1% steal is void. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs."
+    owner_action: "Done: the owner signed off Gate 3 on 2026-12-23 on the report of the run of record (tests/gates/gate3/results/2026-12-23-fps-qa06-record). On 2026-12-22 the owner named the reference host: fps-qa06, the KVM guest with 16 vCPUs on rtx4k-01, as it is. Its vCPUs are pinned and not reserved, so a run with more than 1% steal is void. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs."
     depends_on: [QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46, QA-14, QA-15]
     paths: [tests/gates/gate3/]
     summary: >-
@@ -2963,6 +2963,83 @@ work_packages:
       - "The t1 stage passes its gate profile on the reference KVM host, and the stages multiagent, images and ui pass in the qa-gate3 workflow run on the push of the same commit of main, on a GitHub hosted runner. run.sh --report joins the four from their files, as the workflow joins its own jobs, and the report records every measured value and names for every stage the host or the workflow run that made it. The small profile on fps-qa06 passes and prints NOT A GATE RESULT, as it does on every host, the reference host included, because it judges no bar of tier T1."
       - "T1 stage. A row passes when every run of it passes as bench/qa06 reads it: throughput at or above 10 Gbit/s with no failed session and no frame dropped between lanes; 100,000 new sessions a second held as round 5 of QA-06 reads a held level; 2,000,000 sessions held as QA-14 reads a held level (held_low at least 1,998,000, at most 0.1% failed, not offer bound, no refusal of the memory guard). A run with an agent flag, another open rate, a signal exit or a missing file fails its row, a run whose steal is above 1% is void and runs again, and the stage has no waiver. Unit tests on record files cover a passing stage, each row failing for each of its reasons, a void run, fewer than 16 vCPUs, another host and the small profile."
       - "Before the run of record the suite is made once this way, with the t1 stage on fps-qa06, and says NOT A GATE RESULT; its files and its report are committed as a trial. The run of record follows QA-16 and the owner's answer on the reference host and is made at one commit of main, and the owner signs off Gate 3 on its report. The stages multiagent, images and ui do not run on the reference host, by the vetting of 2026-12-22: the gate names a host for tier T1 only, and their tools would add load to the measured host."
+
+  - id: IMG-08
+    title: The image finds its management port and its first boot data on VMware, Hyper-V and Azure
+    phase: 3
+    workstream: IMG
+    size: M
+    depends_on: [IMG-03, IMG-07]
+    paths: [image/]
+    summary: >-
+      The owner asked on 2026-12-23, with the sign-off of Gate 3, for a plan to test the image on the
+      virtualization platforms that Gate 3 did not boot. Reading the image showed three faults that would stop
+      such a test, or make it pass by luck. First, fps-mgmt-net takes the Ethernet device with the lowest device
+      path as the management port. On KVM and VMware that is the lowest PCI address. A Hyper-V network adapter
+      is a VMBus device with a GUID in its path and no PCI address, so with two adapters the choice does not
+      follow the order of the adapters. Second, cloud-init reads NoCloud, ConfigDrive and None only. An Azure VM
+      made from the image gets neither the user nor the ssh key of the deployment and does not report ready, and
+      on VMware the guestinfo data are not read. Third, the kernel package of the image has hv_netvsc,
+      hv_storvsc, vmxnet3, vmw_pvscsi, mptspi and e1000, but mana and pci-hyperv are in linux-modules-extra,
+      which the image does not have, so an Azure VM with accelerated networking has the synthetic adapter only.
+      This package needs no platform and no owner. It changes the image and proves what QEMU can prove.
+    deliverables:
+      - "The rule of the management port for VMBus devices, written in the image README: which adapter it takes with one and with two adapters, that a virtual function that is a slave of a synthetic adapter is never a candidate, and that FPS_MGMT_MAC wins. The order on PCI does not change."
+      - "The cloud-init datasources Azure and VMware in the list, with the network configuration of cloud-init still disabled, and the order of cloud-init, fps-mgmt-net and networkd checked for a datasource that needs the network before the port has its name. A VM without any data still has no login, and the time to boot on KVM without data does not grow by a wait for a datasource that is not there."
+      - "A decision with its reason on linux-modules-extra (size of the image against accelerated networking on Azure). The image keeps the synthetic path either way."
+      - "Boot profiles of image/boot-test.sh in QEMU: UEFI with Secure Boot, and the devices of VMware (vmw_pvscsi with vmxnet3, and with e1000 as the OVF asks)."
+    acceptance:
+      - "The offline tests cover the choice of the port on a made sysfs tree: two PCI adapters, two VMBus adapters whose GUIDs sort against their order, a VMBus adapter with a virtual function, and FPS_MGMT_MAC."
+      - "The boot test passes on KVM as before, under UEFI with Secure Boot, and with the two sets of VMware devices, each with the run inside the VM. The time from start to ssh on KVM is within 5 s of main."
+      - Nothing in the README or the wiki says that a platform is supported on the strength of this package.
+
+  - id: IMG-09
+    title: The OVA boots and runs on VMware
+    phase: 3
+    workstream: IMG
+    size: M
+    depends_on: [IMG-08]
+    paths: [image/]
+    owner_action: "The owner downloads VMware Workstation Pro for Linux, and VMware vSphere Hypervisor (free ESXi 8) if he wants ESXi too, with his own Broadcom account, and accepts the terms himself; the files go to the shared folder of the project and never to the repository. He also agrees to a second VM on the owner host for this test."
+    summary: >-
+      The first boot of the OVA on VMware. Workstation does not go on the owner host itself: its kernel holds
+      the virtualization extensions from the load of KVM (enable_virt_at_load is on), Secure Boot is on, so its
+      modules would need a key of the owner, and the reference guest of Gate 3 runs there. It goes into a VM of
+      its own with nested virtualization, which can be deleted. ESXi, which most VMware users of an appliance
+      run, is a second platform in a VM of the same kind.
+    deliverables:
+      - "image/platforms/vmware/: a script that imports the OVA with ovftool as a user would, attaches a seed, starts the VM without a display, runs the checks of image/boot-test.sh and the run of image/tests/vm-run.sh over ssh, and writes the result files. A second script does the same on ESXi over ssh, because the free license has no API that writes."
+      - "A results directory with the version and build of VMware, the import log, the checks, the run, the driver of every port, and the backend that the agent chose. The files hold no address and no account of the owner."
+    acceptance:
+      - "Workstation: the OVA imports without an edit of the OVF and without a warning that the README does not explain, the all in one role passes every check of the boot test and the run, and a second boot keeps the identity of the agent."
+      - "The same with vmxnet3 in place of e1000 for the test port, and one run that forces AF_XDP on it, recorded whatever it gives. vmxnet3 is not in NATIVE_XDP_DRIVERS of the agent; a change of that list is a bug or a package of its own."
+      - "ESXi 8, when the owner gave the installer: the same checks as Workstation. Without it the entry says that ESXi was not tested."
+      - "The report says that the platform ran nested in KVM, and gives no throughput or session rate as a figure of the platform."
+
+  - id: IMG-10
+    title: The VHD boots and runs on Azure, and the VHDX on Hyper-V
+    phase: 3
+    workstream: IMG
+    size: M
+    depends_on: [IMG-08]
+    paths: [image/]
+    owner_action: "The owner makes one resource group in his Azure subscription and one service principal whose only role is Contributor on that group, sets a budget alert, and puts the credential in a file on his laptop. It is never sent in the chat, and never goes to the repository, CI, a log or a command line."
+    summary: >-
+      Azure runs on Hyper-V, so one account covers both formats. The fixed VHD becomes an Azure VM of generation
+      1 and of generation 2. The VHDX boots in Hyper-V itself, inside a Windows Server VM on Azure of a size with
+      nested virtualization, so no Windows license and no Windows host of the owner is needed. hv_netvsc is in
+      the list of drivers with native XDP, so the agent takes AF_XDP on these platforms by default, and it never
+      ran there.
+    deliverables:
+      - "image/platforms/azure/: a script that uploads the VHD to a managed disk, makes an image, deploys a VM with one management port and one test port, runs the checks and the run over ssh, collects the serial log, and deletes what it made, also when a step fails. The ssh port is open to the address of the caller only. A step lists what is left in the group at the end."
+      - "image/platforms/hyperv/: a PowerShell script that makes a VM of generation 1 and one of generation 2 from the VHDX, with a seed, and the same checks."
+      - A results directory as in IMG-09, without subscription, tenant, address or account.
+    acceptance:
+      - "Azure: generation 1 and generation 2 VMs from the image report ready with the user and the key of the deployment, pass every check of the boot test and the run, and keep the identity of the agent over a restart from Azure."
+      - "Hyper-V: the VHDX boots as generation 1, and as generation 2 with Secure Boot and the template Microsoft UEFI Certificate Authority, and passes the same checks with two adapters; the management port is the one that the README of IMG-08 names."
+      - "The backend that the agent chooses by itself passes the run on both. If AF_XDP on hv_netvsc fails, a bug names it, and the list of drivers changes only by that bug."
+      - "The cost stays under 50 US dollars, from the cost view of the group, no VM runs longer than the session that made it, and the group is empty at the end."
+      - "The report says what Azure does not let the agent do, since the virtual network drops frames of addresses that a port does not own, and gives no throughput or session rate as a figure of the platform."
 
   - id: QA-14
     title: "The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it"
