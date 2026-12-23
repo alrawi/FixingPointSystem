@@ -25,6 +25,7 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -255,6 +256,9 @@ func compile(req Request) ([]Plan, error) {
 			hasRate[workers[g].agent][i] = true
 		}
 	}
+	if err := checkServerArms(cfg, c.mix, agents, hasRate, onAgent); err != nil {
+		return nil, err
+	}
 	plans := make([]Plan, len(agents))
 	var agentIndex uint32
 	for a, ag := range agents {
@@ -342,6 +346,37 @@ func runsServers(cfg Config, e MixEntry, a int, onAgent [][]bool) bool {
 		}
 	}
 	return true
+}
+
+// checkServerArms refuses an app_sim test in which an agent has client rates
+// for a mix entry and no slice of its server pool. The clients take the server
+// addresses from that slice, so the agent would refuse the plan (bug #904).
+func checkServerArms(cfg Config, mix []MixEntry, agents []Agent, hasRate, onAgent [][]bool) error {
+	if cfg.Topology != "app_sim" {
+		return nil
+	}
+	for i, e := range mix {
+		name := e.ServerPool
+		if name == "" {
+			name = defaultPool(cfg.Network.HostPools, "server")
+		}
+		for a, ag := range agents {
+			if !hasRate[a][i] || holdsPool(cfg, name, a, onAgent) {
+				continue
+			}
+			for _, hp := range cfg.Network.HostPools {
+				if hp.Name != name {
+					continue
+				}
+				n := slices.IndexFunc(cfg.Network.Ports, func(p Port) bool { return p.Name == hp.Port })
+				return invalid(fmt.Sprintf("network.ports[%d]", n),
+					"port %s does not run on agent %s, which starts clients of mix entry %s and so needs a slice of server pool %s on that port; "+
+						"put the port on every agent that runs the client port",
+					hp.Port, ag.ID, e.ID, name)
+			}
+		}
+	}
+	return nil
 }
 
 // holdsPool reports whether agent a holds a slice of the named host pool. An
