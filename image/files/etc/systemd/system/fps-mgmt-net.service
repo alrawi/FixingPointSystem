@@ -4,6 +4,10 @@ Description=FixingPointSystem management interface naming
 Documentation=https://github.com/alrawi/FixingPointSystem/blob/main/image/README.md
 DefaultDependencies=no
 After=systemd-udevd.service systemd-udev-trigger.service
+# The Azure datasource runs DHCP on an interface in cloud-init-local, and it takes
+# eth0 first. A rename at the same time would break that DHCP, and a rename before
+# it would leave cloud-init with a test port as its first choice.
+After=cloud-init-local.service
 Before=systemd-networkd.service network-pre.target
 Wants=network-pre.target
 Conflicts=shutdown.target

@@ -9,11 +9,11 @@ This directory builds the qcow2 appliance of work package IMG-01 and holds the r
 | Controller | `/usr/bin/fps-controller`, `fps-controller.service` | Runs as user `fps`. Listens on the management address only: REST on 8443, agent gRPC with mutual TLS on 8444, agent enrollment (HTTPS) on 8445 |
 | Agent | `/usr/bin/fps-agent`, `fps-agent.service` | Runs as root, dials the controller on the management address with agent id `local` |
 | Modules | `/usr/share/fps/modules/{http1,dns}` | The module trees that the agent loads |
-| Management interface | `fps-mgmt-net.service`, `/etc/systemd/network/10-fps-mgmt.network` | The first NIC (lowest PCI address) becomes `mgmt0` and takes DHCP. Every other NIC is a test NIC without any address |
+| Management interface | `fps-mgmt-net.service`, `/etc/systemd/network/10-fps-mgmt.network` | One NIC becomes `mgmt0` and takes DHCP (see [Which NIC is the management port](#which-nic-is-the-management-port)). Every other NIC is a test NIC without any address |
 | Isolation | `fps-firewall.service`, `/etc/fps/isolation.nft`, `/etc/sysctl.d/99-fps-isolation.conf` | `ip_forward` off, and nftables drops everything forwarded into or out of `mgmt0` and every connection to ports 22, 8443, and 8444 that arrives on another interface |
 | Role selector | `fps-role.service`, `/etc/fps/role.env` | cloud-init user-data picks `controller`, `agent`, or `all-in-one` (the default). Only the units of the role start. See [Roles and tuning](#roles-and-tuning) |
 | Tuning | `fps-tune.service`, `/etc/fps/tune.applied` | Hugepages, CPU isolation, sysctls, and the loopback notrack table per role |
-| cloud-init | `/etc/cloud/cloud.cfg.d/90-fps.cfg` | NoCloud (a disk labeled `cidata`), ConfigDrive, or no datasource. Default user `fps-admin`, key login only, no password anywhere |
+| cloud-init | `/etc/cloud/cloud.cfg.d/99-fps.cfg` | NoCloud (a disk labeled `cidata`), ConfigDrive, Azure, VMware, OpenStack, or none (see [Data of the first boot](#data-of-the-first-boot)). Default user `fps-admin`, key login only, the image ships no password |
 
 The agent needs Linux 6.3 or newer (decision D12 item 3). Ubuntu 24.04 ships Linux 6.8, and the build fails when the kernel of the image is older than 6.3.
 
@@ -142,6 +142,47 @@ The controller and its agents talk over mutual TLS (IMG-06). The controller keep
 
 A token is never written into `role.env` (every user can read it, and `fps-role` refuses a `FPS_ENROLL_TOKEN` key), never given on a command line, and never put in a unit file or log. A controller URI with a DNS name or another address than the management address needs `tls_names` in `/etc/fps/controller.yaml`, because the controller certificate names the management address only. A bad CA or a refused token makes the agent exit with code 2, and systemd does not restart it: write a new token and run `systemctl restart fps-agent`. An `http://` controller URI still works against a controller in its plain development mode and gets no TLS flags.
 
+## Which NIC is the management port
+
+`fps-mgmt-net` chooses one Ethernet device before `systemd-networkd` starts and names it `mgmt0`. The rules, in order:
+
+1. `FPS_MGMT_MAC` in `/etc/fps/image.env` wins over every rule below, except the second.
+2. A virtual function that is a slave of a synthetic adapter is never a candidate. This is the second device that accelerated networking shows on Hyper-V and Azure, with the MAC address of its master.
+3. A VMBus network adapter (Hyper-V, Azure) comes before any other device.
+4. Among VMBus adapters, the lowest interface index wins. That is the adapter that the kernel registered first, the one that it calls `eth0`.
+5. Among all other devices, the lowest device path wins, which is the lowest PCI address on QEMU, Proxmox, OpenStack, and VMware. This order is the same as before.
+
+With one adapter, the image takes it. With two Hyper-V adapters, it takes the one that the kernel registered first, whatever their GUIDs are. A VMBus device path holds the instance GUID of the adapter and no PCI address, so the path says nothing about the order. We expect the kernel to register the adapters in the order in which the host offers them, which we expect to be the order of the VM settings or of the deployment. **That last step is not verified on Hyper-V or Azure** (IMG-10 checks it). Set `FPS_MGMT_MAC` where the order matters.
+
+The unit runs after `cloud-init-local.service`. The Azure datasource of cloud-init does a DHCP exchange in that stage on the interface that it takes to be primary, `eth0` first and otherwise the first name in natural order. A rename at the same time would break that exchange, and a rename before it would leave cloud-init with a test port as its first choice. `systemd-networkd` already waits for `cloud-init-local`, so the order adds no wait.
+
+The sources: `vmbus_device_register` in `drivers/hv/vmbus_drv.c` (the device name is the instance GUID), `netvsc_probe`, `netvsc_prepare_bonding` (sets `IFF_SLAVE` on a virtual function) and `netvsc_vf_join` (links it to the synthetic device) in `drivers/net/hyperv/netvsc_drv.c`, all of Linux 6.8, and `find_candidate_nics_on_linux` in `cloudinit/net/__init__.py` of cloud-init 26.2.
+
+## Data of the first boot
+
+`/etc/cloud/cloud.cfg.d/99-fps.cfg` lists the datasources. The name matters: the Ubuntu cloud image ships `90_dpkg.cfg` with a list of its own, and the last file wins.
+
+| Datasource | When `ds-identify` enables it |
+|---|---|
+| NoCloud | A disk labeled `cidata`, or a seed directory |
+| ConfigDrive | A config drive |
+| Azure | The DMI chassis asset tag of Azure |
+| VMware | A VMware VM with `guestinfo` data or guest customization (`open-vm-tools` of the cloud image) |
+| OpenStack | A VM that says in its DMI data that it is OpenStack (the metadata service) |
+
+On a VM where `ds-identify` finds none, it disables cloud-init, so the boot waits for no datasource and the VM has no login. cloud-init configures no network on any of them.
+
+On Azure, cloud-init by itself reports to the platform that the VM is ready, so the image holds no `walinuxagent`. VM extensions need that agent and do not work. The Azure datasource names the default user after the administrator of the deployment. A deployment that sets an administrator password puts that password on the account. ssh still takes keys only, but the console takes the password, so deploy with an ssh key. **None of this has run on Azure or VMware**; `image/tests/ds-identify-test.sh` checks on made DMI data which datasource is enabled, and no more.
+
+### linux-modules-extra
+
+The image does not install `linux-modules-extra`. That package holds `pci-hyperv` and `mana`, without which an Azure VM with accelerated networking does not see its virtual function and uses the synthetic adapter `hv_netvsc` alone. The reasons:
+
+- The package installs about 108 MiB of modules for the sake of two files of 80 KiB together. Copying only those two files would break at the next kernel update.
+- A virtual function changes which device receives the frames. From reading `netvsc_bpf.c` of Linux 6.8, the XDP program of the synthetic device is also loaded on the virtual function, while an AF_XDP socket is bound to the synthetic device. We expect that the agent would not receive frames through such a socket, and nothing here can test it.
+
+The synthetic path stays either way. IMG-10 runs on it. A change of this decision needs an Azure run that shows the gain and that AF_XDP still works.
+
 ## Boot test
 
 ```bash
@@ -150,6 +191,7 @@ image/boot-test.sh --role controller
 image/boot-test.sh --role agent      # boots with 4 CPUs and 4 GiB and waits for the tuning reboot
 image/boot-test.sh --role all        # the three roles, one after the other
 image/boot-test.sh --run              # all-in-one, then a short HTTP and DNS run inside the VM (IMG-04)
+image/boot-test.sh --run --profile all   # the same on each hardware profile (IMG-08)
 ```
 
 The script boots a throwaway overlay of `image/output/fps-base.qcow2` under QEMU/KVM with two NICs. The first is the management NIC on user networking, with host port forwards `127.0.0.1:18443` to the controller API and `127.0.0.1:12222` to ssh. The second is a test NIC on a separate user network without outside access. A generated NoCloud seed supplies an ssh key for `fps-admin` and a known API token. The script waits up to 300 seconds for the API, then runs the checks, kills the VM, and deletes its temporary files. The image file stays unchanged. The `--role` option seeds the role through the NoCloud data (see [Roles and tuning](#roles-and-tuning)), and the checks that follow depend on it. The agent role needs about twice the time, because the VM reboots once by itself to apply the kernel options, and the test waits until `fps-tune` records `status=active`. Change the CPUs and memory with `FPS_TEST_SMP` and `FPS_TEST_MEM`, the ports with `FPS_TEST_API_PORT` and `FPS_TEST_SSH_PORT` when they are in use, and the wait with `FPS_TEST_BOOT_WAIT`.
@@ -181,6 +223,17 @@ The table above is the all-in-one role. Its checks run in every role, except tha
 Mutual TLS adds these checks (IMG-06). In the controller and all-in-one roles, `controller.yaml` has no `insecure_plain_grpc` and the controller log has no `INSECURE` line. In the agent and all-in-one roles, the agent command line has `--controller https://`, `--cert-dir`, and a trust anchor, and holds no token. In the all-in-one role, `agent.crt` exists, the token file is gone, the key has mode 0600, and `GET /v1/agents` shows `local` with the state `online`.
 
 The agent role has no controller in its VM. With `FPS_TEST_CONTROLLER_BIN=/path/to/fps-controller image/boot-test.sh --role agent`, the script runs that controller on the host (ports 18444, 18445, and 18446 on the loopback, reached from the VM as 10.0.2.2), mints a token into a file with `fps-controller token`, seeds the token and the CA, and checks that `GET /v1/agents` on the host shows `edge-1` online and that the controller log shows an enrollment and no `INSECURE`. Without the variable, the seed carries a placeholder token and a fingerprint, and the check proves only that the agent runs against `https://` and keeps redialing the absent controller.
+
+### Hardware profiles (IMG-08)
+
+| Profile | The VM |
+|---|---|
+| `virtio` (default) | BIOS boot, virtio disks and NICs |
+| `secureboot` | The same under UEFI with Secure Boot (`OVMF_CODE_4M.secboot.fd` and `OVMF_VARS_4M.ms.fd` of the package `ovmf`) |
+| `vmware-vmxnet3` | Disk and seed on a VMware PVSCSI adapter (`vmw_pvscsi`), VMXNET3 NICs |
+| `vmware-e1000` | The same with E1000 NICs, which the OVF of `convert.sh` asks for |
+
+`--profile NAME` boots one, `--profile all` or `FPS_TEST_PROFILES` several. With several, the boots in a row use the first, and each other one boots once. The `vmware-*` profiles give the VM the devices of VMware under QEMU/KVM. They are no test on VMware. In the image workflow, `--run` of the all-in-one role boots all four when KVM works.
 
 ### The agent session gate, boots in a row, and the negative boot (IMG-07)
 
@@ -225,7 +278,7 @@ qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 8192 -nographic \
 ssh -p 2222 fps-admin@127.0.0.1 sudo cat /etc/fps/admin.token
 ```
 
-Without a seed the VM has no login, because the image ships no password. The first NIC on the command line is the management NIC. To choose another NIC, set `FPS_MGMT_MAC` in `/etc/fps/image.env`.
+Without a seed the VM has no login, because the image ships no password. The first NIC on the command line has the lowest PCI address and is the management NIC. To choose another NIC, set `FPS_MGMT_MAC` in `/etc/fps/image.env`.
 
 ## Layout
 
@@ -238,7 +291,7 @@ Without a seed the VM has no login, because the image ships no password. The fir
 | `scripts/provision.sh`, `scripts/cleanup.sh` | The steps that run inside the build VM |
 | `cloud-init/build-user-data.tftpl` | Seed of the build VM, with a random one time password |
 | `seed-example/` | Example NoCloud seed for a VM |
-| `tests/` | The static checks, the offline tests of the role selector and the tuning (`role-test.sh`, `tune-test.sh`), the conversion test (`convert-test.sh`), the offline tests of the agent session gate (`session-gate-test.sh`, which replays the journals of a failed CI job), of the boots in a row and the negative boot (`boot-loop-test.sh`), and of the session counts that the run scripts read (`run-count-test.sh`), the namespace test, and the checks that run inside the VM |
+| `tests/` | The static checks, the offline tests of the role selector and the tuning (`role-test.sh`, `tune-test.sh`), of the choice of the management port (`mgmt-port-test.sh`), of the datasource that `ds-identify` enables (`ds-identify-test.sh`), the conversion test (`convert-test.sh`), the offline tests of the agent session gate (`session-gate-test.sh`, which replays the journals of a failed CI job), of the boots in a row and the negative boot (`boot-loop-test.sh`), and of the session counts that the run scripts read (`run-count-test.sh`), the namespace test, and the checks that run inside the VM |
 
 Run the checks that need no KVM with `make lint-img test-img`, and the namespace test with `sudo make e2e-img`. `nft -c` needs root on many hosts, so `make test-img` prints a NOTE and skips that one check without root. Run `sudo make test-img` to include it.
 

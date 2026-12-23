@@ -54,7 +54,7 @@ else
 fi
 
 # 2c. The offline tests of the role selector and the tuning profiles.
-for t in role-test tune-test enroll-token-test convert-test session-gate-test boot-loop-test run-count-test; do
+for t in role-test tune-test mgmt-port-test ds-identify-test enroll-token-test convert-test session-gate-test boot-loop-test run-count-test; do
 	if out="$("$img/tests/$t.sh" 2>&1)"; then
 		pass "$t.sh: $(grep -c '^PASS' <<<"$out") checks pass"
 	else
@@ -62,6 +62,28 @@ for t in role-test tune-test enroll-token-test convert-test session-gate-test bo
 		echo "$out" | grep -v '^PASS'
 	fi
 done
+
+# 2d. The order of the rename and cloud-init (IMG-08). One of the two units must order
+# itself against the other, and cloud-init-local is not ours.
+if grep -q '^After=cloud-init-local.service' "$img/files/etc/systemd/system/fps-mgmt-net.service"; then
+	pass "fps-mgmt-net.service starts after cloud-init-local.service"
+else
+	fail "fps-mgmt-net.service starts after cloud-init-local.service"
+fi
+
+# 2e. Our cloud-init file wins over 90_dpkg.cfg of the Ubuntu image, and lists what we intend.
+cloudcfg=("$img"/files/etc/cloud/cloud.cfg.d/*fps*.cfg)
+if [[ "$(printf '%s\n' 90_dpkg.cfg "$(basename "${cloudcfg[0]}")" | LC_ALL=C sort | tail -n 1)" != 90_dpkg.cfg ]]; then
+	pass "$(basename "${cloudcfg[0]}") sorts after 90_dpkg.cfg"
+else
+	fail "$(basename "${cloudcfg[0]}") sorts after 90_dpkg.cfg"
+fi
+if grep -qx 'datasource_list: \[NoCloud, ConfigDrive, Azure, VMware, OpenStack, None\]' "${cloudcfg[0]}" &&
+	grep -A1 '^network:' "${cloudcfg[0]}" | grep -q 'config: disabled'; then
+	pass "the datasources are NoCloud, ConfigDrive, Azure, VMware, OpenStack, None, and cloud-init configures no network"
+else
+	fail "the datasources are NoCloud, ConfigDrive, Azure, VMware, OpenStack, None, and cloud-init configures no network"
+fi
 
 # 3. The management ports agree between the units and the rules.
 for port in 8443 8444 8445; do
@@ -142,7 +164,7 @@ fi
 
 # 7. The configuration files parse, when PyYAML is present.
 if python3 -I -c 'import yaml' 2>/dev/null; then
-	for f in files/etc/fps/controller.yaml files/etc/cloud/cloud.cfg.d/90-fps.cfg seed-example/user-data; do
+	for f in files/etc/fps/controller.yaml files/etc/cloud/cloud.cfg.d/99-fps.cfg seed-example/user-data; do
 		if python3 -I -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$img/$f"; then
 			pass "$f is valid YAML"
 		else
