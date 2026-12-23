@@ -439,6 +439,54 @@ async fn both_sides_close_and_the_tuple_leaves_time_wait_after_the_hold() {
     driver.abort();
 }
 
+/// Bug #866: the end of TIME-WAIT closes the connection, not the session.
+/// A session that is still held reads its unread data and then the end of
+/// the stream, and its slot is freed when it is dropped.
+#[tokio::test(flavor = "current_thread")]
+async fn a_session_held_past_time_wait_reads_its_data_and_the_end_of_stream() {
+    let config = OwnConfig {
+        time_wait_us: 1_000_000,
+        ..OwnConfig::default()
+    };
+    let lab = lab(config, deliver_all(), deliver_all());
+    lab.stack.listen(PORT).expect("listen");
+    let driver = start_driver(&lab.stack);
+    within(async {
+        let (mut client, mut server) = pair(&lab.stack).await;
+        let pump = |rounds: u32| {
+            for _ in 0..rounds {
+                lab.stack.pump();
+            }
+        };
+        // The client closes first, so the client holds TIME-WAIT.
+        client.shutdown().await.expect("shutdown");
+        pump(2);
+        let mut rest = Vec::new();
+        server.read_to_end(&mut rest).await.expect("read");
+        server.write_all(b"unread").await.expect("write");
+        server.shutdown().await.expect("shutdown");
+        pump(2);
+        drop(server);
+        pump(2);
+        assert_eq!(lab.stack.stats().sockets_open, 2, "listener and TIME-WAIT");
+        lab.clock.advance_micros(1_100_000);
+        pump(1);
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).await.expect("read");
+        assert_eq!(got, b"unread");
+        let mut buf = [0u8; 8];
+        assert_eq!(client.read(&mut buf).await.expect("end of stream"), 0);
+        client
+            .shutdown()
+            .await
+            .expect("shutdown of a closed connection");
+        drop(client);
+        assert_eq!(lab.stack.stats().sockets_open, 1, "only the listener");
+    })
+    .await;
+    driver.abort();
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn abort_resets_the_peer_and_ends_later_operations() {
     let stack = OwnStack::default();
