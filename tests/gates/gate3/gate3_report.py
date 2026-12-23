@@ -22,7 +22,7 @@ check on their files, they name one commit and where they ran (multiagent,
 images and ui in one workflow run), and the t1 stage ran its gate
 profile on REFERENCE_HOST, the host that the plan names as the reference host,
 with 16 vCPUs under KVM. Every other report says NOT A GATE RESULT in its first and
-last line. The plan names no host yet, so today every report says it.
+last line.
 """
 
 from __future__ import annotations
@@ -50,9 +50,9 @@ import qa06_parse as parse  # type: ignore[import-not-found, unused-ignore]
 import qa06_report as qa06  # type: ignore[import-not-found, unused-ignore]
 import t1_plan
 
-# The host that the plan names as the reference host, by its host name. The plan
-# names none. The answer of the owner is this one line.
-REFERENCE_HOST: str | None = None
+# The host that the plan names as the reference host, by its host name. The owner
+# named it on 2026-12-22 (QA-07 in plan/work-packages.yaml).
+REFERENCE_HOST: str | None = "fps-qa06"
 REFERENCE_VCPUS = 16
 REFERENCE_HYPERVISOR = "kvm"
 

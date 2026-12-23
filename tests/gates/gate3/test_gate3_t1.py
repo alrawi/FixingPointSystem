@@ -233,7 +233,7 @@ def stage(tmp_path: Path) -> Path:
 
 def test_a_passing_stage(stage: Path) -> None:
     assert judge(stage) == (0, {})
-    assert is_noticed(stage)  # the plan names no reference host
+    assert is_noticed(stage)  # the other three stages did not run
     text = (stage / "report.md").read_text()
     for line in (
         "Throughput counts both directions added, and the ports run at 10G.",
@@ -246,7 +246,7 @@ def test_a_passing_stage(stage: Path) -> None:
         "bench/qa06 bulk",
     ):
         assert line in text
-    assert g.REFERENCE_HOST is None
+    assert g.REFERENCE_HOST == "fps-qa06"
 
 
 ALL = "multiagent,images,ui,t1"
