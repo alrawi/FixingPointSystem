@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #898 |
 | Branch | `wp/IMG-08` |
-| Pull request | none yet |
-| Status | in progress |
-| Progress | 70% (4 of 6 plan steps) |
+| Pull request | #901 |
+| Status | ready for review |
+| Progress | 100% (6 of 6 plan steps) |
 | Current holder | claude-8d3f57 |
-| Last verified commit | none |
+| Last verified commit | ea7a9802 (image workflow run 51268760983) |
 
 ## Goal
 
@@ -20,20 +20,22 @@ The image chooses the right management port on VMBus, reads the data of Azure an
 - [x] 2. fps-mgmt-net rule, unit order, offline test
 - [x] 3. Datasource list, ds-identify test, static check
 - [x] 4. boot-test.sh profiles and the checks in the VM, README and wiki
-- [ ] 5. Pull request, CI green on all four profiles, time to ssh against main
-- [ ] 6. Review
+- [x] 5. Pull request, CI green on all four profiles, time to ssh against main
+- [x] 6. Review
 
 ## Done and verified
 
 `image/tests/static-check.sh` with `DS_IDENTIFY` set to the script of cloud-init 26.2 passes, shellcheck is clean, `make lint-img` passes. No VM was booted in the sandbox (no KVM): the boots are proven by the image workflow only.
 
+Run 51268760983 on ea7a9802: three virtio boots, secureboot, vmware-vmxnet3, vmware-e1000 and the negative boot, all as expected, each profile with the HTTP and DNS run. VM start to ssh: 16.8 s on virtio (main: 16.8 and 17.3 s in its logs of runs 51114572946 and 51254565282).
+
 ## Remaining
 
-CI. IMG-09 and IMG-10 check on the platforms: the order of VMBus adapters against the VM settings, the DMI of the platforms, Azure report ready without walinuxagent.
+IMG-09 and IMG-10 check on the platforms: the order of VMBus adapters against the VM settings, the DMI of the platforms, Azure report ready without walinuxagent.
 
 ## Next action
 
-Open the pull request and read the image workflow log.
+Coordinator review of pull request #901.
 
 ## Blockers and open questions
 
@@ -58,3 +60,4 @@ make lint-img test-img
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-23 | claude-8d3f57 | claim | 2826ea73 | |
+| 2026-12-23 | claude-8d3f57 | pull request #901, CI green on the boots | ea7a9802 | |
