@@ -159,7 +159,18 @@ wait_agent_session() { # wait_agent_session MAX_S: prints the last verdict, succ
 	printf '%s\n' "$verdict"
 	[[ "$verdict" == stable* || "$verdict" == fresh* ]]
 }
-# A test sources this file to call the functions above (image/tests/session-gate-test.sh).
+# The samples of the application view are running totals, one a second, so the count of an
+# application is the value of its last sample that carries one. The samples come in time order.
+succeeded_of() { # succeeded_of APPLICATION FILE: succeeded sessions in the application view
+	python3 -I -c 'import json, sys
+n = 0
+for x in json.load(open(sys.argv[2])).get("samples", []):
+    if x.get("key") == sys.argv[1]:
+        n = x["values"].get("sessions.succeeded", n)
+print(int(n))' "$1" "$2" 2>/dev/null || echo 0
+}
+# A test sources this file to call the functions above (image/tests/session-gate-test.sh,
+# image/tests/run-count-test.sh).
 if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 mkdir -p "$out"
@@ -308,14 +319,8 @@ else
 	fail "run: the verdict of run $run is passed" "$(head -c 400 "$out/run-summary.json")"
 fi
 
-succeeded_of() { # succeeded_of APPLICATION: succeeded sessions in the application view
-	python3 -I -c 'import json, sys
-s = json.load(open(sys.argv[2]))
-print(int(sum(x["values"].get("sessions.succeeded", 0) for x in s.get("samples", []) if x.get("key") == sys.argv[1])))' \
-		"$1" "$out/run-metrics.json" 2>/dev/null || echo 0
-}
 for app in http1 dns; do
-	n="$(succeeded_of "$app")"
+	n="$(succeeded_of "$app" "$out/run-metrics.json")"
 	if [[ "$n" -gt 0 ]]; then
 		pass "run: $n succeeded $app sessions"
 	else

@@ -195,9 +195,11 @@ else
 	fail "the verdict of the client run is passed" "verdict.passed is ${passed:-absent}"
 fi
 
-# sessions_of FILE APPLICATION prints the succeeded sessions of one application.
+# sessions_of FILE APPLICATION prints the succeeded sessions of one application. The
+# samples are running totals, one a second, so the count is the value of the last sample
+# that carries one. The samples come in time order.
 sessions_of() {
-	jq -r --arg app "$2" '[.samples[]? | select(.key == $app) | .values["sessions.succeeded"] // 0] | add // 0 | floor' "$1" 2>/dev/null
+	jq -r --arg app "$2" '[.samples[]? | select(.key == $app) | .values["sessions.succeeded"] // empty] | last // 0 | floor' "$1" 2>/dev/null
 }
 summary=""
 for app in http1 dns; do
