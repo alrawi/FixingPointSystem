@@ -78,10 +78,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The agent of this stage is the one that ships (QA-17).
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
         with:
-          key: gate3-multiagent
+          key: gate3-multiagent-musl
       - uses: actions/setup-go@v5
         with:
           go-version-file: controller/go.mod
@@ -89,11 +92,11 @@ jobs:
       - name: Install the harness and realism tools
         run: |
           realism/ci/install-tools.sh
-          tools/ci/apt-install.sh curl
+          tools/ci/apt-install.sh curl musl-tools
       - name: Build the agent and the controller as the runner user
         run: make build-qa-gate3
       - name: One run on three real agents as root
-        run: sudo tests/gates/gate3/multiagent.sh target/fps-controller target/debug/fps-agent gate3-out
+        run: sudo tests/gates/gate3/multiagent.sh target/fps-controller target/x86_64-unknown-linux-musl/release/fps-agent gate3-out
       - name: Report of the stage and its negative proofs
         run: |
           sudo chown -R "$(id -u):$(id -g)" gate3-out

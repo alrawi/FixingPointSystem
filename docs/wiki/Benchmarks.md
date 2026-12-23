@@ -55,6 +55,8 @@ A baseline changes only in a reviewed pull request that names the host and expla
 
 ## The QA-06 suite
 
+**The figures up to 2026-12-23 are of a glibc build of the agent and not of the build that ships** ([note](https://github.com/alrawi/FixingPointSystem/blob/main/bench/qa06/results/NOTE-2026-12-23-glibc-build.md)). Later results name the target and the allocator of their agent.
+
 Since AGT-33 the suite and stage t1 of Gate 3 measure the agent that ships, the static musl build of `release.yml`, and no longer the glibc build of `cargo build --release`. Build it with `cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, which is the default of `--agent`. The runner reads the target from the file of the agent and the allocator from its start line, and writes both as `agent` into the host record of each result file and into the summary. It warns for another target, and the gate profile of t1 refuses one. Result files from before have no such record and are read as before. Their figures are those of a glibc build, so do not read a difference between them and a later run as a change of the engine alone. The overload step takes `--overload-factor`, `--overload-seconds` and `--overload-after` (defaults 1.25, 2 and 60), and the summary names the values used.
 
 The acceptance runs of AGT-33 compared the two builds on fps-qa06 on 2026-12-23 (AF_XDP, two 10G ports, three runs each, not a published result):

@@ -311,7 +311,13 @@ def multiagent_stage(out_dir: Path) -> tuple[list[Check], dict[str, Any]]:
             f"state {state}, verdict {'passed' if verdict else 'not passed'}, "
             f"degraded {str(degraded).lower()}, {in_run} agents in the run"
             + (f", reason {run['reason']}" if run.get("reason") else "")
-            + ("" if report else ", no run report"),
+            + ("" if report else ", no run report")
+            # A context from before QA-17 names no target.
+            + (
+                f", agent {context['agent_target']}, allocator {context.get('agent_allocator') or 'not stated'}"
+                if context.get("agent_target")
+                else ""
+            ),
             f"completed, passed, not degraded, {AGENTS} agents, with a report",
         )
     ]

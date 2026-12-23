@@ -30,10 +30,13 @@ test-qa-gate3:
 # QA-07 never runs in a workflow.
 QA_GATE3_TARGET_DIR ?= $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 QA_GATE3_CONTROLLER ?= $(QA_GATE3_TARGET_DIR)/fps-controller
-QA_GATE3_AGENT ?= $(QA_GATE3_TARGET_DIR)/debug/fps-agent
+# The agent that ships: the static musl build of release.yml (QA-17). It needs
+# the Rust target x86_64-unknown-linux-musl and musl-gcc (musl-tools).
+QA_GATE3_MUSL := x86_64-unknown-linux-musl
+QA_GATE3_AGENT ?= $(QA_GATE3_TARGET_DIR)/$(QA_GATE3_MUSL)/release/fps-agent
 QA_GATE3_OUT ?= $(QA_GATE3_TARGET_DIR)/gate3
 build-qa-gate3:
-	$(CARGO) build -p fps-agent
+	$(CARGO) build --release --locked --target $(QA_GATE3_MUSL) -p fps-agent
 	cd controller && GOWORK=off $(GO) build -o $(abspath $(QA_GATE3_CONTROLLER)) ./cmd/fps-controller
 
 E2E_TARGETS += e2e-qa-gate3

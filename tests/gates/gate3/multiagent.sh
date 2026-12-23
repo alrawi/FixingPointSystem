@@ -45,6 +45,15 @@ controller=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 agent=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 [[ -x $controller ]] || die "controller binary $1 is not executable"
 [[ -x $agent ]] || die "agent binary $2 is not executable"
+# The stage judges the agent that ships, the static musl build of release.yml (QA-17).
+agent_target=$(python3 -I -c 'import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import qa06_host as host
+target = host.agent_target(Path(sys.argv[2]))
+print(target)
+sys.exit(target != host.SHIPPED_TARGET)' "$here/../../../bench/qa06" "$agent") ||
+  die "agent binary $2 is $agent_target and not the build that ships: make build-qa-gate3"
 for cmd in curl tar ip tcpdump tshark ndpiReader python3; do
   command -v "$cmd" >/dev/null 2>&1 || die "missing command $cmd"
 done
@@ -276,10 +285,13 @@ done
 
 commit=$(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 ran_on=$(python3 -I "$here/ran_on.py")
+allocator=$(sed -n 's/^fps-agent: allocator //p' "$out"/gate3-*.log | sort -u)
 python3 -I -c 'import json, sys
 keys = ("run_id", "run_state", "rate", "steady_s", "commit")
 doc = dict(zip(keys, sys.argv[1:6]))
 doc["ran_on"] = json.loads(sys.argv[7])
-doc["agents"] = sys.argv[8:]
+doc["agent_target"], doc["agent_allocator"] = sys.argv[8:10]
+doc["agents"] = sys.argv[10:]
 json.dump(doc, open(sys.argv[6] + "/context.json", "w"), indent=2)' \
-  "$run" "${state:-unknown}" "$rate" "$steady" "$commit" "$out" "$ran_on" "${agents[@]}"
+  "$run" "${state:-unknown}" "$rate" "$steady" "$commit" "$out" "$ran_on" \
+  "$agent_target" "$allocator" "${agents[@]}"
