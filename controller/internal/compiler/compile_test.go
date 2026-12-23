@@ -772,3 +772,25 @@ func TestUsableHosts(t *testing.T) {
 		}
 	}
 }
+
+// TestPinnedServerPortIsRefused is the reproduction of bug #904: the pinned
+// port case with the client port spread and the server port pinned to one
+// agent. Agent-b would get client rates and no slice of the server pool.
+func TestPinnedServerPortIsRefused(t *testing.T) {
+	cfg := loadConfig(t, filepath.Join("testdata", "pinned_port.yaml"))
+	cfg.Network.Ports[0].Location = "*/eth1"
+	cfg.Network.Ports[2].Location = "agent-a/eth2"
+	_, err := Compile(Request{
+		RunID:     "run-0001",
+		Config:    cfg,
+		Agents:    []Agent{{ID: "agent-a", Cores: 2}, {ID: "agent-b", Cores: 2}},
+		Scenarios: exampleCatalog(t),
+	})
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("error %v, want %v", err, ErrInvalidConfig)
+	}
+	want := "network.ports[2]: port web0 does not run on agent agent-b, which starts clients of mix entry web_get"
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q lacks %q", err, want)
+	}
+}
