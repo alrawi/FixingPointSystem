@@ -265,7 +265,9 @@ async fn a_session_that_is_queued_for_a_dropped_call_goes_to_the_next_call() {
 /// What the kernel backend does with the same two calls, which the runs of
 /// Linux show and this crate does not change (bug #807): a connection that
 /// waits in the backlog of a listener is reset when the listener closes, and
-/// the next listener does not get it.
+/// the next listener does not get it. It pins a loss that bug #914 removes;
+/// that fix inverts this test. The pick of a free port (bind, release, listen)
+/// can race with another process.
 #[tokio::test(flavor = "current_thread")]
 async fn the_kernel_resets_a_connection_in_the_backlog_of_a_closed_listener() {
     let t = fps_runtime::KernelTransport::default();
