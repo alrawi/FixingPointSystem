@@ -7,11 +7,18 @@ import json
 import os
 import platform
 import re
+import struct
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import qa06_parse
+
+# The target of the agent that ships (release.yml, the image, the container).
+SHIPPED_TARGET_DIR = "x86_64-unknown-linux-musl"
+SHIPPED_TARGET = "x86_64 static musl"
+# Every glibc program that is linked statically holds one of these.
+GLIBC_MARKS = (b"GNU C Library", b"GLIBC_TUNABLES")
 
 # The offload features that matter for a packet path, by the name that
 # `ethtool -k` prints.
@@ -119,6 +126,41 @@ def parse_ip_link(text: str) -> dict[str, Any]:
         "xdp_mode": mode,
         "xdp_prog_id": prog,
     }
+
+
+def agent_target(agent: Path) -> str:
+    """What an agent binary was built for, read from its ELF file.
+
+    A program without an interpreter is static, and a static one without a mark
+    of glibc is taken for musl. A file that is no ELF file gives "unknown".
+    """
+    try:
+        data = agent.read_bytes()
+        if data[:6] != b"\x7fELF\x02\x01":
+            return "unknown"
+        machine, phoff = struct.unpack_from("<H12xQ", data, 18)
+        size, count = struct.unpack_from("<HH", data, 54)
+        interpreted = any(
+            struct.unpack_from("<I", data, phoff + i * size)[0] == 3  # PT_INTERP
+            for i in range(count)
+        )
+    except (OSError, struct.error):
+        return "unknown"
+    arch = {62: "x86_64", 183: "aarch64"}.get(machine, f"machine {machine}")
+    if interpreted:
+        return f"{arch} dynamically linked"
+    libc = "glibc" if any(mark in data for mark in GLIBC_MARKS) else "musl"
+    return f"{arch} static {libc}"
+
+
+def target_warning(agent: Path, target: str) -> str:
+    """Why a run with this agent does not measure what ships, or ""."""
+    if target == SHIPPED_TARGET:
+        return ""
+    return (
+        f"WARNING: {agent} is {target} and the agent that ships is {SHIPPED_TARGET}: "
+        "these figures are not those of the shipped agent"
+    )
 
 
 def cpu_model() -> str:

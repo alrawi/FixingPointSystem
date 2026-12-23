@@ -161,6 +161,14 @@ A scenario upgrades a connection with `tls_upgrade`, which names a profile (ENG-
 
 **Limits.** The runtime records the `tls.*` series since ENG-24, so `tls.resumption_ratio` has its inputs, with the `port` label that `FlowRef::port` carries. A capture through the REST API of the controller works since AGT-12, and `tests/controller_e2e.sh` downloads one with the TLS key log in it. UDP flows with `tls_upgrade` are refused by the flow loader (ENG-22).
 
+## Allocator
+
+On x86_64 Linux the `fps-agent` binary allocates with jemalloc (`tikv-jemallocator` 0.6.1, which holds jemalloc 5.3.0, AGT-33). The agent that ships is a static musl build, and the allocator of musl has one lock for the whole process: at 100,000 new sessions a second it completed 4% of them. The allocator of glibc completes them, but keeps the memory of an overload, so the guard below refused sessions later (#915). The other binaries, the library and its tests, and other targets keep the system allocator. jemalloc fixes the page size at build time, so an aarch64 build made on a 4 KiB host would abort on a 64 KiB kernel.
+
+`.cargo/config.toml` compiles the settings `dirty_decay_ms:10000,muzzy_decay_ms:0` into jemalloc. Freed pages that stay unused for about 10 s leave resident memory with `MADV_DONTNEED`, and the guard does not count them. jemalloc runs no background thread here, so it purges an arena only while the arena is used. These two values are also the defaults of jemalloc 5.3, and the build fixes them so that a new release cannot change them unseen. Cargo reads the file from the working directory upward, so build from inside the checkout. The variable `_RJEM_MALLOC_CONF` overrides the settings at run time, for a diagnostic.
+
+`run` and `connect` write one line on standard error when they start, with the figures that jemalloc itself reports: `fps-agent: allocator jemalloc <version>, dirty decay 10000 ms, muzzy decay 0 ms`, or `fps-agent: allocator system`. The bytes that the guard budgets for a session side were measured before this change.
+
 ## Memory guard
 
 Bug 754: at overload the agent grew until the kernel's OOM killer ended it, with no verdict. A guard now sits between the TCP workers and their transport (`engine/fps-agent/src/memory.rs`, both backends). It counts the live TCP session sides of the process and refuses a new side when the sides would pass the ceiling, which is the budget divided by the cost of a side, or when the host's available memory is under a floor (checked every 10 ms).

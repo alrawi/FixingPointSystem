@@ -82,7 +82,7 @@ Each agent runs both sides of its own slices inside its namespace. No session cr
 
 ## Stage t1
 
-Run `t1.sh` on the host from a clean checkout, with `fps-agent` built from that commit (`cargo build --release -p fps-agent`). It refuses a dirty checkout and an agent file older than the commit; `cargo` does not rebuild an agent whose sources did not change, so build into a new target directory. It needs root and calls `sudo -n` itself. The output directory must not hold an earlier t1 run. At its end it writes `OUT/t1.done` with the exit code, so it can run under `nohup`.
+Run `t1.sh` on the host from a clean checkout, with the agent that ships built from that commit (`cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, which needs `musl-gcc` and `make`). The gate profile refuses an agent of another target, and the small profile warns (AGT-33). `context.json` records `agent_target` and `agent_allocator`, and the report names both. It refuses a dirty checkout and an agent file older than the commit; `cargo` does not rebuild an agent whose sources did not change, so build into a new target directory. It needs root and calls `sudo -n` itself. The output directory must not hold an earlier t1 run. At its end it writes `OUT/t1.done` with the exit code, so it can run under `nohup`.
 
 | Profile | Where | Runs | Expected |
 |---|---|---|---|

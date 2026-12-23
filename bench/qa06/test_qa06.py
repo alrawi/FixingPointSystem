@@ -3470,3 +3470,127 @@ def test_refine_refuses_a_first_pass_without_a_held_reading(tmp_path: Path) -> N
             str(tmp_path / "o"), "--refine", str(prev), "--backends", "kernel",
             "--dry-run",
         ])  # fmt: skip
+
+
+# ---- AGT-33: the shipped agent and the shape of the overload step -------------------------
+
+
+def elf(interpreter: bool, data: bytes = b"") -> bytes:
+    """The header of an x86_64 ELF file with one program header, and `data` after it."""
+    header = bytearray(64)
+    header[:6] = b"\x7fELF\x02\x01"
+    header[18:20] = (62).to_bytes(2, "little")
+    header[32:40] = (64).to_bytes(8, "little")
+    header[54:56] = (56).to_bytes(2, "little")
+    header[56:58] = (1).to_bytes(2, "little")
+    program = bytearray(56)
+    program[:4] = (3 if interpreter else 1).to_bytes(4, "little")
+    return bytes(header + program) + data
+
+
+def test_the_default_agent_is_the_shipped_build() -> None:
+    assert qa06.parse_args(["o"]).agent == (
+        defs.ROOT / "target" / "x86_64-unknown-linux-musl" / "release" / "fps-agent"
+    )
+    release = (defs.ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert qa06.BUILD_COMMAND in release
+
+
+def test_the_target_of_an_agent_is_read_from_its_file(tmp_path: Path) -> None:
+    for name, content, target in (
+        ("musl", elf(False), host.SHIPPED_TARGET),
+        ("glibc", elf(False, b"..GLIBC_TUNABLES.."), "x86_64 static glibc"),
+        ("dynamic", elf(True), "x86_64 dynamically linked"),
+        ("script", b"#!/bin/sh\n", "unknown"),
+        ("cut", b"\x7fELF\x02\x01", "unknown"),
+    ):
+        path = tmp_path / name
+        path.write_bytes(content)
+        assert host.agent_target(path) == target, name
+        warning = host.target_warning(path, target)
+        assert (warning == "") == (name == "musl"), name
+
+
+def test_the_records_name_the_target_and_the_allocator(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    line = "jemalloc 5.3.0, dirty decay 10000 ms, muzzy decay 0 ms"
+    agent = write_fake_agent(tmp_path)
+    agent.write_text(
+        agent.read_text(encoding="utf-8")
+        + f"sys.stderr.write('fps-agent: allocator {line}\\n')\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    assert qa06.main([
+        str(out), "--agent", str(agent), "--no-net", "--workers", "2", "--backends", "kernel",
+        "--benchmarks", "session_rate", "--levels", "session_rate=1000", "--max-extensions", "0",
+    ]) == 0  # fmt: skip
+    assert "WARNING" in capsys.readouterr().err
+    facts = {"target": "unknown", "allocator": line}
+    doc = json.loads((out / "kernel.json").read_text(encoding="utf-8"))
+    assert doc["host"]["agent"] == facts
+    summ = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summ["agent"] == {"kernel": facts}
+    text = (out / "summary.md").read_text(encoding="utf-8")
+    assert f"allocator {line}. NOT THE SHIPPED BUILD." in text
+    # A document from before has no agent record, and the summary reads it.
+    del doc["host"]["agent"]
+    assert report.summary({"kernel": doc})["agent"] == {}
+    assert "Agent of the" not in report.render_markdown(
+        {"kernel": doc}, report.summary({"kernel": doc})
+    )
+
+
+def test_the_overload_step_takes_its_factor_and_lengths(tmp_path: Path) -> None:
+    args = qa06.parse_args([
+        "o", "--overload-step", "--overload-factor", "3", "--overload-seconds", "5",
+        "--overload-after", "90",
+    ])  # fmt: skip
+    shape = qa06.overload_shape(args)
+    assert shape == defs.Overload(3.0, 5, 90)
+    timing = defs.overload_timing(defs.Timing(3, 10, 2), shape)
+    assert timing.steady == defs.OVERLOAD_BEFORE + 5 + 90
+    phases = defs.load_phases(timing, True, shape)
+    assert [(p["duration"], p.get("startFraction")) for p in phases[1:4]] == [
+        (f"{defs.OVERLOAD_BEFORE}s", 1),
+        ("5s", 3.0),
+        ("90s", 1),
+    ]
+    assert qa06.overload_shape(qa06.parse_args(["o"])) == defs.Overload(1.25, 2, 60)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ["--overload-factor", "1"],
+        ["--overload-factor", "nan"],
+        ["--overload-seconds", "0"],
+        ["--overload-after", "15"],
+    ],
+)
+def test_the_overload_step_refuses_a_shape_that_it_cannot_judge(bad: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        qa06.parse_args(["o", *bad])
+
+
+def test_the_summary_names_the_shape_of_the_overload_step() -> None:
+    run = make_run("session_rate", 1000, "af_xdp", 1000)
+    run.update(
+        series="overload",
+        overload_step={"returned": True, "checked": 45, "low": []},
+        overload_shape={"factor": 3.0, "seconds": 5, "after": 90},
+    )
+    docs = {
+        "af_xdp": report.result_document("af_xdp", fake_host(), [run], "t", "t", {})
+    }
+    summ = report.summary(docs)
+    row = summ["overload"][0]
+    assert (row["factor"], row["step_seconds"], row["after_seconds"]) == (3.0, 5, 90)
+    assert "3 times the level for 5 s, and the level for 90 s more" in (
+        report.render_markdown(docs, summ)
+    )
+    # A record from before the options names the shape that it ran.
+    del run["overload_shape"]
+    old = report.summary(docs)["overload"][0]
+    assert (old["factor"], old["step_seconds"], old["after_seconds"]) == (1.25, 2, 60)

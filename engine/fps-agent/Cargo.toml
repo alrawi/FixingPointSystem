@@ -107,6 +107,15 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Adapts the outgoing session channel to the request stream. MIT.
 tokio-stream = "0.1"
 
+# jemalloc for the binary only (AGT-33): the static musl build ships, and the one
+# lock of musl's allocator does not carry 100,000 sessions a second. x86_64 only,
+# because jemalloc fixes the page size at build time and a 64 KiB kernel would
+# abort. The settings are in .cargo/config.toml. The control API of 0.6 reads
+# them without unsafe code, and that of 0.8 does not. Both are MIT or Apache-2.0.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+tikv-jemalloc-ctl = "0.6.1"
+tikv-jemallocator = "0.6.1"
+
 [build-dependencies]
 # Compiles agent.proto in pure Rust, so the build needs no protoc. MIT or Apache-2.0.
 protox = "0.9"

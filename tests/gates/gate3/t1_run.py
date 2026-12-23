@@ -44,6 +44,7 @@ sys.path[:0] = [str(HERE), str(ROOT / "bench" / "qa06")]
 import gate3_report as gate
 import qa06  # type: ignore[import-not-found, unused-ignore]
 import qa06_defs as defs  # type: ignore[import-not-found, unused-ignore]
+import qa06_host as hostinfo  # type: ignore[import-not-found, unused-ignore]
 import t1_plan
 
 STEAL_SH = ROOT / "engine" / "fps-datapath" / "results" / "trn41" / "steal.sh"
@@ -95,6 +96,28 @@ def checkout_commit(agent: Path) -> str:
             "with: build it from this checkout, into a new target directory"
         )
     return commit
+
+
+def shipped_target(agent: Path, profile: str) -> str:
+    """The target of the agent. The gate profile measures only what ships (AGT-33)."""
+    target = str(hostinfo.agent_target(agent))
+    if warning := hostinfo.target_warning(agent, target):
+        if profile == "gate":
+            raise CannotRun(f"{warning}. Build it with: {qa06.BUILD_COMMAND}")
+        print(f"t1: {warning}", file=sys.stderr, flush=True)
+    return target
+
+
+def allocators(stage: Path) -> str:
+    """The allocator that the agent of the runs named in its start lines."""
+    named: set[str] = set()
+    for path in stage.glob("runs/*/af_xdp.json"):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            named.add(doc["host"]["agent"]["allocator"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return "; ".join(sorted(named)) or "not stated"
 
 
 def hypervisor() -> str:
@@ -282,6 +305,7 @@ def run(args: argparse.Namespace) -> None:
         raise CannotRun(f"{stage} exists, give a new output directory")
     agent: Path = args.agent.resolve()
     commit = checkout_commit(agent)
+    target = shipped_target(agent, profile)
     facts = host_facts()
     lowest = min(t1_plan.THROUGHPUT_LEVELS)
     if profile == "gate" and facts["vcpus"] > lowest:
@@ -304,6 +328,7 @@ def run(args: argparse.Namespace) -> None:
         "ran_on": {"host": facts["hostname"]},
         "commit": commit,
         "agent_sha256": sha256(agent),
+        "agent_target": target,
         "expected_seconds": expected,
         "started": now(),
         **facts,
@@ -330,6 +355,7 @@ def run(args: argparse.Namespace) -> None:
     finally:
         os.killpg(sampler.pid, signal.SIGTERM)
         sampler.wait()
+    context["agent_allocator"] = allocators(stage)
     context["agent_sha256_end"] = sha256(agent)
     context["commit_end"] = git("rev-parse", "HEAD")
     context["ended"] = now()
@@ -372,9 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--profile", choices=t1_plan.PROFILES, required=True)
     r.add_argument("--client-if")
     r.add_argument("--server-if")
-    r.add_argument(
-        "--agent", type=Path, default=ROOT / "target" / "release" / "fps-agent"
-    )
+    r.add_argument("--agent", type=Path, default=qa06.DEFAULT_AGENT)
     u = sub.add_parser("publish")
     u.add_argument("source", type=Path)
     u.add_argument("dest", type=Path)

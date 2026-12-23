@@ -43,6 +43,8 @@ SUMMARY = re.compile(
     r"succeeded (?P<succeeded>\d+) failed (?P<failed>\d+)"
 )
 VERDICT = re.compile(r"fps-agent: verdict (?P<verdict>\w+)")
+# The start line of AGT-33: "jemalloc <version>, dirty decay ..." or "system".
+ALLOCATOR = re.compile(r"fps-agent: allocator (?P<text>.+)")
 # TRN-41: the AF_XDP backend writes `fps-agent: stack second T key value key value ...`
 # once a second. The keys are whatever the agent adds, so they are read as pairs.
 STACK = re.compile(r"fps-agent: stack second (?P<rest>.*)")
@@ -85,6 +87,8 @@ class AgentLog:
     lane_stats: list[dict[str, Any]] = field(default_factory=list)
     totals: dict[str, dict[str, int]] = field(default_factory=dict)
     verdict: str = ""
+    # What the start line of AGT-33 names; "" from an agent without one.
+    allocator: str = ""
     warnings: list[str] = field(default_factory=list)
     # The `memory guard: ...` lines of the agent (bug #754), verbatim.
     memory_guard: list[str] = field(default_factory=list)
@@ -193,6 +197,8 @@ def parse_log(text: str) -> AgentLog:
             }
         elif (m := VERDICT.search(line)) is not None:
             log.verdict = m["verdict"]
+        elif (m := ALLOCATOR.search(line)) is not None:
+            log.allocator = m["text"].strip()
         elif (m := STACK.search(line)) is not None:
             log.stack_seconds += 1
             rest = m["rest"].split(None, 1)

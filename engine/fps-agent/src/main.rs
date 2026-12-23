@@ -24,6 +24,10 @@
 //!   agent dials, and the agent never falls back to the other backend
 //!   (AGT-22, see [`fps_agent::select`]).
 //!
+//! On x86_64 Linux the binary allocates with jemalloc, with the decay times that
+//! `.cargo/config.toml` fixes at build time, and on other targets with the
+//! system allocator. `run` and `connect` say which in one line on standard error.
+//!
 //! `run` and `connect` refuse to start on a kernel older than Linux 6.3,
 //! which lacks the `IP_LOCAL_PORT_RANGE` socket option.
 #![forbid(unsafe_code)]
@@ -42,6 +46,12 @@ use fps_agent::session::SessionError;
 use fps_agent::trust::{ModulePolicy, TrustStore};
 use fps_agent::{detect, require_kernel, Outcome, RunOptions, SystemRoot};
 use fps_backend_afxdp::BackendKind;
+
+/// The allocator of the binary (AGT-33). The library, its tests, and the other
+/// binaries keep the system allocator.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
@@ -88,6 +98,29 @@ fn main() -> ExitCode {
     }
 }
 
+/// The start line that names the allocator and the settings that it runs with,
+/// as jemalloc itself reports them.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn allocator_line() -> String {
+    use tikv_jemalloc_ctl::{version, Access, AsName};
+    let decay = |name: &[u8]| -> String {
+        let value: Result<isize, _> = name.name().read();
+        value.map_or_else(|e| format!("unread ({e})"), |ms| format!("{ms} ms"))
+    };
+    format!(
+        "fps-agent: allocator jemalloc {}, dirty decay {}, muzzy decay {}",
+        version::read().map_or("of unread version", |v| v.trim_end_matches('\0')),
+        decay(b"opt.dirty_decay_ms\0"),
+        decay(b"opt.muzzy_decay_ms\0"),
+    )
+}
+
+/// The start line of a target that keeps the system allocator.
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn allocator_line() -> String {
+    "fps-agent: allocator system".to_string()
+}
+
 fn run(args: &[String]) -> ExitCode {
     let opts = match parse_run_args(args) {
         Ok(o) => o,
@@ -96,6 +129,7 @@ fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_ERROR);
         }
     };
+    eprintln!("{}", allocator_line());
     if let Err(e) = require_kernel(&SystemRoot::host()) {
         eprintln!("fps-agent: error: {}", chain(&e));
         return ExitCode::from(EXIT_ERROR);
@@ -122,6 +156,7 @@ fn connect(args: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_ERROR);
         }
     };
+    eprintln!("{}", allocator_line());
     tracing_subscriber::fmt()
         .json()
         .with_writer(std::io::stderr)

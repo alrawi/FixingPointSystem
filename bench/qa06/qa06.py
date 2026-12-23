@@ -45,7 +45,11 @@ import qa06_parse as parse
 import qa06_refine as refine
 import qa06_report as report
 
-DEFAULT_AGENT = defs.ROOT / "target" / "release" / "fps-agent"
+# The agent that ships: the static musl build of release.yml (AGT-33).
+DEFAULT_AGENT = (
+    defs.ROOT / "target" / hostinfo.SHIPPED_TARGET_DIR / "release" / "fps-agent"
+)
+BUILD_COMMAND = f"cargo build --release --locked --target {hostinfo.SHIPPED_TARGET_DIR} -p fps-agent"
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
@@ -166,7 +170,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--agent",
         type=Path,
         default=DEFAULT_AGENT,
-        help="fps-agent binary (cargo build --release)",
+        help=f"fps-agent binary (default: the build of `{BUILD_COMMAND}`)",
     )
     p.add_argument(
         "--backends",
@@ -238,8 +242,29 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help=(
             "per backend, after the hold runs, one run with the overload step of TRN-41 at the "
-            "held level (or --overload-level): the level for 30 s, 1.25 times it for 2 s, the level "
-            "for 60 s more"
+            "held level (or --overload-level): the level for 30 s, --overload-factor times it for "
+            "--overload-seconds, the level for --overload-after more"
+        ),
+    )
+    p.add_argument(
+        "--overload-factor",
+        type=float,
+        default=defs.OVERLOAD_FACTOR,
+        help="the offered rate of the overload step over the level (default %(default)s)",
+    )
+    p.add_argument(
+        "--overload-seconds",
+        type=int,
+        default=defs.OVERLOAD_STEP,
+        help="seconds of the overload step (default %(default)s)",
+    )
+    p.add_argument(
+        "--overload-after",
+        type=int,
+        default=defs.OVERLOAD_AFTER,
+        help=(
+            "seconds at the level after the overload step (default %(default)s, "
+            f"more than the {defs.OVERLOAD_RECOVER} s that the check leaves out)"
         ),
     )
     p.add_argument(
@@ -352,6 +377,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args.hold = tuple(int(x) for x in str(args.sustain).split(",") if int(x) > 0)
     if args.overload_level is not None:
         args.overload_step = True
+    if not 1 < args.overload_factor < float("inf"):
+        p.error("--overload-factor must be above 1")
+    if args.overload_seconds < 1:
+        p.error("--overload-seconds must be at least 1")
+    if args.overload_after <= defs.OVERLOAD_RECOVER:
+        p.error(f"--overload-after must be above {defs.OVERLOAD_RECOVER}")
     if args.benchmarks == "none":
         args.benchmarks = ""
         if args.sustain_level is None and args.overload_level is None:
@@ -588,6 +619,12 @@ def hold_items(args: argparse.Namespace, first: Item) -> list[Item]:
     ]
 
 
+def overload_shape(args: argparse.Namespace) -> defs.Overload:
+    return defs.Overload(
+        args.overload_factor, args.overload_seconds, args.overload_after
+    )
+
+
 def overload_item(
     args: argparse.Namespace,
     runs: list[dict[str, Any]],
@@ -616,7 +653,7 @@ def overload_item(
         float(level),
         1,
         workers,
-        defs.overload_timing(timing),
+        defs.overload_timing(timing, overload_shape(args)),
     )
 
 
@@ -964,6 +1001,7 @@ def run_level(
         ),
         **report.offer(defs.planned_sessions(plan), metrics.get("attempted")),
         "ramp": timing.ramp,
+        "allocator": next((lg.allocator for lg in logs.values() if lg.allocator), None),
     }
     if bench.kind == "rate":
         # Each second of the steady phase that the server side completed (round 5).
@@ -993,6 +1031,7 @@ def run_level(
         record["overload_step"] = parse.overload_check(
             server_snaps, snaps, level, defs.OVERLOAD_RECOVER
         )
+        record["overload_shape"] = dataclasses.asdict(overload_shape(args))
         record["passed"] = report.overload_passed(record)
     return record
 
@@ -1073,7 +1112,7 @@ def run_backend(
             plan = defs.build_plan(
                 bench, item.level, backend, args.client_if, args.server_if,
                 item.workers, vcpus, item.timing, tag=item.tag,
-                overload=item.series == "overload",
+                overload=item.series == "overload", step_shape=overload_shape(args),
             )  # fmt: skip
             note = " (extends the ladder)" if item.extended else ""
             print(f"qa06: {backend} {item.series} {item.stem}{note}", flush=True)
@@ -1219,7 +1258,7 @@ def dry_run(args: argparse.Namespace, names: list[str],
                     level or top,
                     1,
                     workers,
-                    defs.overload_timing(timing),
+                    defs.overload_timing(timing, overload_shape(args)),
                 )
             )
         seconds = BACKEND_SETUP
@@ -1227,7 +1266,8 @@ def dry_run(args: argparse.Namespace, names: list[str],
         for n, item in enumerate(items, 1):
             plan = defs.build_plan(defs.BENCHMARKS[item.bench], item.level, backend, args.client_if,
                                    args.server_if, item.workers, vcpus, item.timing, tag=item.tag,
-                                   overload=item.series == "overload")  # fmt: skip
+                                   overload=item.series == "overload",
+                                   step_shape=overload_shape(args))  # fmt: skip
             path = workdir / f"{item.stem}.plan.json"
             defs.write_plan(plan, path)
             expected, bound = estimate(args, backend, item)
@@ -1352,11 +1392,14 @@ def main(argv: list[str]) -> int:
         return EXIT_USAGE
     if not args.agent.is_file() or not os.access(args.agent, os.X_OK):
         print(
-            f"qa06: {args.agent} is not an executable agent, run cargo build --release -p fps-agent",
+            f"qa06: {args.agent} is not an executable agent, run {BUILD_COMMAND}",
             file=sys.stderr,
         )
         return EXIT_USAGE
     args.agent = args.agent.resolve()
+    target = hostinfo.agent_target(args.agent)
+    if warning := hostinfo.target_warning(args.agent, target):
+        print(f"qa06: {warning}", file=sys.stderr)
     if args.server_linger and args.server_linger < defs.server_linger():
         print(
             f"qa06: warning: --server-linger {args.server_linger} is below the {defs.server_linger()} s "
@@ -1393,6 +1436,7 @@ def main(argv: list[str]) -> int:
                 runs, host = run_backend(
                     args, backend, bp.items, timing, workers, vcpus, modules, bp.carried
                 )
+            host = dict(host, agent=report.agent_facts(target, runs))
             bound = [b for r in runs for b in r["bound"]]
             unique = {
                 (
@@ -1415,6 +1459,7 @@ def main(argv: list[str]) -> int:
                  "options": {"agent_flags": args.agent_flags, "repeat": args.repeat, "repeat_only": args.repeat_only,
                              "one_worker": args.one_worker, "sustain": list(args.hold),
                              "overload_step": args.overload_step, "overload_level": args.overload_level,
+                             **{f"overload_{k}": v for k, v in dataclasses.asdict(overload_shape(args)).items()},
                              "preset": args.preset, "memory_limit": args.memory_limit,
                              "refine": str(args.refine) if args.refine else None,
                              "max_extensions": args.max_extensions,

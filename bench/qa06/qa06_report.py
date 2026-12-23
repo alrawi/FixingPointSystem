@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import qa06_defs as defs
+import qa06_host as hostinfo
 import qa06_parse as parse
 
 FORMAT = "fps-bench/v1"
@@ -154,6 +156,27 @@ def hold_event(run: dict[str, Any], backend: str) -> str:
             + ("" if at is None else f" (first at second {at:g})")
         )
     return "; ".join(reasons)
+
+
+def agent_facts(target: str, runs: list[dict[str, Any]]) -> dict[str, str]:
+    """The target of the agent binary and the allocator that its start lines name.
+
+    An agent from before AGT-33 names none.
+    """
+    named = sorted({r["allocator"] for r in runs if r.get("allocator")})
+    return {"target": target, "allocator": "; ".join(named) or "not stated"}
+
+
+def agent_rows(docs: dict[str, dict[str, Any]]) -> dict[str, dict[str, str]]:
+    """The agent of each backend, as its host record names it (AGT-33).
+
+    A document from before has no such record and no entry.
+    """
+    return {
+        backend: doc["host"]["agent"]
+        for backend, doc in docs.items()
+        if doc["host"].get("agent")
+    }
 
 
 def overload_passed(run: dict[str, Any]) -> bool:
@@ -431,6 +454,7 @@ def result_document(
             "kernel": host["kernel"],
             "memory_gib": host["memory_gib"],
             "hostname": host["hostname"],
+            **({"agent": host["agent"]} if "agent" in host else {}),
             "ports": host["ports"],
             "sysctl": host["sysctl"],
             "sysctl_server": host.get("sysctl_server", host["sysctl"]),
@@ -876,10 +900,15 @@ def overload_rows(docs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             if series_of(r) != "overload":
                 continue
             check = r.get("overload_step") or {}
+            # A record from before the options of the shape holds none.
+            shape = r.get("overload_shape") or dataclasses.asdict(defs.Overload())
             out.append(
                 {
                     "backend": backend,
                     "level": r["level"],
+                    "factor": shape["factor"],
+                    "step_seconds": shape["seconds"],
+                    "after_seconds": shape["after"],
                     "returned": bool(check.get("returned")),
                     "checked_seconds": check.get("checked"),
                     "low_seconds": check.get("low", []),
@@ -920,6 +949,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
         return {
             "format": "fps-qa06-summary/v1",
             "diagnostic": diagnostic,
+            "agent": agent_rows(all_docs),
             "measured_vcpus": some["host"]["vcpus"],
             "t1_vcpus": defs.T1_VCPUS,
             "memory": [],
@@ -972,6 +1002,7 @@ def summary(docs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     mem = memory_rows(docs)
     return {
         "format": "fps-qa06-summary/v1",
+        "agent": agent_rows(docs),
         "memory": mem,
         "t1_memory": t1_memory(docs, mem),
         "measured_vcpus": vcpus,
@@ -1029,6 +1060,16 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
             f"kernel {host['kernel']} ({host['hostname']})."
         ),
         "",
+        *[
+            f"Agent of the {backend} arm: {a['target']}, allocator {a['allocator']}."
+            + (
+                ""
+                if a["target"] == hostinfo.SHIPPED_TARGET
+                else " NOT THE SHIPPED BUILD."
+            )
+            for backend, a in (summ.get("agent") or {}).items()
+        ],
+        *([""] if summ.get("agent") else []),
         (
             f"**Measured on {summ['measured_vcpus']} vCPU. Tier T1 is defined for "
             f"{summ['t1_vcpus']} vCPU**, so the targets below are the 16 vCPU figures of "
@@ -1163,13 +1204,14 @@ def render_markdown(docs: dict[str, dict[str, Any]], summ: dict[str, Any]) -> st
                 f"{'yes' if st['passed'] else 'NO'}{': ' + st['overload_event'] if st.get('overload_event') else ''} |"
             )
     if summ.get("overload"):
+        first = summ["overload"][0]
         lines += [
             "",
             "## Overload step",
             "",
             (
-                f"The level for {defs.OVERLOAD_BEFORE} s, {defs.OVERLOAD_FACTOR:g} times the level for "
-                f"{defs.OVERLOAD_STEP} s, and the level for {defs.OVERLOAD_AFTER} s more, as phases of the plan. "
+                f"The level for {defs.OVERLOAD_BEFORE} s, {first['factor']:g} times the level for "
+                f"{first['step_seconds']} s, and the level for {first['after_seconds']} s more, as phases of the plan. "
                 f"The run returns when every second from {defs.OVERLOAD_RECOVER} s after the end of the step to "
                 "the end of the load completes at least 90% of the level on the server side, and no guard refuses "
                 "a session."

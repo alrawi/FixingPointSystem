@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[env]
+# The settings of jemalloc in fps-agent (AGT-33), compiled into the library.
+# Freed pages that stay unused leave resident memory after 10 s with
+# MADV_DONTNEED, so the memory guard does not count them. Cargo reads this file
+# from the working directory upward: build from inside the checkout. The agent
+# prints the settings in force when it starts.
+JEMALLOC_SYS_WITH_MALLOC_CONF = { value = "dirty_decay_ms:10000,muzzy_decay_ms:0", force = true }

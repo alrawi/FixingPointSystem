@@ -6,7 +6,10 @@
 #
 #   tests/gates/gate3/t1.sh OUT_DIR --profile gate --client-if IF --server-if IF
 #   tests/gates/gate3/t1.sh OUT_DIR --profile small
-#     [--agent PATH]   default target/release/fps-agent of the checkout
+#     [--agent PATH]   default the static musl build of the checkout, as
+#                      release.yml makes it:
+#                      cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent
+#                      The gate profile refuses any other target (AGT-33).
 #     [--no-report]    make the runs only; run.sh writes the report
 #
 # Run it from a clean checkout on the host, with fps-agent built from that

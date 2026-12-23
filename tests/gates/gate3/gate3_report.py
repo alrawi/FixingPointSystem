@@ -1155,7 +1155,18 @@ def readings(context: dict[str, Any]) -> list[str]:
             + " and ".join("no speed" if s is None else f"{s} Mbit/s" for s in speeds)
         )
         first = f"Throughput counts both directions added, and {ports}."
+    # A context from before AGT-33 names no target and no allocator.
+    agent = (
+        [
+            "Agent: {agent_target}, allocator {allocator}.".format(
+                allocator=context.get("agent_allocator", "not stated"), **context
+            )
+        ]
+        if context.get("agent_target")
+        else []
+    )
     return [
+        *agent,
         first,
         (
             "Every row is measured with the scenarios of bench/qa06, which send fill "
