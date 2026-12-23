@@ -24,7 +24,7 @@
 ## Commands
 
 ```bash
-make build-qa-gate3                  # fps-agent and fps-controller as the calling user
+make build-qa-gate3                  # the shipped fps-agent (static musl, needs musl-tools) and fps-controller as the calling user
 sudo make e2e-qa-gate3               # the multiagent stage and its negative proofs
 make e2e-qa-gate3-ui                 # the UI stage (needs make ui-deps, Chromium, and Go)
 make e2e-qa-gate3-images             # the images stage (needs Packer, QEMU, Go, and KVM)
