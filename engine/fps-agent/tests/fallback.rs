@@ -84,6 +84,7 @@ fn prepare_in(
         &KeyTap::new(),
         Some(selection.backend),
         selection.reason != SelectionReason::Forced,
+        &[],
     )
     .map_err(Box::new)
 }

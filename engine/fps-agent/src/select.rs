@@ -30,8 +30,8 @@
 //! | `PortInfo.xdp_driver_mode` | [`xdp_mode_of`] the driver table of the port when the selected backend is AF_XDP, else `XDP_MODE_UNSPECIFIED` |
 //!
 //! A port reports its own driver table mode, so a mixed host shows which port
-//! is the slow one, while the selection uses the weakest port because every
-//! port of a run must keep up.
+//! is the slow one, while the selection uses the weakest port that has a driver
+//! name because every port of a run must keep up.
 
 use fps_backend_afxdp::{
     select_backend, AfXdpFacts, BackendKind, KernelFacts, SelectError, Selection, SelectionInput,
@@ -46,7 +46,7 @@ use crate::proto::{Backend, XdpMode};
 /// A port with a driver that is not in the table of native drivers still takes
 /// the generic hook, which every device supports. A port with no driver name
 /// (a bridge, or a device without a `uevent`) is not probed, so it is
-/// [`XdpSupport::None`].
+/// [`XdpSupport::None`], and [`weakest_driver`] skips it.
 pub fn port_support(port: &DetectedPort) -> XdpSupport {
     if port.xdp.zero_copy {
         XdpSupport::ZeroCopy
@@ -59,16 +59,27 @@ pub fn port_support(port: &DetectedPort) -> XdpSupport {
     }
 }
 
-/// Returns the best XDP mode that every port offers: the weakest port decides.
+/// Returns the best XDP mode that every port with a driver name offers: the
+/// weakest of them decides.
 ///
-/// A host with no port offers [`XdpSupport::None`], because no AF_XDP queue
-/// can bind.
+/// A port without a driver name (bridge, bond, VLAN, veth end) says nothing at
+/// boot, because selection runs before any plan names the data ports, so it is
+/// skipped here and checked at prepare
+/// ([`crate::backend::check_ports`]). A host with ports and none with a driver
+/// name offers [`XdpSupport::Generic`], the hook that every device has, so an
+/// unforced agent stays on the kernel backend and a forced one is accepted. A
+/// host with no port offers [`XdpSupport::None`].
 pub fn weakest_driver(ports: &[DetectedPort]) -> XdpSupport {
     ports
         .iter()
+        .filter(|p| !p.info.driver.is_empty())
         .map(port_support)
         .min()
-        .unwrap_or(XdpSupport::None)
+        .unwrap_or(if ports.is_empty() {
+            XdpSupport::None
+        } else {
+            XdpSupport::Generic
+        })
 }
 
 /// Builds the input of `select_backend` from the detection.
@@ -289,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn the_weakest_port_decides_the_driver() {
+    fn the_weakest_port_with_a_driver_name_decides_the_driver() {
         let k = KernelVersion::parse("6.12.0").unwrap();
         let ice = port("p0", "ice", &k);
         let virtio_old = {
@@ -313,11 +324,38 @@ mod tests {
             XdpSupport::Generic,
             "one generic only port holds the run back, whatever the order"
         );
+        // Bug #823 changed this answer on purpose: a port without a driver name
+        // used to give `None` for the whole host.
         assert_eq!(
-            weakest_driver(&[ice, virtio_old, e1000e, bridge]),
-            XdpSupport::None,
-            "a port that no table knows is not offered to AF_XDP"
+            weakest_driver(&[ice.clone(), bridge.clone()]),
+            XdpSupport::ZeroCopy,
+            "a bridge says nothing at boot"
         );
+        assert_eq!(
+            weakest_driver(&[ice, virtio_old, e1000e, bridge.clone()]),
+            XdpSupport::Generic
+        );
+        assert_eq!(
+            weakest_driver(&[bridge.clone(), bridge]),
+            XdpSupport::Generic,
+            "ports and none with a driver name"
+        );
+    }
+
+    #[test]
+    fn a_host_with_ports_without_a_driver_name_only() {
+        // A veth only host: unforced stays on the kernel backend, and a forced
+        // AF_XDP is accepted (bug #823).
+        let h = host("6.12.0", SUPPORTED, &["", ""]);
+        let sel = select(&h, None).unwrap();
+        assert_eq!(sel.backend, BackendKind::Kernel);
+        assert_eq!(
+            sel.reason,
+            SelectionReason::Default(Unavailable::GenericOnly)
+        );
+        let sel = select(&h, Some(BackendKind::AfXdp)).unwrap();
+        assert_eq!(sel.backend, BackendKind::AfXdp);
+        assert_eq!(sel.xdp, Some(XdpSupport::Generic));
     }
 
     #[test]
@@ -418,9 +456,6 @@ mod tests {
                 why: Unavailable::NoDriverSupport,
             }
         );
-        // A bridge has no driver, so no queue could bind to it.
-        let h = host("6.12.0", SUPPORTED, &[""]);
-        let err = select(&h, Some(BackendKind::AfXdp)).unwrap_err();
         assert_eq!(
             err.to_string(),
             "backend af_xdp was forced but is unsupported: the driver takes no XDP program"

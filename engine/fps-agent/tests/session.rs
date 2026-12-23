@@ -21,6 +21,7 @@ use fps_agent::pb::controller_service_server::{ControllerService, ControllerServ
 use fps_agent::pb::{self, session_request, session_response, AgentState, ErrorCode};
 use fps_agent::plan::Plan;
 use fps_agent::session::{serve, Backoff, Config};
+use fps_agent::SystemRoot;
 use fps_backend_afxdp::BackendKind;
 use serde_json::Value as Json;
 use tokio::sync::{mpsc, oneshot};
@@ -199,6 +200,17 @@ impl Harness {
         backend: Option<fps_backend_afxdp::BackendKind>,
         fall_back: bool,
     ) -> Self {
+        Self::start_checking_ports(agent_id, backend, fall_back, None).await
+    }
+
+    /// Like [`Harness::start_with`], and prepare reads the ports of the host
+    /// under `ports_root` (bug #823).
+    async fn start_checking_ports(
+        agent_id: &str,
+        backend: Option<fps_backend_afxdp::BackendKind>,
+        fall_back: bool,
+        ports_root: Option<SystemRoot>,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr: SocketAddr = listener.local_addr().unwrap();
         let shared = Arc::new(Shared::default());
@@ -224,6 +236,7 @@ impl Harness {
         cfg.capabilities.engine_api = "0.1.0".into();
         cfg.backend = backend;
         cfg.fall_back = fall_back;
+        cfg.ports_root = ports_root;
         let (stop_agent, rx) = oneshot::channel::<()>();
         let agent = tokio::spawn(async move {
             serve(cfg, async {
@@ -703,6 +716,30 @@ async fn a_forced_agent_refuses_http_smoke_with_the_cause() {
     // The refusal leaves nothing started.
     let hb = h.wait_state(AgentState::Idle).await;
     assert_eq!(hb.run_backend, pb::Backend::Unspecified as i32);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forced_agent_refuses_a_plan_on_a_bridge_at_prepare() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/bridge-host");
+    let mut h = Harness::start_checking_ports(
+        "agent-a",
+        Some(BackendKind::AfXdp),
+        false,
+        Some(SystemRoot::new(root)),
+    )
+    .await;
+    h.wait_state(AgentState::Idle).await;
+    let mut plan = http_smoke_plan(99, 100, 19_080);
+    plan.ports[0].interface_name = "br0".into();
+    plan.ports[1].interface_name = "br1".into();
+    let r = h.command(prepare(&plan)).await;
+    assert_eq!(error_code(&r), Some(ErrorCode::Unimplemented), "{r:?}");
+    let message = r.error.map(|e| e.message).unwrap_or_default();
+    assert!(
+        message.contains("interface br0) has no driver name"),
+        "{message}"
+    );
     h.shutdown().await;
 }
 

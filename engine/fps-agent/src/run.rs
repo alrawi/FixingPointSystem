@@ -34,6 +34,7 @@ use fps_backend_afxdp::BackendKind;
 
 use crate::assemble::{assemble, load_profile, Sides};
 use crate::backend::{self, AfXdpSettings, BackendError, StartedBackend, Tuning};
+use crate::capabilities::DetectedPort;
 use crate::control::{CaptureCell, Rates};
 use crate::criteria::{evaluate_for, CriterionResult};
 use crate::memory::{guard_workers, MemoryReport, MemorySetting};
@@ -338,7 +339,7 @@ pub fn prepare_on(
     keys: &KeyTap,
     selected: Option<BackendKind>,
 ) -> Result<Prepared, RunError> {
-    prepare_selected(plan, modules_dir, sides, policy, keys, selected, false)
+    prepare_selected(plan, modules_dir, sides, policy, keys, selected, false, &[])
 }
 
 /// Like [`prepare_on`], and `fall_back` says whether the backend of the agent
@@ -347,6 +348,11 @@ pub fn prepare_on(
 /// and keeps the cause in [`Prepared::fallback`], where a forced agent, and
 /// [`prepare_on`], refuse the plan with the cause. See
 /// [`backend::resolve_with_fallback`].
+///
+/// `ports` are the ports of the host as they are now, which an agent that
+/// selected AF_XDP compares with the ports of the plan
+/// ([`backend::check_ports`]).
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_selected(
     plan: Plan,
     modules_dir: &Path,
@@ -355,12 +361,13 @@ pub fn prepare_selected(
     keys: &KeyTap,
     selected: Option<BackendKind>,
     fall_back: bool,
+    ports: &[DetectedPort],
 ) -> Result<Prepared, RunError> {
     plan.check()?;
     let backend::Resolution {
         kind: backend,
         fallback,
-    } = backend::resolve_with_fallback(&plan, sides, selected, fall_back)?;
+    } = backend::resolve_with_fallback(&plan, sides, selected, fall_back, ports)?;
     if backend == BackendKind::Kernel {
         backend::check_kernel_dhcp(&plan, fallback.as_deref())?;
     }

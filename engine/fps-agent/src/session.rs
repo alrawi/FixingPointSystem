@@ -50,6 +50,7 @@ use tonic::transport::Endpoint;
 
 use crate::assemble::Sides;
 use crate::backend::BackendError;
+use crate::capabilities::read_ports;
 use crate::control::{CaptureError, CaptureSettings, Captures, Rates, RatesError, Transfer};
 use crate::convert::{self, plan_from_pb, snapshot_to_pb};
 use crate::identity::{self, Identity, IdentityError, TlsConfig};
@@ -59,6 +60,7 @@ use crate::pb::{self, AgentState, ErrorCode};
 use crate::portfilter::{self, PortNets};
 use crate::run::{self, Prepared, RunError, SERVER_RAMP_DOWN};
 use crate::select;
+use crate::sysroot::SystemRoot;
 use crate::trust::ModulePolicy;
 
 /// The heartbeat interval when `RegisterResponse` carries none.
@@ -243,6 +245,9 @@ pub struct Config {
     /// `Heartbeat.run_backend`, where a forced agent refuses the plan with the
     /// cause. `false` keeps the refusal, as the standalone mode does.
     pub fall_back: bool,
+    /// Where prepare reads the ports of the host, to check those of a plan
+    /// that would run on AF_XDP (bug #823). `None` checks no port.
+    pub ports_root: Option<SystemRoot>,
     /// The memory guard of every run, see [`crate::memory`]. The default
     /// derives the budget from the available memory.
     pub memory: MemorySetting,
@@ -268,6 +273,7 @@ impl Config {
             policy: ModulePolicy::default(),
             backend: None,
             fall_back: false,
+            ports_root: None,
         }
     }
 }
@@ -1129,6 +1135,10 @@ impl Shared {
                 ),
             ));
         }
+        let ports = match &self.cfg.ports_root {
+            Some(root) => read_ports(root).map_err(|e| (ErrorCode::Internal, chain(&e)))?,
+            None => Vec::new(),
+        };
         let mut prepared = run::prepare_selected(
             plan,
             &self.cfg.modules,
@@ -1137,6 +1147,7 @@ impl Shared {
             &self.captures.key_tap(),
             self.cfg.backend,
             self.cfg.fall_back,
+            &ports,
         )
         .map_err(|e| (code_of(&e), chain(&e)))?;
         prepared.set_memory(self.cfg.memory);
