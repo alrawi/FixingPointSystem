@@ -1,6 +1,6 @@
 # Gate 3 acceptance suite
 
-**Every report of this suite says NOT A GATE RESULT today.** A report is a gate result only when all four stages are selected and made every check on their own files, they record one commit and where they ran, and the t1 stage ran its gate profile on the reference host that the plan names, with 16 vCPUs under KVM. A failed gate result is still a gate result. The plan names no such host yet; `REFERENCE_HOST` in `gate3_report.py` is the one line that takes the owner's answer. QA-15 added the stages that need no reference host, and QA-07 the t1 stage. The wiki page [Gates](../../../docs/wiki/Gates.md) explains the design.
+**A report of this suite says NOT A GATE RESULT unless it is made as follows.** A report is a gate result only when all four stages are selected and made every check on their own files, they record one commit and where they ran, and the t1 stage ran its gate profile on the reference host that the plan names, with 16 vCPUs under KVM. A failed gate result is still a gate result. The plan names fps-qa06 since 2026-12-22 (`REFERENCE_HOST` in `gate3_report.py`). QA-15 added the stages that need no reference host, and QA-07 the t1 stage. The wiki page [Gates](../../../docs/wiki/Gates.md) explains the design.
 
 ## Files
 
