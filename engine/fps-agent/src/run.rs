@@ -246,7 +246,9 @@ impl SideRun {
         if let Some(u) = self.udp {
             let (collector, workers): (Collector, _) = u.join();
             for (_, r) in workers {
-                r?;
+                if let Some(n) = r? {
+                    *bounded.get_or_insert(0) += n;
+                }
             }
             out.merge(&collector.total(side)?)?;
         }
@@ -729,7 +731,8 @@ pub struct Finished {
     /// What the memory guard did, or `None` for a run without one.
     pub memory: Option<MemoryReport>,
     /// The passes of the closed loop workers that hit the bound of the starts
-    /// of one pass (bug #867), or `None` when no TCP worker ran a closed loop.
+    /// of one pass (bugs #867 and #911), or `None` when no client worker ran a
+    /// closed loop.
     pub bounded_passes: Option<u64>,
 }
 
