@@ -59,6 +59,9 @@ jobs:
       - run: python -m pip install -r tools/contracts/requirements-proto.txt
       - name: Validate example plans against the JSON mapping
         run: python tools/contracts/check_plans.py
+      # Bug #888: the compiler wrote a plan that the checker and the agent refuse.
+      - name: Validate the golden plans of the compiler
+        run: python tools/contracts/check_plans.py --modules contracts/examples/modules controller/internal/compiler/testdata/*/*.json
       - name: Plan checker tests
         run: python -m pytest -q tools/contracts/test_plans.py
 
