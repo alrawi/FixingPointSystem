@@ -63,7 +63,7 @@ pub(crate) const RATE_POLL: Duration = Duration::from_millis(100);
 /// (bug #867). A closed loop that is behind its target takes this many, yields
 /// until each of them has been polled, and takes the next ones. The missing
 /// sessions stay due, so nothing is forgiven. A rate objective has no bound.
-pub(crate) const CLOSED_LOOP_BATCH: usize = 1024;
+pub const CLOSED_LOOP_BATCH: usize = 1024;
 
 /// The most yields after one bounded pass (bug #867). One yield is one turn of
 /// the `LocalSet`, which polls at most 61 tasks, at least 59 of them from its
@@ -71,7 +71,7 @@ pub(crate) const CLOSED_LOOP_BATCH: usize = 1024;
 /// 64 turns also cover some 2,700 polls of tasks that were queued ahead of it.
 /// The limit keeps a queue that never drains from stopping the starts. What a
 /// pass leaves unpolled, the wait after the next bounded pass includes.
-pub(crate) const CLOSED_LOOP_YIELDS: u32 = 64;
+pub const CLOSED_LOOP_YIELDS: u32 = 64;
 
 /// Returns when a client worker wakes next: at the due time of its schedule,
 /// but at most [`RATE_POLL`] after `now`.
@@ -633,8 +633,10 @@ async fn client_loop(
 
 /// Yields until `all_polled`, until `interrupted`, or [`CLOSED_LOOP_YIELDS`]
 /// times, and returns the number of yields. A tick that is due after a yield
-/// calls `on_tick`.
-async fn yield_to_batch(
+/// calls `on_tick`. It must run in a `LocalSet`, whose turn one yield is. The
+/// UDP client loop of `fps-agent` uses it too (bug #911), so both loops bound a
+/// closed loop the same way.
+pub async fn yield_to_batch(
     all_polled: impl Fn() -> bool,
     interrupted: impl Fn() -> bool,
     tick: &mut tokio::time::Interval,

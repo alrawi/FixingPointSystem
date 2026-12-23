@@ -68,3 +68,4 @@ pub use kernel::KernelTransport;
 pub use opener::{global_session_id, ClientOpener};
 pub use runtime::{RunReport, Runtime, RuntimeHandle, WorkerExit};
 pub use tls::{ConnectorFactory, TlsProfiles, DEFAULT_SERVER_NAME};
+pub use worker::{yield_to_batch, CLOSED_LOOP_BATCH, CLOSED_LOOP_YIELDS};
