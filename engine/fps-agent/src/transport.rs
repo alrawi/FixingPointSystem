@@ -47,6 +47,14 @@
 //! parked as before (`PENDING_GRACE`, `PENDING_MAX`), and is reset when it
 //! cannot be parked.
 //!
+//! A call that is dropped hands the sessions that are still in its queue back
+//! to the port, which parks them as sessions whose host no call holds (bug
+//! #807). The data ports of the instances drop their listener as soon as no
+//! instance waits, while a lane may have queued more sessions for it. They
+//! keep the order and the time of their arrival, so their grace is not started
+//! again. A UDP port has no grace and a port that closes with its last call has
+//! no later call, so both drop what is queued.
+//!
 //! # The hub
 //!
 //! `Datapath::listen_sink` needs no runtime, but a port must outlive the
@@ -266,8 +274,19 @@ fn stopped() -> io::Error {
 struct Sub<T> {
     id: u64,
     hosts: Vec<IpAddr>,
-    tx: mpsc::Sender<io::Result<T>>,
+    tx: Queue<T>,
+    open: Gate,
 }
+
+/// The queue of one call. Each session travels with the host that it reached
+/// and the time that it arrived at the port, which its grace counts from when
+/// the port parks it.
+type Queue<T> = mpsc::Sender<(Instant, IpAddr, T)>;
+
+/// Whether a call still takes sessions. A lane holds the read side while it
+/// sends into the queue of the call, and the drop of the call writes `false`
+/// before it empties the queue, so no session enters a queue that was emptied.
+type Gate = Arc<RwLock<bool>>;
 
 struct PortState<T> {
     subs: Vec<Sub<T>>,
@@ -276,8 +295,8 @@ struct PortState<T> {
     /// lookup is one hash and not a scan of every call's hosts (TRN-46). It is
     /// rebuilt when a call comes or goes.
     by_host: HashMap<IpAddr, usize>,
-    /// Sessions that arrived before a call held their host, oldest first, with
-    /// the time that they arrived.
+    /// Sessions whose host no call holds, or whose call had no room, in the
+    /// order of the time that they arrived, oldest first.
     pending: VecDeque<(Instant, IpAddr, T)>,
     /// Set when the last call of a port of the transport's own choice left.
     /// A call that finds it set takes another port.
@@ -303,7 +322,7 @@ impl<T> Default for PortState<T> {
 struct LaneView<T> {
     /// The queue of the call that holds each host. It is rebuilt, with the
     /// mutex of the port held, when a call comes or goes.
-    senders: RwLock<HashMap<IpAddr, mpsc::Sender<io::Result<T>>>>,
+    senders: RwLock<HashMap<IpAddr, (Queue<T>, Gate)>>,
     /// Places in `pending` that a lane reserved and has not filled yet.
     parks_reserved: AtomicUsize,
     /// The length of `pending`, which the code that changes it sets with the
@@ -336,7 +355,7 @@ impl<T> PortState<T> {
         for (i, sub) in self.subs.iter().enumerate() {
             for host in &sub.hosts {
                 self.by_host.insert(*host, i);
-                senders.insert(*host, sub.tx.clone());
+                senders.insert(*host, (sub.tx.clone(), Arc::clone(&sub.open)));
             }
         }
         // The old map is dropped after the write lock is let go.
@@ -357,6 +376,8 @@ struct Port<T> {
     grace: Duration,
     /// A port that the transport chose, which closes with its last call.
     ephemeral: bool,
+    /// Ends a session that the port cannot park any more.
+    reset: fn(T),
     state: Mutex<PortState<T>>,
     /// What the lanes read without the mutex.
     lanes: LaneView<T>,
@@ -412,26 +433,29 @@ impl<T> Port<T> {
             let mut rest = VecDeque::with_capacity(state.pending.len());
             for (at, host, item) in std::mem::take(&mut state.pending) {
                 if hosts.contains(&host) {
-                    match tx.try_send(Ok(item)) {
+                    match tx.try_send((at, host, item)) {
                         Ok(()) => {
                             if let Some(stats) = &self.stats {
                                 stats.routed.fetch_add(1, Ordering::Relaxed);
                             }
-                            continue;
                         }
                         Err(e) => {
-                            if let Ok(item) = e.into_inner() {
-                                rest.push_back((at, host, item));
-                            }
-                            continue;
+                            let (at, _, item) = e.into_inner();
+                            rest.push_back((at, host, item));
                         }
                     }
+                    continue;
                 }
                 rest.push_back((at, host, item));
             }
             self.lanes.pending_len.store(rest.len(), Ordering::Relaxed);
             state.pending = rest;
-            state.subs.push(Sub { id, hosts, tx });
+            state.subs.push(Sub {
+                id,
+                hosts,
+                tx,
+                open: Arc::new(RwLock::new(true)),
+            });
             state.reindex(&self.lanes);
         }
         Ok(Subscription {
@@ -464,7 +488,7 @@ impl<T> Port<T> {
                 .store(state.pending.len(), Ordering::Relaxed);
             return Ok(());
         };
-        match sub.tx.try_send(Ok(item)) {
+        match sub.tx.try_send((Instant::now(), host, item)) {
             Ok(()) => {
                 if let Some(stats) = &self.stats {
                     stats.routed.fetch_add(1, Ordering::Relaxed);
@@ -472,13 +496,12 @@ impl<T> Port<T> {
                 }
                 Ok(())
             }
-            // A refused send holds the `Ok` that was sent.
             Err(e) => {
                 if let Some(stats) = &self.stats {
                     stats.reset_queue_full.fetch_add(1, Ordering::Relaxed);
                     stats.depth(sub.tx.max_capacity() - sub.tx.capacity());
                 }
-                e.into_inner().map_or(Ok(()), Err)
+                Err(e.into_inner().2)
             }
         }
     }
@@ -539,14 +562,14 @@ impl<T> Port<T> {
     /// delivery, and never while a session is dropped.
     fn reserve(&self, host: IpAddr) -> Slot<T> {
         let sender = read(&self.lanes.senders).get(&host).cloned();
-        if let Some(tx) = sender {
+        if let Some((tx, open)) = sender {
             let depth = tx.max_capacity() - tx.capacity() + 1;
             match tx.try_reserve_owned() {
                 Ok(permit) => {
                     if let Some(stats) = &self.stats {
                         stats.depth(depth);
                     }
-                    return Slot::Call(permit);
+                    return Slot::Call(permit, open);
                 }
                 // The session stays in the accept queue of its lane, which is
                 // the difference from the reset of the hub.
@@ -573,11 +596,20 @@ impl<T> Port<T> {
     /// Hands the session to the room that [`Port::reserve`] kept. It runs on
     /// the lane thread with no lock of a stack held.
     fn deliver(&self, host: IpAddr, slot: Slot<T>, item: T) {
+        let at = Instant::now();
         match slot {
-            Slot::Call(permit) => {
-                drop(permit.send(Ok(item)));
-                if let Some(stats) = &self.stats {
-                    stats.routed.fetch_add(1, Ordering::Relaxed);
+            Slot::Call(permit, open) => {
+                let open = read(&open);
+                if *open {
+                    drop(permit.send((at, host, item)));
+                    if let Some(stats) = &self.stats {
+                        stats.routed.fetch_add(1, Ordering::Relaxed);
+                    }
+                } else {
+                    // The call was dropped after the lane got its room.
+                    drop(open);
+                    drop(permit);
+                    self.hold(at, host, item);
                 }
             }
             Slot::Park => self.park(host, item),
@@ -586,59 +618,89 @@ impl<T> Port<T> {
         }
     }
 
-    /// Parks a session that no call held when the lane asked. A call may hold
-    /// its host by now, and takes it then; a session that its queue cannot take
-    /// is parked too, and is reset after the grace.
+    /// Parks a session into the place that [`Port::reserve`] kept for it.
     fn park(&self, host: IpAddr, item: T) {
-        let leftover = {
-            let mut state = lock(&self.state);
-            // One place less, never below zero; a loop of compare and
-            // exchange builds on every toolchain.
-            let reserved = &self.lanes.parks_reserved;
-            let mut now = reserved.load(Ordering::Acquire);
-            while now > 0 {
-                match reserved.compare_exchange(now, now - 1, Ordering::AcqRel, Ordering::Acquire) {
-                    Ok(_) => break,
-                    Err(seen) => now = seen,
-                }
+        // One place less, never below zero; a loop of compare and exchange
+        // builds on every toolchain.
+        let reserved = &self.lanes.parks_reserved;
+        let mut now = reserved.load(Ordering::Acquire);
+        while now > 0 {
+            match reserved.compare_exchange(now, now - 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(seen) => now = seen,
             }
+        }
+        self.hold(Instant::now(), host, item);
+    }
+
+    /// Takes a session that no call held when the lane asked. A call may hold
+    /// its host by now, and takes it then; a session that its queue cannot take
+    /// is parked, and is reset after the grace.
+    fn hold(&self, at: Instant, host: IpAddr, item: T) {
+        let (ended, refused) = {
+            let mut state = lock(&self.state);
             let mut item = Some(item);
             if let Some(sub) = state.sub_of(host) {
                 if let Some(i) = item.take() {
-                    match sub.tx.try_send(Ok(i)) {
+                    match sub.tx.try_send((at, host, i)) {
                         Ok(()) => {
                             if let Some(stats) = &self.stats {
                                 stats.routed.fetch_add(1, Ordering::Relaxed);
                             }
                         }
-                        // A refused send holds the `Ok` that was sent.
-                        Err(e) => item = e.into_inner().ok(),
+                        Err(e) => item = Some(e.into_inner().2),
                     }
                 }
             }
             match item {
-                Some(i) if state.dead => Some(i),
-                Some(i) => {
-                    state.pending.push_back((Instant::now(), host, i));
-                    self.lanes
-                        .pending_len
-                        .store(state.pending.len(), Ordering::Relaxed);
-                    None
-                }
-                None => None,
+                Some(i) if state.dead => (Some(i), None),
+                Some(i) => (None, self.insert_parked(&mut state, at, host, i)),
+                None => (None, None),
             }
         };
-        // A session of a port that ended is dropped with no lock held.
-        drop(leftover);
+        // Sessions are dropped with no lock of the port held.
+        drop(ended);
+        if let Some(lost) = refused {
+            (self.reset)(lost);
+        }
         // The task of the hub arms the timer of the grace.
         self.parked.notify_one();
+    }
+
+    /// Puts a session into the park at the place of its arrival time. When the
+    /// park then holds more than `PENDING_MAX`, with the reserved places, the
+    /// session that arrived last is returned to be reset.
+    fn insert_parked(
+        &self,
+        state: &mut PortState<T>,
+        at: Instant,
+        host: IpAddr,
+        item: T,
+    ) -> Option<T> {
+        let place = state.pending.partition_point(|(t, _, _)| *t <= at);
+        state.pending.insert(place, (at, host, item));
+        let room = PENDING_MAX.saturating_sub(self.lanes.parks_reserved.load(Ordering::Acquire));
+        let over = if state.pending.len() > room {
+            state.pending.pop_back()
+        } else {
+            None
+        };
+        self.lanes
+            .pending_len
+            .store(state.pending.len(), Ordering::Release);
+        if over.is_some() {
+            if let Some(stats) = &self.stats {
+                stats.reset_no_call.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        over.map(|(_, _, item)| item)
     }
 }
 
 /// Room that [`Port::reserve`] kept for one session.
 enum Slot<T> {
     /// Room in the queue of the call that holds the host.
-    Call(mpsc::OwnedPermit<io::Result<T>>),
+    Call(mpsc::OwnedPermit<(Instant, IpAddr, T)>, Gate),
     /// A place in the park of sessions that no call holds yet.
     Park,
     /// The queue of the call that holds the host is full: the session waits
@@ -654,32 +716,48 @@ struct Subscription<T> {
     port: Arc<Port<T>>,
     id: u64,
     addresses: Vec<SocketAddr>,
-    rx: mpsc::Receiver<io::Result<T>>,
+    rx: mpsc::Receiver<(Instant, IpAddr, T)>,
 }
 
 impl<T> Subscription<T> {
     async fn recv(&mut self) -> io::Result<T> {
-        self.rx.recv().await.unwrap_or_else(|| {
-            Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "the datapath listener ended",
-            ))
-        })
+        self.rx
+            .recv()
+            .await
+            .map(|(_, _, item)| item)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "the datapath listener ended"))
     }
 }
 
 impl<T> Drop for Subscription<T> {
     fn drop(&mut self) {
-        let last = {
+        let (last, refused) = {
             let mut state = lock(&self.port.state);
-            state.subs.retain(|s| s.id != self.id);
+            let gone = state.subs.iter().position(|s| s.id == self.id);
+            let gone = gone.map(|i| state.subs.remove(i));
             state.reindex(&self.port.lanes);
             let last = self.port.ephemeral && state.subs.is_empty() && !state.dead;
             if last {
                 state.dead = true;
             }
-            last
+            // Park what is queued (bug #807). The gate closes first, which
+            // waits for the lanes that are sending, and the mutex of the port
+            // keeps the next call out until the sessions are parked.
+            let mut refused = Vec::new();
+            if let Some(gone) = gone {
+                *write(&gone.open) = false;
+                if !state.dead && !self.port.grace.is_zero() {
+                    while let Ok((at, host, item)) = self.rx.try_recv() {
+                        refused.extend(self.port.insert_parked(&mut state, at, host, item));
+                    }
+                }
+            }
+            (last, refused)
         };
+        for lost in refused {
+            (self.port.reset)(lost);
+        }
+        self.port.parked.notify_one();
         if last {
             if let Some(registry) = self.port.registry.upgrade() {
                 let mut ports = lock(&registry.ports);
@@ -1127,6 +1205,7 @@ impl DatapathTransport {
             PENDING_GRACE,
             &self.inner.tcp,
             Some(Arc::clone(&self.inner.stats)),
+            |mut lost: StreamSession| lost.abort(),
         );
         // The lanes offer their sessions to the port: no accept task runs
         // (TRN-46).
@@ -1163,7 +1242,14 @@ impl DatapathTransport {
         }
         let datapath = self.datapath()?;
         let listener = datapath.listen_udp(number).map_err(to_io)?;
-        let port = self.new_port(number, ephemeral, Duration::ZERO, &self.inner.udp, None);
+        let port = self.new_port(
+            number,
+            ephemeral,
+            Duration::ZERO,
+            &self.inner.udp,
+            None,
+            drop,
+        );
         self.inner
             .handle
             .spawn(serve_udp(listener, Arc::clone(&port)));
@@ -1178,11 +1264,13 @@ impl DatapathTransport {
         grace: Duration,
         registry: &Arc<Registry<T>>,
         stats: Option<Arc<HubStats>>,
+        reset: fn(T),
     ) -> Arc<Port<T>> {
         Arc::new(Port {
             number,
             grace,
             ephemeral,
+            reset,
             state: Mutex::new(PortState::default()),
             lanes: LaneView::default(),
             close: Notify::new(),
@@ -1337,6 +1425,7 @@ mod tests {
             number: 80,
             grace: PENDING_GRACE,
             ephemeral,
+            reset: drop,
             state: Mutex::new(PortState::default()),
             lanes: LaneView::default(),
             close: Notify::new(),
@@ -1356,8 +1445,8 @@ mod tests {
         let mut b = port.subscribe(&ids, &[addr(3, 80)]).unwrap();
         assert!(port.route(addr(2, 80).ip(), 7).is_ok());
         assert!(port.route(addr(3, 80).ip(), 8).is_ok());
-        assert_eq!(a.rx.try_recv().unwrap().unwrap(), 7);
-        assert_eq!(b.rx.try_recv().unwrap().unwrap(), 8);
+        assert_eq!(a.rx.try_recv().unwrap().2, 7);
+        assert_eq!(b.rx.try_recv().unwrap().2, 8);
         assert!(a.rx.try_recv().is_err());
         // A host that no call holds is kept for the grace, not refused.
         assert!(port.route(addr(9, 80).ip(), 9).is_ok());
@@ -1375,7 +1464,7 @@ mod tests {
         let mut a = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
         // All 33 arrive in order; the session of another host stays parked.
         for i in 0..33 {
-            assert_eq!(a.rx.try_recv().unwrap().unwrap(), i);
+            assert_eq!(a.rx.try_recv().unwrap().2, i);
         }
         assert!(a.rx.try_recv().is_err());
         assert_eq!(lock(&port.state).pending.len(), 1);
@@ -1401,6 +1490,7 @@ mod tests {
             number: 80,
             grace: Duration::ZERO,
             ephemeral: false,
+            reset: drop,
             state: Mutex::new(PortState::default()),
             lanes: LaneView::default(),
             close: Notify::new(),
@@ -1679,12 +1769,12 @@ mod tests {
         assert!(!lane_offers(&port, host, 1024));
         assert_eq!(figures(&stats), (1024, 0, 0, 1024));
         // The call takes one: the lane's next offer is taken.
-        assert_eq!(a.rx.try_recv().unwrap().unwrap(), 0);
+        assert_eq!(a.rx.try_recv().unwrap().2, 0);
         assert!(lane_offers(&port, host, 1024));
         assert_eq!(figures(&stats), (1025, 0, 0, 1024));
         // All of them arrive, in the order that they were delivered.
         for i in 1..=1024 {
-            assert_eq!(a.rx.try_recv().unwrap().unwrap(), i);
+            assert_eq!(a.rx.try_recv().unwrap().2, i);
         }
         assert!(a.rx.try_recv().is_err());
         // The deepest queue is a figure of the second: taken, it starts again.
@@ -1709,7 +1799,7 @@ mod tests {
         }
         assert!(!lane_offers(&port, addr(1, 80).ip(), 9));
         assert!(lane_offers(&port, addr(2, 80).ip(), 7));
-        assert_eq!(fast.rx.try_recv().unwrap().unwrap(), 7);
+        assert_eq!(fast.rx.try_recv().unwrap().2, 7);
     }
 
     /// A session that no call holds is parked by the lane, as before (bug
@@ -1727,13 +1817,9 @@ mod tests {
         assert_eq!(lock(&port.state).pending.len(), 1);
         assert_eq!(port.lanes.parks_reserved.load(Ordering::Relaxed), 1);
         let mut a = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
-        assert_eq!(a.rx.try_recv().unwrap().unwrap(), 1);
+        assert_eq!(a.rx.try_recv().unwrap().2, 1);
         port.deliver(host, reserved, 2);
-        assert_eq!(
-            a.rx.try_recv().unwrap().unwrap(),
-            2,
-            "the call holds it now"
-        );
+        assert_eq!(a.rx.try_recv().unwrap().2, 2, "the call holds it now");
         assert_eq!(port.lanes.parks_reserved.load(Ordering::Relaxed), 0);
         assert_eq!(figures(&stats), (2, 0, 0, 0));
     }
@@ -1753,6 +1839,7 @@ mod tests {
             number: 80,
             grace: Duration::ZERO,
             ephemeral: false,
+            reset: drop,
             state: Mutex::new(PortState::default()),
             lanes: LaneView::default(),
             close: Notify::new(),
@@ -1799,16 +1886,16 @@ mod tests {
             .map(|s| s.expect("the reserve finished while the locks were held"))
             .collect();
         assert_eq!(
-            slots.iter().filter(|s| matches!(s, Slot::Call(_))).count(),
+            slots.iter().filter(|s| matches!(s, Slot::Call(..))).count(),
             1
         );
         assert_eq!(slots.iter().filter(|s| matches!(s, Slot::Park)).count(), 1);
         for slot in slots {
-            if let Slot::Call(permit) = slot {
-                drop(permit.send(Ok(5)));
+            if let Slot::Call(permit, _) = slot {
+                drop(permit.send((Instant::now(), addr(1, 80).ip(), 5)));
             }
         }
-        assert_eq!(call.rx.try_recv().unwrap().unwrap(), 5);
+        assert_eq!(call.rx.try_recv().unwrap().2, 5);
     }
 
     #[test]
@@ -1820,7 +1907,7 @@ mod tests {
         drop(a);
         // The index of b moved from 1 to 0.
         assert!(lane_offers(&port, addr(3, 80).ip(), 3));
-        assert_eq!(b.rx.try_recv().unwrap().unwrap(), 3);
+        assert_eq!(b.rx.try_recv().unwrap().2, 3);
         assert!(matches!(port.reserve(addr(1, 80).ip()), Slot::Park));
     }
 
@@ -1921,5 +2008,86 @@ mod tests {
         }
         assert!(busy() > Duration::ZERO);
         hub.stop();
+    }
+
+    // ---- Bug #807: a call that is dropped with sessions in its queue ----
+
+    fn parked(port: &Port<u32>) -> Vec<(Instant, IpAddr, u32)> {
+        lock(&port.state).pending.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_dropped_call_parks_what_is_queued_in_order_with_the_time_of_arrival() {
+        let (_registry, port, stats) = port_with_stats(false, true);
+        let ids = AtomicU64::new(0);
+        let (one, two) = (addr(1, 80).ip(), addr(2, 80).ip());
+        let call = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        assert!(lane_offers(&port, one, 1));
+        // A session of another host, which no call holds, arrives between.
+        assert!(lane_offers(&port, two, 2));
+        assert!(lane_offers(&port, one, 3));
+        let before = Instant::now();
+        drop(call);
+        let held = parked(&port);
+        assert_eq!(held.iter().map(|p| p.2).collect::<Vec<_>>(), [1, 2, 3]);
+        assert!(held.iter().all(|p| p.0 <= before), "the grace runs on");
+        assert_eq!(port.lanes.pending_len.load(Ordering::Relaxed), 3);
+        assert_eq!(figures(&stats).0, 2, "the two that the call held");
+        // The grace of the first counts from its arrival, not from the drop.
+        let (expired, _) = port.expire(held[0].0 + PENDING_GRACE);
+        assert_eq!(expired, [1]);
+        let mut next = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        assert_eq!(next.rx.try_recv().unwrap().2, 3);
+        assert_eq!(figures(&stats).0, 3, "a session given again counts again");
+    }
+
+    #[test]
+    fn a_lane_that_got_room_before_the_call_was_dropped_parks_the_session() {
+        let (_registry, port) = port(false);
+        let ids = AtomicU64::new(0);
+        let host = addr(1, 80).ip();
+        let call = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        let room = port.reserve(host);
+        assert!(matches!(room, Slot::Call(..)));
+        drop(call);
+        port.deliver(host, room, 7);
+        assert_eq!(parked(&port).iter().map(|p| p.2).collect::<Vec<_>>(), [7]);
+        let mut next = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        assert_eq!(next.rx.try_recv().unwrap().2, 7);
+    }
+
+    #[test]
+    fn a_dropped_call_parks_no_more_than_the_park_holds() {
+        let (_registry, port, stats) = port_with_stats(false, true);
+        let ids = AtomicU64::new(0);
+        let host = addr(1, 80).ip();
+        let call = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        for i in 0..PENDING_MAX + 3 {
+            assert!(lane_offers(&port, host, u32::try_from(i).unwrap()));
+        }
+        // A place that a lane reserved counts against the park.
+        let other = port.reserve(addr(2, 80).ip());
+        assert!(matches!(other, Slot::Park));
+        drop(call);
+        let held = parked(&port);
+        assert_eq!(held.len(), PENDING_MAX - 1);
+        // The ones that arrived last are reset.
+        assert_eq!(
+            held.last().unwrap().2,
+            u32::try_from(PENDING_MAX - 2).unwrap()
+        );
+        assert_eq!(figures(&stats).2, 4);
+        port.deliver(addr(2, 80).ip(), other, 999);
+        assert_eq!(parked(&port).len(), PENDING_MAX);
+    }
+
+    #[test]
+    fn a_port_that_closes_with_its_last_call_parks_nothing() {
+        let (_registry, port) = port(true);
+        let ids = AtomicU64::new(0);
+        let call = port.subscribe(&ids, &[addr(1, 80)]).unwrap();
+        assert!(lane_offers(&port, addr(1, 80).ip(), 1));
+        drop(call);
+        assert!(parked(&port).is_empty());
     }
 }

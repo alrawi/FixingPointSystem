@@ -220,6 +220,85 @@ async fn a_hundred_flows_that_dial_before_their_call_all_complete() {
     r.transport.shutdown();
 }
 
+/// Bug #807: the data ports of an instance drop their listener when no
+/// instance waits, and the lane may have queued more sessions for it by then.
+/// The next call for the host gets them.
+#[tokio::test(flavor = "current_thread")]
+async fn a_session_that_is_queued_for_a_dropped_call_goes_to_the_next_call() {
+    let r = rig();
+    let t = &r.transport;
+    let at_server = at(r.servers[0], 8082);
+    let mut first = t.listen(&[at_server]).expect("listen");
+    let one = within("first connect", t.connect(r.clients[0], at_server))
+        .await
+        .expect("connect");
+    let two = within("second connect", t.connect(r.clients[1], at_server))
+        .await
+        .expect("connect");
+    // Both are in the queue of the call before it takes one.
+    within("both to arrive", async {
+        while t.take_hub_figures().routed < 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    let taken = within("first accept", first.accept())
+        .await
+        .expect("accept");
+    assert_eq!(taken.peer_addr(), one.local_addr());
+    drop(first);
+    let mut next = t.listen(&[at_server]).expect("listen again");
+    let left = within("second accept", next.accept())
+        .await
+        .expect("accept");
+    assert_eq!(left.peer_addr(), two.local_addr());
+    let (mut two, mut left) = (two, left);
+    two.write_all(b"ping").await.expect("write");
+    let mut buf = [0u8; 4];
+    within("read", left.read_exact(&mut buf))
+        .await
+        .expect("read");
+    assert_eq!(&buf, b"ping");
+    r.transport.shutdown();
+}
+
+/// What the kernel backend does with the same two calls, which the runs of
+/// Linux show and this crate does not change (bug #807): a connection that
+/// waits in the backlog of a listener is reset when the listener closes, and
+/// the next listener does not get it. It pins a loss that bug #914 removes;
+/// that fix inverts this test. The pick of a free port (bind, release, listen)
+/// can race with another process.
+#[tokio::test(flavor = "current_thread")]
+async fn the_kernel_resets_a_connection_in_the_backlog_of_a_closed_listener() {
+    let t = fps_runtime::KernelTransport::default();
+    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    // A port that is free now; the listener below takes it by number.
+    let port = std::net::TcpListener::bind((loopback, 0))
+        .expect("a free port")
+        .local_addr()
+        .expect("an address");
+    let mut first = t.listen(&[port]).expect("listen");
+    let mut one = std::net::TcpStream::connect(port).expect("connect");
+    let mut two = std::net::TcpStream::connect(port).expect("connect");
+    let taken = within("first accept", first.accept())
+        .await
+        .expect("accept");
+    assert_eq!(taken.peer_addr(), Some(one.local_addr().expect("address")));
+    drop(first);
+    let mut next = t.listen(&[port]).expect("listen again");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), next.accept())
+            .await
+            .is_err(),
+        "the second connection is gone"
+    );
+    two.set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let e = std::io::Read::read(&mut two, &mut [0u8; 1]).expect_err("a reset");
+    assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+    std::io::Write::write_all(&mut one, b"x").expect("the taken one is open");
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_session_for_a_host_that_nobody_listens_for_is_reset() {
     let r = rig();
