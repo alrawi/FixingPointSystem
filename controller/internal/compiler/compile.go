@@ -288,9 +288,16 @@ func compile(req Request) ([]Plan, error) {
 		}
 		agentIndex++
 		for i, e := range c.mix {
-			if hasRate[a][i] || runsServers(cfg, e, a, onAgent) {
-				p.Mix = append(p.Mix, e)
+			if !hasRate[a][i] && !runsServers(cfg, e, a, onAgent) {
+				continue
 			}
+			// An agent that keeps the entry only for its servers may hold no
+			// slice of the client pool, and a plan must not name a pool that
+			// it does not list (bug #888). e is a copy of the shared entry.
+			if !holdsPool(cfg, e.ClientPool, a, onAgent) {
+				e.ClientPool = ""
+			}
+			p.Mix = append(p.Mix, e)
 		}
 		for i, pool := range c.pools {
 			if !onAgent[i][a] {
@@ -335,6 +342,17 @@ func runsServers(cfg Config, e MixEntry, a int, onAgent [][]bool) bool {
 		}
 	}
 	return true
+}
+
+// holdsPool reports whether agent a holds a slice of the named host pool. An
+// empty or unknown name is no pool.
+func holdsPool(cfg Config, name string, a int, onAgent [][]bool) bool {
+	for i, hp := range cfg.Network.HostPools {
+		if hp.Name == name {
+			return onAgent[i][a]
+		}
+	}
+	return false
 }
 
 // chooseSeed returns the seed of the run. It takes the configuration first,

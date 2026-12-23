@@ -33,7 +33,6 @@
       "id": "web_get",
       "scenario": "http1/web_get",
       "weight": 0.25,
-      "clientPool": "lab",
       "serverPool": "web"
     },
     {
