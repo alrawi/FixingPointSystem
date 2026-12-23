@@ -31,6 +31,10 @@ pub struct WorkerExit {
     pub pinned: Option<bool>,
     /// The final snapshot of the worker shard.
     pub sessions: Snapshot,
+    /// For a client worker with a concurrency objective, how many of its passes
+    /// hit the bound of the starts of one pass with sessions still due (bug
+    /// #867). `None` for a server worker and for a rate objective.
+    pub bounded_passes: Option<u64>,
 }
 
 /// The result of a run, which [`RuntimeHandle::join`] returns.

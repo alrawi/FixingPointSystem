@@ -190,6 +190,12 @@ At the concurrency cap the default policy `CapPolicy::Defer` holds an arrival un
 
 A concurrency objective starts a session whenever the open sessions fall below the target, which is the floor of the steady target times the current fraction, bounded by the cap. Such a start carries the drain time as its scheduled time. `next_due` returns the first time at which the target exceeds the open sessions, or `None` while the target is met.
 
+A closed loop that is behind its target, after a step or at the end of a ramp that the client did not follow, owes every missing session at once. The TCP client loop of `fps-runtime` takes at most 1,024 of them in one pass (`CLOSED_LOOP_BATCH`), calls `yield_now`, and takes the next ones (bug #867). The missing sessions stay due, so nothing is forgiven and the pace does not follow the peer. A rate objective has no bound, and the UDP client loop of `fps-agent` has none either.
+
+One yield is one turn of the `LocalSet` of the worker, which polls at most 61 tasks (tokio 1.54). So the starts still run ahead of the polls while a worker is behind: in the step to 20,000 of the test on the in memory transport, about 1,100 sessions had been polled when the last one started. An open session whose I/O wakes it from outside the worker is polled among these, ahead of its place behind the new sessions. The bound therefore does not keep backlogs from filling when a plan asks for far more connects than the peer takes, and why first replies were read late in the concurrency run of 2026-12-21 is not measured.
+
+Each TCP client worker with a concurrency objective counts the passes that hit the bound with sessions still due (`WorkerExit::bounded_passes`) and logs the count when its loop ends. `fps-agent run` writes their sum as `fps-agent: closed loop bounded passes N` on its standard error. A client that keeps up with its ramp shows 0: a pass is bounded only when 1,024 sessions of one worker are due at once.
+
 ### Run time rate adjustment
 
 ENG-13 lets the agent change the rate of a running schedule without restarting a worker. `Schedule::rate_handle()` returns a `RateHandle`, a clone of one atomic cell that holds the target as the bits of an `f64`. Any thread may call `set`, and the worker loads the cell at every `drain`, which is its scheduling tick. The worker takes no lock, and a single atomic word cannot tear. A handle keeps the kind of its objective, so a rate handle refuses a concurrency target and the reverse with `KindMismatch`, and `set` refuses a rate that is negative or not finite with `InvalidRate`.

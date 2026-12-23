@@ -257,7 +257,11 @@ fn a_client_and_a_server_worker_run_a_scenario_over_a_fake_transport() {
     let server = servers.join();
 
     for (id, r) in client.workers.iter().chain(&server.workers) {
-        assert!(r.is_ok(), "worker {id}: {r:?}");
+        // Neither a server nor a rate objective counts bounded passes.
+        assert!(
+            matches!(r, Ok(exit) if exit.bounded_passes.is_none()),
+            "worker {id}: {r:?}"
+        );
     }
     let c = client.collector.total(Side::Client).unwrap();
     let s = server.collector.total(Side::Server).unwrap();

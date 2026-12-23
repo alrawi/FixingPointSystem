@@ -12,7 +12,7 @@ use fps_capture::CaptureCell;
 use fps_flow::program::Op;
 use fps_flow::template::Filler;
 use fps_interp::{session_rng, Session, SessionCtx, Side};
-use fps_sched::{RateHandle, Schedule};
+use fps_sched::{Clock, Objective, RateHandle, Schedule};
 use fps_stats::Shard;
 use tokio::sync::{watch, Notify};
 use tokio::task::LocalSet;
@@ -58,6 +58,12 @@ pub(crate) struct Ready {
 /// sessions sit at the cap, would otherwise never see a new target, and a
 /// worker that waits for a distant start would keep the old spacing.
 pub(crate) const RATE_POLL: Duration = Duration::from_millis(100);
+
+/// The most starts of one pass of a closed loop, a concurrency objective
+/// (bug #867). A closed loop that is behind its target takes this many, yields
+/// so that other tasks are polled, and takes the next ones. The missing
+/// sessions stay due, so nothing is forgiven. A rate objective has no bound.
+pub(crate) const CLOSED_LOOP_BATCH: usize = 1024;
 
 /// Returns when a client worker wakes next: at the due time of its schedule,
 /// but at most [`RATE_POLL`] after `now`.
@@ -287,6 +293,8 @@ impl Worker {
         let us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.metrics
             .ended(&mut self.shard.borrow_mut(), stats, &outcome, us);
+        #[cfg(test)]
+        tests::note_end(local_id);
         self.open.set(self.open.get().saturating_sub(1));
         self.closed.notify_one();
     }
@@ -377,10 +385,22 @@ async fn run_worker(start: WorkerStart) -> Result<WorkerExit, RuntimeError> {
         start.snapshot_interval,
     );
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut bounded_passes = None;
     let stop = match role {
         Role::Client(c) => match sched {
             Some(sched) => {
-                client_loop(&worker, *c, transport, sched, &mut control, &mut tick).await
+                let closed = matches!(c.schedule.objective, Objective::ConcurrentSessions(_));
+                let (stop, bounded) =
+                    client_loop(&worker, *c, transport, sched, &mut control, &mut tick).await;
+                if closed {
+                    tracing::info!(
+                        worker = id,
+                        bounded_passes = bounded,
+                        "closed loop passes that hit the bound of {CLOSED_LOOP_BATCH} starts"
+                    );
+                    bounded_passes = Some(bounded);
+                }
+                stop
             }
             None => Control::Run,
         },
@@ -425,6 +445,7 @@ async fn run_worker(start: WorkerStart) -> Result<WorkerExit, RuntimeError> {
         side: worker.side,
         pinned: None,
         sessions: shard.snapshot(),
+        bounded_passes,
     })
 }
 
@@ -496,8 +517,9 @@ fn bind(
     Ok(listening)
 }
 
-/// Starts sessions on the schedule until it ends or a stop arrives, and
-/// returns the stop, or [`Control::Run`] when the schedule ended.
+/// Starts sessions on the schedule until it ends or a stop arrives. Returns the
+/// stop, or [`Control::Run`] when the schedule ended, and the number of passes
+/// that hit [`CLOSED_LOOP_BATCH`] with sessions still due.
 async fn client_loop(
     worker: &Rc<Worker>,
     c: ClientConfig,
@@ -505,7 +527,13 @@ async fn client_loop(
     mut sched: Schedule,
     control: &mut watch::Receiver<Control>,
     tick: &mut tokio::time::Interval,
-) -> Control {
+) -> (Control, u64) {
+    // A handle keeps the kind of its objective, so the bound holds for the run.
+    let batch = match c.schedule.objective {
+        Objective::ConcurrentSessions(_) => CLOSED_LOOP_BATCH,
+        Objective::SessionsPerSecond(_) => usize::MAX,
+    };
+    let mut bounded = 0;
     let ctx = Rc::new(ClientCtx {
         transport,
         config: c,
@@ -514,10 +542,14 @@ async fn client_loop(
     loop {
         let state = *control.borrow_and_update();
         if state != Control::Run {
-            return state;
+            return (state, bounded);
         }
         let mut open = worker.open.get();
-        for start in sched.drain(&clock, open) {
+        let mut taken = 0;
+        for start in sched.drain(&clock, open).take(batch) {
+            #[cfg(test)]
+            tests::note_start();
+            taken += 1;
             open += 1;
             worker.open.set(open);
             let (w, ctx) = (Rc::clone(worker), Rc::clone(&ctx));
@@ -543,7 +575,25 @@ async fn client_loop(
             });
         }
         if sched.is_finished(&clock) && worker.open.get() == 0 {
-            return Control::Run;
+            return (Control::Run, bounded);
+        }
+        if taken == batch
+            && sched
+                .next_due(&clock, worker.open.get())
+                .is_some_and(|d| d <= clock.elapsed())
+        {
+            bounded += 1;
+            tokio::task::yield_now().await;
+            if control.has_changed().is_err() {
+                return (Control::Abort, bounded);
+            }
+            // The wait below is skipped, and the snapshot must not be.
+            tokio::select! {
+                biased;
+                _ = tick.tick() => worker.send_snapshot(false),
+                () = std::future::ready(()) => {}
+            }
+            continue;
         }
         let due = sched
             .next_due(&clock, worker.open.get())
@@ -555,7 +605,7 @@ async fn client_loop(
             biased;
             r = control.changed() => {
                 if r.is_err() {
-                    return Control::Abort;
+                    return (Control::Abort, bounded);
                 }
             }
             () = sleep_until(wake) => {}
@@ -675,7 +725,235 @@ fn error_chain(e: &dyn std::error::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::net::IpAddr;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    use fps_backend_kernel::ConnectConfig;
+    use fps_flow::Scenario;
+    use fps_hosts::{HostPool, HostSelector, PoolSpec, Selection};
+    use fps_io::memory::duplex;
+    use fps_sched::{LoadProfile, Phase, ScheduleConfig, Shape};
+    use fps_stats::metric;
+    use tokio::sync::mpsc;
+
     use super::*;
+    use crate::transport::{BoxFuture, DatagramListener, DatagramSession, StreamSession};
+    use crate::{Runtime, RuntimeConfig, SourceHosts};
+
+    thread_local! {
+        /// The starts that the client loop of this thread has released.
+        static STARTS: Cell<u64> = const { Cell::new(0) };
+        /// The value of `STARTS` when the first session of the first batch of
+        /// this thread ended.
+        static FIRST_END: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn note_start() {
+        STARTS.with(|s| s.set(s.get() + 1));
+    }
+
+    pub(super) fn note_end(local_id: u64) {
+        if local_id < CLOSED_LOOP_BATCH as u64 && FIRST_END.with(Cell::get).is_none() {
+            FIRST_END.with(|e| e.set(Some(STARTS.with(Cell::get))));
+        }
+    }
+
+    const SEED: u64 = 867;
+
+    /// A network in memory. The server gets the first `answered` connects.
+    /// The later ones are held open with no reply.
+    #[derive(Debug)]
+    struct MemoryNet {
+        answered: u64,
+        connects: AtomicU64,
+        listener: Mutex<Option<mpsc::UnboundedSender<StreamSession>>>,
+        held: Mutex<Vec<StreamSession>>,
+    }
+
+    impl NetTransport for MemoryNet {
+        fn connect(
+            &self,
+            source: IpAddr,
+            destination: SocketAddr,
+        ) -> BoxFuture<'_, io::Result<StreamSession>> {
+            Box::pin(async move {
+                let n = self.connects.fetch_add(1, Ordering::SeqCst);
+                let (client, server) = duplex(4096);
+                let from = SocketAddr::new(source, 40_000);
+                let server = StreamSession::new(server, Some(destination), Some(from));
+                if n < self.answered {
+                    let listener = self.listener.lock().unwrap().clone();
+                    listener
+                        .and_then(|l| l.send(server).ok())
+                        .ok_or(io::ErrorKind::ConnectionRefused)?;
+                } else {
+                    self.held.lock().unwrap().push(server);
+                }
+                Ok(StreamSession::new(client, Some(from), Some(destination)))
+            })
+        }
+
+        fn listen(&self, addresses: &[SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            *self.listener.lock().unwrap() = Some(tx);
+            Ok(Box::new(MemoryListener(rx, addresses.to_vec())))
+        }
+
+        fn connect_datagram(&self, _: IpAddr, _: SocketAddr) -> io::Result<DatagramSession> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+
+        fn listen_datagram(&self, _: &[SocketAddr]) -> io::Result<Box<dyn DatagramListener>> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    struct MemoryListener(mpsc::UnboundedReceiver<StreamSession>, Vec<SocketAddr>);
+
+    impl StreamListener for MemoryListener {
+        fn local_addrs(&self) -> Vec<SocketAddr> {
+            self.1.clone()
+        }
+
+        fn accept(&mut self) -> BoxFuture<'_, io::Result<StreamSession>> {
+            Box::pin(async move {
+                self.0
+                    .recv()
+                    .await
+                    .ok_or_else(|| io::ErrorKind::BrokenPipe.into())
+            })
+        }
+    }
+
+    /// Runs one client worker with a concurrency objective on this thread, and
+    /// aborts it once it has connected `level` times.
+    fn closed_loop(level: u32, phases: Vec<Phase>, answered: u64) -> WorkerExit {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/examples/modules/http1/scenarios/web_get.yaml");
+        let mut scenario = Scenario::load(&path).unwrap();
+        scenario.fold_constants().unwrap();
+        let flow = FlowRef::new(Arc::new(scenario), 0);
+        let net = Arc::new(MemoryNet {
+            answered,
+            connects: AtomicU64::new(0),
+            listener: Mutex::new(None),
+            held: Mutex::new(Vec::new()),
+        });
+        let transport = Some(Arc::clone(&net) as Arc<dyn NetTransport>);
+        let server: SocketAddr = "203.0.113.1:8080".parse().unwrap();
+        let servers = Runtime::start(RuntimeConfig::new(
+            SEED,
+            vec![WorkerConfig {
+                id: 1,
+                core: None,
+                transport: transport.clone(),
+                role: Role::Server(ServerConfig {
+                    flow: flow.clone(),
+                    listen: vec![server],
+                    config: Default::default(),
+                }),
+            }],
+        ))
+        .unwrap();
+        let hosts = HostPool::parse(&PoolSpec {
+            name: "clients",
+            ipv4: Some("198.51.100.0/24"),
+            count: 4,
+            ..PoolSpec::default()
+        })
+        .unwrap();
+        let selector =
+            HostSelector::new("clients", hosts.range(), Selection::RoundRobin, SEED, 0).unwrap();
+        let schedule = ScheduleConfig::new(
+            Objective::ConcurrentSessions(level),
+            LoadProfile::new(phases).unwrap(),
+            SEED,
+        );
+        let config = WorkerConfig {
+            id: 0,
+            core: None,
+            transport,
+            role: Role::Client(Box::new(ClientConfig {
+                flow,
+                schedule,
+                servers: vec![server.ip()],
+                port: Some(server.port()),
+                sources: SourceHosts {
+                    selector,
+                    pool: hosts,
+                    ipv6: false,
+                },
+                connect: ConnectConfig::default(),
+            })),
+        };
+        let (control_tx, control) = watch::channel(Control::Run);
+        let (snapshots, _snapshots_rx) = std::sync::mpsc::channel();
+        let (ready, _ready_rx) = std::sync::mpsc::channel();
+        let stopper = {
+            let net = Arc::clone(&net);
+            std::thread::spawn(move || {
+                let limit = std::time::Instant::now() + Duration::from_secs(30);
+                while net.connects.load(Ordering::SeqCst) < u64::from(level)
+                    && std::time::Instant::now() < limit
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                control_tx.send_replace(Control::Abort);
+                control_tx
+            })
+        };
+        let exit = run_thread(WorkerStart {
+            config,
+            seed: SEED,
+            snapshot_interval: Duration::from_secs(1),
+            control,
+            snapshots,
+            ready,
+            capture: CaptureCell::new(),
+            tls: None,
+        })
+        .unwrap();
+        let _ = stopper.join();
+        servers.abort();
+        let _ = servers.join();
+        exit
+    }
+
+    fn attempted(exit: &WorkerExit) -> u64 {
+        exit.sessions.counter_total(metric::SESSIONS_ATTEMPTED)
+    }
+
+    #[test]
+    fn a_session_of_the_first_batch_ends_before_the_last_start_of_a_step() {
+        let step = vec![Phase::new(
+            "steady",
+            Duration::from_secs(60),
+            Shape::Hold,
+            1.0,
+            1.0,
+        )];
+        let exit = closed_loop(20_000, step, CLOSED_LOOP_BATCH as u64);
+        let first_end = FIRST_END.with(Cell::get).expect("a session ended");
+        assert!(first_end < 20_000, "first end after start {first_end}");
+        assert!(attempted(&exit) >= 20_000, "{}", attempted(&exit));
+        assert!(exit.bounded_passes >= Some(19), "{:?}", exit.bounded_passes);
+    }
+
+    #[test]
+    fn a_client_that_keeps_up_with_its_ramp_never_hits_the_bound() {
+        // 2,000 starts a second, so a pass would need a stall of half a second
+        // to find a whole batch due.
+        let ramp = vec![
+            Phase::new("ramp_up", Duration::from_secs(2), Shape::Linear, 0.0, 1.0),
+            Phase::new("steady", Duration::from_secs(60), Shape::Hold, 1.0, 1.0),
+        ];
+        let exit = closed_loop(4_000, ramp, 0);
+        assert_eq!(attempted(&exit), 4_000);
+        assert_eq!(exit.bounded_passes, Some(0));
+    }
 
     #[test]
     fn a_wait_never_exceeds_the_poll_interval() {

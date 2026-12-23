@@ -228,13 +228,17 @@ impl SideRun {
         Ok(out)
     }
 
-    /// Waits for every worker and returns the final totals of `side`.
-    fn join(self, side: Side) -> Result<Snapshot, RunError> {
+    /// Waits for every worker and returns the final totals of `side`, and the
+    /// bounded passes of the closed loop workers (bug #867), if any ran.
+    fn join(self, side: Side) -> Result<(Snapshot, Option<u64>), RunError> {
         let mut out = Snapshot::aggregate();
+        let mut bounded = None;
         if let Some(t) = self.tcp {
             let RunReport { workers, collector } = t.join();
             for (_, r) in workers {
-                r?;
+                if let Some(n) = r?.bounded_passes {
+                    *bounded.get_or_insert(0) += n;
+                }
             }
             out.merge(&collector.total(side)?)?;
         }
@@ -245,7 +249,7 @@ impl SideRun {
             }
             out.merge(&collector.total(side)?)?;
         }
-        Ok(out)
+        Ok((out, bounded))
     }
 }
 
@@ -717,6 +721,9 @@ pub struct Finished {
     pub lanes: Vec<fps_datapath::LaneReport>,
     /// What the memory guard did, or `None` for a run without one.
     pub memory: Option<MemoryReport>,
+    /// The passes of the closed loop workers that hit the bound of the starts
+    /// of one pass (bug #867), or `None` when no TCP worker ran a closed loop.
+    pub bounded_passes: Option<u64>,
 }
 
 impl Active {
@@ -834,7 +841,7 @@ impl Active {
         let has_servers = !servers.is_empty();
         let client_total = clients.join(Side::Client);
         servers.stop(server_ramp_down);
-        let server_total = servers.join(Side::Server);
+        let server_total = servers.join(Side::Server).map(|(total, _)| total);
         // The workers ended, so no session is left on the datapath.
         let lanes = backend.map(StartedBackend::stop).unwrap_or_default();
         for (n, lane) in lanes.iter().enumerate() {
@@ -842,7 +849,7 @@ impl Active {
                 tracing::error!(lane = n, "a lane of the datapath panicked during the run");
             }
         }
-        let (client_total, server_total) = (client_total?, server_total?);
+        let ((client_total, bounded_passes), server_total) = (client_total?, server_total?);
         let shown = both_sides(&client_total, &server_total)?;
         Ok(Finished {
             shown,
@@ -853,6 +860,7 @@ impl Active {
             elapsed: start.elapsed(),
             lanes,
             memory: guard.map(|g| g.report()),
+            bounded_passes,
         })
     }
 
@@ -1107,6 +1115,9 @@ pub fn run_with_backend(
             s.stack.lock_wait_ns,
             s.stack.lock_wait_max_ns,
         )?;
+    }
+    if let Some(n) = finished.bounded_passes {
+        writeln!(log, "fps-agent: closed loop bounded passes {n}")?;
     }
     // A session that the guard refused is a failed session whatever the
     // criteria say, because the server side does not count it.
