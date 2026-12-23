@@ -297,7 +297,10 @@ fn a_capture_started_mid_run_holds_the_sampled_client_sessions() {
         conns.len(),
         "one tshark conversation per captured session"
     );
+    // Without the rule tshark picks a protocol from the random client port.
     let strict = [
+        "-d",
+        &decode,
         "-o",
         "ip.check_checksum:TRUE",
         "-o",

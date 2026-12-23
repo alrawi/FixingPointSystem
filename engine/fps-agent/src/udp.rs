@@ -1214,7 +1214,11 @@ mod tests {
     /// thread, and aborts it once it has connected `level` times. Returns its
     /// bounded passes.
     fn closed_loop(level: u32) -> Option<u64> {
-        let mut scenario = Scenario::parse(LOOKUP).unwrap();
+        // No session may end before the stop, which comes after 30 s at the
+        // latest: the closed loop would start another one in its place.
+        let patient = LOOKUP.replace("timeout_ms: 2000", "timeout_ms: 60000");
+        assert_ne!(patient, LOOKUP);
+        let mut scenario = Scenario::parse(&patient).unwrap();
         scenario.fold_constants().unwrap();
         let hosts = HostPool::parse(&PoolSpec {
             name: "clients",
