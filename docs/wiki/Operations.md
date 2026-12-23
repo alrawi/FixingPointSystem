@@ -114,11 +114,13 @@ The workflow `.github/workflows/release.yml` builds the versioned artifacts of a
 
 | File | Built as |
 |---|---|
-| `fps-agent-<version>-linux-x86_64` | `cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, stripped, and checked with `file` to be static |
+| `fps-agent-<version>-linux-x86_64` | `cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, stripped, checked with `file` to be static, and checked to start with jemalloc |
 | `fps-controller-<version>-linux-amd64` | `go build -trimpath -ldflags "-s -w -X main.version=<version>"` with `CGO_ENABLED=0`, checked to be static, and started with `-version`, which must print the stamped version |
 | `fps-module-<name>-<module version>.tar.gz` | One archive for each module under `modules/` that has a `manifest.yaml`, with the tree under `<name>/` and without build output. The module version comes from the manifest. The archive is reproducible for one commit |
 | `fixingpoint-<version>.tar.gz` and `fixingpoint-<version>-py3-none-any.whl` | `python -m build` in `sdk/python/`. The version is the one in `pyproject.toml`, and the job warns when it differs from the tag |
 | `SHA256SUMS` | `sha256sum` of every file above, checked with `sha256sum -c` before upload |
+
+The agent links jemalloc on x86_64 Linux (AGT-33), so every machine that builds it needs `make` and a C compiler, and for the static build `musl-gcc` (`musl-tools`). The `ubuntu-24.04` runners and the pinned `rust` image hold `make` already. Build from inside the checkout: `.cargo/config.toml` holds the settings of jemalloc.
 
 The release notes (`RELEASE_NOTES.md`) hold the sections of `contracts/CHANGELOG.md` that are newer than the previous `v*` tag (all of them for the first release, and the Unreleased section always), followed by the titles of the pull requests merged on the first parent history since that tag. The workflow runs no module signing. CTL-11 signs module archives in the registry when it publishes an index.
 

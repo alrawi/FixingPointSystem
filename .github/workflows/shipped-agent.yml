@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# The agent as release.yml, the image and the container build it: static, musl,
+# with jemalloc (AGT-33). Until 2026-12-23 every rate was measured on a glibc
+# build, and the shipped build completed 50 of 100,000 sessions a second with
+# nothing in CI to show it (#915). This job builds the shipped agent, checks that
+# it is static and that jemalloc runs with the settings of .cargo/config.toml, and
+# holds a session rate with it over AF_XDP on the veth pair of bench/qa06. The
+# rate is far below tier T1, because the runner has 4 shared vCPUs. It is no
+# result: the T1 stage of Gate 3 measures the tier on the reference host. The job
+# uses no secret, and no event text reaches a script.
+name: shipped-agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - engine/**
+      - modules/*/native/**
+      - contracts/**
+      - bench/qa06/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - tools/ci/apt-install.sh
+      - .github/workflows/shipped-agent.yml
+  pull_request:
+    paths:
+      - engine/**
+      - modules/*/native/**
+      - contracts/**
+      - bench/qa06/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - tools/ci/apt-install.sh
+      - .github/workflows/shipped-agent.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shipped-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rate:
+    name: The shipped agent holds a rate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: shipped-agent-musl
+      - name: Install musl-gcc and the tools of bench/qa06
+        run: tools/ci/apt-install.sh musl-tools iproute2 ethtool
+      - name: Build as release.yml does
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent
+      - name: The agent is static and allocates with jemalloc
+        run: |
+          set -euo pipefail
+          bin=target/x86_64-unknown-linux-musl/release/fps-agent
+          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          # The plan does not exist: the start line comes before the agent reads it.
+          "$bin" run --plan /nonexistent --modules /nonexistent 2> start.log || true
+          cat start.log
+          grep -Eq '^fps-agent: allocator jemalloc 5\..*, dirty decay 10000 ms, muzzy decay 0 ms$' start.log
+      - name: Hold a session rate over AF_XDP on a veth pair
+        run: |
+          sudo bench/qa06/run.sh "$RUNNER_TEMP/qa06" --smoke --backends af_xdp \
+            --benchmarks none --sustain-level 10000 --sustain 20 --max-extensions 0
+      - name: Show the summary
+        if: always()
+        run: sudo head -c 20000 "$RUNNER_TEMP/qa06/summary.md" || true

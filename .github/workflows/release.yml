@@ -110,6 +110,10 @@ jobs:
           file "$bin"
           file "$bin" | grep -Eq 'statically linked|static-pie linked'
           "$bin" capabilities > /dev/null
+          # The allocator of the shipped agent (AGT-33). The plan does not exist:
+          # the start line comes before the agent reads it.
+          "$bin" run --plan /nonexistent --modules /nonexistent 2> start.log || true
+          grep -E '^fps-agent: allocator jemalloc 5\..*, dirty decay 10000 ms, muzzy decay 0 ms$' start.log
           cp "$bin" "dist/fps-agent-${VERSION}-linux-x86_64"
       - uses: actions/upload-artifact@v4
         with:
