@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 71 work packages. Packages marked critical path gate the phase.
+This page lists 73 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -59,6 +59,7 @@ flowchart LR
   CON_37["CON-37<br/>The plan carries the place of the agent among the agents of its run"]
   CTL_56["CTL-56<br/>The compiler gives each agent of a run its index"]
   QA_16["QA-16<br/>The multi agent stage of Gate 3 proves that the agents do not send in step"]
+  QA_17["QA-17<br/>The T1 stage and the multi agent stage of Gate 3 run again on the shipped build"]
   TRN_17["TRN-17<br/>TCP stack bench harness with a kernel reference stack"]
   TRN_20["TRN-20<br/>smoltcp on the TCP stack bench harness"]
   TRN_18["TRN-18<br/>A minimal own TCP stack on the bench harness"]
@@ -68,6 +69,7 @@ flowchart LR
   TRN_39["TRN-39<br/>No frame is lost between the lanes under bulk load"]
   TRN_40["TRN-40<br/>AF_XDP bulk throughput on a virtio guest"]
   AGT_32["AGT-32<br/>The agent shows which thread falls behind and takes the lane and stack settings as flags"]
+  AGT_33["AGT-33<br/>The shipped agent uses jemalloc, and the benchmarks measure the shipped build"]
   TRN_41["TRN-41<br/>The AF_XDP session rate holds for 120 s and closes on the kernel backend"]
   TRN_42["TRN-42<br/>The lane sleep of PR 812 merges under the owner's p99 trade or returns"]
   TRN_44["TRN-44<br/>The lane timer slack of PR 812 lands on main as a measurement flag with default 0"]
@@ -201,6 +203,8 @@ flowchart LR
   CON_37 --> CTL_56
   CTL_56 --> QA_16
   QA_15 --> QA_16
+  AGT_33 --> QA_17
+  QA_16 --> QA_17
   TRN_17 --> TRN_20
   TRN_17 --> TRN_18
   TRN_11 --> TRN_19
@@ -215,6 +219,7 @@ flowchart LR
   TRN_39 --> TRN_40
   AGT_31 --> AGT_32
   TRN_39 --> AGT_32
+  AGT_32 --> AGT_33
   TRN_39 --> TRN_41
   AGT_31 --> TRN_41
   AGT_32 --> TRN_41
@@ -237,7 +242,7 @@ flowchart LR
   CON_32 --> CTL_53
   AGT_22 --> CTL_53
   classDef critical stroke-width:3px
-  class QA_07,QA_14,QA_15,QA_16 critical
+  class QA_07,QA_14,QA_15,QA_16,QA_17,AGT_33 critical
 ```
 
 ## Summary
@@ -292,6 +297,7 @@ flowchart LR
 | [CON-37](#con-37-the-plan-carries-the-place-of-the-agent-among-the-agents-of-its-run) | The plan carries the place of the agent among the agents of its run | S | CON-35 |  |
 | [CTL-56](#ctl-56-the-compiler-gives-each-agent-of-a-run-its-index) | The compiler gives each agent of a run its index | S | CON-37 |  |
 | [QA-16](#qa-16-the-multi-agent-stage-of-gate-3-proves-that-the-agents-do-not-send-in-step) | The multi agent stage of Gate 3 proves that the agents do not send in step | S | CTL-56, QA-15 | yes |
+| [QA-17](#qa-17-the-t1-stage-and-the-multi-agent-stage-of-gate-3-run-again-on-the-shipped-build) | The T1 stage and the multi agent stage of Gate 3 run again on the shipped build | S | AGT-33, QA-16 | yes |
 | [TRN-17](#trn-17-tcp-stack-bench-harness-with-a-kernel-reference-stack) | TCP stack bench harness with a kernel reference stack | M | TRN-01 |  |
 | [TRN-20](#trn-20-smoltcp-on-the-tcp-stack-bench-harness) | smoltcp on the TCP stack bench harness | S | TRN-17 |  |
 | [TRN-18](#trn-18-a-minimal-own-tcp-stack-on-the-bench-harness) | A minimal own TCP stack on the bench harness | M | TRN-17 |  |
@@ -301,6 +307,7 @@ flowchart LR
 | [TRN-39](#trn-39-no-frame-is-lost-between-the-lanes-under-bulk-load) | No frame is lost between the lanes under bulk load | M | TRN-38, AGT-31 |  |
 | [TRN-40](#trn-40-af_xdp-bulk-throughput-on-a-virtio-guest) | AF_XDP bulk throughput on a virtio guest | M | TRN-19, TRN-39 |  |
 | [AGT-32](#agt-32-the-agent-shows-which-thread-falls-behind-and-takes-the-lane-and-stack-settings-as-flags) | The agent shows which thread falls behind and takes the lane and stack settings as flags | S | AGT-31, TRN-39 |  |
+| [AGT-33](#agt-33-the-shipped-agent-uses-jemalloc-and-the-benchmarks-measure-the-shipped-build) | The shipped agent uses jemalloc, and the benchmarks measure the shipped build | M | AGT-32 | yes |
 | [TRN-41](#trn-41-the-af_xdp-session-rate-holds-for-120-s-and-closes-on-the-kernel-backend) | The AF_XDP session rate holds for 120 s and closes on the kernel backend | M | TRN-39, AGT-31, AGT-32 |  |
 | [TRN-42](#trn-42-the-lane-sleep-of-pr-812-merges-under-the-owners-p99-trade-or-returns) | The lane sleep of PR 812 merges under the owner's p99 trade or returns | S | TRN-41 |  |
 | [TRN-44](#trn-44-the-lane-timer-slack-of-pr-812-lands-on-main-as-a-measurement-flag-with-default-0) | The lane timer slack of PR 812 lands on main as a measurement flag with default 0 | S | TRN-42 |  |
@@ -468,7 +475,7 @@ Phase 3 · size M · workstream QA · critical path
 
 - **Depends on.** QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46, QA-14, QA-15
 - **Paths.** `tests/gates/gate3/`
-- **Owner action.** Done: the owner signed off Gate 3 on 2026-12-23 on the report of the run of record (tests/gates/gate3/results/2026-12-23-fps-qa06-record). On 2026-12-22 the owner named the reference host: fps-qa06, the KVM guest with 16 vCPUs on rtx4k-01, as it is. Its vCPUs are pinned and not reserved, so a run with more than 1% steal is void. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs.
+- **Owner action.** Done: the owner signed off Gate 3 on 2026-12-23 on the report of the run of record (tests/gates/gate3/results/2026-12-23-fps-qa06-record). On 2026-12-22 the owner named the reference host: fps-qa06, the KVM guest with 16 vCPUs on rtx4k-01, as it is. Its vCPUs are pinned and not reserved, so a run with more than 1% steal is void. Note of 2026-12-23: the T1 rows of that record are of a glibc build that does not ship; QA-17 runs them again. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs.
 
 Automate the v1 release criteria. The memory guard of bug #754 caps the held sessions by the available memory. Restated on 2026-12-22, as this entry promised for after bug #759: at the measured 15.7 KiB a session side (3,991,073 live sides, results trn46/guest-2026-12-21), 2,000,000 held sessions with both sides in one AF_XDP agent hold about 60 GiB, and the guard at its default admits them when about 69 GiB are available. fps-qa06 has about 122 GiB available. The vetting of 2026-12-22 set the order. QA-15 writes the report and the stages that run in CI and need no owner. This package adds the T1 stage and the small profile, and it runs the suite on the reference host, fps-qa06, which the owner named on 2026-12-22. A report that is not made as the acceptance says keeps saying NOT A GATE RESULT. The T1 stage is open since the session of QA-14 on 2026-12-22: AF_XDP held 2,000,000 sessions three of three when they open at 100,000 a second, so each of the three rows of tier T1 has evidence on fps-qa06, and none of it is a gate result. The stage adds no criterion. It reads each row as bench/qa06 reads it today, and the report lists these readings for the owner's sign-off.
 
@@ -560,6 +567,27 @@ Acceptance.
 - [ ] Unit tests on record files: the start offsets of run 51045238544 fail, independent ones pass, equal final counters fail. prove-failure.sh copies the starts of one agent over another, and the gate fails and names the check.
 - [ ] The report lists the warm up run and says that it is discarded. No row reads it, its result changes no verdict, and a gate profile without it fails the check that every run is accounted for. Unit tests cover the three.
 - [ ] The qa-gate3 workflow passes on the push to main. Then bug 875 closes.
+
+### QA-17 The T1 stage and the multi agent stage of Gate 3 run again on the shipped build
+
+Phase 3 · size S · workstream QA · critical path
+
+- **Depends on.** AGT-33, QA-16
+- **Paths.** `tests/gates/gate3/`
+- **Owner action.** The owner signs off Gate 3 again on the report of the new run, or keeps, changes or withdraws his sign-off of 2026-12-23. v1 is not tagged before that.
+
+The run of record of QA-07 measured tier T1 on the glibc build that t1.sh built, and the shipped agent, a static musl build, does not reach T1 (AGT-33). QA-07 met its own acceptance; what it asked for was the wrong build. This package repeats the stages that a build can change. It adds no exit criterion and no waiver.
+
+Deliverables.
+
+- A run of record of the T1 stage on fps-qa06 with the static musl build of main after AGT-33, made as QA-07 says, and a results directory whose report names the target and the allocator of the agent.
+- The multi agent stage of qa-gate3 with the static build in place of the debug build. The stages images and ui come from the workflow run of the same commit.
+- A note file in tests/gates/gate3/results/ and bench/qa06/results/, and a line in Benchmarks.md: the figures up to 2026-12-23 are of a glibc build and not of the build that ships.
+
+Acceptance.
+
+- [ ] Every row of T1 passes with the shipped build, three of three, by the rules of QA-07, and the four stages pass at one commit of main. The vetting agent recomputes the record.
+- [ ] The owner has the new report, and the wiki shows Gate 3 as he then answers.
 
 ## ENG Agent engine
 
@@ -1486,6 +1514,30 @@ Acceptance.
 - [ ] In the tests of transport.rs the 1,025th session for a call that takes none is counted as reset for a full queue with a deepest queue of 1,024, a session that no call takes is counted after the grace, and a task that blocks the hub thread for 50 ms shows a lag of at least 40 ms in that second.
 - [ ] Without a flag the datapath settings, the stack settings, and the lanes equal those of main, which a test compares, and each flag changes its one field.
 - [ ] On the guest fps-qa06 the coordinator runs session_rate at 90,000 for 120 s with the AF_XDP backend forced and no flag, and the lane CPU and the completed rate are within 2% of the runs of 2026-11-29 at f52d1fe2. A run of 60 s at 100,000 follows, and the package returns to the vetting agent with the figure that moves first there (the lag or the run queue wait of the hub, the run queue wait of the workers, or a lane counter).
+
+### AGT-33 The shipped agent uses jemalloc, and the benchmarks measure the shipped build
+
+Phase 3 · size M · workstream AGT · critical path
+
+- **Depends on.** AGT-32
+- **Paths.** `engine/fps-agent/`
+
+Every agent that ships (release.yml, the image, the container) is a static musl build. bench/qa06 and the T1 stage of Gate 3 measure a plain release build, which is glibc. On 2026-12-23 on fps-qa06, at 100,000 new sessions a second for 120 s, the shipped build completed about 50 a second and failed 98% of its sessions in three of three runs, and at 2,000,000 concurrent sessions it held 609,999 at its lowest. The glibc build and the static build with jemalloc completed all sessions and held all 2,000,000. That the allocator of musl is the cause is inferred from this, not measured directly. So the T1 rows of the run of record of Gate 3 hold for a build that no user gets. The glibc build has a fault of its own (bug #915): after an overload it keeps its memory and grows until the memory guard refuses sessions, 41 GiB at 140,000 and up to 108 GiB at 220,000, against 0.8 and 3.3 GiB with jemalloc. In steady runs jemalloc and glibc do not differ in rate, failures or CPU; the client p99 is 2 to 4% higher with jemalloc at 139,800 and not different at 100,000. The vetting of 2026-12-23 chose jemalloc over mimalloc, which has no measurement here, and over a trim of the heap, which musl does not have. bench/, tests/gates/gate3/ and image/ are outside workstream AGT; the coordinator owns those parts of the pull request, as in AGT-32.
+
+Deliverables.
+
+- tikv-jemallocator as the global allocator of the binary fps-agent on x86_64 Linux only. Other binaries, the library tests and aarch64 keep the system allocator, because jemalloc fixes the page size when it is built. The settings dirty_decay_ms 10000 and muzzy_decay_ms 0 are fixed at build time, and a line at the start names the allocator and the settings in force. deny.toml does not change.
+- bench/qa06 and the T1 stage of Gate 3 take the static musl build of release.yml as their default agent, and their records name the build target and the allocator. t1.sh refuses a build that is not the shipped target; bench/qa06 takes one only with --agent and says so in its summary. A CI job runs a short rate check on the static binary, so that a shipped build that falls far behind cannot pass unseen again.
+- The factor and the lengths of the overload step are options of bench/qa06, with the values of TRN-41 as defaults.
+- The build requirement (make and a C compiler) in image/build.sh and the documents.
+- The bytes per session side of the memory guard, measured again with the new binary; the constants change only if the new figure is above them.
+
+Acceptance.
+
+- [ ] On fps-qa06 with the shipped build, AF_XDP: 100,000 and 139,800 new sessions a second for 120 s, three runs each, with no failed session, no refusal and no SYN dropped, every second at 0.99 of the level or more, client p50 at most 5% and p99 at most 10% above the comparator, CPU a session at most 5% above it, and at most 0.5 GiB of growth. The kernel backend: three runs of 120 s at 100,000 with the same conditions. The comparator is the glibc build of main before this package, with the system allocator, in the same session.
+- [ ] 2,000,000 concurrent sessions held by the rule of QA-14, with at most 1.10 times the memory of the comparator. No step of the throughput ladder below 0.98 of the comparator.
+- [ ] The overload step of 3 times the level for 2 s: at most 5 GiB of resident memory afterwards at 140,000, and no second fall at 220,000 in three of three runs. One run of 1,800 s near the highest held rate with no fall and no growth.
+- [ ] Any miss of a figure returns the package to the vetting agent; no bound moves after the figures are read. The T1 stage of Gate 3 on the new build is QA-17.
 
 ### AGT-22 The agent selects and reports its backend
 

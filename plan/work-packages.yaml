@@ -2936,7 +2936,7 @@ work_packages:
     workstream: QA
     size: M
     critical: true
-    owner_action: "Done: the owner signed off Gate 3 on 2026-12-23 on the report of the run of record (tests/gates/gate3/results/2026-12-23-fps-qa06-record). On 2026-12-22 the owner named the reference host: fps-qa06, the KVM guest with 16 vCPUs on rtx4k-01, as it is. Its vCPUs are pinned and not reserved, so a run with more than 1% steal is void. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs."
+    owner_action: "Done: the owner signed off Gate 3 on 2026-12-23 on the report of the run of record (tests/gates/gate3/results/2026-12-23-fps-qa06-record). On 2026-12-22 the owner named the reference host: fps-qa06, the KVM guest with 16 vCPUs on rtx4k-01, as it is. Its vCPUs are pinned and not reserved, so a run with more than 1% steal is void. Note of 2026-12-23: the T1 rows of that record are of a glibc build that does not ship; QA-17 runs them again. On 2026-11-17 the owner kept the 16 vCPU tier and chose to find a larger host later, because fat-nuc has 8 vCPUs."
     depends_on: [QA-06, CTL-16, UI-07, IMG-03, TRN-31, HST-03, TRN-46, QA-14, QA-15]
     paths: [tests/gates/gate3/]
     summary: >-
@@ -3201,6 +3201,28 @@ work_packages:
       - The report lists the warm up run and says that it is discarded. No row reads it, its result changes no verdict, and a gate profile without it fails the check that every run is accounted for. Unit tests cover the three.
       - The qa-gate3 workflow passes on the push to main. Then bug 875 closes.
 
+  - id: QA-17
+    title: The T1 stage and the multi agent stage of Gate 3 run again on the shipped build
+    phase: 3
+    workstream: QA
+    size: S
+    critical: true
+    owner_action: "The owner signs off Gate 3 again on the report of the new run, or keeps, changes or withdraws his sign-off of 2026-12-23. v1 is not tagged before that."
+    depends_on: [AGT-33, QA-16]
+    paths: [tests/gates/gate3/]
+    summary: >-
+      The run of record of QA-07 measured tier T1 on the glibc build that t1.sh built, and the shipped agent, a
+      static musl build, does not reach T1 (AGT-33). QA-07 met its own acceptance; what it asked for was the
+      wrong build. This package repeats the stages that a build can change. It adds no exit criterion and no
+      waiver.
+    deliverables:
+      - "A run of record of the T1 stage on fps-qa06 with the static musl build of main after AGT-33, made as QA-07 says, and a results directory whose report names the target and the allocator of the agent."
+      - "The multi agent stage of qa-gate3 with the static build in place of the debug build. The stages images and ui come from the workflow run of the same commit."
+      - "A note file in tests/gates/gate3/results/ and bench/qa06/results/, and a line in Benchmarks.md: the figures up to 2026-12-23 are of a glibc build and not of the build that ships."
+    acceptance:
+      - "Every row of T1 passes with the shipped build, three of three, by the rules of QA-07, and the four stages pass at one commit of main. The vetting agent recomputes the record."
+      - "The owner has the new report, and the wiki shows Gate 3 as he then answers."
+
   - id: TRN-17
     title: TCP stack bench harness with a kernel reference stack
     phase: 3
@@ -3418,6 +3440,39 @@ work_packages:
       - In the tests of transport.rs the 1,025th session for a call that takes none is counted as reset for a full queue with a deepest queue of 1,024, a session that no call takes is counted after the grace, and a task that blocks the hub thread for 50 ms shows a lag of at least 40 ms in that second.
       - Without a flag the datapath settings, the stack settings, and the lanes equal those of main, which a test compares, and each flag changes its one field.
       - On the guest fps-qa06 the coordinator runs session_rate at 90,000 for 120 s with the AF_XDP backend forced and no flag, and the lane CPU and the completed rate are within 2% of the runs of 2026-11-29 at f52d1fe2. A run of 60 s at 100,000 follows, and the package returns to the vetting agent with the figure that moves first there (the lag or the run queue wait of the hub, the run queue wait of the workers, or a lane counter).
+
+  - id: AGT-33
+    title: The shipped agent uses jemalloc, and the benchmarks measure the shipped build
+    phase: 3
+    workstream: AGT
+    size: M
+    critical: true
+    depends_on: [AGT-32]
+    paths: [engine/fps-agent/]
+    summary: >-
+      Every agent that ships (release.yml, the image, the container) is a static musl build. bench/qa06 and the
+      T1 stage of Gate 3 measure a plain release build, which is glibc. On 2026-12-23 on fps-qa06, at 100,000 new sessions a second for 120 s, the shipped build completed
+      about 50 a second and failed 98% of its sessions in three of three runs, and at 2,000,000 concurrent
+      sessions it held 609,999 at its lowest. The glibc build and the static build with jemalloc completed all
+      sessions and held all 2,000,000. That the allocator of musl is the cause is inferred from this, not
+      measured directly. So the T1 rows of the run of record of Gate 3 hold
+      for a build that no user gets. The glibc build has a fault of its own (bug #915): after an overload it
+      keeps its memory and grows until the memory guard refuses sessions, 41 GiB at 140,000 and up to 108 GiB at
+      220,000, against 0.8 and 3.3 GiB with jemalloc. In steady runs jemalloc and glibc do not differ in rate,
+      failures or CPU; the client p99 is 2 to 4% higher with jemalloc at 139,800 and not different at 100,000. The vetting of 2026-12-23 chose jemalloc over
+      mimalloc, which has no measurement here, and over a trim of the heap, which musl does not have. bench/, tests/gates/gate3/ and
+      image/ are outside workstream AGT; the coordinator owns those parts of the pull request, as in AGT-32.
+    deliverables:
+      - "tikv-jemallocator as the global allocator of the binary fps-agent on x86_64 Linux only. Other binaries, the library tests and aarch64 keep the system allocator, because jemalloc fixes the page size when it is built. The settings dirty_decay_ms 10000 and muzzy_decay_ms 0 are fixed at build time, and a line at the start names the allocator and the settings in force. deny.toml does not change."
+      - "bench/qa06 and the T1 stage of Gate 3 take the static musl build of release.yml as their default agent, and their records name the build target and the allocator. t1.sh refuses a build that is not the shipped target; bench/qa06 takes one only with --agent and says so in its summary. A CI job runs a short rate check on the static binary, so that a shipped build that falls far behind cannot pass unseen again."
+      - "The factor and the lengths of the overload step are options of bench/qa06, with the values of TRN-41 as defaults."
+      - "The build requirement (make and a C compiler) in image/build.sh and the documents."
+      - "The bytes per session side of the memory guard, measured again with the new binary; the constants change only if the new figure is above them."
+    acceptance:
+      - "On fps-qa06 with the shipped build, AF_XDP: 100,000 and 139,800 new sessions a second for 120 s, three runs each, with no failed session, no refusal and no SYN dropped, every second at 0.99 of the level or more, client p50 at most 5% and p99 at most 10% above the comparator, CPU a session at most 5% above it, and at most 0.5 GiB of growth. The kernel backend: three runs of 120 s at 100,000 with the same conditions. The comparator is the glibc build of main before this package, with the system allocator, in the same session."
+      - "2,000,000 concurrent sessions held by the rule of QA-14, with at most 1.10 times the memory of the comparator. No step of the throughput ladder below 0.98 of the comparator."
+      - "The overload step of 3 times the level for 2 s: at most 5 GiB of resident memory afterwards at 140,000, and no second fall at 220,000 in three of three runs. One run of 1,800 s near the highest held rate with no fall and no growth."
+      - "Any miss of a figure returns the package to the vetting agent; no bound moves after the figures are read. The T1 stage of Gate 3 on the new build is QA-17."
 
   - id: TRN-41
     title: The AF_XDP session rate holds for 120 s and closes on the kernel backend
