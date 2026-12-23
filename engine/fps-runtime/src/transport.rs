@@ -99,6 +99,16 @@ pub trait StreamListener {
     /// An error concerns one session, for example `EMFILE`, and the listener
     /// stays usable. The future is cancel safe.
     fn accept(&mut self) -> BoxFuture<'_, io::Result<StreamSession>>;
+
+    /// Takes a session that is already queued for one of the addresses, without
+    /// waiting. `None` says that there is nothing to take before a close.
+    ///
+    /// A listener whose close resets its queue must give the queue out here
+    /// (bug #914). The default is `None`, for a listener whose transport keeps
+    /// what is queued when it is dropped. A wrapper must forward the call.
+    fn try_accept(&mut self) -> Option<io::Result<StreamSession>> {
+        None
+    }
 }
 
 /// The accept side of [`Transport::listen_datagram`].

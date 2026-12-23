@@ -4,7 +4,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 use crate::{BackendError, KernelStream, ListenConfig};
 
@@ -61,6 +61,33 @@ impl KernelListener {
     /// Returns the bound address and port.
     pub fn local_addr(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Takes the next session that waits in the backlog, without waiting.
+    ///
+    /// It asks the kernel and not the readiness that the runtime has seen, so a
+    /// session that arrived a moment ago is found too. The call must run inside
+    /// a Tokio runtime with I/O enabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the accept, for example `EMFILE`.
+    pub fn try_accept(&self) -> Result<Option<(KernelStream, SocketAddr)>, BackendError> {
+        let fail = |source| BackendError::Accept {
+            address: self.address,
+            source,
+        };
+        let (sock, peer) = match SockRef::from(&self.inner).accept() {
+            Ok(accepted) => accepted,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(e) => return Err(fail(e)),
+        };
+        sock.set_nonblocking(true).map_err(fail)?;
+        let stream = TcpStream::from_std(std::net::TcpStream::from(sock)).map_err(fail)?;
+        let peer = peer
+            .as_socket()
+            .ok_or_else(|| fail(std::io::ErrorKind::InvalidData.into()))?;
+        Ok(Some((KernelStream::new(stream), peer)))
     }
 
     /// Waits for the next session and returns it with the peer address.

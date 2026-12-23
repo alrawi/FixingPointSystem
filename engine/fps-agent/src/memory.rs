@@ -708,6 +708,20 @@ impl StreamListener for GuardedListener {
             }
         })
     }
+
+    // A queued session passes the guard as an accepted one does (bug #914).
+    fn try_accept(&mut self) -> Option<io::Result<StreamSession>> {
+        loop {
+            let mut session = match self.inner.try_accept()? {
+                Ok(session) => session,
+                Err(e) => return Some(Err(e)),
+            };
+            match self.guard.admit(true) {
+                Ok(slot) => return Some(Ok(wrap(session, slot))),
+                Err(_) => session.abort(),
+            }
+        }
+    }
 }
 
 fn wrap(session: StreamSession, slot: Slot) -> StreamSession {
@@ -984,6 +998,83 @@ mod tests {
         let mut l = Limits::derive(1024 * MIB, ceiling * 4096, 4096);
         l.ceiling = ceiling;
         Arc::new(Guard::new(l))
+    }
+
+    /// A session that counts the aborts of its kind.
+    struct Queued(Arc<AtomicU64>);
+
+    impl AsyncRead for Queued {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for Queued {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl SessionIo for Queued {
+        fn abort(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// A listener with `queued` sessions in its backlog.
+    struct Backlog {
+        queued: u64,
+        aborted: Arc<AtomicU64>,
+    }
+
+    impl StreamListener for Backlog {
+        fn local_addrs(&self) -> Vec<std::net::SocketAddr> {
+            Vec::new()
+        }
+        fn accept(&mut self) -> BoxFuture<'_, io::Result<StreamSession>> {
+            Box::pin(std::future::pending())
+        }
+        fn try_accept(&mut self) -> Option<io::Result<StreamSession>> {
+            self.queued = self.queued.checked_sub(1)?;
+            let io = Queued(Arc::clone(&self.aborted));
+            Some(Ok(StreamSession::new(io, None, None)))
+        }
+    }
+
+    #[test]
+    fn a_queued_session_passes_the_guard_as_an_accepted_one_does() {
+        let g = guard(2);
+        let aborted = Arc::new(AtomicU64::new(0));
+        let mut listener = GuardedListener {
+            inner: Box::new(Backlog {
+                queued: 4,
+                aborted: Arc::clone(&aborted),
+            }),
+            guard: Arc::clone(&g),
+        };
+        let one = listener.try_accept().expect("first").expect("admitted");
+        let _two = listener.try_accept().expect("second").expect("admitted");
+        // The other two pass the ceiling: they are reset and counted.
+        assert!(listener.try_accept().is_none());
+        assert_eq!(aborted.load(Ordering::Relaxed), 2);
+        assert_eq!(g.refused_accepts.load(Ordering::Relaxed), 2);
+        assert_eq!(g.live.load(Ordering::Relaxed), 2);
+        drop(one);
+        assert_eq!(g.live.load(Ordering::Relaxed), 1);
     }
 
     #[test]

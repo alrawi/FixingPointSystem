@@ -262,22 +262,18 @@ async fn a_session_that_is_queued_for_a_dropped_call_goes_to_the_next_call() {
     r.transport.shutdown();
 }
 
-/// What the kernel backend does with the same two calls, which the runs of
-/// Linux show and this crate does not change (bug #807): a connection that
-/// waits in the backlog of a listener is reset when the listener closes, and
-/// the next listener does not get it. It pins a loss that bug #914 removes;
+/// What a kernel listener itself does with the same two calls: a connection
+/// that waits in its backlog is reset when it closes, and the next listener
+/// does not get it. This is why the data ports of the runtime take what is
+/// queued before they drop a listener (bug #914); a raw drop stays as it is. It pins a loss that bug #914 removes;
 /// that fix inverts this test. The pick of a free port (bind, release, listen)
 /// can race with another process.
 #[tokio::test(flavor = "current_thread")]
 async fn the_kernel_resets_a_connection_in_the_backlog_of_a_closed_listener() {
     let t = fps_runtime::KernelTransport::default();
     let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    // A port that is free now; the listener below takes it by number.
-    let port = std::net::TcpListener::bind((loopback, 0))
-        .expect("a free port")
-        .local_addr()
-        .expect("an address");
-    let mut first = t.listen(&[port]).expect("listen");
+    let mut first = t.listen(&[at(loopback, 0)]).expect("listen");
+    let port = first.local_addrs()[0];
     let mut one = std::net::TcpStream::connect(port).expect("connect");
     let mut two = std::net::TcpStream::connect(port).expect("connect");
     let taken = within("first accept", first.accept())
