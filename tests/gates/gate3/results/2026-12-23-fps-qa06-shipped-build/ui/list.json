@@ -1,0 +1,418 @@
+{
+  "config": {
+    "argv": [
+      "/opt/hostedtoolcache/node/22.23.5/x64/bin/node",
+      "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/node_modules/.bin/playwright",
+      "test",
+      "--config",
+      "playwright.controller.config.ts",
+      "--list",
+      "--reporter=json"
+    ],
+    "configFile": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/playwright.controller.config.ts",
+    "rootDir": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/e2e-controller",
+    "failOnFlakyTests": false,
+    "forbidOnly": true,
+    "fullyParallel": false,
+    "globalSetup": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/e2e-controller/global-setup.ts",
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {},
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/e2e-controller",
+        "testIgnore": [],
+        "testMatch": [
+          "*.spec.ts"
+        ],
+        "timeout": 90000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "name": "chromium",
+        "testDir": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/e2e-controller",
+        "snapshotDir": "/home/runner/work/FixingPointSystem/FixingPointSystem/ui/e2e-controller",
+        "testIgnore": [],
+        "testMatch": "*.spec.ts",
+        "timeout": 90000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4174",
+          "trace": "retain-on-failure",
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.4 Safari/537.36",
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "chromium"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.64.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "agents.spec.ts",
+      "file": "agents.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "lists the agents that registered over gRPC and their ports",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "fcd05be8fc742383364a-2567a98b935c9fd8971f",
+          "file": "agents.spec.ts",
+          "line": 14,
+          "column": 1
+        },
+        {
+          "title": "reserves and releases an agent, and the controller keeps the reservation",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "fcd05be8fc742383364a-a5186a79d3ea128a2c0d",
+          "file": "agents.spec.ts",
+          "line": 32,
+          "column": 1
+        }
+      ]
+    },
+    {
+      "title": "configurations.spec.ts",
+      "file": "configurations.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "creates, validates, saves, and lists a configuration",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "ba2eede83cd3fa2f2366-e28085b6d70593c9e6f7",
+          "file": "configurations.spec.ts",
+          "line": 9,
+          "column": 1
+        },
+        {
+          "title": "shows the findings of the controller next to the field",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "ba2eede83cd3fa2f2366-e32f5484598918d38d92",
+          "file": "configurations.spec.ts",
+          "line": 51,
+          "column": 1
+        },
+        {
+          "title": "a configuration that the controller stored keeps its values in the form",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "ba2eede83cd3fa2f2366-7d306376692bd02466fd",
+          "file": "configurations.spec.ts",
+          "line": 70,
+          "column": 1
+        }
+      ]
+    },
+    {
+      "title": "reports.spec.ts",
+      "file": "reports.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "shows the report of a run that passed",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "d2ea609703bae19dcdce-b5255582b9a98f9e4de3",
+          "file": "reports.spec.ts",
+          "line": 26,
+          "column": 1
+        },
+        {
+          "title": "shows the report of a run that failed a criterion",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "d2ea609703bae19dcdce-bbd84342ca70ebd12c27",
+          "file": "reports.spec.ts",
+          "line": 52,
+          "column": 1
+        },
+        {
+          "title": "opens a report from the list of runs and the live view",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "d2ea609703bae19dcdce-b10b022b2814e688e4aa",
+          "file": "reports.spec.ts",
+          "line": 65,
+          "column": 1
+        },
+        {
+          "title": "compares the passing run with the failing run",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "d2ea609703bae19dcdce-585d0f41059b7ca3ffef",
+          "file": "reports.spec.ts",
+          "line": 83,
+          "column": 1
+        }
+      ]
+    },
+    {
+      "title": "runs.spec.ts",
+      "file": "runs.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "starts a run, follows its live metrics, and sees it complete",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "af2d3d76ca2da8a6b5a6-40824e0027b0958e7dbb",
+          "file": "runs.spec.ts",
+          "line": 35,
+          "column": 1
+        },
+        {
+          "title": "stops a run before the fake agent ends it",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "af2d3d76ca2da8a6b5a6-3ff61c0894caa235cafc",
+          "file": "runs.spec.ts",
+          "line": 72,
+          "column": 1
+        },
+        {
+          "title": "opens a run that started elsewhere in the middle of its life",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "af2d3d76ca2da8a6b5a6-99a19a5d5e3bbada9e1b",
+          "file": "runs.spec.ts",
+          "line": 87,
+          "column": 1
+        },
+        {
+          "title": "reports a run that does not exist",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "af2d3d76ca2da8a6b5a6-de6d05160f4668db9bcc",
+          "file": "runs.spec.ts",
+          "line": 100,
+          "column": 1
+        },
+        {
+          "title": "offers the agents of the controller and starts only with a configuration",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 90000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "af2d3d76ca2da8a6b5a6-4242e6f55941f7919fb2",
+          "file": "runs.spec.ts",
+          "line": 106,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-23T17:45:11.694Z",
+    "duration": 199.346,
+    "expected": 0,
+    "skipped": 14,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

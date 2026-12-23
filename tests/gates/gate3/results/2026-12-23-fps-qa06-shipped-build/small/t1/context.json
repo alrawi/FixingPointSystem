@@ -1,0 +1,20 @@
+{
+  "profile": "small",
+  "ran_on": {
+    "host": "fps-qa06"
+  },
+  "commit": "5154aeeeba797359d447479804203c67c1439433",
+  "agent_sha256": "d5554cee67c233edd292a90932569c692265d2aeff1978f7549c5e7d5189fb40",
+  "agent_target": "x86_64 static musl",
+  "expected_seconds": 155,
+  "started": "2026-12-23T18:00:43Z",
+  "hostname": "fps-qa06",
+  "vcpus": 16,
+  "hypervisor": "kvm",
+  "memory_gib": 125.8,
+  "kernel": "7.0.0-48-generic",
+  "agent_allocator": "jemalloc 5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7, dirty decay 10000 ms, muzzy decay 0 ms",
+  "agent_sha256_end": "d5554cee67c233edd292a90932569c692265d2aeff1978f7549c5e7d5189fb40",
+  "commit_end": "5154aeeeba797359d447479804203c67c1439433",
+  "ended": "2026-12-23T18:02:07Z"
+}

@@ -1,0 +1,12 @@
+{
+  "ran_on": {
+    "run_id": "51397761896",
+    "run_attempt": "1",
+    "image": "ubuntu24 20261129.29.1"
+  },
+  "accelerator": "kvm",
+  "built_by_stage": "yes",
+  "image_sha256": "96ae24c6b646b173f3566b446cc17f6d713d3f5dd84436cecc3d3f6e672748b3",
+  "sha256sum_exit": 0,
+  "commit": "5154aee"
+}
