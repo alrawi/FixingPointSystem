@@ -1,0 +1,1052 @@
+{
+ "agent_id": "gate3-c",
+ "plan_id": "run_96754ad76d463b1e30340f62/gate3-c",
+ "sequence": 26,
+ "is_final": true,
+ "counters": [
+  {
+   "metric": "sessions.attempted",
+   "labels": {
+    "side": "client",
+    "scenario": "lookup_a",
+    "application": "dns"
+   },
+   "count": 287
+  },
+  {
+   "metric": "sessions.attempted",
+   "labels": {
+    "application": "dns",
+    "side": "server",
+    "scenario": "lookup_a"
+   },
+   "count": 287
+  },
+  {
+   "metric": "sessions.attempted",
+   "labels": {
+    "side": "client",
+    "scenario": "keepalive_browse",
+    "application": "http1"
+   },
+   "count": 189
+  },
+  {
+   "metric": "sessions.attempted",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "server"
+   },
+   "count": 189
+  },
+  {
+   "metric": "sessions.attempted",
+   "labels": {
+    "scenario": "single_fetch",
+    "application": "http1",
+    "side": "client"
+   },
+   "count": 245
+  },
+  {
+   "metric": "sessions.attempted",
+   "labels": {
+    "side": "server",
+    "scenario": "single_fetch",
+    "application": "http1"
+   },
+   "count": 245
+  },
+  {
+   "metric": "sessions.established",
+   "labels": {
+    "scenario": "lookup_a",
+    "application": "dns",
+    "side": "client"
+   },
+   "count": 287
+  },
+  {
+   "metric": "sessions.established",
+   "labels": {
+    "side": "server",
+    "scenario": "lookup_a",
+    "application": "dns"
+   },
+   "count": 287
+  },
+  {
+   "metric": "sessions.established",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "client"
+   },
+   "count": 189
+  },
+  {
+   "metric": "sessions.established",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "server"
+   },
+   "count": 189
+  },
+  {
+   "metric": "sessions.established",
+   "labels": {
+    "scenario": "single_fetch",
+    "application": "http1",
+    "side": "client"
+   },
+   "count": 245
+  },
+  {
+   "metric": "sessions.established",
+   "labels": {
+    "scenario": "single_fetch",
+    "application": "http1",
+    "side": "server"
+   },
+   "count": 245
+  },
+  {
+   "metric": "sessions.succeeded",
+   "labels": {
+    "scenario": "lookup_a",
+    "application": "dns",
+    "side": "client"
+   },
+   "count": 287
+  },
+  {
+   "metric": "sessions.succeeded",
+   "labels": {
+    "side": "server",
+    "scenario": "lookup_a",
+    "application": "dns"
+   },
+   "count": 287
+  },
+  {
+   "metric": "sessions.succeeded",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "client"
+   },
+   "count": 189
+  },
+  {
+   "metric": "sessions.succeeded",
+   "labels": {
+    "side": "server",
+    "scenario": "keepalive_browse",
+    "application": "http1"
+   },
+   "count": 189
+  },
+  {
+   "metric": "sessions.succeeded",
+   "labels": {
+    "side": "client",
+    "application": "http1",
+    "scenario": "single_fetch"
+   },
+   "count": 245
+  },
+  {
+   "metric": "sessions.succeeded",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "server",
+    "application": "http1"
+   },
+   "count": 245
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "reason": "aborted",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "scenario": "lookup_a",
+    "reason": "aborted",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "connect_refused",
+    "scenario": "lookup_a",
+    "side": "client",
+    "application": "dns"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "reason": "connect_refused",
+    "scenario": "lookup_a",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "application": "dns",
+    "scenario": "lookup_a",
+    "reason": "connect_timeout"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "connect_timeout",
+    "side": "server",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "lookup_a",
+    "application": "dns",
+    "reason": "datagram_rejected",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "reason": "datagram_rejected",
+    "scenario": "lookup_a",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "side": "client",
+    "reason": "expect_timeout",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "reason": "expect_timeout",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "extension_error",
+    "scenario": "lookup_a",
+    "side": "client",
+    "application": "dns"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "extension_error",
+    "side": "server",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "internal",
+    "application": "dns",
+    "scenario": "lookup_a",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "internal",
+    "scenario": "lookup_a",
+    "side": "server",
+    "application": "dns"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "pattern_mismatch",
+    "scenario": "lookup_a",
+    "application": "dns",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "reason": "pattern_mismatch",
+    "scenario": "lookup_a",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "reason": "peer_closed",
+    "scenario": "lookup_a",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "application": "dns",
+    "scenario": "lookup_a",
+    "reason": "peer_closed"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "lookup_a",
+    "application": "dns",
+    "reason": "template_error",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "application": "dns",
+    "reason": "template_error",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "tls_failure",
+    "side": "client",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "dns",
+    "side": "server",
+    "reason": "tls_failure",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "reason": "unexpected_reset",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "application": "dns",
+    "scenario": "lookup_a",
+    "reason": "unexpected_reset"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "application": "http1",
+    "reason": "aborted",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "reason": "aborted",
+    "side": "server",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "single_fetch",
+    "application": "http1",
+    "side": "client",
+    "reason": "aborted"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "side": "server",
+    "scenario": "single_fetch",
+    "reason": "aborted"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "reason": "connect_refused",
+    "scenario": "keepalive_browse",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "server",
+    "reason": "connect_refused"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "client",
+    "reason": "connect_refused",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "connect_refused",
+    "scenario": "single_fetch",
+    "application": "http1",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "client",
+    "reason": "connect_timeout"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "reason": "connect_timeout",
+    "scenario": "keepalive_browse",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "client",
+    "reason": "connect_timeout",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "reason": "connect_timeout",
+    "scenario": "single_fetch",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "datagram_rejected",
+    "application": "http1",
+    "side": "client",
+    "scenario": "keepalive_browse"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "server",
+    "reason": "datagram_rejected"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "client",
+    "reason": "datagram_rejected",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "reason": "datagram_rejected",
+    "scenario": "single_fetch",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "application": "http1",
+    "reason": "expect_timeout",
+    "scenario": "keepalive_browse"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "side": "server",
+    "reason": "expect_timeout",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "client",
+    "reason": "expect_timeout",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "scenario": "single_fetch",
+    "application": "http1",
+    "reason": "expect_timeout"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "side": "client",
+    "application": "http1",
+    "reason": "extension_error"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "reason": "extension_error",
+    "scenario": "keepalive_browse",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "single_fetch",
+    "reason": "extension_error",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "extension_error",
+    "side": "server",
+    "scenario": "single_fetch",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "reason": "internal",
+    "application": "http1",
+    "scenario": "keepalive_browse"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "reason": "internal",
+    "application": "http1",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "internal",
+    "application": "http1",
+    "scenario": "single_fetch",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "internal",
+    "side": "server",
+    "scenario": "single_fetch",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "client",
+    "reason": "pattern_mismatch"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "application": "http1",
+    "reason": "pattern_mismatch",
+    "scenario": "keepalive_browse"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "scenario": "single_fetch",
+    "reason": "pattern_mismatch",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "reason": "pattern_mismatch",
+    "application": "http1",
+    "scenario": "single_fetch"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "side": "client",
+    "reason": "peer_closed"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "keepalive_browse",
+    "reason": "peer_closed",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "peer_closed",
+    "application": "http1",
+    "side": "client",
+    "scenario": "single_fetch"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "application": "http1",
+    "reason": "peer_closed",
+    "scenario": "single_fetch"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "template_error",
+    "side": "client",
+    "application": "http1",
+    "scenario": "keepalive_browse"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "template_error",
+    "scenario": "keepalive_browse",
+    "side": "server",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "reason": "template_error",
+    "scenario": "single_fetch",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "scenario": "single_fetch",
+    "application": "http1",
+    "reason": "template_error"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "side": "client",
+    "scenario": "keepalive_browse",
+    "reason": "tls_failure"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "server",
+    "scenario": "keepalive_browse",
+    "application": "http1",
+    "reason": "tls_failure"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "tls_failure",
+    "side": "client",
+    "scenario": "single_fetch",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "single_fetch",
+    "reason": "tls_failure",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "side": "client",
+    "reason": "unexpected_reset",
+    "scenario": "keepalive_browse",
+    "application": "http1"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "application": "http1",
+    "reason": "unexpected_reset",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "reason": "unexpected_reset",
+    "application": "http1",
+    "scenario": "single_fetch",
+    "side": "client"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.failed",
+   "labels": {
+    "application": "http1",
+    "scenario": "single_fetch",
+    "reason": "unexpected_reset",
+    "side": "server"
+   },
+   "count": 0
+  },
+  {
+   "metric": "sessions.concurrent",
+   "labels": {
+    "scenario": "lookup_a",
+    "application": "dns",
+    "side": "client"
+   },
+   "gauge": 0.0
+  },
+  {
+   "metric": "sessions.concurrent",
+   "labels": {
+    "scenario": "lookup_a",
+    "side": "server",
+    "application": "dns"
+   },
+   "gauge": 0.0
+  },
+  {
+   "metric": "sessions.concurrent",
+   "labels": {
+    "side": "client",
+    "scenario": "keepalive_browse",
+    "application": "http1"
+   },
+   "gauge": 0.0
+  },
+  {
+   "metric": "sessions.concurrent",
+   "labels": {
+    "application": "http1",
+    "side": "server",
+    "scenario": "keepalive_browse"
+   },
+   "gauge": 0.0
+  },
+  {
+   "metric": "sessions.concurrent",
+   "labels": {
+    "application": "http1",
+    "side": "client",
+    "scenario": "single_fetch"
+   },
+   "gauge": 0.0
+  },
+  {
+   "metric": "sessions.concurrent",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "server",
+    "application": "http1"
+   },
+   "gauge": 0.0
+  },
+  {
+   "metric": "bytes.tx",
+   "labels": {
+    "application": "dns",
+    "scenario": "lookup_a",
+    "side": "client"
+   },
+   "count": 9758
+  },
+  {
+   "metric": "bytes.tx",
+   "labels": {
+    "side": "server",
+    "application": "dns",
+    "scenario": "lookup_a"
+   },
+   "count": 14350
+  },
+  {
+   "metric": "bytes.tx",
+   "labels": {
+    "side": "client",
+    "scenario": "keepalive_browse",
+    "application": "http1"
+   },
+   "count": 125789
+  },
+  {
+   "metric": "bytes.tx",
+   "labels": {
+    "side": "server",
+    "application": "http1",
+    "scenario": "keepalive_browse"
+   },
+   "count": 4041009
+  },
+  {
+   "metric": "bytes.tx",
+   "labels": {
+    "application": "http1",
+    "side": "client",
+    "scenario": "single_fetch"
+   },
+   "count": 43855
+  },
+  {
+   "metric": "bytes.tx",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "server",
+    "application": "http1"
+   },
+   "count": 1032185
+  },
+  {
+   "metric": "bytes.rx",
+   "labels": {
+    "application": "dns",
+    "side": "client",
+    "scenario": "lookup_a"
+   },
+   "count": 14350
+  },
+  {
+   "metric": "bytes.rx",
+   "labels": {
+    "application": "dns",
+    "scenario": "lookup_a",
+    "side": "server"
+   },
+   "count": 9758
+  },
+  {
+   "metric": "bytes.rx",
+   "labels": {
+    "scenario": "keepalive_browse",
+    "side": "client",
+    "application": "http1"
+   },
+   "count": 4041009
+  },
+  {
+   "metric": "bytes.rx",
+   "labels": {
+    "application": "http1",
+    "side": "server",
+    "scenario": "keepalive_browse"
+   },
+   "count": 125789
+  },
+  {
+   "metric": "bytes.rx",
+   "labels": {
+    "scenario": "single_fetch",
+    "side": "client",
+    "application": "http1"
+   },
+   "count": 1032185
+  },
+  {
+   "metric": "bytes.rx",
+   "labels": {
+    "application": "http1",
+    "scenario": "single_fetch",
+    "side": "server"
+   },
+   "count": 43855
+  }
+ ]
+}

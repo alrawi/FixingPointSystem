@@ -1,0 +1,10 @@
+PASS run: the agent local is online
+PASS run: the modules http1 and dns are installed through POST /v1/modules
+PASS run: the test configuration is stored and valid
+PASS run: the agent local has a session that takes the first command (the agent holds session 1, open for 18.5 s)
+NOTE run run_f436ee1c7d3f7d2448d5a5f0, 50 sessions per second, 10 seconds steady
+PASS run: run run_f436ee1c7d3f7d2448d5a5f0 is completed
+PASS run: the verdict of run run_f436ee1c7d3f7d2448d5a5f0 is passed (sessions.failed_ratio <= 0.01)
+PASS run: 2111 succeeded http1 sessions
+PASS run: 1004 succeeded dns sessions
+NOTE the agent local is still online

@@ -1,0 +1,1081 @@
+{
+  "gate": 3,
+  "gate_result": true,
+  "passed": true,
+  "stages": [
+    "multiagent",
+    "images",
+    "ui",
+    "t1"
+  ],
+  "checks": [
+    {
+      "stage": "multiagent",
+      "name": "Run completed and passed",
+      "passed": true,
+      "measured": "state completed, verdict passed, degraded false, 3 agents in the run",
+      "rule": "completed, passed, not degraded, 3 agents, with a report"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Agent gate3-a attempted sessions",
+      "passed": true,
+      "measured": "728 sessions",
+      "rule": "a final counter snapshot with attempted sessions"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Agent gate3-b attempted sessions",
+      "passed": true,
+      "measured": "665 sessions",
+      "rule": "a final counter snapshot with attempted sessions"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Agent gate3-c attempted sessions",
+      "passed": true,
+      "measured": "721 sessions",
+      "rule": "a final counter snapshot with attempted sessions"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Total sessions_attempted equals the agents",
+      "passed": true,
+      "measured": "run 2114, agents 728 + 665 + 721 = 2114",
+      "rule": "equal to the sum of the final counters of the three agents"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Total sessions_succeeded equals the agents",
+      "passed": true,
+      "measured": "run 2114, agents 728 + 665 + 721 = 2114",
+      "rule": "equal to the sum of the final counters of the three agents"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Total sessions_failed equals the agents",
+      "passed": true,
+      "measured": "run 0, agents 0 + 0 + 0 = 0",
+      "rule": "equal to the sum of the final counters of the three agents"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Total bytes_tx equals the agents",
+      "passed": true,
+      "measured": "run 499180, agents 160865 + 158913 + 179402 = 499180",
+      "rule": "equal to the sum of the final counters of the three agents"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Total bytes_rx equals the agents",
+      "passed": true,
+      "measured": "run 14007364, agents 4462001 + 4457819 + 5087544 = 14007364",
+      "rule": "equal to the sum of the final counters of the three agents"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Capture of gate3-a",
+      "passed": true,
+      "measured": "dns 333 of 333, http1 395 of 395",
+      "rule": "99% to 100% of the sessions that the agent attempted, per application"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Capture of gate3-b",
+      "passed": true,
+      "measured": "dns 262 of 262, http1 403 of 403",
+      "rule": "99% to 100% of the sessions that the agent attempted, per application"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Capture of gate3-c",
+      "passed": true,
+      "measured": "dns 287 of 287, http1 434 of 434",
+      "rule": "99% to 100% of the sessions that the agent attempted, per application"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Every agent runs the hosts of its own slices",
+      "passed": true,
+      "measured": "gate3-a 48 addresses, gate3-b 48 addresses, gate3-c 48 addresses, 0 shared",
+      "rule": "each capture holds addresses, and no two captures share one"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Agents gate3-a and gate3-b are not in step",
+      "passed": true,
+      "measured": "median distance 662.7 ms of 395 starts, mean gap 61.3 ms, ratio 10.81",
+      "rule": "the median distance of the n-th TCP connection starts, counted from the first of each capture, at least the mean gap of gate3-a"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Agents gate3-a and gate3-c are not in step",
+      "passed": true,
+      "measured": "median distance 1362.4 ms of 395 starts, mean gap 61.3 ms, ratio 22.22",
+      "rule": "the median distance of the n-th TCP connection starts, counted from the first of each capture, at least the mean gap of gate3-a"
+    },
+    {
+      "stage": "multiagent",
+      "name": "Agents gate3-b and gate3-c are not in step",
+      "passed": true,
+      "measured": "median distance 744.6 ms of 403 starts, mean gap 60.8 ms, ratio 12.25",
+      "rule": "the median distance of the n-th TCP connection starts, counted from the first of each capture, at least the mean gap of gate3-b"
+    },
+    {
+      "stage": "multiagent",
+      "name": "No two agents sent the same final counters",
+      "passed": true,
+      "measured": "3 different sets of counters",
+      "rule": "the final counters of this run of the three agents all differ"
+    },
+    {
+      "stage": "images",
+      "name": "SHA256SUMS verifies",
+      "passed": true,
+      "measured": "4 of 4 listed files OK",
+      "rule": "raw, vhdx, vhd, and ova listed, and sha256sum -c passes"
+    },
+    {
+      "stage": "images",
+      "name": "Boot qcow2",
+      "passed": true,
+      "measured": "RESULT PASS, 51 PASS lines, 0 FAIL lines, overlay on qcow2",
+      "rule": "RESULT PASS with no FAIL line, through an overlay on qcow2"
+    },
+    {
+      "stage": "images",
+      "name": "Unattended run qcow2",
+      "passed": true,
+      "measured": "state completed, verdict passed, succeeded * 557, dns 208, http1 349",
+      "rule": "completed, passed, and every application succeeded at least once"
+    },
+    {
+      "stage": "images",
+      "name": "Boot raw",
+      "passed": true,
+      "measured": "RESULT PASS, 51 PASS lines, 0 FAIL lines, overlay on raw",
+      "rule": "RESULT PASS with no FAIL line, through an overlay on raw"
+    },
+    {
+      "stage": "images",
+      "name": "Unattended run raw",
+      "passed": true,
+      "measured": "state completed, verdict passed, succeeded * 557, dns 208, http1 349",
+      "rule": "completed, passed, and every application succeeded at least once"
+    },
+    {
+      "stage": "images",
+      "name": "Boot vhdx",
+      "passed": true,
+      "measured": "RESULT PASS, 51 PASS lines, 0 FAIL lines, overlay on vhdx",
+      "rule": "RESULT PASS with no FAIL line, through an overlay on vhdx"
+    },
+    {
+      "stage": "images",
+      "name": "Unattended run vhdx",
+      "passed": true,
+      "measured": "state completed, verdict passed, succeeded * 557, dns 208, http1 349",
+      "rule": "completed, passed, and every application succeeded at least once"
+    },
+    {
+      "stage": "images",
+      "name": "Boot vhd",
+      "passed": true,
+      "measured": "RESULT PASS, 51 PASS lines, 0 FAIL lines, overlay on vpc",
+      "rule": "RESULT PASS with no FAIL line, through an overlay on vpc"
+    },
+    {
+      "stage": "images",
+      "name": "Unattended run vhd",
+      "passed": true,
+      "measured": "state completed, verdict passed, succeeded * 557, dns 208, http1 349",
+      "rule": "completed, passed, and every application succeeded at least once"
+    },
+    {
+      "stage": "images",
+      "name": "Boot ova",
+      "passed": true,
+      "measured": "RESULT PASS, 51 PASS lines, 0 FAIL lines, overlay on vmdk",
+      "rule": "RESULT PASS with no FAIL line, through an overlay on vmdk"
+    },
+    {
+      "stage": "images",
+      "name": "Unattended run ova",
+      "passed": true,
+      "measured": "state completed, verdict passed, succeeded * 557, dns 208, http1 349",
+      "rule": "completed, passed, and every application succeeded at least once"
+    },
+    {
+      "stage": "ui",
+      "name": "Every listed test ran and passed",
+      "passed": true,
+      "measured": "14 of 14 listed tests passed, 0 failed, 0 did not run, 0 errors",
+      "rule": "every test of playwright --list ran and passed, and Playwright exited 0"
+    },
+    {
+      "stage": "ui",
+      "name": "No test skipped",
+      "passed": true,
+      "measured": "0 skipped",
+      "rule": "0 skipped"
+    },
+    {
+      "stage": "ui",
+      "name": "Chromium without retries",
+      "passed": true,
+      "measured": "projects chromium, retries 0",
+      "rule": "the project chromium only, with retries 0"
+    },
+    {
+      "stage": "t1",
+      "name": "Host, commit and agent recorded",
+      "passed": true,
+      "measured": "all recorded",
+      "rule": "host name, vCPUs, hypervisor, memory, kernel, ports, commit, agent sha256"
+    },
+    {
+      "stage": "t1",
+      "name": "Stage ran to its end with one agent",
+      "passed": true,
+      "measured": "ended, agent and commit unchanged",
+      "rule": "the agent sha256 and the commit at the end are those of the start"
+    },
+    {
+      "stage": "t1",
+      "name": "Every run is accounted for",
+      "passed": true,
+      "measured": "13 run directories, 13 listed",
+      "rule": "every run directory is listed, every listed run has one, none unplanned, and a planned warm up run ran once"
+    },
+    {
+      "stage": "t1",
+      "name": "Throughput run 1",
+      "passed": true,
+      "measured": "17.78 Gbit/s (16 flows 16.50, 64 flows 17.72, 256 flows 17.78)",
+      "rule": "at least 10 Gbit/s, no failed session and no frame dropped between lanes at ANY level of the ladder (stricter than the row of bench/qa06), as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "Throughput run 2",
+      "passed": true,
+      "measured": "17.78 Gbit/s (16 flows 16.43, 64 flows 17.60, 256 flows 17.78)",
+      "rule": "at least 10 Gbit/s, no failed session and no frame dropped between lanes at ANY level of the ladder (stricter than the row of bench/qa06), as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "Throughput run 3",
+      "passed": true,
+      "measured": "17.79 Gbit/s (16 flows 16.91, 64 flows 17.74, 256 flows 17.79)",
+      "rule": "at least 10 Gbit/s, no failed session and no frame dropped between lanes at ANY level of the ladder (stricter than the row of bench/qa06), as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "HTTP/1.1 figure of Throughput recorded",
+      "passed": true,
+      "measured": "9.47 Gbit/s (16 flows 9.27, 64 flows 9.28, 256 flows 9.47)",
+      "rule": "recorded with the HTTP/1.1 scenario; the value has no bar"
+    },
+    {
+      "stage": "t1",
+      "name": "New sessions per second run 1",
+      "passed": true,
+      "measured": "100,041 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+      "rule": "100,000 sessions/s held for 120 s (round 5) and not offer bound, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "New sessions per second run 2",
+      "passed": true,
+      "measured": "100,041 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+      "rule": "100,000 sessions/s held for 120 s (round 5) and not offer bound, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "New sessions per second run 3",
+      "passed": true,
+      "measured": "100,038 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+      "rule": "100,000 sessions/s held for 120 s (round 5) and not offer bound, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "New sessions per second run 4",
+      "passed": true,
+      "measured": "100,008 sessions/s of 100,000 offered, 600 s, failed 0.000%, started 100.0%",
+      "rule": "100,000 sessions/s held for 600 s (round 5) and not offer bound, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "HTTP/1.1 figure of New sessions per second recorded",
+      "passed": true,
+      "measured": "100,042 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+      "rule": "recorded with the HTTP/1.1 scenario; the value has no bar"
+    },
+    {
+      "stage": "t1",
+      "name": "Concurrent sessions run 1",
+      "passed": true,
+      "measured": "held_low 2,000,000 of 2,000,000, started 100.0%, failed 0.000%",
+      "rule": "held_low at least 1,998,000, at most 0.1% failed, not offer bound, no memory guard refusal, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "Concurrent sessions run 2",
+      "passed": true,
+      "measured": "held_low 2,000,000 of 2,000,000, started 100.0%, failed 0.000%",
+      "rule": "held_low at least 1,998,000, at most 0.1% failed, not offer bound, no memory guard refusal, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    },
+    {
+      "stage": "t1",
+      "name": "Concurrent sessions run 3",
+      "passed": true,
+      "measured": "held_low 2,000,000 of 2,000,000, started 100.0%, failed 0.000%",
+      "rule": "held_low at least 1,998,000, at most 0.1% failed, not offer bound, no memory guard refusal, as bench/qa06 reads it, no signal exit, no agent flag, not void"
+    }
+  ],
+  "facts": {
+    "multiagent": {
+      "context": {
+        "run_id": "run_96754ad76d463b1e30340f62",
+        "run_state": "completed",
+        "rate": "90",
+        "steady_s": "20",
+        "commit": "79a805c",
+        "ran_on": {
+          "run_id": "51213587048",
+          "run_attempt": "1",
+          "image": "ubuntu24 20261129.29.1"
+        },
+        "agents": [
+          "gate3-a",
+          "gate3-b",
+          "gate3-c"
+        ]
+      },
+      "totals": {
+        "sessions_attempted": {
+          "run": 2114,
+          "sum": 2114,
+          "agents": {
+            "gate3-a": 728,
+            "gate3-b": 665,
+            "gate3-c": 721
+          }
+        },
+        "sessions_succeeded": {
+          "run": 2114,
+          "sum": 2114,
+          "agents": {
+            "gate3-a": 728,
+            "gate3-b": 665,
+            "gate3-c": 721
+          }
+        },
+        "sessions_failed": {
+          "run": 0,
+          "sum": 0,
+          "agents": {
+            "gate3-a": 0,
+            "gate3-b": 0,
+            "gate3-c": 0
+          }
+        },
+        "bytes_tx": {
+          "run": 499180,
+          "sum": 499180,
+          "agents": {
+            "gate3-a": 160865,
+            "gate3-b": 158913,
+            "gate3-c": 179402
+          }
+        },
+        "bytes_rx": {
+          "run": 14007364,
+          "sum": 14007364,
+          "agents": {
+            "gate3-a": 4462001,
+            "gate3-b": 4457819,
+            "gate3-c": 5087544
+          }
+        }
+      },
+      "captured": {
+        "gate3-a": {
+          "dns": 333,
+          "http1": 395
+        },
+        "gate3-b": {
+          "dns": 262,
+          "http1": 403
+        },
+        "gate3-c": {
+          "dns": 287,
+          "http1": 434
+        }
+      },
+      "connection_starts": {
+        "gate3-a gate3-b": {
+          "starts": 395,
+          "median_distance_s": 0.6627340000000004,
+          "mean_gap_s": 0.06132577664974619
+        },
+        "gate3-a gate3-c": {
+          "starts": 395,
+          "median_distance_s": 1.3624100000000006,
+          "mean_gap_s": 0.06132577664974619
+        },
+        "gate3-b gate3-c": {
+          "starts": 403,
+          "median_distance_s": 0.7445529999999998,
+          "mean_gap_s": 0.060793616915422885
+        }
+      }
+    },
+    "images": {
+      "context": {
+        "ran_on": {
+          "run_id": "51213587048",
+          "run_attempt": "1",
+          "image": "ubuntu24 20261129.29.1"
+        },
+        "accelerator": "kvm",
+        "built_by_stage": "yes",
+        "image_sha256": "e63dbd0120d51dd51c32286fe59d362458db85ea8478d58dd0c978b68192e832",
+        "sha256sum_exit": 0,
+        "commit": "79a805c"
+      },
+      "disks": {
+        "qcow2": {
+          "file": "fps-base.qcow2",
+          "bytes": 807862272,
+          "backing_format": "qcow2"
+        },
+        "raw": {
+          "file": "fps-base.raw",
+          "bytes": 8589934592,
+          "backing_format": "raw"
+        },
+        "vhdx": {
+          "file": "fps-base.vhdx",
+          "bytes": 2826960896,
+          "backing_format": "vhdx"
+        },
+        "vhd": {
+          "file": "fps-base.vhd",
+          "bytes": 8589935104,
+          "backing_format": "vpc"
+        },
+        "ova": {
+          "file": "fps-base.vmdk",
+          "bytes": 775429632,
+          "backing_format": "vmdk"
+        }
+      }
+    },
+    "ui": {
+      "context": {
+        "ran_on": {
+          "run_id": "51213587048",
+          "run_attempt": "1",
+          "image": "ubuntu24 20261129.29.1"
+        },
+        "playwright_exit": 0,
+        "commit": "79a805c"
+      },
+      "tests": {
+        "chromium > agents.spec.ts > lists the agents that registered over gRPC and their ports": true,
+        "chromium > agents.spec.ts > reserves and releases an agent, and the controller keeps the reservation": true,
+        "chromium > configurations.spec.ts > a configuration that the controller stored keeps its values in the form": true,
+        "chromium > configurations.spec.ts > creates, validates, saves, and lists a configuration": true,
+        "chromium > configurations.spec.ts > shows the findings of the controller next to the field": true,
+        "chromium > reports.spec.ts > compares the passing run with the failing run": true,
+        "chromium > reports.spec.ts > opens a report from the list of runs and the live view": true,
+        "chromium > reports.spec.ts > shows the report of a run that failed a criterion": true,
+        "chromium > reports.spec.ts > shows the report of a run that passed": true,
+        "chromium > runs.spec.ts > offers the agents of the controller and starts only with a configuration": true,
+        "chromium > runs.spec.ts > opens a run that started elsewhere in the middle of its life": true,
+        "chromium > runs.spec.ts > reports a run that does not exist": true,
+        "chromium > runs.spec.ts > starts a run, follows its live metrics, and sees it complete": true,
+        "chromium > runs.spec.ts > stops a run before the fake agent ends it": true
+      }
+    },
+    "t1": {
+      "context": {
+        "profile": "gate",
+        "ran_on": {
+          "host": "fps-qa06"
+        },
+        "commit": "79a805c8a86ad35fba348e1bfea772c6587049bd",
+        "agent_sha256": "8013196f95a8038cd1a5557294d75ef1067d9fedb226759796257b07ac9dacf2",
+        "expected_seconds": 1802,
+        "started": "2026-12-23T03:38:05Z",
+        "hostname": "fps-qa06",
+        "vcpus": 16,
+        "hypervisor": "kvm",
+        "memory_gib": 125.8,
+        "kernel": "7.0.0-48-generic",
+        "ports": {
+          "client": {
+            "interface": "enp8s0np0",
+            "speed_mbit": 10000
+          },
+          "server": {
+            "interface": "enp9s0np1",
+            "speed_mbit": 10000
+          }
+        },
+        "agent_sha256_end": "8013196f95a8038cd1a5557294d75ef1067d9fedb226759796257b07ac9dacf2",
+        "commit_end": "79a805c8a86ad35fba348e1bfea772c6587049bd",
+        "ended": "2026-12-23T04:05:16Z"
+      },
+      "readings": [
+        "Throughput counts both directions added, and the ports run at 10G.",
+        "Every row is measured with the scenarios of bench/qa06, which send fill bytes over TCP and no HTTP/1.1 message, where the specification says cleartext HTTP/1.1.",
+        "The HTTP/1.1 figure of throughput carries its data in one direction (a 1 MiB response to a short request), where the row adds both; on 10G ports it cannot read above about 10 Gbit/s.",
+        "A hold run that is offer bound fails, which is stricter than round 5 of QA-06.",
+        "One agent carries both sides.",
+        "A concurrency level opens at 100,000 sessions a second."
+      ],
+      "runs": [
+        {
+          "slot": "throughput-1",
+          "row": "throughput",
+          "kind": "bar",
+          "scenario": "bench/qa06 bulk",
+          "params": {
+            "server_port": 9101,
+            "bytes": 1048576
+          },
+          "measure": "17.78 Gbit/s (16 flows 16.50, 64 flows 17.72, 256 flows 17.78)",
+          "passed": true,
+          "levels": [
+            {
+              "level": 16,
+              "gbps": 16.503540204822638,
+              "sessions_per_s": 983.6876514448307,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1861.8181818181818,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 64,
+              "gbps": 17.715688797986218,
+              "sessions_per_s": 1055.9373377553354,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 2048.0,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 256,
+              "gbps": 17.78267926804998,
+              "sessions_per_s": 1059.9302809268224,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1160.26614481409,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "throughput-2",
+          "row": "throughput",
+          "kind": "bar",
+          "scenario": "bench/qa06 bulk",
+          "params": {
+            "server_port": 9101,
+            "bytes": 1048576
+          },
+          "measure": "17.78 Gbit/s (16 flows 16.43, 64 flows 17.60, 256 flows 17.78)",
+          "passed": true,
+          "levels": [
+            {
+              "level": 16,
+              "gbps": 16.432924447424007,
+              "sessions_per_s": 979.4786243095401,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 93.0909090909091,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 64,
+              "gbps": 17.599580422640503,
+              "sessions_per_s": 1049.0167392874064,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1905.1162790697674,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 256,
+              "gbps": 17.781325240056713,
+              "sessions_per_s": 1059.8495745692678,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1174.0,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "throughput-3",
+          "row": "throughput",
+          "kind": "bar",
+          "scenario": "bench/qa06 bulk",
+          "params": {
+            "server_port": 9101,
+            "bytes": 1048576
+          },
+          "measure": "17.79 Gbit/s (16 flows 16.91, 64 flows 17.74, 256 flows 17.79)",
+          "passed": true,
+          "levels": [
+            {
+              "level": 16,
+              "gbps": 16.90689825994461,
+              "sessions_per_s": 1007.7296650376684,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 248.24242424242425,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 64,
+              "gbps": 17.739643569250777,
+              "sessions_per_s": 1057.3651533872353,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 2151.1937984496126,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 256,
+              "gbps": 17.79259033022215,
+              "sessions_per_s": 1060.5210262669414,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1242.426614481409,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "throughput-http-1",
+          "row": "throughput",
+          "kind": "figure",
+          "scenario": "modules/http1 single_fetch",
+          "params": {
+            "server_port": 9101,
+            "body_size": 1048576
+          },
+          "measure": "9.47 Gbit/s (16 flows 9.27, 64 flows 9.28, 256 flows 9.47)",
+          "passed": true,
+          "levels": [
+            {
+              "level": 16,
+              "gbps": 9.272412547322997,
+              "sessions_per_s": 1105.042610811941,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 180.7058823529412,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 64,
+              "gbps": 9.280195384375066,
+              "sessions_per_s": 1105.9701328059905,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1071.6279069767443,
+              "overload_event": "",
+              "error": ""
+            },
+            {
+              "level": 256,
+              "gbps": 9.467412977011708,
+              "sessions_per_s": 1128.281846861126,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": null,
+              "kib_per_side": 1217.5118110236222,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "session_rate-1",
+          "row": "session_rate",
+          "kind": "bar",
+          "scenario": "bench/qa06 tiny",
+          "params": {
+            "server_port": 9102
+          },
+          "measure": "100,041 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 100000.0,
+              "gbps": 0.10244209801207023,
+              "sessions_per_s": 100041.11133991233,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": 1.0003640816326531,
+              "kib_per_side": 18.990014265335237,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "session_rate-2",
+          "row": "session_rate",
+          "kind": "bar",
+          "scenario": "bench/qa06 tiny",
+          "params": {
+            "server_port": 9102
+          },
+          "measure": "100,041 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 100000.0,
+              "gbps": 0.10244149193860796,
+              "sessions_per_s": 100040.51947129684,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": 1.0003640816326531,
+              "kib_per_side": 111.09433962264151,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "session_rate-3",
+          "row": "session_rate",
+          "kind": "bar",
+          "scenario": "bench/qa06 tiny",
+          "params": {
+            "server_port": 9102
+          },
+          "measure": "100,038 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 100000.0,
+              "gbps": 0.10243923977028145,
+              "sessions_per_s": 100038.32008816548,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": 1.0003640816326531,
+              "kib_per_side": 370.01680672268907,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "session_rate-4",
+          "row": "session_rate",
+          "kind": "bar",
+          "scenario": "bench/qa06 tiny",
+          "params": {
+            "server_port": 9102
+          },
+          "measure": "100,008 sessions/s of 100,000 offered, 600 s, failed 0.000%, started 100.0%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 100000.0,
+              "gbps": 0.10240775781441701,
+              "sessions_per_s": 100007.5759906416,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": 1.0000634854771784,
+              "kib_per_side": 13.731800766283525,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "session_rate-http-1",
+          "row": "session_rate",
+          "kind": "figure",
+          "scenario": "modules/http1 single_fetch",
+          "params": {
+            "server_port": 9102,
+            "body_size": 64
+          },
+          "measure": "100,042 sessions/s of 100,000 offered, 120 s, failed 0.000%, started 100.0%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 100000.0,
+              "gbps": 0.28651893660056393,
+              "sessions_per_s": 100041.528142655,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": null,
+              "offered_share": 1.0003640816326531,
+              "kib_per_side": 143.94306049822063,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "concurrency-1",
+          "row": "concurrency",
+          "kind": "bar",
+          "scenario": "bench/qa06 hold",
+          "params": {
+            "server_port": 9103,
+            "hold_ms": 80000
+          },
+          "measure": "held_low 2,000,000 of 2,000,000, started 100.0%, failed 0.000%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 2000000.0,
+              "gbps": 0.0,
+              "sessions_per_s": 0.0,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": 2000000.0,
+              "offered_share": 0.9999785,
+              "kib_per_side": 15.352576,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "concurrency-2",
+          "row": "concurrency",
+          "kind": "bar",
+          "scenario": "bench/qa06 hold",
+          "params": {
+            "server_port": 9103,
+            "hold_ms": 80000
+          },
+          "measure": "held_low 2,000,000 of 2,000,000, started 100.0%, failed 0.000%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 2000000.0,
+              "gbps": 0.0,
+              "sessions_per_s": 0.0,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": 2000000.0,
+              "offered_share": 0.9999655,
+              "kib_per_side": 15.358208,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        },
+        {
+          "slot": "concurrency-3",
+          "row": "concurrency",
+          "kind": "bar",
+          "scenario": "bench/qa06 hold",
+          "params": {
+            "server_port": 9103,
+            "hold_ms": 80000
+          },
+          "measure": "held_low 2,000,000 of 2,000,000, started 100.0%, failed 0.000%",
+          "passed": true,
+          "levels": [
+            {
+              "level": 2000000.0,
+              "gbps": 0.0,
+              "sessions_per_s": 0.0,
+              "failed": 0.0,
+              "failed_ratio": 0.0,
+              "held_low": 2000000.0,
+              "offered_share": 0.9999755,
+              "kib_per_side": 15.346944,
+              "overload_event": "",
+              "error": ""
+            }
+          ]
+        }
+      ],
+      "warmup": [
+        {
+          "run": "warmup",
+          "measure": "10.19 Gbit/s at 16 flows",
+          "exit_code": "0",
+          "failed": "0",
+          "dropped": "0",
+          "use": "discarded"
+        }
+      ],
+      "attempts": [
+        {
+          "slot": "warmup",
+          "attempt": 1,
+          "steal_pct": 0.037,
+          "void": false,
+          "exit_code": 0,
+          "dir": "warmup.a1"
+        },
+        {
+          "slot": "throughput-1",
+          "attempt": 1,
+          "steal_pct": 0.009,
+          "void": false,
+          "exit_code": 0,
+          "dir": "throughput-1.a1"
+        },
+        {
+          "slot": "throughput-2",
+          "attempt": 1,
+          "steal_pct": 0.013,
+          "void": false,
+          "exit_code": 0,
+          "dir": "throughput-2.a1"
+        },
+        {
+          "slot": "throughput-3",
+          "attempt": 1,
+          "steal_pct": 0.008,
+          "void": false,
+          "exit_code": 0,
+          "dir": "throughput-3.a1"
+        },
+        {
+          "slot": "throughput-http-1",
+          "attempt": 1,
+          "steal_pct": 0.015,
+          "void": false,
+          "exit_code": 0,
+          "dir": "throughput-http-1.a1"
+        },
+        {
+          "slot": "session_rate-1",
+          "attempt": 1,
+          "steal_pct": 0.009,
+          "void": false,
+          "exit_code": 0,
+          "dir": "session_rate-1.a1"
+        },
+        {
+          "slot": "session_rate-2",
+          "attempt": 1,
+          "steal_pct": 0.009,
+          "void": false,
+          "exit_code": 0,
+          "dir": "session_rate-2.a1"
+        },
+        {
+          "slot": "session_rate-3",
+          "attempt": 1,
+          "steal_pct": 0.01,
+          "void": false,
+          "exit_code": 0,
+          "dir": "session_rate-3.a1"
+        },
+        {
+          "slot": "session_rate-4",
+          "attempt": 1,
+          "steal_pct": 0.01,
+          "void": false,
+          "exit_code": 0,
+          "dir": "session_rate-4.a1"
+        },
+        {
+          "slot": "session_rate-http-1",
+          "attempt": 1,
+          "steal_pct": 0.009,
+          "void": false,
+          "exit_code": 0,
+          "dir": "session_rate-http-1.a1"
+        },
+        {
+          "slot": "concurrency-1",
+          "attempt": 1,
+          "steal_pct": 0.025,
+          "void": false,
+          "exit_code": 0,
+          "dir": "concurrency-1.a1"
+        },
+        {
+          "slot": "concurrency-2",
+          "attempt": 1,
+          "steal_pct": 0.027,
+          "void": false,
+          "exit_code": 0,
+          "dir": "concurrency-2.a1"
+        },
+        {
+          "slot": "concurrency-3",
+          "attempt": 1,
+          "steal_pct": 0.026,
+          "void": false,
+          "exit_code": 0,
+          "dir": "concurrency-3.a1"
+        }
+      ],
+      "bound": [
+        {
+          "port": "client0",
+          "interface": "enp8s0np0",
+          "attach": "native",
+          "xdp_driver_mode": "XDP_MODE_ZERO_COPY",
+          "zero_copy_queues": 16,
+          "queues": 16
+        },
+        {
+          "port": "server0",
+          "interface": "enp9s0np1",
+          "attach": "native",
+          "xdp_driver_mode": "XDP_MODE_ZERO_COPY",
+          "zero_copy_queues": 16,
+          "queues": 16
+        }
+      ],
+      "ran": true
+    }
+  }
+}
