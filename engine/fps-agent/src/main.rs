@@ -159,6 +159,7 @@ fn connect(args: &[String]) -> ExitCode {
             // refuses on the kernel backend and reports that (AGT-29). A forced
             // agent refuses the plan with the cause.
             cfg.fall_back = selection.reason != fps_backend_afxdp::SelectionReason::Forced;
+            cfg.ports_root = Some(root.clone());
             let mut caps = host.capabilities_for(&selection);
             caps.modules = fps_agent::modules::installed(&cfg.modules)
                 .into_iter()

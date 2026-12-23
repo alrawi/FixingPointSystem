@@ -123,9 +123,10 @@ fn the_input_of_each_fixture_follows_its_ports() {
         selection_input(&host("two-numa"), None).af_xdp.driver,
         XdpSupport::Native
     );
-    // The bridge has no driver, so the weakest port has no XDP at all.
+    // The bridge has no driver name, so boot skips it, and the other port
+    // decides. Bug #823 changed this answer on purpose: it used to be None.
     let old = selection_input(&host("host-no-xdp"), None);
-    assert_eq!(old.af_xdp.driver, XdpSupport::None);
+    assert_eq!(old.af_xdp.driver, XdpSupport::Generic);
     assert!(!old.af_xdp.kernel_support);
     assert!(
         selection_input(&host("virtio-guest"), None)

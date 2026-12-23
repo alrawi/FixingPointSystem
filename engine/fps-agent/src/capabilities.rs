@@ -438,6 +438,16 @@ fn detect_af_xdp(root: &SystemRoot, kernel: &KernelVersion) -> Result<AfXdpSuppo
     })
 }
 
+/// Reads the ports of the host again, for the check at prepare (bug #823),
+/// which must also see an interface that was made after the agent started.
+///
+/// # Errors
+///
+/// As [`detect`], for the files of the kernel release and of the ports.
+pub fn read_ports(root: &SystemRoot) -> Result<Vec<DetectedPort>, DetectError> {
+    detect_ports(root, &detect_kernel(root)?)
+}
+
 fn detect_ports(
     root: &SystemRoot,
     kernel: &KernelVersion,

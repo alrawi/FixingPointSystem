@@ -68,7 +68,7 @@ use std::time::{Duration, Instant};
 
 use fps_backend_afxdp::{
     open_port, AfXdpError, BackendKind, BoundMode, FrameIo, OpenedPort, PortConfig, QueueConfig,
-    XdpMode as Attach,
+    XdpMode as Attach, XdpSupport,
 };
 use fps_datapath::{
     Datapath, DatapathConfig, DatapathError, DhcpSettings, Lane, LaneReport, NeighborConfig, RxOnly,
@@ -77,10 +77,12 @@ use fps_hosts::{DhcpConfig, HostRange};
 use fps_tcp_own::{HostSlice, LeaseBoard, OsProfile, OwnConfig, Pools};
 
 use crate::assemble::{pool_of, Sides};
+use crate::capabilities::DetectedPort;
 use crate::lanes::{self, LaneLayout, LaneSpec};
 use crate::plan::{Backend, HostPoolSlice, HostRole, Plan, Topology};
 use crate::proto::{Capabilities, XdpMode};
 use crate::run::RunError;
+use crate::select::port_support;
 use crate::transport::{DatapathTransport, LeaseLookup, LeaseMap};
 
 /// How long a bind retries while the kernel still releases the queue of a
@@ -1192,6 +1194,47 @@ pub fn check_af_xdp(plan: &Plan, sides: Sides) -> Result<(), BackendError> {
     check_excluded(plan)
 }
 
+/// Refuses a plan that names a port on which AF_XDP would run in generic mode
+/// without the operator asking for it (bug #823).
+///
+/// The selection at boot skips a port without a driver name, so this check is
+/// where a bridge, bond, VLAN, or veth port of a plan is caught. A port without
+/// a driver name is refused whether the agent was forced or not. A port whose
+/// driver offers only generic XDP is refused for an agent that may fall back
+/// (`fall_back`), and a forced agent runs it, as the operator asked. A port
+/// that `ports` does not list is not judged, and an empty `ports` (the
+/// standalone mode) checks nothing.
+///
+/// # Errors
+///
+/// Returns [`BackendError::Unsupported`] that names the first such port.
+pub fn check_ports(
+    plan: &Plan,
+    ports: &[DetectedPort],
+    fall_back: bool,
+) -> Result<(), BackendError> {
+    for binding in &plan.ports {
+        let Some(port) = ports.iter().find(|p| p.info.name == binding.interface_name) else {
+            continue;
+        };
+        let cause = if port.info.driver.is_empty() {
+            "has no driver name, so AF_XDP would run in generic mode there".to_owned()
+        } else if fall_back && port_support(port) < XdpSupport::Native {
+            format!(
+                "has the driver {}, which offers only generic XDP",
+                port.info.driver
+            )
+        } else {
+            continue;
+        };
+        return Err(unsupported(format!(
+            "port {} (interface {}) {cause}",
+            binding.name, binding.interface_name
+        )));
+    }
+    Ok(())
+}
+
 /// The backend that a run starts, and why it is not the one that the agent
 /// selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1213,19 +1256,29 @@ pub struct Resolution {
 /// [`Resolution::fallback`] holds the cause. A forced agent keeps the error: a
 /// silent fallback would make a benchmark measure the wrong backend.
 ///
+/// `ports` are the ports of the host, which [`check_ports`] compares with those
+/// of the plan when the agent selected AF_XDP. The standalone mode selects no
+/// backend and passes none.
+///
 /// # Errors
 ///
-/// Returns the errors of [`resolve`], and the error of [`check_af_xdp`] when
-/// the agent may not fall back.
+/// Returns the errors of [`resolve`], the error of [`check_af_xdp`] when the
+/// agent may not fall back, and for a forced agent the error of
+/// [`check_ports`].
 pub fn resolve_with_fallback(
     plan: &Plan,
     sides: Sides,
     selected: Option<BackendKind>,
     fall_back: bool,
+    ports: &[DetectedPort],
 ) -> Result<Resolution, RunError> {
     let kind = resolve(plan.backend, selected)?;
-    if kind == BackendKind::AfXdp && fall_back && selected.is_some() {
-        if let Err(cause) = check_af_xdp(plan, sides) {
+    if kind == BackendKind::AfXdp && selected.is_some() {
+        if !fall_back {
+            check_ports(plan, ports, false)?;
+        } else if let Err(cause) =
+            check_af_xdp(plan, sides).and_then(|()| check_ports(plan, ports, true))
+        {
             return Ok(Resolution {
                 kind: BackendKind::Kernel,
                 fallback: Some(cause.to_string()),
@@ -2019,7 +2072,7 @@ mod tests {
         let shapes = refused_shapes();
         assert!(shapes.len() >= 11);
         for (what, p, sides, cause) in shapes {
-            let r = resolve_with_fallback(&p, sides, Some(BackendKind::AfXdp), true)
+            let r = resolve_with_fallback(&p, sides, Some(BackendKind::AfXdp), true, &[])
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(r.kind, BackendKind::Kernel, "{what}");
             let text = r.fallback.unwrap_or_else(|| panic!("{what}: no cause"));
@@ -2035,7 +2088,7 @@ mod tests {
         for (what, p, sides, cause) in refused_shapes() {
             // A forced agent keeps the AF_XDP backend, and the check of
             // `prepare` refuses the plan.
-            let r = resolve_with_fallback(&p, sides, Some(BackendKind::AfXdp), false)
+            let r = resolve_with_fallback(&p, sides, Some(BackendKind::AfXdp), false, &[])
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!((r.kind, r.fallback), (BackendKind::AfXdp, None), "{what}");
             let e = check_af_xdp(&p, sides).expect_err(what);
@@ -2045,20 +2098,30 @@ mod tests {
         // whatever `fall_back` says.
         let mut p = plan();
         p.topology = Topology::ClientSim;
-        let r = resolve_with_fallback(&p, Sides::Both, None, true).unwrap();
+        let r = resolve_with_fallback(&p, Sides::Both, None, true, &[]).unwrap();
         assert_eq!((r.kind, r.fallback), (BackendKind::AfXdp, None));
     }
 
     #[test]
     fn a_plan_that_the_datapath_serves_does_not_fall_back() {
         for fall_back in [true, false] {
-            let r =
-                resolve_with_fallback(&plan(), Sides::Both, Some(BackendKind::AfXdp), fall_back)
-                    .unwrap();
+            let r = resolve_with_fallback(
+                &plan(),
+                Sides::Both,
+                Some(BackendKind::AfXdp),
+                fall_back,
+                &[],
+            )
+            .unwrap();
             assert_eq!((r.kind, r.fallback), (BackendKind::AfXdp, None));
-            let r =
-                resolve_with_fallback(&plan_v6(), Sides::Both, Some(BackendKind::AfXdp), fall_back)
-                    .unwrap();
+            let r = resolve_with_fallback(
+                &plan_v6(),
+                Sides::Both,
+                Some(BackendKind::AfXdp),
+                fall_back,
+                &[],
+            )
+            .unwrap();
             assert_eq!(r.kind, BackendKind::AfXdp);
         }
         // An agent on the kernel backend has nothing to fall back from, and a
@@ -2066,9 +2129,10 @@ mod tests {
         let mut p = plan();
         p.topology = Topology::ClientSim;
         p.backend = Backend::Kernel;
-        let r = resolve_with_fallback(&p, Sides::Both, Some(BackendKind::Kernel), true).unwrap();
+        let r =
+            resolve_with_fallback(&p, Sides::Both, Some(BackendKind::Kernel), true, &[]).unwrap();
         assert_eq!((r.kind, r.fallback), (BackendKind::Kernel, None));
-        let e = resolve_with_fallback(&plan(), Sides::Both, Some(BackendKind::Kernel), true);
+        let e = resolve_with_fallback(&plan(), Sides::Both, Some(BackendKind::Kernel), true, &[]);
         assert!(matches!(
             e,
             Err(RunError::Backend(BackendError::Mismatch { .. }))
