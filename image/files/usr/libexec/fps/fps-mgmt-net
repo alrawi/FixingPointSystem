@@ -3,40 +3,81 @@
 #
 # Names the management interface mgmt0 before systemd-networkd starts.
 #
+#   fps-mgmt-net            rename the management interface
+#   fps-mgmt-net choose     print the interface that would be chosen, and change nothing
+#
 # The management interface is the Ethernet device that /etc/fps/image.env names
-# through FPS_MGMT_MAC. Without a setting it is the Ethernet device with the
-# lowest PCI address, which on QEMU, Proxmox, and OpenStack is the first NIC of
-# the VM. Every other Ethernet device is a test interface, and the networkd file
+# through FPS_MGMT_MAC. Without a setting it is chosen as follows.
+#
+#   - A virtual function that is a slave of another adapter is never a candidate
+#     (accelerated networking on Hyper-V and Azure). The synthetic adapter that
+#     owns it stays.
+#   - A VMBus network adapter (Hyper-V, Azure) comes before every other device.
+#     Among VMBus adapters the one with the lowest interface index wins, which is
+#     the one that the kernel registered first (eth0). The device path holds a
+#     GUID and says nothing about the order of the adapters.
+#   - Among all other devices the lowest device path wins, which is the lowest
+#     PCI address on QEMU, Proxmox and OpenStack; on VMware IMG-09 checks it.
+#
+# Every other Ethernet device is a test interface, and the networkd file
 # 20-fps-test.network leaves it without any address.
+#
+# The unit runs after cloud-init-local.service, so that the Azure datasource does
+# its DHCP on the kernel names (it takes eth0 first) before the rename.
+#
+# FPS_SYSFS and FPS_IMAGE_ENV name another sysfs tree and settings file for
+# image/tests/mgmt-port-test.sh.
 set -euo pipefail
 
 readonly NAME=mgmt0
 readonly WAIT_SECONDS=60
+readonly SYS="${FPS_SYSFS:-/sys}"
+readonly NET="$SYS/class/net"
+readonly ENV_FILE="${FPS_IMAGE_ENV:-/etc/fps/image.env}"
+readonly IFF_SLAVE=0x800
 
 FPS_MGMT_MAC=""
-if [[ -r /etc/fps/image.env ]]; then
+if [[ -r "$ENV_FILE" ]]; then
 	# shellcheck source=/dev/null
-	. /etc/fps/image.env
+	. "$ENV_FILE"
 fi
 want_mac="${FPS_MGMT_MAC,,}"
 
-# Prints the interface names of all candidate devices, one per line, in PCI order.
+is_vmbus() { # is_vmbus NAME
+	[[ "$(basename "$(readlink -f "$NET/$1/device/subsystem")")" == vmbus ]]
+}
+
+# A virtual function under a synthetic adapter: the kernel marks it IFF_SLAVE
+# before the device appears, and links it to its master.
+is_slave() { # is_slave NAME
+	local flags
+	flags="$(cat "$NET/$1/flags" 2>/dev/null || echo 0)"
+	(((flags & IFF_SLAVE) != 0)) && return 0
+	[[ -e "$NET/$1/master" ]] && is_vmbus "$(basename "$(readlink -f "$NET/$1/master")")"
+}
+
+# Prints the interface names of all candidate devices, one per line, the first choice first.
 candidates() {
 	local dev name
-	for dev in /sys/class/net/*; do
+	for dev in "$NET"/*; do
 		name="${dev##*/}"
 		[[ -e "$dev/device" ]] || continue # virtual devices have no bus device
 		[[ "$(cat "$dev/type")" == 1 ]] || continue # Ethernet only
 		[[ -d "$dev/wireless" ]] && continue
-		printf '%s %s\n' "$(readlink -f "$dev/device")" "$name"
-	done | LC_ALL=C sort | cut -d' ' -f2
+		is_slave "$name" && continue
+		if is_vmbus "$name"; then
+			printf '0 %010d %s\n' "$(cat "$dev/ifindex")" "$name"
+		else
+			printf '1 %s %s\n' "$(readlink -f "$dev/device")" "$name"
+		fi
+	done | LC_ALL=C sort | awk '{print $NF}'
 }
 
 pick() {
 	local name
 	if [[ -n "$want_mac" ]]; then
 		for name in $(candidates); do
-			if [[ "$(cat "/sys/class/net/$name/address")" == "$want_mac" ]]; then
+			if [[ "$(cat "$NET/$name/address")" == "$want_mac" ]]; then
 				echo "$name"
 				return 0
 			fi
@@ -48,10 +89,25 @@ pick() {
 	echo "$name"
 }
 
-if [[ -e "/sys/class/net/$NAME" ]]; then
+case "${1:-}" in
+choose)
+	pick
+	exit
+	;;
+"") ;;
+*)
+	echo "usage: fps-mgmt-net [choose]" >&2
+	exit 2
+	;;
+esac
+
+if [[ -e "$NET/$NAME" ]]; then
 	echo "fps-mgmt-net: $NAME exists already"
 	exit 0
 fi
+
+# Let udev finish loading drivers, so that no adapter is missing from the choice.
+udevadm settle --timeout=30 || true
 
 chosen=""
 for ((i = 0; i < WAIT_SECONDS; i++)); do
@@ -68,4 +124,4 @@ fi
 # A link must be down to take a new name. networkd has not started yet.
 ip link set dev "$chosen" down
 ip link set dev "$chosen" name "$NAME"
-echo "fps-mgmt-net: $chosen is now $NAME ($(cat "/sys/class/net/$NAME/address"))"
+echo "fps-mgmt-net: $chosen is now $NAME ($(cat "$NET/$NAME/address"))"

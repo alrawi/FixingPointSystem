@@ -5,12 +5,15 @@
 # and isolation-netns.sh to the VM and runs it there as root. Each check prints one
 # line that starts with PASS or FAIL, and the script exits with 1 when any fails.
 #
-#   vm-checks.sh [ROLE]      ROLE is controller, agent, or all-in-one (the default)
+#   vm-checks.sh [ROLE] [PROFILE]
 #
-# The role decides which services must run and which tuning must show.
+# ROLE is controller, agent, or all-in-one (the default), and decides which services
+# must run and which tuning must show. PROFILE is the hardware that boot-test.sh
+# gave the VM: virtio (the default), secureboot, vmware-vmxnet3, or vmware-e1000.
 set -uo pipefail
 
 role="${1:-all-in-one}"
+profile="${2:-virtio}"
 case "$role" in
 controller | agent | all-in-one) ;;
 *)
@@ -242,6 +245,79 @@ agent)
 	fi
 	;;
 esac
+
+# The hardware of the profile (IMG-08).
+driver_of() { basename "$(readlink -f "/sys/class/net/$1/device/driver")"; }
+nics_use() { # nics_use DRIVER: mgmt0 and every other NIC with a device use it
+	local dev
+	for dev in /sys/class/net/*; do
+		[[ -e "$dev/device" ]] || continue
+		[[ "$(driver_of "${dev##*/}")" == "$1" ]] || return 1
+	done
+}
+pvscsi_holds_root() {
+	local disk
+	disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -n 1)"
+	[[ "$(readlink -f "/sys/class/block/$disk")" == */host* ]] && grep -qx vmw_pvscsi /sys/class/scsi_host/host*/proc_name
+}
+mgmt_is_first() { [[ "$(cat /sys/class/net/mgmt0/address)" == 52:54:00:12:34:01 ]]; }
+check "mgmt0 is the first NIC of the VM" mgmt_is_first
+case "$profile" in
+virtio | secureboot)
+	check "$profile: the NICs use virtio_net" nics_use virtio_net
+	;;
+vmware-*)
+	check "$profile: the NICs use ${profile#vmware-}" nics_use "${profile#vmware-}"
+	check "$profile: the root disk is on vmw_pvscsi" pvscsi_holds_root
+	;;
+esac
+if [[ "$profile" == secureboot ]]; then
+	if [[ -d /sys/firmware/efi && "$(mokutil --sb-state 2>/dev/null)" == *"SecureBoot enabled"* ]]; then
+		pass "secureboot: the VM booted through UEFI with Secure Boot enabled"
+	else
+		fail "secureboot: the VM booted through UEFI with Secure Boot enabled" "$(mokutil --sb-state 2>&1 | head -n 1)"
+	fi
+fi
+
+# cloud-init on the platforms (IMG-08): the list that is in effect, the data of this
+# boot, what ds-identify does on the DMI of other platforms, and the order of the rename.
+want_list="NoCloud ConfigDrive Azure VMware OpenStack Ec2 GCE None"
+got_list="$(python3 -I -c 'from cloudinit import util
+print(" ".join(util.read_conf_with_confd("/etc/cloud/cloud.cfg")["datasource_list"]))' 2>&1)"
+if [[ "$got_list" == "$want_list" ]]; then
+	pass "the datasource list in effect is $want_list"
+else
+	fail "the datasource list in effect is $want_list" "$got_list"
+fi
+# cloud-init reads *.cfg only, so the README of the directory does not count.
+last_cfg="$(printf '%s\n' /etc/cloud/cloud.cfg.d/*.cfg | sed 's|.*/||' | LC_ALL=C sort | tail -n 1)"
+check "no file in /etc/cloud/cloud.cfg.d sorts after 99-fps.cfg (last: $last_cfg)" test "$last_cfg" = 99-fps.cfg
+check "cloud-init read the data of this boot through NoCloud" test "$(cloud-id 2>/dev/null)" = nocloud
+if [[ -x /tmp/ds-identify-test.sh ]]; then
+	while IFS= read -r line; do
+		echo "$line"
+		[[ "$line" == FAIL* ]] && fails=$((fails + 1))
+	done < <(/tmp/ds-identify-test.sh /etc/cloud 2>&1)
+	check "ds-identify is in the image" test -r /usr/lib/cloud-init/ds-identify
+else
+	fail "ds-identify-test.sh is present on the VM"
+fi
+monotonic() { systemctl show -p "$2" --value "$1"; }
+local_end="$(monotonic cloud-init-local.service ExecMainExitTimestampMonotonic)"
+net_start="$(monotonic fps-mgmt-net.service ExecMainStartTimestampMonotonic)"
+if ((local_end > 0 && net_start >= local_end)); then
+	pass "fps-mgmt-net started after cloud-init-local ended"
+else
+	fail "fps-mgmt-net started after cloud-init-local ended" "cloud-init-local ended at $local_end, fps-mgmt-net started at $net_start"
+fi
+check "open-vm-tools is in the image, which the VMware datasource needs" command -v vmware-rpctool
+check "the kernel has the drivers of Hyper-V and VMware" modinfo hv_netvsc hv_storvsc vmxnet3 vmw_pvscsi e1000 udf
+package_absent() { ! dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'ok installed'; }
+check "walinuxagent is not in the image" package_absent walinuxagent
+check "linux-modules-extra is not in the image" package_absent "linux-modules-extra-$(uname -r)"
+no_password() { [[ "$(passwd -S "$1" | awk '{print $2}')" == L ]]; }
+check "fps-admin has no password" no_password fps-admin
+check "root has no password" no_password root
 
 # The real rules keep a router from forwarding between mgmt0 and a test interface.
 if [[ -x /tmp/isolation-netns.sh ]]; then

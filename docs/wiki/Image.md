@@ -17,7 +17,7 @@ When `go` is missing or older than `controller/go.mod` asks for, the script down
 | Unit | Role |
 |---|---|
 | `fps-firewall.service` | Loads `/etc/fps/isolation.nft` before the network comes up |
-| `fps-mgmt-net.service` | Renames the management NIC to `mgmt0` before `systemd-networkd` starts |
+| `fps-mgmt-net.service` | Renames the management NIC to `mgmt0` after `cloud-init-local` and before `systemd-networkd` starts |
 | `fps-mgmt-addr.service` | Waits for the DHCP address of `mgmt0` and writes it to `/run/fps/mgmt.env` |
 | `fps-role.service` | Reads the role from `/etc/fps/role.env` (cloud-init data), marks the units of the role, enables them, and disables the others |
 | `fps-tune.service` | Applies the tuning profile of the role, and asks for the one reboot that kernel options need |
@@ -42,7 +42,7 @@ Kernel options need a reboot, so the step runs once and is idempotent. `fps-tune
 
 ## Management interface and isolation
 
-The management interface is the Ethernet device with the lowest PCI address, or the device whose MAC address `FPS_MGMT_MAC` names in `/etc/fps/image.env`. It becomes `mgmt0` and asks for an address with DHCP. Every other Ethernet device is a test interface. It gets no address, no router advertisement handling, and no route from the image. The agent and the host setup of [Hosts](Hosts.md) configure it when a run needs it.
+The management interface is the device whose MAC address `FPS_MGMT_MAC` names in `/etc/fps/image.env`. Without it, a Hyper-V (VMBus) adapter comes first, the one with the lowest interface index, and on other machines the Ethernet device with the lowest PCI address. A virtual function under a synthetic adapter is never a candidate. The [README](https://github.com/alrawi/FixingPointSystem/blob/main/image/README.md#which-nic-is-the-management-port) gives the reasons. It becomes `mgmt0` and asks for an address with DHCP. Every other Ethernet device is a test interface. It gets no address, no router advertisement handling, and no route from the image. The agent and the host setup of [Hosts](Hosts.md) configure it when a run needs it.
 
 | Layer | Rule |
 |---|---|
@@ -69,7 +69,9 @@ The agent role takes its trust and token from the cloud-init data that `fps-role
 
 ## Cloud-init defaults
 
-`/etc/cloud/cloud.cfg.d/90-fps.cfg` lists the datasources NoCloud, ConfigDrive, and None, disables cloud-init's network configuration, and defines the default user `fps-admin` with key login only. The image ships no password. A VM without a seed has no login, so every deployment supplies a seed with an ssh key. `image/seed-example/` holds an example.
+`/etc/cloud/cloud.cfg.d/99-fps.cfg` lists the datasources NoCloud, ConfigDrive, Azure, VMware, OpenStack, Ec2, GCE, and None, disables cloud-init's network configuration, and defines the default user `fps-admin` with key login only. The image ships no password. A VM without a seed has no login, so every deployment supplies a seed with an ssh key. `image/seed-example/` holds an example.
+
+The file sorts after `90_dpkg.cfg` of the Ubuntu cloud image on purpose. Until IMG-08 it was named `90-fps.cfg`, which sorts before, so the long list of Ubuntu was in effect and not ours. `ds-identify` enables a datasource only where it finds it, so no boot waits for a platform that is not there. IMG-08 also added hardware profiles to the boot test (UEFI with Secure Boot, and the VMware devices under QEMU). Neither they nor the datasources show that a platform is supported. IMG-09 and IMG-10 test on the platforms. Ec2 and GCE are listed for the targets of the specification and are not tested. The [README](https://github.com/alrawi/FixingPointSystem/blob/main/image/README.md#data-of-the-first-boot) records the decision to leave `linux-modules-extra` out, which departs from the specification for accelerated networking on Azure and for gVNIC on Google Cloud (`gve` is only in that package). `OVF` is not listed, because `convert.sh` declares no properties and no transport.
 
 ## Formats
 

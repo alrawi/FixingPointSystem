@@ -14,7 +14,7 @@ IMG_SHELL_FILES := image/build.sh image/boot-test.sh image/tests/static-check.sh
 	image/convert.sh image/tests/convert-test.sh \
 	image/tests/vm-run.sh image/ci-summary.sh \
 	image/tests/session-gate-test.sh image/tests/boot-loop-test.sh \
-	image/tests/run-count-test.sh \
+	image/tests/run-count-test.sh image/tests/mgmt-port-test.sh image/tests/ds-identify-test.sh \
 	image/containers/run-lab.sh image/containers/static-check.sh \
 	image/containers/lab/enroll.sh image/containers/lab/prep.sh image/containers/lab/run-test.sh
 

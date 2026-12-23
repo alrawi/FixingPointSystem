@@ -3,7 +3,7 @@
 #
 # Boots the qcow2 appliance under QEMU and checks it from the host and from inside.
 #
-#   image/boot-test.sh [--role ROLE] [--run] [IMAGE]
+#   image/boot-test.sh [--role ROLE] [--run] [--profile PROFILE] [IMAGE]
 #
 #   IMAGE defaults to image/output/fps-base.qcow2.
 #   ROLE is all-in-one (the default, and the behavior of IMG-01), controller,
@@ -16,6 +16,11 @@
 #   --run adds a short HTTP and DNS run inside the all-in-one VM (IMG-04), through
 #   the controller REST API with the agent `local`, which image/tests/vm-run.sh
 #   does. The other roles ignore it.
+#   PROFILE is the hardware of the VM (IMG-08): virtio (the default: BIOS, virtio
+#   disks and NICs), secureboot (virtio under UEFI with Secure Boot, which needs the
+#   package ovmf), vmware-vmxnet3 and vmware-e1000 (the disks on a VMware PVSCSI
+#   adapter, and VMXNET3 or E1000 NICs), or all, which boots the image once per
+#   profile. QEMU shows the devices of VMware, not VMware.
 #
 # The VM gets two NICs. The first is the management NIC on user networking, with a
 # host port forward to the controller API (127.0.0.1:$FPS_TEST_API_PORT) and to ssh
@@ -44,6 +49,10 @@
 #                        agent runs against https:// and redials the absent controller.
 #   FPS_TEST_HOST_GRPC_PORT / FPS_TEST_HOST_ENROLL_PORT / FPS_TEST_HOST_API_PORT
 #                        host loopback ports of that controller (18444, 18445, 18446)
+#   FPS_TEST_PROFILES    profiles to boot, separated by spaces, instead of --profile.
+#   FPS_TEST_OVMF_CODE / FPS_TEST_OVMF_VARS
+#                        firmware of the secureboot profile
+#                        (/usr/share/OVMF/OVMF_CODE_4M.secboot.fd and OVMF_VARS_4M.ms.fd)
 #   FPS_TEST_REPEAT      boot the image this many times in a row, each boot a full run of
 #                        the script, and stop at the first boot that fails (IMG-07,
 #                        default 1). The result is PASS only when every boot passed.
@@ -62,6 +71,7 @@ orig_args=("$@")
 role=all-in-one
 run_short=0
 image_arg=""
+profile=""
 while (($# > 0)); do
 	case "$1" in
 	--role)
@@ -76,12 +86,24 @@ while (($# > 0)); do
 		role="${1#--role=}"
 		shift
 		;;
+	--profile)
+		if (($# < 2)); then
+			echo "FAIL --profile needs a value" >&2
+			exit 2
+		fi
+		profile="$2"
+		shift 2
+		;;
+	--profile=*)
+		profile="${1#--profile=}"
+		shift
+		;;
 	--run)
 		run_short=1
 		shift
 		;;
 	-h | --help)
-		sed -n '4,26p' "$self"
+		sed -n '4,23p' "$self"
 		exit 0
 		;;
 	-*)
@@ -102,6 +124,30 @@ all-in-one | controller | agent | all) ;;
 	;;
 esac
 image="${image_arg:-$root/image/output/fps-base.qcow2}"
+ovmf_code="${FPS_TEST_OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}"
+ovmf_vars="${FPS_TEST_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.ms.fd}"
+all_profiles=(virtio secureboot vmware-vmxnet3 vmware-e1000)
+# A boot that the wrapper below starts gets its profile in FPS_TEST_ONE_PROFILE.
+if [[ -n "${FPS_TEST_ONE_PROFILE:-}" ]]; then
+	profiles=("$FPS_TEST_ONE_PROFILE")
+elif [[ -n "${FPS_TEST_PROFILES:-}" ]]; then
+	read -r -a profiles <<<"$FPS_TEST_PROFILES"
+elif [[ "$profile" == all ]]; then
+	profiles=("${all_profiles[@]}")
+elif [[ -n "$profile" ]]; then
+	profiles=("$profile")
+else
+	profiles=(virtio)
+fi
+for p in "${profiles[@]}"; do
+	case "$p" in
+	virtio | secureboot | vmware-vmxnet3 | vmware-e1000) ;;
+	*)
+		echo "FAIL unknown profile: $p (use virtio, secureboot, vmware-vmxnet3, vmware-e1000, or all)" >&2
+		exit 2
+		;;
+	esac
+done
 api_port="${FPS_TEST_API_PORT:-18443}"
 ssh_port="${FPS_TEST_SSH_PORT:-12222}"
 boot_wait="${FPS_TEST_BOOT_WAIT:-300}"
@@ -155,14 +201,21 @@ agent-unreachable)
 	exit 2
 	;;
 esac
-if ((repeat > 1)) || [[ -n "$negative" ]]; then
+# The firmware of the secureboot profile.
+if [[ " ${profiles[*]} " == *" secureboot "* && ! (-r "$ovmf_code" && -r "$ovmf_vars") ]]; then
+	echo "FAIL the secureboot profile needs $ovmf_code and $ovmf_vars (package ovmf)" >&2
+	exit 2
+fi
+
+if ((repeat > 1 || ${#profiles[@]} > 1)) || [[ -n "$negative" ]]; then
 	passed=0
 	overall=0
 	for ((boot = 1; boot <= repeat; boot++)); do
 		echo "=== boot $boot of $repeat"
 		boot_dir=""
 		if [[ -n "$artifact_dir" ]]; then boot_dir="$artifact_dir/boot-$boot"; fi
-		if FPS_TEST_REPEAT=1 FPS_TEST_NEGATIVE="" FPS_TEST_ARTIFACT_DIR="$boot_dir" "$self" "${orig_args[@]}"; then
+		if FPS_TEST_ONE_PROFILE="${profiles[0]}" FPS_TEST_REPEAT=1 FPS_TEST_NEGATIVE="" FPS_TEST_ARTIFACT_DIR="$boot_dir" \
+			"$self" "${orig_args[@]}"; then
 			passed=$((passed + 1))
 		else
 			echo "FAIL boot $boot of $repeat did not pass"
@@ -175,13 +228,28 @@ if ((repeat > 1)) || [[ -n "$negative" ]]; then
 	else
 		echo "FAIL $passed of $repeat boots passed before the first failure"
 	fi
+	# The other profiles boot once each.
+	others=()
+	if ((overall == 0)); then others=("${profiles[@]:1}"); fi
+	for p in "${others[@]}"; do
+		echo "=== profile $p"
+		p_dir=""
+		if [[ -n "$artifact_dir" ]]; then p_dir="$artifact_dir/profile-$p"; fi
+		if FPS_TEST_ONE_PROFILE="$p" FPS_TEST_REPEAT=1 FPS_TEST_NEGATIVE="" FPS_TEST_ARTIFACT_DIR="$p_dir" \
+			"$self" "${orig_args[@]}"; then
+			echo "PASS profile $p passed"
+		else
+			echo "FAIL profile $p did not pass"
+			overall=1
+		fi
+	done
 	if [[ -n "$negative" && "$overall" == 0 ]]; then
 		echo "=== negative boot: the agent cannot reach the controller"
 		neg_log="$(mktemp "${TMPDIR:-/tmp}/fps-boot-negative.XXXXXX")"
 		neg_dir=""
 		if [[ -n "$artifact_dir" ]]; then neg_dir="$artifact_dir/negative"; fi
 		neg_status=0
-		FPS_TEST_REPEAT=1 FPS_TEST_NEGATIVE="" FPS_TEST_AGENT_UNREACHABLE=1 FPS_TEST_ARTIFACT_DIR="$neg_dir" \
+		FPS_TEST_ONE_PROFILE="${profiles[0]}" FPS_TEST_REPEAT=1 FPS_TEST_NEGATIVE="" FPS_TEST_AGENT_UNREACHABLE=1 FPS_TEST_ARTIFACT_DIR="$neg_dir" \
 			"$self" "${orig_args[@]}" >"$neg_log" 2>&1 || neg_status=$?
 		# The lines of the negative boot are shown with a prefix, so that its expected FAIL lines
 		# stay out of the counts of the CI summary.
@@ -214,7 +282,9 @@ if ((repeat > 1)) || [[ -n "$negative" ]]; then
 	fi
 	echo
 	if ((overall == 0)); then
-		echo "RESULT: PASS ($passed of $repeat boots in a row${negative:+, and the negative boot failed as it must})"
+		extra=""
+		if ((${#profiles[@]} > 1)); then extra=", profiles ${profiles[*]}"; fi
+		echo "RESULT: PASS ($passed of $repeat boots in a row${extra}${negative:+, and the negative boot failed as it must})"
 	else
 		echo "RESULT: FAIL (see the boots above)"
 	fi
@@ -240,6 +310,8 @@ if [[ "$role" == all ]]; then
 	if ((overall == 0)); then echo "RESULT: PASS (all roles)"; else echo "RESULT: FAIL (see the roles above)"; fi
 	exit "$overall"
 fi
+
+profile="${profiles[0]}"
 
 # The agent profile isolates CPUs and reserves hugepages, so it needs CPUs and memory to spare.
 vm_smp="${FPS_TEST_SMP:-2}"
@@ -395,7 +467,7 @@ EOF
 	} >>"$work/user-data"
 	;;
 esac
-echo "NOTE role $role, $vm_smp CPUs, $vm_mem MiB"
+echo "NOTE role $role, profile $profile, $vm_smp CPUs, $vm_mem MiB"
 cat >"$work/meta-data" <<EOF
 instance-id: fps-boot-test-$(openssl rand -hex 4)
 local-hostname: fps-boot-test
@@ -405,15 +477,40 @@ cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
 # --- Boot a throwaway overlay of the image. ---
 qemu-img create -q -f qcow2 -F qcow2 -b "$image" "$work/overlay.qcow2"
 
+# The hardware of the profile. The management NIC comes first, so it has the lower PCI address.
+nic=virtio-net-pci
+disks=(-drive "file=$work/overlay.qcow2,if=virtio,format=qcow2"
+	-drive "file=$work/seed.img,if=virtio,format=raw,readonly=on")
+firmware=()
+case "$profile" in
+secureboot)
+	# Secure Boot needs system management mode, so that only the firmware writes its variables.
+	cp "$ovmf_vars" "$work/ovmf-vars.fd"
+	accel[1]="${accel[1]},smm=on"
+	firmware=(-global "driver=cfi.pflash01,property=secure,value=on" -global "ICH9-LPC.disable_s3=1"
+		-drive "if=pflash,unit=0,format=raw,readonly=on,file=$ovmf_code"
+		-drive "if=pflash,unit=1,format=raw,file=$work/ovmf-vars.fd")
+	;;
+vmware-*)
+	nic="${profile#vmware-}"
+	# VMware has no virtio: the disk and the seed sit on a PVSCSI adapter.
+	disks=(-device "pvscsi,id=scsi0"
+		-drive "file=$work/overlay.qcow2,if=none,id=root,format=qcow2"
+		-device "scsi-hd,drive=root,bus=scsi0.0"
+		-drive "file=$work/seed.img,if=none,id=seed,format=raw,media=cdrom,readonly=on"
+		-device "scsi-cd,drive=seed,bus=scsi0.0")
+	;;
+esac
+
+vm_start="$(date +%s.%N)"
 qemu-system-x86_64 \
-	"${accel[@]}" -smp "$vm_smp" -m "$vm_mem" \
+	"${accel[@]}" "${firmware[@]}" -smp "$vm_smp" -m "$vm_mem" \
 	-display none -serial "file:$serial" -monitor none \
-	-drive "file=$work/overlay.qcow2,if=virtio,format=qcow2" \
-	-drive "file=$work/seed.img,if=virtio,format=raw,readonly=on" \
+	"${disks[@]}" \
 	-netdev "user,id=mgmt,hostfwd=tcp:127.0.0.1:${api_port}-:8443,hostfwd=tcp:127.0.0.1:${ssh_port}-:22" \
-	-device virtio-net-pci,netdev=mgmt,mac=52:54:00:12:34:01 \
+	-device "$nic,netdev=mgmt,mac=52:54:00:12:34:01" \
 	-netdev "user,id=test,net=10.0.3.0/24,restrict=on" \
-	-device virtio-net-pci,netdev=test,mac=52:54:00:12:34:02 \
+	-device "$nic,netdev=test,mac=52:54:00:12:34:02" \
 	-pidfile "$pidfile" -daemonize
 echo "NOTE VM started, waiting up to ${boot_wait}s for GET /v1/capabilities"
 
@@ -515,12 +612,14 @@ if [[ "$role" == agent && -n "$host_ctl_pid" ]]; then
 fi
 if [[ "$ssh_ok" == yes ]]; then
 	pass "ssh as fps-admin with the seed key works"
+	echo "NOTE ssh answered $(awk -v a="$vm_start" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s after the VM started"
 	vm_out="$work/vm-checks.out"
 	: >"$vm_out"
-	if scp "${scp_opts[@]}" "$root/image/tests/vm-checks.sh" "$root/image/tests/isolation-netns.sh" fps-admin@127.0.0.1:/tmp/ &&
-		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 'chmod +x /tmp/vm-checks.sh /tmp/isolation-netns.sh'; then
-		# shellcheck disable=SC2029 # role is one of three fixed words
-		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 "sudo /tmp/vm-checks.sh $role" >"$vm_out" 2>&1 || true
+	if scp "${scp_opts[@]}" "$root/image/tests/vm-checks.sh" "$root/image/tests/isolation-netns.sh" \
+		"$root/image/tests/ds-identify-test.sh" fps-admin@127.0.0.1:/tmp/ &&
+		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 'chmod +x /tmp/vm-checks.sh /tmp/isolation-netns.sh /tmp/ds-identify-test.sh'; then
+		# shellcheck disable=SC2029 # role and profile are fixed words
+		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 "sudo /tmp/vm-checks.sh $role $profile" >"$vm_out" 2>&1 || true
 	fi
 	while IFS= read -r line; do
 		echo "$line"
