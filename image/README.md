@@ -238,7 +238,7 @@ Without a seed the VM has no login, because the image ships no password. The fir
 | `scripts/provision.sh`, `scripts/cleanup.sh` | The steps that run inside the build VM |
 | `cloud-init/build-user-data.tftpl` | Seed of the build VM, with a random one time password |
 | `seed-example/` | Example NoCloud seed for a VM |
-| `tests/` | The static checks, the offline tests of the role selector and the tuning (`role-test.sh`, `tune-test.sh`), the conversion test (`convert-test.sh`), the offline tests of the agent session gate (`session-gate-test.sh`, which replays the journals of a failed CI job) and of the boots in a row and the negative boot (`boot-loop-test.sh`), the namespace test, and the checks that run inside the VM |
+| `tests/` | The static checks, the offline tests of the role selector and the tuning (`role-test.sh`, `tune-test.sh`), the conversion test (`convert-test.sh`), the offline tests of the agent session gate (`session-gate-test.sh`, which replays the journals of a failed CI job), of the boots in a row and the negative boot (`boot-loop-test.sh`), and of the session counts that the run scripts read (`run-count-test.sh`), the namespace test, and the checks that run inside the VM |
 
 Run the checks that need no KVM with `make lint-img test-img`, and the namespace test with `sudo make e2e-img`. `nft -c` needs root on many hosts, so `make test-img` prints a NOTE and skips that one check without root. Run `sudo make test-img` to include it.
 
