@@ -28,7 +28,8 @@ See the pull request.
 
 ## Remaining
 
-- The runs on the guest, and `KERNEL_SIDE_BYTES` and `AF_XDP_SIDE_BYTES`: the coordinator.
+- [x] The runs on the guest (comment on #920). `AF_XDP_SIDE_BYTES` stays at 18 KiB: 12.1 KiB a side were measured at 2,000,000.
+- [ ] Acceptance 2, the throughput ladder: missed at 16 flows (0.89), accepted by the vetting decision of 2026-12-23, carried by AGT-34.
 - The docker build of `Dockerfile.agent` was not run here.
 - `Operations.md` text is in the log entry.
 

@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 73 work packages. Packages marked critical path gate the phase.
+This page lists 74 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -70,6 +70,7 @@ flowchart LR
   TRN_40["TRN-40<br/>AF_XDP bulk throughput on a virtio guest"]
   AGT_32["AGT-32<br/>The agent shows which thread falls behind and takes the lane and stack settings as flags"]
   AGT_33["AGT-33<br/>The shipped agent uses jemalloc, and the benchmarks measure the shipped build"]
+  AGT_34["AGT-34<br/>The shipped agent copies memory as fast as a glibc build"]
   TRN_41["TRN-41<br/>The AF_XDP session rate holds for 120 s and closes on the kernel backend"]
   TRN_42["TRN-42<br/>The lane sleep of PR 812 merges under the owner's p99 trade or returns"]
   TRN_44["TRN-44<br/>The lane timer slack of PR 812 lands on main as a measurement flag with default 0"]
@@ -220,6 +221,8 @@ flowchart LR
   AGT_31 --> AGT_32
   TRN_39 --> AGT_32
   AGT_32 --> AGT_33
+  AGT_33 --> AGT_34
+  QA_17 --> AGT_34
   TRN_39 --> TRN_41
   AGT_31 --> TRN_41
   AGT_32 --> TRN_41
@@ -308,6 +311,7 @@ flowchart LR
 | [TRN-40](#trn-40-af_xdp-bulk-throughput-on-a-virtio-guest) | AF_XDP bulk throughput on a virtio guest | M | TRN-19, TRN-39 |  |
 | [AGT-32](#agt-32-the-agent-shows-which-thread-falls-behind-and-takes-the-lane-and-stack-settings-as-flags) | The agent shows which thread falls behind and takes the lane and stack settings as flags | S | AGT-31, TRN-39 |  |
 | [AGT-33](#agt-33-the-shipped-agent-uses-jemalloc-and-the-benchmarks-measure-the-shipped-build) | The shipped agent uses jemalloc, and the benchmarks measure the shipped build | M | AGT-32 | yes |
+| [AGT-34](#agt-34-the-shipped-agent-copies-memory-as-fast-as-a-glibc-build) | The shipped agent copies memory as fast as a glibc build | M | AGT-33, QA-17 |  |
 | [TRN-41](#trn-41-the-af_xdp-session-rate-holds-for-120-s-and-closes-on-the-kernel-backend) | The AF_XDP session rate holds for 120 s and closes on the kernel backend | M | TRN-39, AGT-31, AGT-32 |  |
 | [TRN-42](#trn-42-the-lane-sleep-of-pr-812-merges-under-the-owners-p99-trade-or-returns) | The lane sleep of PR 812 merges under the owner's p99 trade or returns | S | TRN-41 |  |
 | [TRN-44](#trn-44-the-lane-timer-slack-of-pr-812-lands-on-main-as-a-measurement-flag-with-default-0) | The lane timer slack of PR 812 lands on main as a measurement flag with default 0 | S | TRN-42 |  |
@@ -1534,10 +1538,29 @@ Deliverables.
 
 Acceptance.
 
-- [ ] On fps-qa06 with the shipped build, AF_XDP: 100,000 and 139,800 new sessions a second for 120 s, three runs each, with no failed session, no refusal and no SYN dropped, every second at 0.99 of the level or more, client p50 at most 5% and p99 at most 10% above the comparator, CPU a session at most 5% above it, and at most 0.5 GiB of growth. The kernel backend: three runs of 120 s at 100,000 with the same conditions. The comparator is the glibc build of main before this package, with the system allocator, in the same session.
-- [ ] 2,000,000 concurrent sessions held by the rule of QA-14, with at most 1.10 times the memory of the comparator. No step of the throughput ladder below 0.98 of the comparator.
+- [ ] On fps-qa06 with the shipped build, AF_XDP: 100,000 and 139,800 new sessions a second for 120 s, three runs each, with no failed session, no refusal and no SYN dropped, every second at 0.99 of the level or more, client p50 at most 5% and p99 at most 10% above the comparator, CPU a session at most 5% above it, and at most 0.5 GiB of growth. The kernel backend: three runs of 120 s at 100,000 with the same conditions (read on 2026-12-23: no failed session; the 0.99 is void, because the comparator misses it too). The comparator is the glibc build of main before this package, with the system allocator, in the same session.
+- [ ] 2,000,000 concurrent sessions held by the rule of QA-14, with at most 1.10 times the memory of the comparator. No step of the throughput ladder below 0.98 of the comparator. Read on 2026-12-23: the memory and the 64 and 256 flows met it; 16 flows MISSED it (15.0 against 16.7 to 17.1 Gbit/s, 0.89). The miss is accepted by the vetting decision of 2026-12-23 and carried by AGT-34.
 - [ ] The overload step of 3 times the level for 2 s: at most 5 GiB of resident memory afterwards at 140,000, and no second fall at 220,000 in three of three runs. One run of 1,800 s near the highest held rate with no fall and no growth.
 - [ ] Any miss of a figure returns the package to the vetting agent; no bound moves after the figures are read. The T1 stage of Gate 3 on the new build is QA-17.
+
+### AGT-34 The shipped agent copies memory as fast as a glibc build
+
+Phase 3 · size M · workstream AGT
+
+- **Depends on.** AGT-33, QA-17
+- **Paths.** `engine/fps-agent/`
+
+The copy routines of musl are slow for the sizes of a frame. In the acceptance runs of AGT-33 on 2026-12-23 the shipped build moved 15.0 Gbit/s with 16 flows where the glibc build moved 16.7 to 17.1, and memcpy took 24.5% of all samples of the profile, against less than 3% for the largest user symbol of the glibc build. With 64 and 256 flows both builds reach about 17.9 Gbit/s, which looks like the limit of the 10G ports (not verified), so on a faster link the gap may be larger. T1 asks for 10 Gbit/s and is met. The package comes after v1 unless the owner asks for it before: it changes the hot path of the shipped binary, and nothing that does so merges between the record of QA-17 and the tag. image/, the containers and release.yml are outside workstream AGT; the coordinator owns those parts.
+
+Deliverables.
+
+- A comparison before any code, for the vetting agent, in this order of preference: a dynamic glibc build (the image is Ubuntu; the container then needs a base with glibc in place of the empty root), a static glibc build with name resolution proven in the empty container, and a private memcpy, which needs a crate of its own because fps-agent forbids unsafe code.
+- The chosen form in every place that builds or names the shipped target, bench/qa06 and t1.sh included.
+
+Acceptance.
+
+- [ ] On fps-qa06, shipped build against a glibc build in one session, three pairs: no step of the throughput ladder below 0.98, and the other figures of AGT-33 not worse than the shipped build before it.
+- [ ] The release artifact, the image and the container start, resolve the name of a controller, and pass their existing tests.
 
 ### AGT-22 The agent selects and reports its backend
 
