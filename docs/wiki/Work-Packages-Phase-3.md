@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 71 work packages. Packages marked critical path gate the phase.
+This page lists 72 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -68,6 +68,7 @@ flowchart LR
   TRN_39["TRN-39<br/>No frame is lost between the lanes under bulk load"]
   TRN_40["TRN-40<br/>AF_XDP bulk throughput on a virtio guest"]
   AGT_32["AGT-32<br/>The agent shows which thread falls behind and takes the lane and stack settings as flags"]
+  AGT_33["AGT-33<br/>The shipped agent uses jemalloc, and the benchmarks measure the shipped build"]
   TRN_41["TRN-41<br/>The AF_XDP session rate holds for 120 s and closes on the kernel backend"]
   TRN_42["TRN-42<br/>The lane sleep of PR 812 merges under the owner's p99 trade or returns"]
   TRN_44["TRN-44<br/>The lane timer slack of PR 812 lands on main as a measurement flag with default 0"]
@@ -215,6 +216,7 @@ flowchart LR
   TRN_39 --> TRN_40
   AGT_31 --> AGT_32
   TRN_39 --> AGT_32
+  AGT_32 --> AGT_33
   TRN_39 --> TRN_41
   AGT_31 --> TRN_41
   AGT_32 --> TRN_41
@@ -301,6 +303,7 @@ flowchart LR
 | [TRN-39](#trn-39-no-frame-is-lost-between-the-lanes-under-bulk-load) | No frame is lost between the lanes under bulk load | M | TRN-38, AGT-31 |  |
 | [TRN-40](#trn-40-af_xdp-bulk-throughput-on-a-virtio-guest) | AF_XDP bulk throughput on a virtio guest | M | TRN-19, TRN-39 |  |
 | [AGT-32](#agt-32-the-agent-shows-which-thread-falls-behind-and-takes-the-lane-and-stack-settings-as-flags) | The agent shows which thread falls behind and takes the lane and stack settings as flags | S | AGT-31, TRN-39 |  |
+| [AGT-33](#agt-33-the-shipped-agent-uses-jemalloc-and-the-benchmarks-measure-the-shipped-build) | The shipped agent uses jemalloc, and the benchmarks measure the shipped build | M | AGT-32 |  |
 | [TRN-41](#trn-41-the-af_xdp-session-rate-holds-for-120-s-and-closes-on-the-kernel-backend) | The AF_XDP session rate holds for 120 s and closes on the kernel backend | M | TRN-39, AGT-31, AGT-32 |  |
 | [TRN-42](#trn-42-the-lane-sleep-of-pr-812-merges-under-the-owners-p99-trade-or-returns) | The lane sleep of PR 812 merges under the owner's p99 trade or returns | S | TRN-41 |  |
 | [TRN-44](#trn-44-the-lane-timer-slack-of-pr-812-lands-on-main-as-a-measurement-flag-with-default-0) | The lane timer slack of PR 812 lands on main as a measurement flag with default 0 | S | TRN-42 |  |
@@ -1486,6 +1489,30 @@ Acceptance.
 - [ ] In the tests of transport.rs the 1,025th session for a call that takes none is counted as reset for a full queue with a deepest queue of 1,024, a session that no call takes is counted after the grace, and a task that blocks the hub thread for 50 ms shows a lag of at least 40 ms in that second.
 - [ ] Without a flag the datapath settings, the stack settings, and the lanes equal those of main, which a test compares, and each flag changes its one field.
 - [ ] On the guest fps-qa06 the coordinator runs session_rate at 90,000 for 120 s with the AF_XDP backend forced and no flag, and the lane CPU and the completed rate are within 2% of the runs of 2026-11-29 at f52d1fe2. A run of 60 s at 100,000 follows, and the package returns to the vetting agent with the figure that moves first there (the lag or the run queue wait of the hub, the run queue wait of the workers, or a lane counter).
+
+### AGT-33 The shipped agent uses jemalloc, and the benchmarks measure the shipped build
+
+Phase 3 · size M · workstream AGT
+
+- **Depends on.** AGT-32
+- **Paths.** `engine/fps-agent/`
+
+Every agent that ships (release.yml, the image, the container) is a static musl build. bench/qa06 and the T1 stage of Gate 3 measure a plain release build, which is glibc. The allocator of musl has one lock for the whole process. On 2026-12-23 on fps-qa06, at 100,000 new sessions a second for 120 s, the shipped build completed about 50 a second and failed 98% of its sessions in two of two runs, where the glibc build and the static build with jemalloc completed all of them. So the T1 rows of the run of record of Gate 3 hold for a build that no user gets. The glibc build has a fault of its own (bug #915): after an overload it keeps its memory and grows until the memory guard refuses sessions, 41 GiB at 140,000 and up to 108 GiB at 220,000, against 0.8 and 3.3 GiB with jemalloc. In steady runs jemalloc and glibc do not differ in rate, failures or CPU, and the client p99 differs by 2 to 4%. The vetting of 2026-12-23 chose jemalloc over mimalloc, which has no measurement here, and over a trim of the heap, which musl does not have. bench/, tests/gates/gate3/ and image/ are outside workstream AGT; the coordinator owns those parts of the pull request, as in AGT-32.
+
+Deliverables.
+
+- tikv-jemallocator as the global allocator of the binary fps-agent on x86_64 Linux only. Other binaries, the library tests and aarch64 keep the system allocator, because jemalloc fixes the page size when it is built. The settings dirty_decay_ms 10000 and muzzy_decay_ms 0 are fixed at build time, and a line at the start names the allocator and the settings in force. deny.toml does not change.
+- bench/qa06 and the T1 stage of Gate 3 take the static musl build of release.yml as their default agent, and their records name the build target and the allocator. A run of another build says so in its summary.
+- The factor and the lengths of the overload step are options of bench/qa06, with the values of TRN-41 as defaults.
+- The build requirement (make and a C compiler) in image/build.sh and the documents.
+- The bytes per session side of the memory guard, measured again with the new binary; the constants change only if the new figure is above them.
+
+Acceptance.
+
+- [ ] On fps-qa06 with the shipped build, AF_XDP: 100,000 and 139,800 new sessions a second for 120 s, three runs each, with no failed session, no refusal and no SYN dropped, every second at 0.99 of the level or more, client p50 at most 5% and p99 at most 10% above the glibc build, CPU a session at most 5% above it, and at most 0.5 GiB of growth.
+- [ ] 2,000,000 concurrent sessions held by the rule of QA-14, with at most 1.10 times the memory of the glibc build. No step of the throughput ladder below 0.98 of the glibc build.
+- [ ] The overload step of 3 times the level for 2 s: at most 5 GiB of resident memory afterwards at 140,000, and no second fall at 220,000 in three of three runs. One run of 1,800 s near the highest held rate with no fall and no growth.
+- [ ] The T1 stage of Gate 3 passes with the shipped build, every row, three of three, and the owner gets the new record to sign. Any miss of a figure returns the package to the vetting agent; no bound moves after the figures are read.
 
 ### AGT-22 The agent selects and reports its backend
 
