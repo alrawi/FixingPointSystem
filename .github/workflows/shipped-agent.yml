@@ -6,7 +6,7 @@
 # nothing in CI to show it (#915). This job builds the shipped agent, checks that
 # it is static and that jemalloc runs with the settings of .cargo/config.toml, and
 # holds a session rate with it over AF_XDP on the veth pair of bench/qa06. The
-# check of the start line is what would have caught #915. The rate would not: with
+# check of the allocator is what would have caught #915. The rate would not: with
 # 4 vCPUs the old build held 40,000 a second too, and it fell only with 16. The
 # rate shows that the shipped build runs at all. The T1 stage of Gate 3 measures
 # the tier, on the reference host and with this build only. The job uses no
@@ -73,6 +73,10 @@ jobs:
           "$bin" run --plan /nonexistent --modules /nonexistent 2> start.log || true
           cat start.log
           grep -Eq '^fps-agent: allocator jemalloc 5\..*, dirty decay 10000 ms, muzzy decay 0 ms$' start.log
+          # The line shows that jemalloc is linked, not that the agent allocates with
+          # it (#927), so the source has to set it as the global allocator.
+          grep -A1 -F '#[global_allocator]' engine/fps-agent/src/main.rs |
+            grep -Eq '^static [A-Z]+: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;$'
       - name: Hold a session rate over AF_XDP on a veth pair
         run: |
           sudo bench/qa06/run.sh "$RUNNER_TEMP/qa06" --smoke --backends af_xdp \
