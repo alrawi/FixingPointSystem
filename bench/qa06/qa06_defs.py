@@ -118,6 +118,16 @@ class Benchmark:
         """The ladder of the full series of one backend, before any extension."""
         return self.backend_levels.get(backend, self.levels)
 
+    def smoke_levels_for(self, workers: int) -> tuple[float, ...]:
+        """The smoke ladder on `workers` workers.
+
+        A closed loop level is split into whole sessions, and the agent refuses a
+        worker without one, so no such level is below the number of workers.
+        """
+        if self.kind != "concurrent":
+            return self.smoke_levels
+        return tuple(max(level, workers) for level in self.smoke_levels)
+
 
 BENCHMARKS: dict[str, Benchmark] = {
     "throughput": Benchmark(

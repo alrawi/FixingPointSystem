@@ -737,6 +737,51 @@ def test_dry_run_writes_plans_and_runs_nothing(
     assert (tmp_path / "o" / "modules" / "http1" / "manifest.yaml").is_file()
 
 
+@pytest.mark.parametrize("workers", [1, 2, 4, 8, 16, 32, 256])
+def test_a_smoke_run_gives_every_worker_a_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    # Bug #889: 4 flows over more than 4 workers gave a worker a target of 0,
+    # which the agent refuses. The default is one worker per vCPU.
+    monkeypatch.setattr(host, "vcpus", lambda: workers)
+    out = tmp_path / "o"
+    assert qa06.main([str(out), "--dry-run", "--smoke", "--agent", "/nonexistent"]) == 0
+    plans = sorted(out.glob("*/*.plan.json"))
+    assert plans
+    for path in plans:
+        plan = json.loads(path.read_text(encoding="utf-8"))
+        assert len(plan["workers"]) == workers
+        for w in plan["workers"]:
+            (rate,) = w["rates"]
+            target = rate.get("concurrentSessions", rate.get("sessionsPerSecond"))
+            assert target > 0, f"{path.name}: {w}"
+    assert {p.name for p in out.glob("af_xdp/*.plan.json")} >= {
+        f"throughput-{max(4, workers)}.plan.json",
+        f"concurrency-{max(200, workers)}.plan.json",
+        "session_rate-100.plan.json",
+        "tls-50.plan.json",
+    }
+
+
+def test_only_the_closed_loop_smoke_levels_follow_the_workers() -> None:
+    args = qa06.parse_args(["o", "--smoke"])
+    assert qa06.ladders(args, "af_xdp", 300) == {
+        "throughput": (300,),
+        "session_rate": (100,),
+        "concurrency": (300,),
+        "tls": (50,),
+    }
+    # A level that the caller names stays as named.
+    named = qa06.parse_args(["o", "--smoke", "--levels", "throughput=8"])
+    assert qa06.ladders(named, "af_xdp", 16)["throughput"] == (8,)
+    # Without --smoke the number of workers changes no ladder.
+    full = qa06.parse_args(["o"])
+    for backend in defs.BACKENDS:
+        assert qa06.ladders(full, backend, 4096) == {
+            n: b.levels_of(backend) for n, b in defs.BENCHMARKS.items()
+        }
+
+
 def test_unknown_names_are_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         qa06.main([str(tmp_path), "--dry-run", "--benchmarks", "nope"])

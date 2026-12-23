@@ -399,11 +399,15 @@ def selected(args: argparse.Namespace) -> list[str]:
 
 
 def ladders(
-    args: argparse.Namespace, backend: str = "kernel"
+    args: argparse.Namespace, backend: str = "kernel", workers: int = 1
 ) -> dict[str, tuple[float, ...]]:
-    """The ladders of the full series of one backend, before any extension."""
+    """The ladders of the full series of one backend, before any extension.
+
+    `workers` is the number that the series runs with. Only a smoke ladder follows
+    it, and a ladder that --levels names stays as named.
+    """
     out = {
-        n: (b.smoke_levels if args.smoke else b.levels_of(backend))
+        n: (b.smoke_levels_for(workers) if args.smoke else b.levels_of(backend))
         for n, b in defs.BENCHMARKS.items()
     }
     return _override(out, args.levels, "--levels")
@@ -1171,7 +1175,7 @@ def dry_run(args: argparse.Namespace, names: list[str],
     for backend in backends_of(args):
         workdir = args.outdir / backend
         workdir.mkdir(parents=True, exist_ok=True)
-        ladder = ladders(args, backend)
+        ladder = ladders(args, backend, workers)
         bp = backend_plan(args, backend, names, ladder, single, timing, workers)
         items = bp.items
         for p in bp.refinements or []:
@@ -1378,7 +1382,7 @@ def main(argv: list[str]) -> int:
         modules = defs.stage_modules(args.outdir)
         docs: dict[str, dict[str, Any]] = {}
         for backend in backends:
-            ladder = ladders(args, backend)
+            ladder = ladders(args, backend, workers)
             bp = backend_plan(args, backend, names, ladder, single, timing, workers)
             for p in bp.refinements or []:
                 print(f"qa06: {backend} refine {refine.describe(p)}", flush=True)
