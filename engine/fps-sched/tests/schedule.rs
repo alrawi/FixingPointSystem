@@ -445,3 +445,23 @@ fn invalid_targets_are_rejected() {
     cfg.max_concurrent = Some(0);
     assert!(Schedule::new(cfg).is_err());
 }
+
+#[test]
+fn a_concurrency_ramp_drained_only_at_its_end_keeps_every_session_due() {
+    let cfg = ScheduleConfig::new(Objective::ConcurrentSessions(20_000), ramp_steady_down(), 1);
+    let mut sched = Schedule::new(cfg).unwrap();
+    // A closed loop that was behind for the whole ramp takes its starts in
+    // batches, and what it has not taken stays due.
+    let clock = ManualClock::new(secs(10));
+    let mut open = 0u32;
+    loop {
+        let taken = sched.drain(&clock, open).take(1024).count() as u32;
+        open += taken;
+        if taken < 1024 {
+            break;
+        }
+        assert_eq!(sched.next_due(&clock, open), Some(secs(10)), "open {open}");
+    }
+    assert_eq!(open, 20_000);
+    assert_eq!(sched.next_due(&clock, open), None);
+}
