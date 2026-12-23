@@ -150,9 +150,11 @@ impl MemorySetting {
         };
         let (available, budget) = match self {
             Self::Off => return None,
-            Self::Limit(bytes) => (available_bytes().unwrap_or(bytes), bytes),
+            // No floor exists yet, and this one read may look at the page
+            // cache of the cgroup whatever the headroom is (bug 765).
+            Self::Limit(bytes) => (available_bytes(u64::MAX).unwrap_or(bytes), bytes),
             Self::Auto => {
-                let available = available_bytes()?;
+                let available = available_bytes(u64::MAX)?;
                 let share = if sides == Sides::Both { 1 } else { 2 };
                 let budget = if sides == Sides::Both {
                     budget_of(available)
@@ -315,17 +317,18 @@ impl Guard {
         }
     }
 
-    /// Starts the thread that sets the pressure brake from `probe`, the
-    /// available memory in bytes, and the process brake from the resident size
+    /// Starts the thread that sets the pressure brake from `probe`, which
+    /// gets the floor of the brake and returns the available memory in bytes,
+    /// and the process brake from the resident size
     /// of this process. The thread ends when the guard drops.
-    pub fn start_monitor(self: &Arc<Self>, probe: fn() -> Option<u64>) {
+    pub fn start_monitor(self: &Arc<Self>, probe: fn(u64) -> Option<u64>) {
         let weak: Weak<Guard> = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("fps-memory-guard".into())
             .spawn(move || loop {
                 std::thread::sleep(PROBE_INTERVAL);
                 let Some(guard) = weak.upgrade() else { return };
-                if let Some(available) = probe() {
+                if let Some(available) = probe(guard.limits.floor) {
                     guard.set_available(available);
                 }
                 if let Some(rss) = rss_bytes() {
@@ -862,9 +865,15 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
 
 /// Returns the memory that a new allocation can still take: the available
 /// memory of the host, less than that when a cgroup limit is closer.
-pub fn available_bytes() -> Option<u64> {
+///
+/// A cgroup counts the page cache as used. Its headroom leaves the inactive
+/// file pages out, which the kernel reclaims before it kills (bug 765), but
+/// only for a cgroup whose headroom without that is under `floor`: reading
+/// `memory.stat` costs more, and the monitor probes every [`PROBE_INTERVAL`].
+/// A result of `floor` or more can therefore be lower than what is free.
+pub fn available_bytes(floor: u64) -> Option<u64> {
     let host = parse_meminfo_available(&fs::read_to_string("/proc/meminfo").ok()?)?;
-    Some(cgroup_headroom().map_or(host, |h| h.min(host)))
+    Some(cgroup_headroom(floor).map_or(host, |h| h.min(host)))
 }
 
 /// Returns the resident size of this process in bytes, from `/proc/self/statm`.
@@ -894,21 +903,56 @@ pub fn headroom(limit: &str, usage: &str) -> Option<u64> {
     (limit < 1 << 60).then(|| limit.saturating_sub(usage))
 }
 
+/// Returns the value of `key` in the text of a cgroup `memory.stat`, in bytes.
+/// The key has to match whole: a v1 file has `inactive_file` of the cgroup
+/// alone beside `total_inactive_file`, which counts its children too.
+pub fn parse_memory_stat(text: &str, key: &str) -> Option<u64> {
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once(' ')?;
+        (name == key).then(|| value.trim().parse().ok())?
+    })
+}
+
+/// The headroom of one cgroup: `headroom`, and when that is under `floor`,
+/// the same with the inactive file pages of `stat` taken out of the usage.
+/// `stat` returns the text of `memory.stat` and is called only then.
+fn reclaimable_headroom(
+    limit: &str,
+    usage: &str,
+    floor: u64,
+    key: &str,
+    stat: impl FnOnce() -> Option<String>,
+) -> Option<u64> {
+    let raw = headroom(limit, usage)?;
+    if raw >= floor {
+        return Some(raw);
+    }
+    let cache = stat().and_then(|text| parse_memory_stat(&text, key));
+    let (limit, usage): (u64, u64) = (limit.trim().parse().ok()?, usage.trim().parse().ok()?);
+    Some(limit.saturating_sub(usage.saturating_sub(cache.unwrap_or(0))))
+}
+
 /// The smallest headroom over the cgroup of this process and its parents, for
 /// cgroup v2 (`memory.max`) and v1 (`memory.limit_in_bytes`).
-fn cgroup_headroom() -> Option<u64> {
+fn cgroup_headroom(floor: u64) -> Option<u64> {
     let own = fs::read_to_string("/proc/self/cgroup").ok()?;
     let mut best: Option<u64> = None;
     for line in own.lines() {
         let mut parts = line.splitn(3, ':');
         let (_, controllers, path) = (parts.next()?, parts.next()?, parts.next()?);
-        let (root, limit, usage) = if controllers.is_empty() {
-            ("/sys/fs/cgroup", "memory.max", "memory.current")
+        let (root, limit, usage, key) = if controllers.is_empty() {
+            (
+                "/sys/fs/cgroup",
+                "memory.max",
+                "memory.current",
+                "inactive_file",
+            )
         } else if controllers.split(',').any(|c| c == "memory") {
             (
                 "/sys/fs/cgroup/memory",
                 "memory.limit_in_bytes",
                 "memory.usage_in_bytes",
+                "total_inactive_file",
             )
         } else {
             continue;
@@ -919,7 +963,7 @@ fn cgroup_headroom() -> Option<u64> {
             let read = |name: &str| fs::read_to_string(format!("{base}/{name}")).ok();
             if let Some(h) = read(limit)
                 .zip(read(usage))
-                .and_then(|(l, u)| headroom(&l, &u))
+                .and_then(|(l, u)| reclaimable_headroom(&l, &u, floor, key, || read("memory.stat")))
             {
                 best = Some(best.map_or(h, |b| b.min(h)));
             }
@@ -984,6 +1028,45 @@ mod tests {
         // Each kernel arm process holds one side and takes half of the budget
         // of both together (bug 772, 3/4 less 256 MiB): about 298,000 sides.
         assert!((290_000..305_000).contains(&kernel.ceiling), "{kernel:?}");
+    }
+
+    #[test]
+    fn memory_stat_parses_by_the_whole_key() {
+        let v1 = "cache 9\ninactive_file 4096\ntotal_cache 9\ntotal_inactive_file 8192\n";
+        assert_eq!(parse_memory_stat(v1, "total_inactive_file"), Some(8192));
+        assert_eq!(parse_memory_stat(v1, "inactive_file"), Some(4096));
+        let v2 = "anon 1\nfile 2\ninactive_anon 3\ninactive_file 12288\n";
+        assert_eq!(parse_memory_stat(v2, "inactive_file"), Some(12288));
+        assert_eq!(parse_memory_stat(v2, "total_inactive_file"), None);
+        assert_eq!(
+            parse_memory_stat("inactive_file many\n", "inactive_file"),
+            None
+        );
+        assert_eq!(parse_memory_stat("", "inactive_file"), None);
+    }
+
+    #[test]
+    fn memory_stat_counts_only_under_the_floor() {
+        let stat = || Some("inactive_file 600\n".to_owned());
+        let at = |usage, floor| reclaimable_headroom("1000", usage, floor, "inactive_file", stat);
+        assert_eq!(at("900\n", 200), Some(700));
+        // At the floor or above, the file is not read.
+        let unread = || -> Option<String> { panic!("memory.stat was read") };
+        assert_eq!(
+            reclaimable_headroom("1000", "800", 200, "inactive_file", unread),
+            Some(200)
+        );
+        // Without the file the raw figure stands, and the cache never takes
+        // the headroom above the limit.
+        assert_eq!(
+            reclaimable_headroom("1000", "900", 200, "inactive_file", || None),
+            Some(100)
+        );
+        assert_eq!(at("500", u64::MAX), Some(1000));
+        assert_eq!(
+            reclaimable_headroom("max", "5", 200, "inactive_file", stat),
+            None
+        );
     }
 
     #[test]
