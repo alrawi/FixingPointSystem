@@ -465,3 +465,29 @@ fn a_concurrency_ramp_drained_only_at_its_end_keeps_every_session_due() {
     assert_eq!(open, 20_000);
     assert_eq!(sched.next_due(&clock, open), None);
 }
+
+#[test]
+fn equal_concurrency_schedules_release_at_equal_times() {
+    // Two agents with equal shares differ in their seeds and may differ in
+    // their streams, and a concurrency objective uses neither (bug #881).
+    let releases = |seed: u64, stream: u64| {
+        let mut cfg =
+            ScheduleConfig::new(Objective::ConcurrentSessions(100), ramp_steady_down(), seed);
+        cfg.stream = stream;
+        let mut sched = Schedule::new(cfg).unwrap();
+        let clock = ManualClock::default();
+        let mut open = 0u32;
+        let mut times = Vec::new();
+        while let Some(due) = sched.next_due(&clock, open) {
+            clock.set(due);
+            let batch: Vec<_> = sched.drain(&clock, open).collect();
+            assert!(!batch.is_empty(), "a due time releases a start");
+            open += batch.len() as u32;
+            times.extend(batch.iter().map(|s| s.scheduled_at));
+        }
+        times
+    };
+    let first = releases(1, stream_id(0, 0));
+    assert_eq!(first.len(), 100);
+    assert_eq!(first, releases(2, stream_id(3, 1)));
+}
