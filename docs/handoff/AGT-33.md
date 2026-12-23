@@ -4,7 +4,7 @@
 |---|---|
 | Issue | #915 (not to be closed by the pull request; the host runs close it) |
 | Branch | `wp/AGT-33` |
-| Pull request | not opened yet |
+| Pull request | #918 |
 | Status | ready for review |
 | Progress | 100% (5 of 5 plan steps) |
 | Current holder | claude-dd0092, no card: the helper refused to claim #915 (no status label) |
