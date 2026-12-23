@@ -1,0 +1,1 @@
+{"license":"GPL-3.0-only","name":"dns","scenarios":["lookup_a","lookup_aaaa","lookup_cname","lookup_mx","lookup_txt","nxdomain","tcp_fallback"],"summary":"DNS lookups over UDP with TCP fallback, and an authoritative server that answers A, AAAA, CNAME, MX, and TXT queries from a zone file.","type":"app","version":"0.1.0"}

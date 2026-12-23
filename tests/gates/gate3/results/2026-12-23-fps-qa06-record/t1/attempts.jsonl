@@ -1,0 +1,13 @@
+{"slot": "warmup", "attempt": 1, "dir": "warmup.a1", "start_us": 325490050000, "end_us": 325506000000, "exit_code": 0, "discarded": true}
+{"slot": "throughput-1", "attempt": 1, "dir": "throughput-1.a1", "start_us": 325506400000, "end_us": 325553820000, "exit_code": 0}
+{"slot": "throughput-2", "attempt": 1, "dir": "throughput-2.a1", "start_us": 325554830000, "end_us": 325602150000, "exit_code": 0}
+{"slot": "throughput-3", "attempt": 1, "dir": "throughput-3.a1", "start_us": 325602350000, "end_us": 325649660000, "exit_code": 0}
+{"slot": "throughput-http-1", "attempt": 1, "dir": "throughput-http-1.a1", "start_us": 325649860000, "end_us": 325697280000, "exit_code": 0}
+{"slot": "session_rate-1", "attempt": 1, "dir": "session_rate-1.a1", "start_us": 325697480000, "end_us": 325823360000, "exit_code": 0}
+{"slot": "session_rate-2", "attempt": 1, "dir": "session_rate-2.a1", "start_us": 325823560000, "end_us": 325949400000, "exit_code": 0}
+{"slot": "session_rate-3", "attempt": 1, "dir": "session_rate-3.a1", "start_us": 325949800000, "end_us": 326075620000, "exit_code": 0}
+{"slot": "session_rate-4", "attempt": 1, "dir": "session_rate-4.a1", "start_us": 326076020000, "end_us": 326682000000, "exit_code": 0}
+{"slot": "session_rate-http-1", "attempt": 1, "dir": "session_rate-http-1.a1", "start_us": 326683010000, "end_us": 326808890000, "exit_code": 0}
+{"slot": "concurrency-1", "attempt": 1, "dir": "concurrency-1.a1", "start_us": 326809300000, "end_us": 326911860000, "exit_code": 0}
+{"slot": "concurrency-2", "attempt": 1, "dir": "concurrency-2.a1", "start_us": 326912070000, "end_us": 327014740000, "exit_code": 0}
+{"slot": "concurrency-3", "attempt": 1, "dir": "concurrency-3.a1", "start_us": 327015550000, "end_us": 327118360000, "exit_code": 0}

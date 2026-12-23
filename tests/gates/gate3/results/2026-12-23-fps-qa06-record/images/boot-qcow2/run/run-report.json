@@ -1,0 +1,76 @@
+{
+  "realism": [],
+  "run": {
+    "agents": [
+      {
+        "agent": "local",
+        "backend": "kernel",
+        "ports": [
+          {
+            "interface_name": "enp0s3",
+            "name": "client0"
+          },
+          {
+            "interface_name": "enp0s3",
+            "name": "server0"
+          }
+        ],
+        "selected_backend": "af_xdp"
+      }
+    ],
+    "config_id": "cfg_2a561bc5adae519a238db290",
+    "created_at": "2026-12-23T01:10:11.123245379Z",
+    "ended_at": "2026-12-23T01:10:23.216883997Z",
+    "engine_version": "0.2.0",
+    "id": "run_8f2b05ea3eb47d3e59a4bffc",
+    "module_versions": {
+      "dns": "0.1.0",
+      "http1": "0.1.0"
+    },
+    "phase": "steady",
+    "seed": 7,
+    "started_at": "2026-12-23T01:10:11.136344029Z",
+    "state": "completed",
+    "summary": {
+      "bytes_rx": 1480737,
+      "bytes_tx": 69543,
+      "concurrent_sessions": 0,
+      "sessions_attempted": 557,
+      "sessions_failed": 0,
+      "sessions_succeeded": 557
+    },
+    "verdict": {
+      "criteria": [
+        {
+          "metric": "sessions.failed_ratio",
+          "observed": 0,
+          "op": "<=",
+          "passed": true,
+          "reason": "observed 0 <= 0.01 holds for side=client",
+          "value": 0.01
+        }
+      ],
+      "passed": true
+    }
+  },
+  "scenarios": [
+    {
+      "application": "dns",
+      "bytes_rx": 10400,
+      "bytes_tx": 7072,
+      "scenario": "lookup_a",
+      "sessions_attempted": 208,
+      "sessions_failed": 0,
+      "sessions_succeeded": 208
+    },
+    {
+      "application": "http1",
+      "bytes_rx": 1470337,
+      "bytes_tx": 62471,
+      "scenario": "single_fetch",
+      "sessions_attempted": 349,
+      "sessions_failed": 0,
+      "sessions_succeeded": 349
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "profile": "gate",
+  "ran_on": {
+    "host": "fps-qa06"
+  },
+  "commit": "79a805c8a86ad35fba348e1bfea772c6587049bd",
+  "agent_sha256": "8013196f95a8038cd1a5557294d75ef1067d9fedb226759796257b07ac9dacf2",
+  "expected_seconds": 1802,
+  "started": "2026-12-23T03:38:05Z",
+  "hostname": "fps-qa06",
+  "vcpus": 16,
+  "hypervisor": "kvm",
+  "memory_gib": 125.8,
+  "kernel": "7.0.0-48-generic",
+  "ports": {
+    "client": {
+      "interface": "enp8s0np0",
+      "speed_mbit": 10000
+    },
+    "server": {
+      "interface": "enp9s0np1",
+      "speed_mbit": 10000
+    }
+  },
+  "agent_sha256_end": "8013196f95a8038cd1a5557294d75ef1067d9fedb226759796257b07ac9dacf2",
+  "commit_end": "79a805c8a86ad35fba348e1bfea772c6587049bd",
+  "ended": "2026-12-23T04:05:16Z"
+}

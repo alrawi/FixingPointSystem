@@ -1,0 +1,59 @@
+NOTE role all-in-one, 2 CPUs, 2048 MiB
+NOTE VM started, waiting up to 300s for GET /v1/capabilities
+PASS GET /v1/capabilities on the management interface answers 200 with a JSON object
+NOTE capabilities: {"agents":[{"address":"10.0.2.15:27428","backend":"af_xdp","cores":2,"id":"local","kernel_release":"6.8.0-155-generic","labels":{"role":"all-in-one"},"ports":[{"driver":"virtio_net","name":"enp0s3","xdp_driver_mode":"native"},{"driver":"virtio_net","name":"mgmt0","xdp_driver_mode":"native"}],"state"
+PASS GET /v1/capabilities without a token answers 401
+PASS ssh as fps-admin with the seed key works
+PASS kernel 6.8.0-155-generic is Linux 6.3 or newer
+PASS mgmt0 has an IPv4 address (10.0.2.15)
+PASS test interface enp0s3 has no IPv4 address
+PASS the VM has at least one test interface
+PASS ports 8443, 8444, and 8445 listen on 10.0.2.15 only
+PASS the loopback does not answer on port 8443
+PASS the management address answers GET /healthz
+PASS GET /v1/capabilities answers 200 on the management address
+PASS fps-controller.service is active
+PASS fps-agent.service is active
+PASS the local agent registered with the controller over mutual TLS (state online)
+PASS controller.yaml has no insecure_plain_grpc
+PASS the controller log does not say INSECURE
+PASS the agent dials an https:// controller
+PASS the agent has --cert-dir /var/lib/fps-agent/pki
+PASS the agent has a trust anchor (--tls-ca or --tls-ca-sha256)
+PASS no enrollment token is on the agent command line
+PASS no unit file of fps-agent names a token value
+PASS all-in-one: the agent enrolled (agent.crt exists) and the token file is gone
+PASS all-in-one: the agent key has mode 0600
+PASS net.ipv4.ip_forward is 0
+PASS net.ipv6.conf.all.forwarding is 0
+PASS the nftables table inet fps_isolation is loaded
+PASS fps-firewall.service is active
+PASS fps-role recorded the role all-in-one
+PASS fps-tune recorded the role all-in-one
+PASS no tuning reboot is pending
+PASS fps-role.service is active and fps-tune.service did not fail
+PASS all-in-one: no kernel option of the tuning profile on /proc/cmdline
+PASS all-in-one: no grub drop-in of fps-tune, so no reboot was needed
+PASS all-in-one: tuning status is none
+PASS all-in-one: the agent sysctls hold (somaxconn, port range, file-max)
+PASS control: the router forwards between the interfaces without rules
+PASS control: port 8443 answers on both interfaces without rules
+PASS management host cannot reach the test side through the router
+PASS test host cannot reach the management side through the router
+PASS the router itself still answers on both interfaces
+PASS port 8443 is closed on the test interface
+PASS port 8443 still answers on the management interface
+PASS the forward chain counted the dropped packets
+NOTE the short HTTP and DNS run inside the VM
+PASS run: the agent local is online
+PASS run: the modules http1 and dns are installed through POST /v1/modules
+PASS run: the test configuration is stored and valid
+PASS run: the agent local has a session that takes the first command (the agent holds session 1, open for 19.1 s)
+NOTE run run_cbf6d915090ec640ae259f24, 50 sessions per second, 10 seconds steady
+PASS run: run run_cbf6d915090ec640ae259f24 is completed
+PASS run: the verdict of run run_cbf6d915090ec640ae259f24 is passed (sessions.failed_ratio <= 0.01)
+PASS run: 2111 succeeded http1 sessions
+PASS run: 1004 succeeded dns sessions
+NOTE the agent local is still online
+
+RESULT: PASS (51 checks)
