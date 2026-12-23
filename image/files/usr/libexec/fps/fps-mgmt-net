@@ -16,8 +16,8 @@
 #     Among VMBus adapters the one with the lowest interface index wins, which is
 #     the one that the kernel registered first (eth0). The device path holds a
 #     GUID and says nothing about the order of the adapters.
-#   - Among all other devices the lowest device path wins, which on QEMU, Proxmox,
-#     OpenStack, and VMware is the lowest PCI address.
+#   - Among all other devices the lowest device path wins, which is the lowest
+#     PCI address on QEMU, Proxmox and OpenStack; on VMware IMG-09 checks it.
 #
 # Every other Ethernet device is a test interface, and the networkd file
 # 20-fps-test.network leaves it without any address.

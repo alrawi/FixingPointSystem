@@ -281,7 +281,7 @@ fi
 
 # cloud-init on the platforms (IMG-08): the list that is in effect, the data of this
 # boot, what ds-identify does on the DMI of other platforms, and the order of the rename.
-want_list="NoCloud ConfigDrive Azure VMware OpenStack None"
+want_list="NoCloud ConfigDrive Azure VMware OpenStack Ec2 GCE None"
 got_list="$(python3 -I -c 'from cloudinit import util
 print(" ".join(util.read_conf_with_confd("/etc/cloud/cloud.cfg")["datasource_list"]))' 2>&1)"
 if [[ "$got_list" == "$want_list" ]]; then
@@ -289,6 +289,9 @@ if [[ "$got_list" == "$want_list" ]]; then
 else
 	fail "the datasource list in effect is $want_list" "$got_list"
 fi
+# cloud-init reads *.cfg only, so the README of the directory does not count.
+last_cfg="$(printf '%s\n' /etc/cloud/cloud.cfg.d/*.cfg | sed 's|.*/||' | LC_ALL=C sort | tail -n 1)"
+check "no file in /etc/cloud/cloud.cfg.d sorts after 99-fps.cfg (last: $last_cfg)" test "$last_cfg" = 99-fps.cfg
 check "cloud-init read the data of this boot through NoCloud" test "$(cloud-id 2>/dev/null)" = nocloud
 if [[ -x /tmp/ds-identify-test.sh ]]; then
 	while IFS= read -r line; do

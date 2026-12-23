@@ -43,7 +43,7 @@ none
 
 ## Decisions taken in this package
 
-See the log entry `docs/wiki/log/` of IMG-08: the order of fps-mgmt-net after cloud-init-local, the file name 99-fps.cfg, OpenStack in the list, no linux-modules-extra, the profiles boot in the image workflow without a workflow edit.
+See the log entry `docs/wiki/log/` of IMG-08: the order of fps-mgmt-net after cloud-init-local, the file name 99-fps.cfg, OpenStack, Ec2 and GCE in the list, no linux-modules-extra, and the profiles need the workflow lines of the coordinator (review notes).
 
 ## Pitfalls
 
@@ -61,3 +61,4 @@ make lint-img test-img
 |---|---|---|---|---|
 | 2026-12-23 | claude-8d3f57 | claim | 2826ea73 | |
 | 2026-12-23 | claude-8d3f57 | pull request #901, CI green on the boots | ea7a9802 | |
+| 2026-12-23 | claude-8d3f57 | review notes applied, CI left to the coordinator | | |

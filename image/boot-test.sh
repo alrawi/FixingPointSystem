@@ -49,10 +49,7 @@
 #                        agent runs against https:// and redials the absent controller.
 #   FPS_TEST_HOST_GRPC_PORT / FPS_TEST_HOST_ENROLL_PORT / FPS_TEST_HOST_API_PORT
 #                        host loopback ports of that controller (18444, 18445, 18446)
-#   FPS_TEST_PROFILES    profiles to boot, separated by spaces, instead of --profile. In the
-#                        image workflow (GITHUB_WORKFLOW=image) with KVM, --run of the
-#                        all-in-one role boots all four without it, and installs ovmf
-#                        with tools/ci/apt-install.sh when the firmware is missing.
+#   FPS_TEST_PROFILES    profiles to boot, separated by spaces, instead of --profile.
 #   FPS_TEST_OVMF_CODE / FPS_TEST_OVMF_VARS
 #                        firmware of the secureboot profile
 #                        (/usr/share/OVMF/OVMF_CODE_4M.secboot.fd and OVMF_VARS_4M.ms.fd)
@@ -106,7 +103,7 @@ while (($# > 0)); do
 		shift
 		;;
 	-h | --help)
-		sed -n '4,31p' "$self"
+		sed -n '4,23p' "$self"
 		exit 0
 		;;
 	-*)
@@ -139,8 +136,6 @@ elif [[ "$profile" == all ]]; then
 	profiles=("${all_profiles[@]}")
 elif [[ -n "$profile" ]]; then
 	profiles=("$profile")
-elif [[ "${GITHUB_WORKFLOW:-}" == image && "$role" == all-in-one && "$run_short" == 1 && -w /dev/kvm ]]; then
-	profiles=("${all_profiles[@]}")
 else
 	profiles=(virtio)
 fi
@@ -206,15 +201,10 @@ agent-unreachable)
 	exit 2
 	;;
 esac
-# The firmware of the secureboot profile. The image workflow installs no ovmf itself.
+# The firmware of the secureboot profile.
 if [[ " ${profiles[*]} " == *" secureboot "* && ! (-r "$ovmf_code" && -r "$ovmf_vars") ]]; then
-	if [[ "${GITHUB_WORKFLOW:-}" == image ]]; then
-		"$root/tools/ci/apt-install.sh" ovmf
-	fi
-	if [[ ! (-r "$ovmf_code" && -r "$ovmf_vars") ]]; then
-		echo "FAIL the secureboot profile needs $ovmf_code and $ovmf_vars (package ovmf)" >&2
-		exit 2
-	fi
+	echo "FAIL the secureboot profile needs $ovmf_code and $ovmf_vars (package ovmf)" >&2
+	exit 2
 fi
 
 if ((repeat > 1 || ${#profiles[@]} > 1)) || [[ -n "$negative" ]]; then

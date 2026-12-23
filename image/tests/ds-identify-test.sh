@@ -98,6 +98,9 @@ run "VMware with guestinfo user data" vmware "VMware, None" "${vmware[@]}" guest
 run "VMware with a cidata disk" vmware "NoCloud, None" "${vmware[@]}" label=cidata
 run "VMware without data" vmware disabled "${vmware[@]}"
 run "OpenStack without a config drive" kvm "OpenStack, None" "sys_vendor=OpenStack Foundation" "product_name=OpenStack Nova"
+run "AWS by its DMI data" kvm "Ec2, None" "sys_vendor=Amazon EC2" product_name=m7i.large \
+	product_uuid=ec2e1916-9099-7caf-fd21-012345abcdef product_serial=ec2e1916-9099-7caf-fd21-012345abcdef
+run "Google Cloud by its DMI data" kvm "GCE, None" sys_vendor=Google "product_name=Google Compute Engine"
 # A platform of the Ubuntu list that ours leaves out: disabled shows that our file wins over 90_dpkg.cfg.
 run "a platform that is not in the list" kvm disabled sys_vendor=Hetzner
 

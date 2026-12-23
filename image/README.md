@@ -13,7 +13,7 @@ This directory builds the qcow2 appliance of work package IMG-01 and holds the r
 | Isolation | `fps-firewall.service`, `/etc/fps/isolation.nft`, `/etc/sysctl.d/99-fps-isolation.conf` | `ip_forward` off, and nftables drops everything forwarded into or out of `mgmt0` and every connection to ports 22, 8443, and 8444 that arrives on another interface |
 | Role selector | `fps-role.service`, `/etc/fps/role.env` | cloud-init user-data picks `controller`, `agent`, or `all-in-one` (the default). Only the units of the role start. See [Roles and tuning](#roles-and-tuning) |
 | Tuning | `fps-tune.service`, `/etc/fps/tune.applied` | Hugepages, CPU isolation, sysctls, and the loopback notrack table per role |
-| cloud-init | `/etc/cloud/cloud.cfg.d/99-fps.cfg` | NoCloud (a disk labeled `cidata`), ConfigDrive, Azure, VMware, OpenStack, or none (see [Data of the first boot](#data-of-the-first-boot)). Default user `fps-admin`, key login only, the image ships no password |
+| cloud-init | `/etc/cloud/cloud.cfg.d/99-fps.cfg` | NoCloud (a disk labeled `cidata`), ConfigDrive, Azure, VMware, OpenStack, Ec2, GCE, or none (see [Data of the first boot](#data-of-the-first-boot)). Default user `fps-admin`, key login only, the image ships no password |
 
 The agent needs Linux 6.3 or newer (decision D12 item 3). Ubuntu 24.04 ships Linux 6.8, and the build fails when the kernel of the image is older than 6.3.
 
@@ -150,9 +150,9 @@ A token is never written into `role.env` (every user can read it, and `fps-role`
 2. A virtual function that is a slave of a synthetic adapter is never a candidate. This is the second device that accelerated networking shows on Hyper-V and Azure, with the MAC address of its master.
 3. A VMBus network adapter (Hyper-V, Azure) comes before any other device.
 4. Among VMBus adapters, the lowest interface index wins. That is the adapter that the kernel registered first, the one that it calls `eth0`.
-5. Among all other devices, the lowest device path wins, which is the lowest PCI address on QEMU, Proxmox, OpenStack, and VMware. This order is the same as before.
+5. Among all other devices, the lowest device path wins, which is the lowest PCI address on QEMU, Proxmox and OpenStack; on VMware IMG-09 checks it. This order is the same as before.
 
-With one adapter, the image takes it. With two Hyper-V adapters, it takes the one that the kernel registered first, whatever their GUIDs are. A VMBus device path holds the instance GUID of the adapter and no PCI address, so the path says nothing about the order. We expect the kernel to register the adapters in the order in which the host offers them, which we expect to be the order of the VM settings or of the deployment. **That last step is not verified on Hyper-V or Azure** (IMG-10 checks it). Set `FPS_MGMT_MAC` where the order matters.
+With one adapter, the image takes it. With two Hyper-V adapters, it takes the one that the kernel registered first, whatever their GUIDs are. A VMBus device path holds the instance GUID of the adapter and no PCI address, so the path says nothing about the order. `hv_netvsc` probes one adapter after the other (`PROBE_FORCE_SYNCHRONOUS` in its driver, as on the VMBus driver). We expect the kernel to register the adapters in the order in which the host offers them, which we expect to be the order of the VM settings or of the deployment. **That last step is not verified on Hyper-V or Azure** (IMG-10 checks it). Set `FPS_MGMT_MAC` where the order matters.
 
 The unit runs after `cloud-init-local.service`. The Azure datasource of cloud-init does a DHCP exchange in that stage on the interface that it takes to be primary, `eth0` first and otherwise the first name in natural order. A rename at the same time would break that exchange, and a rename before it would leave cloud-init with a test port as its first choice. `systemd-networkd` already waits for `cloud-init-local`, so the order adds no wait.
 
@@ -169,10 +169,14 @@ The sources: `vmbus_device_register` in `drivers/hv/vmbus_drv.c` (the device nam
 | Azure | The DMI chassis asset tag of Azure |
 | VMware | A VMware VM with `guestinfo` data or guest customization (`open-vm-tools` of the cloud image) |
 | OpenStack | A VM that says in its DMI data that it is OpenStack (the metadata service) |
+| Ec2 | A VM whose DMI data are those of AWS |
+| GCE | A VM whose DMI data are those of Google Compute Engine |
+
+A datasource in the list is not a tested platform. The specification names AWS and Google Cloud as targets, so Ec2 and GCE stay, and the image was tested on neither. `OVF` is not in the list: `convert.sh` declares no properties and no transport in the OVF, so there is no OVF environment to read.
 
 On a VM where `ds-identify` finds none, it disables cloud-init, so the boot waits for no datasource and the VM has no login. cloud-init configures no network on any of them.
 
-On Azure, cloud-init by itself reports to the platform that the VM is ready, so the image holds no `walinuxagent`. VM extensions need that agent and do not work. The Azure datasource names the default user after the administrator of the deployment. A deployment that sets an administrator password puts that password on the account. ssh still takes keys only, but the console takes the password, so deploy with an ssh key. **None of this has run on Azure or VMware**; `image/tests/ds-identify-test.sh` checks on made DMI data which datasource is enabled, and no more.
+On Azure, cloud-init by itself reports to the platform that the VM is ready, so the image holds no `walinuxagent`. VM extensions need that agent and do not work. The Azure datasource names the default user after the administrator of the deployment. A deployment that sets an administrator password puts that password on the account. ssh still takes keys only, but the console takes the password, so deploy with an ssh key. **None of this has run on Azure, VMware, AWS, or Google Cloud**; `image/tests/ds-identify-test.sh` checks on made DMI data which datasource is enabled, and no more.
 
 ### linux-modules-extra
 
@@ -180,6 +184,8 @@ The image does not install `linux-modules-extra`. That package holds `pci-hyperv
 
 - The package installs about 108 MiB of modules for the sake of two files of 80 KiB together. Copying only those two files would break at the next kernel update.
 - A virtual function changes which device receives the frames. From reading `netvsc_bpf.c` of Linux 6.8, the XDP program of the synthetic device is also loaded on the virtual function, while an AF_XDP socket is bound to the synthetic device. We expect that the agent would not receive frames through such a socket, and nothing here can test it.
+
+The driver of Google's gVNIC, `gve`, is also only in `linux-modules-extra`, so a Google Cloud machine type that offers gVNIC alone would have no network with this image. Leaving the package out therefore departs from the specification in two rows: accelerated networking on Azure and gVNIC on Google Cloud.
 
 The synthetic path stays either way. IMG-10 runs on it. A change of this decision needs an Azure run that shows the gain and that AF_XDP still works.
 
@@ -233,7 +239,7 @@ The agent role has no controller in its VM. With `FPS_TEST_CONTROLLER_BIN=/path/
 | `vmware-vmxnet3` | Disk and seed on a VMware PVSCSI adapter (`vmw_pvscsi`), VMXNET3 NICs |
 | `vmware-e1000` | The same with E1000 NICs, which the OVF of `convert.sh` asks for |
 
-`--profile NAME` boots one, `--profile all` or `FPS_TEST_PROFILES` several. With several, the boots in a row use the first, and each other one boots once. The `vmware-*` profiles give the VM the devices of VMware under QEMU/KVM. They are no test on VMware. In the image workflow, `--run` of the all-in-one role boots all four when KVM works.
+`--profile NAME` boots one, `--profile all` or `FPS_TEST_PROFILES` several. With several, the boots in a row use the first, and each other one boots once. The `vmware-*` profiles give the VM the devices of VMware under QEMU/KVM. They are no test on VMware.
 
 ### The agent session gate, boots in a row, and the negative boot (IMG-07)
 

@@ -78,11 +78,11 @@ if [[ "$(printf '%s\n' 90_dpkg.cfg "$(basename "${cloudcfg[0]}")" | LC_ALL=C sor
 else
 	fail "$(basename "${cloudcfg[0]}") sorts after 90_dpkg.cfg"
 fi
-if grep -qx 'datasource_list: \[NoCloud, ConfigDrive, Azure, VMware, OpenStack, None\]' "${cloudcfg[0]}" &&
+if grep -qx 'datasource_list: \[NoCloud, ConfigDrive, Azure, VMware, OpenStack, Ec2, GCE, None\]' "${cloudcfg[0]}" &&
 	grep -A1 '^network:' "${cloudcfg[0]}" | grep -q 'config: disabled'; then
-	pass "the datasources are NoCloud, ConfigDrive, Azure, VMware, OpenStack, None, and cloud-init configures no network"
+	pass "the datasources are NoCloud, ConfigDrive, Azure, VMware, OpenStack, Ec2, GCE, None, and cloud-init configures no network"
 else
-	fail "the datasources are NoCloud, ConfigDrive, Azure, VMware, OpenStack, None, and cloud-init configures no network"
+	fail "the datasources are NoCloud, ConfigDrive, Azure, VMware, OpenStack, Ec2, GCE, None, and cloud-init configures no network"
 fi
 
 # 3. The management ports agree between the units and the rules.
