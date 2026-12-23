@@ -225,6 +225,8 @@ We follow the `PhaseShape` comments of `agent.proto`. A hold phase keeps `start_
 
 Each schedule seeds `Pcg64Mcg` from the run seed and a stream, and `stream_id(worker_id, mix_index)` gives every worker rate its own stream. `Pcg64Mcg` forces the two lowest state bits to 1, so the crate keeps the stream above those bits and mixes the seed into the high half with SplitMix64.
 
+Only the arrivals of a rate objective draw from these generators. An agent gives its client workers Poisson arrivals, so their starts differ between workers and, through the agent seed, between agents. A concurrency objective draws nothing: its release times follow from the target and the phases alone, so equal shares open a ramp at the same moments, on the workers of one agent and on several agents alike (bug #881). The sessions then drift apart through their own draws and replies. We add no offset: one by agent index would leave the workers of one agent in step, and one by worker would move every closed loop start for an effect that nobody has measured. The test `equal_concurrency_schedules_release_at_equal_times` pins the behaviour, so a change of it is deliberate.
+
 ### Tests
 
 The tests of the crate cover the four levels that the ENG workstream requires except performance, which ENG-10 measures with the runtime. They are listed below.
