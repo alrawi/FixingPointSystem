@@ -50,6 +50,8 @@ pub(crate) struct Rendezvous<T> {
     waiters: Vec<Waiter<T>>,
     pending: VecDeque<Pending<T>>,
     next_id: u64,
+    /// Since when no waiter is left, as [`Rendezvous::settle`] saw it.
+    left: Option<Instant>,
 }
 
 fn matches(expect: Option<IpAddr>, from: IpAddr) -> bool {
@@ -62,6 +64,7 @@ impl<T> Rendezvous<T> {
             waiters: Vec::new(),
             pending: VecDeque::new(),
             next_id: 0,
+            left: None,
         }
     }
 
@@ -88,6 +91,7 @@ impl<T> Rendezvous<T> {
     /// may already be waiting.
     pub(crate) fn register(&mut self, expect: Option<IpAddr>) -> (u64, oneshot::Receiver<T>) {
         let (tx, rx) = oneshot::channel();
+        self.left = None;
         let id = self.next_id;
         self.next_id += 1;
         let early = self
@@ -110,9 +114,37 @@ impl<T> Rendezvous<T> {
         self.waiters.retain(|w| w.id != id);
     }
 
-    /// Drops the sessions that waited longer than [`PENDING_GRACE`].
-    pub(crate) fn expire(&mut self, now: Instant) {
-        self.pending.retain(|p| p.deadline > now);
+    /// Removes the sessions whose time is over and returns them.
+    pub(crate) fn expire(&mut self, now: Instant) -> Vec<T> {
+        let (over, kept): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|p| p.deadline <= now);
+        self.pending = kept;
+        over.into_iter().map(|p| p.item).collect()
+    }
+
+    /// While no waiter is left, holds no session for longer than `hold` from
+    /// the first call that saw it so, and returns the end of that time.
+    pub(crate) fn settle(&mut self, now: Instant, hold: Duration) -> Option<Instant> {
+        if !self.waiters.is_empty() {
+            self.left = None;
+            return None;
+        }
+        let until = *self.left.get_or_insert(now) + hold;
+        for p in &mut self.pending {
+            p.deadline = p.deadline.min(until);
+        }
+        Some(until)
+    }
+
+    /// Returns true when a waiter is registered.
+    pub(crate) fn has_waiters(&self) -> bool {
+        !self.waiters.is_empty()
+    }
+
+    /// Returns the number of sessions that wait for a waiter.
+    pub(crate) fn held(&self) -> usize {
+        self.pending.len()
     }
 
     /// Returns when the oldest early session expires.

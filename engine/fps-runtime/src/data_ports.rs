@@ -13,7 +13,15 @@
 //! see [`crate::rendezvous`], so a connection that reaches the listener
 //! before its own instance has bound still finds that instance. The listener
 //! closes, and the port is free, when its last waiter has its connection or
-//! gives up.
+//! gives up and nothing waits for anybody.
+//!
+//! A listener of the kernel resets what is in its backlog when it closes, also
+//! the connection of a flow that binds a moment later (bug #914). Before the
+//! close, the task of the port therefore takes what is queued and holds it for
+//! a later waiter, at most [`HELD_MAX`] sessions and at most [`HOLD`] after the
+//! last waiter left; then it resets what nobody took. A handshake that is still
+//! half open at the close is lost all the same, so the window that remains is
+//! one round trip of the path. The UDP ports (`datagram`) were not examined.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,13 +29,24 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
+use fps_io::SessionIo;
 use tokio::sync::Notify;
 use tokio::time::{sleep, sleep_until, Instant};
 
 use crate::instance::{OPEN_GRACE, RETRY_FIRST, RETRY_MAX};
 use crate::rendezvous::Rendezvous;
 use crate::transport::{StreamListener, StreamSession, Transport as NetTransport};
+
+/// The most sessions that a port without a waiter holds, the bound of the
+/// datapath transport of the agent too.
+const HELD_MAX: usize = 256;
+
+/// How long a port holds sessions after its last waiter left. A bind of another
+/// process retries for [`OPEN_GRACE`] and gives up one step before it ends, so
+/// the port is free two of the longest steps earlier.
+const HOLD: Duration = OPEN_GRACE.saturating_sub(RETRY_MAX.saturating_mul(2));
 
 /// The listeners of the data ports of one worker.
 #[derive(Clone)]
@@ -122,6 +141,31 @@ impl DataPorts {
     }
 }
 
+/// Returns the address that dialed. A session without one cannot match a waiter
+/// that expects a host, so it goes to one that expects none.
+fn source(session: &StreamSession) -> IpAddr {
+    session
+        .peer_addr()
+        .map_or(IpAddr::from([0, 0, 0, 0]), |a| a.ip())
+}
+
+/// Takes what is queued on `listener`, up to [`HELD_MAX`] held sessions. It
+/// returns false when an accept failed, which ends the drain for the port.
+fn drain(
+    listener: &mut dyn StreamListener,
+    waiting: &mut Rendezvous<StreamSession>,
+    now: Instant,
+) -> bool {
+    while waiting.held() < HELD_MAX {
+        match listener.try_accept() {
+            Some(Ok(session)) => waiting.offer(source(&session), session, now),
+            Some(Err(_)) => return false,
+            None => break,
+        }
+    }
+    true
+}
+
 /// Accepts the connections of one port and hands them to the waiters, until
 /// nobody waits and no connection waits for anybody.
 async fn serve(
@@ -130,26 +174,35 @@ async fn serve(
     port: Rc<Port>,
     mut listener: Box<dyn StreamListener>,
 ) {
+    let mut drains = addr.port() != 0;
     loop {
-        let deadline = {
+        let (deadline, accepts) = {
             let mut waiting = port.waiting.borrow_mut();
-            waiting.expire(Instant::now());
+            let now = Instant::now();
+            let until = waiting.settle(now, HOLD);
+            for mut lost in waiting.expire(now) {
+                lost.abort();
+            }
             if waiting.is_idle() {
+                if drains && until.is_none_or(|u| now < u) {
+                    drains = drain(listener.as_mut(), &mut waiting, now);
+                    if !waiting.is_idle() {
+                        continue;
+                    }
+                }
                 // Removing the entry and dropping the listener happen in one
                 // step, so a later waiter binds the port again.
                 inner.ports.borrow_mut().remove(&addr);
                 return;
             }
-            waiting.next_deadline()
+            // A full port without a waiter leaves the rest in the backlog.
+            let accepts = waiting.has_waiters() || waiting.held() < HELD_MAX;
+            (waiting.next_deadline(), accepts)
         };
         tokio::select! {
-            accepted = listener.accept() => match accepted {
+            accepted = listener.accept(), if accepts => match accepted {
                 Ok(session) => {
-                    // A session without a peer address cannot match a waiter
-                    // that expects a host, so it goes to one that expects none.
-                    let from = session
-                        .peer_addr()
-                        .map_or(IpAddr::from([0, 0, 0, 0]), |a| a.ip());
+                    let from = source(&session);
                     port.waiting.borrow_mut().offer(from, session, Instant::now());
                 }
                 // One failed accept, such as EMFILE, leaves the listener usable.
@@ -255,6 +308,102 @@ mod tests {
                 let mut buf = [0u8; 1];
                 let read = tokio::time::timeout(Duration::from_millis(20), early.read(&mut buf));
                 assert!(read.await.is_err(), "no reset or close arrived");
+            })
+            .await;
+    }
+
+    /// Dials `to` from each address of `from` while this thread waits, so that
+    /// the connections lie in the backlog, in this order, before the port
+    /// takes the first one.
+    fn dial_at_once<const N: usize>(from: [u8; N], to: SocketAddr) -> [TcpStream; N] {
+        let dialed = std::thread::spawn(move || {
+            let dialer = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            dialer.block_on(async {
+                let mut streams = Vec::new();
+                for ip in from {
+                    let stream = dial(ip, to).await;
+                    streams.push(stream.into_std().expect("a socket"));
+                }
+                streams
+            })
+        })
+        .join()
+        .expect("the dialer");
+        let streams: Vec<_> = dialed
+            .into_iter()
+            .map(|s| TcpStream::from_std(s).expect("a socket"))
+            .collect();
+        streams.try_into().expect("one stream per address")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_queued_connection_outlives_the_last_waiter() {
+        LocalSet::new()
+            .run_until(async {
+                let ports = DataPorts::new(Arc::new(KernelTransport::default()));
+                let addr = free_port();
+                let first = tokio::task::spawn_local({
+                    let ports = ports.clone();
+                    async move { ports.accept(addr, Some(IpAddr::from([127, 0, 0, 2]))).await }
+                });
+                tokio::task::yield_now().await;
+                // The connection of the next flow is queued when the only
+                // waiter is served (bug #914).
+                let [_a, mut b] = dial_at_once([2, 3], addr);
+                first.await.expect("task").expect("first");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let second = ports.accept(addr, Some(IpAddr::from([127, 0, 0, 3])));
+                let mut second = tokio::time::timeout(Duration::from_secs(1), second)
+                    .await
+                    .expect("the queued connection was kept")
+                    .expect("second");
+                assert_eq!(
+                    second.peer_addr().expect("a peer"),
+                    b.local_addr().expect("an address")
+                );
+                let mut buf = [0u8; 1];
+                b.write_all(b"x").await.expect("write");
+                second.read_exact(&mut buf).await.expect("read");
+                assert_eq!(&buf, b"x");
+                second.write_all(b"y").await.expect("write");
+                b.read_exact(&mut buf).await.expect("read");
+                assert_eq!(&buf, b"y");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                assert!(ports.inner.ports.borrow().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_queued_connection_that_nobody_takes_is_reset_and_frees_the_port() {
+        LocalSet::new()
+            .run_until(async {
+                let ports = DataPorts::new(Arc::new(KernelTransport::default()));
+                let addr = free_port();
+                let first = tokio::task::spawn_local({
+                    let ports = ports.clone();
+                    async move { ports.accept(addr, Some(IpAddr::from([127, 0, 0, 2]))).await }
+                });
+                tokio::task::yield_now().await;
+                let [_a, mut b] = dial_at_once([2, 3], addr);
+                let left = Instant::now();
+                first.await.expect("task").expect("first");
+                // A bind of another process retries this long.
+                while std::net::TcpListener::bind(addr).is_err() {
+                    assert!(left.elapsed() < OPEN_GRACE, "the port is still held");
+                    tokio::time::sleep(RETRY_FIRST).await;
+                }
+                assert!(left.elapsed() >= HOLD, "the connection was not held");
+                let mut buf = [0u8; 1];
+                let read = tokio::time::timeout(Duration::from_secs(1), b.read(&mut buf))
+                    .await
+                    .expect("the connection ended")
+                    .expect_err("a reset");
+                assert_eq!(read.kind(), io::ErrorKind::ConnectionReset);
+                assert!(ports.inner.ports.borrow().is_empty());
             })
             .await;
     }

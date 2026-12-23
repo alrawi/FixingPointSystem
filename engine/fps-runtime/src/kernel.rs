@@ -182,6 +182,24 @@ impl StreamListener for KernelStreamListener {
     fn accept(&mut self) -> BoxFuture<'_, io::Result<StreamSession>> {
         Box::pin(poll_fn(move |cx| self.poll_accept(cx)))
     }
+
+    fn try_accept(&mut self) -> Option<io::Result<StreamSession>> {
+        // The armed accepts hold no session, so taking from the sockets beside
+        // them loses nothing.
+        let n = self.listeners.len();
+        for k in 0..n {
+            let i = (self.next + k) % n;
+            match self.listeners.get(i)?.try_accept() {
+                Ok(Some((stream, _peer))) => {
+                    self.next = (i + 1) % n;
+                    return Some(Ok(kernel_session(stream)));
+                }
+                Ok(None) => {}
+                Err(e) => return Some(Err(to_io(e))),
+            }
+        }
+        None
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
