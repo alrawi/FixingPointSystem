@@ -74,9 +74,9 @@ jobs:
           cat start.log
           grep -Eq '^fps-agent: allocator jemalloc 5\..*, dirty decay 10000 ms, muzzy decay 0 ms$' start.log
           # The line shows that jemalloc is linked, not that the agent allocates with
-          # it (#927), so the source has to set it as the global allocator.
-          grep -A1 -F '#[global_allocator]' engine/fps-agent/src/main.rs |
-            grep -Eq '^static [A-Z]+: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;$'
+          # it (#927). An agent without the global allocator holds no _rjem_malloc:
+          # the linker drops it, because nothing calls it.
+          nm "$bin" | grep -E ' T _rjem_malloc$'
       - name: Hold a session rate over AF_XDP on a veth pair
         run: |
           sudo bench/qa06/run.sh "$RUNNER_TEMP/qa06" --smoke --backends af_xdp \
