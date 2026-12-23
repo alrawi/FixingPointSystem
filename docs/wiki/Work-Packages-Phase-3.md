@@ -1673,6 +1673,7 @@ Acceptance.
 
 - [ ] The offline tests cover the choice of the port on a made sysfs tree: two PCI adapters, two VMBus adapters whose GUIDs sort against their order, a VMBus adapter with a virtual function, and FPS_MGMT_MAC.
 - [ ] The boot test passes on KVM as before, under UEFI with Secure Boot, and with the two sets of VMware devices, each with the run inside the VM. The time from start to ssh on KVM is within 5 s of main.
+- [ ] ds-identify, run offline on made DMI trees (the Azure asset tag, VMware, KVM), enables the expected datasource, and a static check asserts an order between fps-mgmt-net.service and cloud-init-local.service, which have none today.
 - [ ] Nothing in the README or the wiki says that a platform is supported on the strength of this package.
 
 ### IMG-09 The OVA boots and runs on VMware
@@ -1681,7 +1682,7 @@ Phase 3 · size M · workstream IMG
 
 - **Depends on.** IMG-08
 - **Paths.** `image/`
-- **Owner action.** The owner downloads VMware Workstation Pro for Linux, and VMware vSphere Hypervisor (free ESXi 8) if he wants ESXi too, with his own Broadcom account, and accepts the terms himself; the files go to the shared folder of the project and never to the repository. He also agrees to a second VM on the owner host for this test.
+- **Owner action.** The owner downloads VMware Workstation Pro for Linux, and VMware vSphere Hypervisor (free ESXi 8) if he wants ESXi too, with his own Broadcom account, and accepts the terms himself; the files go to the shared folder of the project and never to the repository. He also accepts the license of each installer himself when it runs in the VM.
 
 The first boot of the OVA on VMware. Workstation does not go on the owner host itself: its kernel holds the virtualization extensions from the load of KVM (enable_virt_at_load is on), Secure Boot is on, so its modules would need a key of the owner, and the reference guest of Gate 3 runs there. It goes into a VM of its own with nested virtualization, which can be deleted. ESXi, which most VMware users of an appliance run, is a second platform in a VM of the same kind.
 
@@ -1693,8 +1694,9 @@ Deliverables.
 Acceptance.
 
 - [ ] Workstation: the OVA imports without an edit of the OVF and without a warning that the README does not explain, the all in one role passes every check of the boot test and the run, and a second boot keeps the identity of the agent.
-- [ ] The same with vmxnet3 in place of e1000 for the test port, and one run that forces AF_XDP on it, recorded whatever it gives. vmxnet3 is not in NATIVE_XDP_DRIVERS of the agent; a change of that list is a bug or a package of its own.
-- [ ] ESXi 8, when the owner gave the installer: the same checks as Workstation. Without it the entry says that ESXi was not tested.
+- [ ] A VM with two vmxnet3 test ports besides the management port, and a run whose client and server pools sit on those two ports, once unforced and once with AF_XDP forced; the report gives run_backend and the bound mode of each port, whatever they are. The run of vm-run.sh has both pools on one port, which AF_XDP refuses. vmxnet3 is not in NATIVE_XDP_DRIVERS of the agent; a change of that list is a bug or a package of its own.
+- [ ] One boot of the agent role: the reboot of the tuning profile completes and the identity of the agent stays.
+- [ ] ESXi 8, when the owner gave the installer: the same checks as Workstation. No module parameter of the owner host is changed for it. Without the installer, or if ESXi does not install under KVM, the entry says that ESXi was not tested.
 - [ ] The report says that the platform ran nested in KVM, and gives no throughput or session rate as a figure of the platform.
 
 ### IMG-10 The VHD boots and runs on Azure, and the VHDX on Hyper-V
@@ -1703,22 +1705,23 @@ Phase 3 · size M · workstream IMG
 
 - **Depends on.** IMG-08
 - **Paths.** `image/`
-- **Owner action.** The owner makes one resource group in his Azure subscription and one service principal whose only role is Contributor on that group, sets a budget alert, and puts the credential in a file on his laptop. It is never sent in the chat, and never goes to the repository, CI, a log or a command line.
+- **Owner action.** The owner names a region and a spending limit, registers Microsoft.Compute, Microsoft.Network and Microsoft.Storage, has a quota of about 8 vCPUs of a size with nested virtualization, and makes one resource group and one service principal whose only role is Contributor on that group. He puts the credential in a file on his laptop with mode 0600, outside every clone and shared folder, and deletes the principal after the test. The credential goes over ssh to the test VM that runs az, is removed there at the end, and never goes to the chat, the repository, CI, a log or a command line.
 
-Azure runs on Hyper-V, so one account covers both formats. The fixed VHD becomes an Azure VM of generation 1 and of generation 2. The VHDX boots in Hyper-V itself, inside a Windows Server VM on Azure of a size with nested virtualization, so no Windows license and no Windows host of the owner is needed. hv_netvsc is in the list of drivers with native XDP, so the agent takes AF_XDP on these platforms by default, and it never ran there.
+Azure runs on Hyper-V, so one account covers both formats. The fixed VHD becomes an Azure VM of generation 1 and of generation 2. The VHDX boots in Hyper-V itself, inside a Windows Server VM on Azure of a size with nested virtualization, so no Windows license and no Windows host of the owner is needed. hv_netvsc is in the list of drivers with native XDP, so the agent selects AF_XDP on these platforms by default, and it never ran there.
 
 Deliverables.
 
 - image/platforms/azure/: a script that uploads the VHD to a managed disk, makes an image, deploys a VM with one management port and one test port, runs the checks and the run over ssh, collects the serial log, and deletes what it made, also when a step fails. The ssh port is open to the address of the caller only. A step lists what is left in the group at the end.
-- image/platforms/hyperv/: a PowerShell script that makes a VM of generation 1 and one of generation 2 from the VHDX, with a seed, and the same checks.
+- image/platforms/hyperv/: a PowerShell script that makes a VM of generation 1 and one of generation 2 from the VHDX, with a seed, and the same checks. Windows Server has no Default Switch: the script makes an internal switch with NAT and DHCP, or the seed sets a static address; without one fps-mgmt-addr fails after 120 s. Dynamic memory is off.
 - A results directory as in IMG-09, without subscription, tenant, address or account.
 
 Acceptance.
 
 - [ ] Azure: generation 1 and generation 2 VMs from the image report ready with the user and the key of the deployment, pass every check of the boot test and the run, and keep the identity of the agent over a restart from Azure.
 - [ ] Hyper-V: the VHDX boots as generation 1, and as generation 2 with Secure Boot and the template Microsoft UEFI Certificate Authority, and passes the same checks with two adapters; the management port is the one that the README of IMG-08 names.
-- [ ] The backend that the agent chooses by itself passes the run on both. If AF_XDP on hv_netvsc fails, a bug names it, and the list of drivers changes only by that bug.
-- [ ] The cost stays under 50 US dollars, from the cost view of the group, no VM runs longer than the session that made it, and the group is empty at the end.
+- [ ] Hyper-V: a run with the client and server pools on two test adapters of a private switch with MAC address spoofing on. run_backend is af_xdp, or a bug names why not (LRO on hv_netvsc is the first suspect), and the list of drivers changes only by that bug. Azure: the run of vm-run.sh only, and the report says that the AF_XDP path was not exercised there.
+- [ ] One boot of the agent role on each platform: the reboot of the tuning profile completes and the identity of the agent stays.
+- [ ] The cost stays under the limit that the owner named, estimated at the end from VM hours and list prices and confirmed from the cost view the next day; no VM runs longer than the session that made it, and the group is empty at the end.
 - [ ] The report says what Azure does not let the agent do, since the virtual network drops frames of addresses that a port does not own, and gives no throughput or session rate as a figure of the platform.
 
 ## UI Web UI
