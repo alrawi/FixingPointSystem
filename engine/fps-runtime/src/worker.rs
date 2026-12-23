@@ -61,9 +61,17 @@ pub(crate) const RATE_POLL: Duration = Duration::from_millis(100);
 
 /// The most starts of one pass of a closed loop, a concurrency objective
 /// (bug #867). A closed loop that is behind its target takes this many, yields
-/// so that other tasks are polled, and takes the next ones. The missing
+/// until each of them has been polled, and takes the next ones. The missing
 /// sessions stay due, so nothing is forgiven. A rate objective has no bound.
 pub(crate) const CLOSED_LOOP_BATCH: usize = 1024;
+
+/// The most yields after one bounded pass (bug #867). One yield is one turn of
+/// the `LocalSet`, which polls at most 61 tasks, at least 59 of them from its
+/// local queue while that queue has work. A batch therefore needs 18 turns, and
+/// 64 turns also cover some 2,700 polls of tasks that were queued ahead of it.
+/// The limit keeps a queue that never drains from stopping the starts. What a
+/// pass leaves unpolled, the wait after the next bounded pass includes.
+pub(crate) const CLOSED_LOOP_YIELDS: u32 = 64;
 
 /// Returns when a client worker wakes next: at the due time of its schedule,
 /// but at most [`RATE_POLL`] after `now`.
@@ -116,6 +124,8 @@ pub(crate) struct Worker {
     /// The UDP ports that the server sides of the instances share.
     pub(crate) datagram_ports: DatagramPorts,
     open: Cell<u32>,
+    /// The session starts of the client loop whose task has been polled.
+    polled: Cell<u64>,
     closed: Notify,
     sequence: Cell<u64>,
     snapshots: Sender<WorkerSnapshot>,
@@ -153,6 +163,7 @@ impl Worker {
             data_ports: DataPorts::new(Arc::clone(transport)),
             datagram_ports: DatagramPorts::new(Arc::clone(transport)),
             open: Cell::new(0),
+            polled: Cell::new(0),
             closed: Notify::new(),
             sequence: Cell::new(0),
             snapshots: start.snapshots.clone(),
@@ -293,8 +304,6 @@ impl Worker {
         let us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.metrics
             .ended(&mut self.shard.borrow_mut(), stats, &outcome, us);
-        #[cfg(test)]
-        tests::note_end(local_id);
         self.open.set(self.open.get().saturating_sub(1));
         self.closed.notify_one();
     }
@@ -534,6 +543,8 @@ async fn client_loop(
         Objective::SessionsPerSecond(_) => usize::MAX,
     };
     let mut bounded = 0;
+    let mut spawned = 0;
+    let rate = sched.rate_handle();
     let ctx = Rc::new(ClientCtx {
         transport,
         config: c,
@@ -544,16 +555,19 @@ async fn client_loop(
         if state != Control::Run {
             return (state, bounded);
         }
+        let target = rate.get();
         let mut open = worker.open.get();
         let mut taken = 0;
         for start in sched.drain(&clock, open).take(batch) {
             #[cfg(test)]
             tests::note_start();
             taken += 1;
+            spawned += 1;
             open += 1;
             worker.open.set(open);
             let (w, ctx) = (Rc::clone(worker), Rc::clone(&ctx));
             tokio::task::spawn_local(async move {
+                w.polled.set(w.polled.get() + 1);
                 if w.is_instance() {
                     let local = start.session_id;
                     w.run_instance(local, Peer::Client(ctx)).await;
@@ -583,15 +597,17 @@ async fn client_loop(
                 .is_some_and(|d| d <= clock.elapsed())
         {
             bounded += 1;
-            tokio::task::yield_now().await;
+            // The wait below is skipped, so a stop, a new target, and the
+            // snapshots are looked at after every yield.
+            yield_to_batch(
+                || worker.polled.get() >= spawned,
+                || control.has_changed().unwrap_or(true) || rate.get() != target,
+                tick,
+                || worker.send_snapshot(false),
+            )
+            .await;
             if control.has_changed().is_err() {
                 return (Control::Abort, bounded);
-            }
-            // The wait below is skipped, and the snapshot must not be.
-            tokio::select! {
-                biased;
-                _ = tick.tick() => worker.send_snapshot(false),
-                () = std::future::ready(()) => {}
             }
             continue;
         }
@@ -613,6 +629,29 @@ async fn client_loop(
             _ = tick.tick() => worker.send_snapshot(false),
         }
     }
+}
+
+/// Yields until `all_polled`, until `interrupted`, or [`CLOSED_LOOP_YIELDS`]
+/// times, and returns the number of yields. A tick that is due after a yield
+/// calls `on_tick`.
+async fn yield_to_batch(
+    all_polled: impl Fn() -> bool,
+    interrupted: impl Fn() -> bool,
+    tick: &mut tokio::time::Interval,
+    mut on_tick: impl FnMut(),
+) -> u32 {
+    for yields in 1..=CLOSED_LOOP_YIELDS {
+        tokio::task::yield_now().await;
+        tokio::select! {
+            biased;
+            _ = tick.tick() => on_tick(),
+            () = std::future::ready(()) => {}
+        }
+        if all_polled() || interrupted() {
+            return yields;
+        }
+    }
+    CLOSED_LOOP_YIELDS
 }
 
 pub(crate) struct ClientCtx {
@@ -734,43 +773,33 @@ mod tests {
     use fps_backend_kernel::ConnectConfig;
     use fps_flow::Scenario;
     use fps_hosts::{HostPool, HostSelector, PoolSpec, Selection};
-    use fps_io::memory::duplex;
+    use fps_io::memory::{duplex, MemoryIo};
     use fps_sched::{LoadProfile, Phase, ScheduleConfig, Shape};
     use fps_stats::metric;
-    use tokio::sync::mpsc;
 
     use super::*;
     use crate::transport::{BoxFuture, DatagramListener, DatagramSession, StreamSession};
-    use crate::{Runtime, RuntimeConfig, SourceHosts};
+    use crate::SourceHosts;
 
     thread_local! {
-        /// The starts that the client loop of this thread has released.
-        static STARTS: Cell<u64> = const { Cell::new(0) };
-        /// The value of `STARTS` when the first session of the first batch of
-        /// this thread ended.
-        static FIRST_END: Cell<Option<u64>> = const { Cell::new(None) };
+        /// The connects of the sessions of this thread.
+        static CONNECTS: Cell<u64> = const { Cell::new(0) };
+        /// The value of `CONNECTS` at every start, in start order.
+        static AT_START: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(super) fn note_start() {
-        STARTS.with(|s| s.set(s.get() + 1));
-    }
-
-    pub(super) fn note_end(local_id: u64) {
-        if local_id < CLOSED_LOOP_BATCH as u64 && FIRST_END.with(Cell::get).is_none() {
-            FIRST_END.with(|e| e.set(Some(STARTS.with(Cell::get))));
-        }
+        AT_START.with(|a| a.borrow_mut().push(CONNECTS.with(Cell::get)));
     }
 
     const SEED: u64 = 867;
 
-    /// A network in memory. The server gets the first `answered` connects.
-    /// The later ones are held open with no reply.
-    #[derive(Debug)]
+    /// A network in memory on the thread of the worker, which connects every
+    /// session and never replies.
+    #[derive(Debug, Default)]
     struct MemoryNet {
-        answered: u64,
         connects: AtomicU64,
-        listener: Mutex<Option<mpsc::UnboundedSender<StreamSession>>>,
-        held: Mutex<Vec<StreamSession>>,
+        peers: Mutex<Vec<MemoryIo>>,
     }
 
     impl NetTransport for MemoryNet {
@@ -780,26 +809,17 @@ mod tests {
             destination: SocketAddr,
         ) -> BoxFuture<'_, io::Result<StreamSession>> {
             Box::pin(async move {
-                let n = self.connects.fetch_add(1, Ordering::SeqCst);
+                CONNECTS.with(|c| c.set(c.get() + 1));
+                self.connects.fetch_add(1, Ordering::SeqCst);
                 let (client, server) = duplex(4096);
+                self.peers.lock().unwrap().push(server);
                 let from = SocketAddr::new(source, 40_000);
-                let server = StreamSession::new(server, Some(destination), Some(from));
-                if n < self.answered {
-                    let listener = self.listener.lock().unwrap().clone();
-                    listener
-                        .and_then(|l| l.send(server).ok())
-                        .ok_or(io::ErrorKind::ConnectionRefused)?;
-                } else {
-                    self.held.lock().unwrap().push(server);
-                }
                 Ok(StreamSession::new(client, Some(from), Some(destination)))
             })
         }
 
-        fn listen(&self, addresses: &[SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
-            let (tx, rx) = mpsc::unbounded_channel();
-            *self.listener.lock().unwrap() = Some(tx);
-            Ok(Box::new(MemoryListener(rx, addresses.to_vec())))
+        fn listen(&self, _: &[SocketAddr]) -> io::Result<Box<dyn StreamListener>> {
+            Err(io::ErrorKind::Unsupported.into())
         }
 
         fn connect_datagram(&self, _: IpAddr, _: SocketAddr) -> io::Result<DatagramSession> {
@@ -811,53 +831,17 @@ mod tests {
         }
     }
 
-    struct MemoryListener(mpsc::UnboundedReceiver<StreamSession>, Vec<SocketAddr>);
-
-    impl StreamListener for MemoryListener {
-        fn local_addrs(&self) -> Vec<SocketAddr> {
-            self.1.clone()
-        }
-
-        fn accept(&mut self) -> BoxFuture<'_, io::Result<StreamSession>> {
-            Box::pin(async move {
-                self.0
-                    .recv()
-                    .await
-                    .ok_or_else(|| io::ErrorKind::BrokenPipe.into())
-            })
-        }
-    }
-
     /// Runs one client worker with a concurrency objective on this thread, and
     /// aborts it once it has connected `level` times.
-    fn closed_loop(level: u32, phases: Vec<Phase>, answered: u64) -> WorkerExit {
+    fn closed_loop(level: u32, phases: Vec<Phase>) -> WorkerExit {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../contracts/examples/modules/http1/scenarios/web_get.yaml");
         let mut scenario = Scenario::load(&path).unwrap();
         scenario.fold_constants().unwrap();
         let flow = FlowRef::new(Arc::new(scenario), 0);
-        let net = Arc::new(MemoryNet {
-            answered,
-            connects: AtomicU64::new(0),
-            listener: Mutex::new(None),
-            held: Mutex::new(Vec::new()),
-        });
+        let net = Arc::new(MemoryNet::default());
         let transport = Some(Arc::clone(&net) as Arc<dyn NetTransport>);
         let server: SocketAddr = "203.0.113.1:8080".parse().unwrap();
-        let servers = Runtime::start(RuntimeConfig::new(
-            SEED,
-            vec![WorkerConfig {
-                id: 1,
-                core: None,
-                transport: transport.clone(),
-                role: Role::Server(ServerConfig {
-                    flow: flow.clone(),
-                    listen: vec![server],
-                    config: Default::default(),
-                }),
-            }],
-        ))
-        .unwrap();
         let hosts = HostPool::parse(&PoolSpec {
             name: "clients",
             ipv4: Some("198.51.100.0/24"),
@@ -917,8 +901,6 @@ mod tests {
         })
         .unwrap();
         let _ = stopper.join();
-        servers.abort();
-        let _ = servers.join();
         exit
     }
 
@@ -927,7 +909,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_of_the_first_batch_ends_before_the_last_start_of_a_step() {
+    fn a_step_starts_a_batch_after_the_batch_before_it_was_polled() {
         let step = vec![Phase::new(
             "steady",
             Duration::from_secs(60),
@@ -935,11 +917,37 @@ mod tests {
             1.0,
             1.0,
         )];
-        let exit = closed_loop(20_000, step, CLOSED_LOOP_BATCH as u64);
-        let first_end = FIRST_END.with(Cell::get).expect("a session ended");
-        assert!(first_end < 20_000, "first end after start {first_end}");
-        assert!(attempted(&exit) >= 20_000, "{}", attempted(&exit));
-        assert!(exit.bounded_passes >= Some(19), "{:?}", exit.bounded_passes);
+        let exit = closed_loop(20_000, step);
+        let at_start = AT_START.with(RefCell::take);
+        assert_eq!(at_start.len(), 20_000);
+        assert_eq!(attempted(&exit), 20_000);
+        assert_eq!(exit.bounded_passes, Some(19));
+        // Before the first start of a batch, every session of the batches
+        // before it had connected.
+        for (k, connects) in at_start.iter().step_by(CLOSED_LOOP_BATCH).enumerate() {
+            assert_eq!(*connects, (k * CLOSED_LOOP_BATCH) as u64, "batch {k}");
+        }
+    }
+
+    /// Runs `yield_to_batch` on a runtime with no other task.
+    fn yields(all_polled: impl Fn() -> bool, interrupted: impl Fn() -> bool) -> u32 {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let hour = Duration::from_secs(3600);
+            let mut tick = interval_at(Instant::now() + hour, hour);
+            yield_to_batch(all_polled, interrupted, &mut tick, || {}).await
+        })
+    }
+
+    #[test]
+    fn the_yields_of_a_bounded_pass_end() {
+        assert_eq!(yields(|| false, || false), CLOSED_LOOP_YIELDS);
+        assert_eq!(yields(|| true, || false), 1);
+        // A stop or a new target does not wait for the batch.
+        assert_eq!(yields(|| false, || true), 1);
     }
 
     #[test]
@@ -950,7 +958,7 @@ mod tests {
             Phase::new("ramp_up", Duration::from_secs(2), Shape::Linear, 0.0, 1.0),
             Phase::new("steady", Duration::from_secs(60), Shape::Hold, 1.0, 1.0),
         ];
-        let exit = closed_loop(4_000, ramp, 0);
+        let exit = closed_loop(4_000, ramp);
         assert_eq!(attempted(&exit), 4_000);
         assert_eq!(exit.bounded_passes, Some(0));
     }
