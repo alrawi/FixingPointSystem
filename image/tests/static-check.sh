@@ -27,7 +27,7 @@ for unit in "$img"/files/etc/systemd/system/*.service; do
 done
 
 # 2. Every service that provision.sh enables has a unit file.
-for name in fps-firewall fps-mgmt-net fps-mgmt-addr fps-role fps-tune fps-controller fps-agent; do
+for name in fps-firewall fps-mgmt-net fps-mgmt-addr fps-role fps-tune fps-controller fps-modules fps-agent; do
 	if [[ -f "$img/files/etc/systemd/system/$name.service" ]] && grep -q "$name.service" "$img/scripts/provision.sh"; then
 		pass "$name.service has a unit and provision.sh enables it"
 	else
@@ -54,7 +54,7 @@ else
 fi
 
 # 2c. The offline tests of the role selector and the tuning profiles.
-for t in role-test tune-test mgmt-port-test ds-identify-test enroll-token-test convert-test session-gate-test boot-loop-test run-count-test; do
+for t in role-test tune-test mgmt-port-test ds-identify-test enroll-token-test convert-test session-gate-test boot-loop-test run-count-test release-files-test; do
 	if out="$("$img/tests/$t.sh" 2>&1)"; then
 		pass "$t.sh: $(grep -c '^PASS' <<<"$out") checks pass"
 	else

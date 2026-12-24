@@ -19,14 +19,14 @@ packer {
 
 variable "base_image_url" {
   type        = string
-  description = "Official Ubuntu 24.04 LTS (noble) cloud image. Use a dated release URL to pin the base."
-  default     = "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img"
+  description = "Official Ubuntu 24.04 LTS (noble) cloud image, of one dated release. Change it together with base_image_checksum."
+  default     = "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img"
 }
 
 variable "base_image_checksum" {
   type        = string
-  description = "Checksum of the base image, or a file: reference to the SHA256SUMS of the release."
-  default     = "file:https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS"
+  description = "Checksum of the base image at base_image_url."
+  default     = "sha256:ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2"
 }
 
 variable "controller_binary" {
@@ -42,6 +42,11 @@ variable "agent_binary" {
 variable "modules_dir" {
   type        = string
   description = "Directory that holds the module trees the agent loads, one directory per module."
+}
+
+variable "release_file" {
+  type        = string
+  description = "File that becomes /etc/fps-release: the version and the commit of the image."
 }
 
 variable "output_directory" {
@@ -145,6 +150,11 @@ build {
   provisioner "file" {
     source      = var.agent_binary
     destination = "/tmp/fps-stage/fps-agent"
+  }
+
+  provisioner "file" {
+    source      = var.release_file
+    destination = "/tmp/fps-stage/fps-release"
   }
 
   provisioner "file" {

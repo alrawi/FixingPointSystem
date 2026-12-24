@@ -1,0 +1,62 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Installs the module trees of the image into the registry of the controller on
+# this VM, through POST /v1/modules. The agent reads the same trees from the same
+# directory, so both see the same digests. The set is what the directory holds,
+# and this script has no list.
+#
+# The script remembers each module version that it installed, in a file beside the
+# registry, so a module that the operator deletes later stays deleted. fps-modules.service
+# runs it as the user fps at every boot of a role that has a controller.
+#
+# The variables below exist for a test on a build host.
+set -euo pipefail
+
+modules="${FPS_MODULES_DIR:-/usr/share/fps/modules}"
+loaded="${FPS_MODULES_LOADED:-/var/lib/fps/modules.loaded}"
+token_file="${FPS_TOKEN_FILE:-/etc/fps/admin.token}"
+wait_s="${FPS_MODULES_WAIT_S:-60}"
+url="${FPS_API_URL:-}"
+if [[ -z "$url" ]]; then
+	# shellcheck source=/dev/null
+	. /run/fps/mgmt.env
+	url="http://${FPS_MGMT_ADDR}:8443"
+fi
+
+for ((i = 0; ; i++)); do
+	curl -sf -m 5 -o /dev/null "$url/healthz" && break
+	if ((i >= wait_s)); then
+		echo "fps-load-modules: $url/healthz did not answer within ${wait_s}s" >&2
+		exit 1
+	fi
+	sleep 1
+done
+token="$(tr -d '\r\n' <"$token_file")"
+body="$(mktemp)"
+trap 'rm -f "$body"' EXIT
+touch "$loaded"
+
+failed=0
+for dir in "$modules"/*/; do
+	[[ -f "$dir/manifest.yaml" ]] || continue
+	name="$(basename "$dir")"
+	version="$(sed -n 's/^version: *//p' "$dir/manifest.yaml" | head -n 1 | tr -d "\"' \r")"
+	grep -qxF -- "$name $version" "$loaded" && continue
+	# The token goes through a configuration file descriptor, not the command line.
+	code="$(tar --sort=name -C "$dir" -czf - . |
+		curl -sS -m 120 -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
+			-H 'Content-Type: application/gzip' --data-binary @- \
+			-o "$body" -w '%{http_code}' "$url/v1/modules")" || code=000
+	case "$code" in
+	201 | 409)
+		echo "$name $version" >>"$loaded"
+		echo "fps-load-modules: $name $version is installed (HTTP $code)"
+		;;
+	*)
+		echo "fps-load-modules: $name $version was not installed (HTTP $code): $(head -c 300 "$body")" >&2
+		failed=1
+		;;
+	esac
+done
+exit "$failed"

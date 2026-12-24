@@ -5,10 +5,11 @@
 #
 #   image/build.sh
 #
-# The script builds the controller (Go, CGO off) and the agent (cargo, release profile,
+# The script builds the web UI into the controller (Go, CGO off) and the agent (cargo, release profile,
 # x86_64-unknown-linux-musl), both static,
-# stages the modules, and runs `packer init` and `packer build` on image/fps.pkr.hcl.
-# The result is image/output/fps-base.qcow2. Run it from any directory. It needs
+# stages the modules that tools/release/modules.sh names, and runs `packer init` and `packer build` on image/fps.pkr.hcl.
+# The result is image/output/fps-base.qcow2, with image/output/fps-release beside it.
+# The version is the tag v* on HEAD without its v, and otherwise 0.0.0-dev.<short commit>. Run it from any directory. It needs
 # the tools of image/README.md, Prerequisites, and it downloads a pinned Go toolchain into
 # image/.cache when `go` is missing or older than controller/go.mod asks for.
 #
@@ -38,7 +39,7 @@ need() {
 }
 
 step "Check the prerequisites"
-for cmd in packer qemu-system-x86_64 qemu-img cargo file curl tar python3 openssl sha256sum; do
+for cmd in packer qemu-system-x86_64 qemu-img cargo file curl tar python3 openssl sha256sum git node npm; do
 	need "$cmd"
 done
 if ! command -v xorriso >/dev/null && ! command -v mkisofs >/dev/null && ! command -v genisoimage >/dev/null; then
@@ -102,17 +103,34 @@ sys.exit(1)' "$tarball")" || die "go.dev lists no checksum for $tarball"
 fi
 echo "Go: $go_bin ($("$go_bin" env GOVERSION))"
 
+step "Find the version"
+git_root() { git -c safe.directory="$root" -C "$root" "$@"; }
+commit="$(git_root rev-parse HEAD)" || die "$root is not a git checkout, so the image would have no version"
+tag="$(git_root tag --points-at HEAD --list 'v[0-9]*' --sort=-v:refname | sed -n 1p)"
+if [[ -n "$tag" ]]; then
+	version="${tag#v}"
+else
+	version="0.0.0-dev.$(git_root rev-parse --short HEAD)"
+fi
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "'$version' is not a version (tag $tag)"
+echo "version $version, commit $commit"
+
+step "Build the web UI into the controller"
+"$root/controller/build-ui.sh"
+
 step "Build the controller"
 rm -rf "$build"
 mkdir -p "$build/modules"
+printf 'FPS_VERSION=%s\nFPS_COMMIT=%s\n' "$version" "$commit" >"$build/fps-release"
 (
 	cd "$root/controller"
 	GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-		"$go_bin" build -trimpath -ldflags '-s -w' -o "$build/fps-controller" ./cmd/fps-controller
+		"$go_bin" build -trimpath -ldflags "-s -w -X main.version=$version" -o "$build/fps-controller" ./cmd/fps-controller
 )
 file "$build/fps-controller" | grep -q 'statically linked' ||
 	die "the controller is not statically linked: $(file "$build/fps-controller")"
-"$build/fps-controller" -version
+[[ "$("$build/fps-controller" -version)" == "fps-controller $version" ]] ||
+	die "the controller does not report the version $version"
 
 step "Build the agent"
 agent_target_dir="${CARGO_TARGET_DIR:-$cache/cargo-target}"
@@ -127,9 +145,13 @@ file "$build/fps-agent" | grep -Eq 'statically linked|static-pie linked' ||
 "$build/fps-agent" capabilities >/dev/null || echo "NOTE fps-agent capabilities failed on this host. The image check still runs it in the VM."
 
 step "Stage the modules"
-for m in http1 dns; do
-	cp -R "$root/modules/$m" "$build/modules/$m"
+# tools/release/modules.sh decides which modules a release and this image hold. The
+# trees go in as release.yml archives them, without build output, so the digests agree.
+modules="$("$root/tools/release/modules.sh" "$root")"
+for m in $modules; do
+	tar -C "$root/modules" --exclude=target --exclude=__pycache__ -cf - "$m" | tar -C "$build/modules" -xf -
 done
+du -sh "$build/modules"
 
 step "Run Packer"
 export PACKER_CACHE_DIR="$cache/packer"
@@ -143,6 +165,7 @@ vars=(
 	-var "controller_binary=$build/fps-controller"
 	-var "agent_binary=$build/fps-agent"
 	-var "modules_dir=$build/modules"
+	-var "release_file=$build/fps-release"
 	-var "output_directory=$out"
 	-var "ssh_password=$ssh_password"
 	-var "accelerator=$accel"
@@ -163,6 +186,8 @@ qcow="$out/fps-base.qcow2"
 [[ -f "$qcow" ]] || die "Packer did not write $qcow"
 qemu-img check "$qcow"
 qemu-img info "$qcow"
+# image/release-files.sh reads the version from this copy.
+cp "$build/fps-release" "$out/fps-release"
 (cd "$out" && sha256sum fps-base.qcow2 | tee fps-base.qcow2.sha256)
 echo
 echo "PASS image built: $qcow"
