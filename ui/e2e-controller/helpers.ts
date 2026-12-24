@@ -72,6 +72,7 @@ interface RunState {
   id: string;
   state: string;
   verdict?: { passed?: boolean };
+  summary?: { sessions_attempted?: number; sessions_succeeded?: number };
 }
 
 const FINAL = new Set(["completed", "failed", "aborted"]);

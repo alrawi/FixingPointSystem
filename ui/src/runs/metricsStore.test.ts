@@ -26,6 +26,20 @@ describe("MetricsStore", () => {
     expect(store.latest()?.failed).toBeUndefined();
   });
 
+  it("takes the sample of the whole run and does not add the applications to it", () => {
+    const store = new MetricsStore();
+    store.add([
+      sample(1, "*", { "sessions.attempted": 15, "sessions.rate": 3 }),
+      sample(1, "http1", { "sessions.attempted": 10, "sessions.rate": 2, "bytes.tx": 7 }),
+      sample(1, "dns", { "sessions.attempted": 5, "sessions.rate": 1 }),
+    ]);
+    expect(store.latest()?.attempted).toBe(15);
+    expect(store.total("sessions.rate").map((p) => p.v)).toEqual([3]);
+    // A metric that the whole run lacks is still the sum over the applications.
+    expect(store.latest()?.bytesTx).toBe(7);
+    expect(store.keys()).toEqual(["dns", "http1"]);
+  });
+
   it("ignores other views and a sample with a bad time", () => {
     const store = new MetricsStore();
     store.add([
