@@ -22,7 +22,10 @@ export const MAX_TICKS = 600;
 /** The view whose samples the run view charts. It carries the scenario metrics summed over scenarios. */
 export const RUN_VIEW = "application";
 
-/** The headline totals of the newest tick, summed over all applications. */
+/** The key of the sample that holds the whole run (`metrics.RunKey` of the controller). It is no application. */
+export const RUN_KEY = "*";
+
+/** The headline totals of the newest tick, over all applications. */
 export interface Totals {
   /** Timestamp of the tick. */
   ts: string;
@@ -38,8 +41,13 @@ export interface Totals {
 
 type Values = Record<string, number>;
 
-/** Sums a metric over the keys of one tick, or undefined when no key reports it. */
+/**
+ * A metric over all applications of one tick, or undefined when no key reports it. The controller
+ * sends the whole run under RUN_KEY next to the applications, so adding up every key counts twice.
+ */
 function sumOf(keys: Map<string, Values>, metric: string): number | undefined {
+  const run = keys.get(RUN_KEY)?.[metric];
+  if (run !== undefined) return run;
   let total: number | undefined;
   for (const values of keys.values()) {
     const value = values[metric];
@@ -109,6 +117,7 @@ export class MetricsStore {
   keys(): string[] {
     const keys = new Set<string>();
     for (const tick of this.ticks.values()) for (const key of tick.keys()) keys.add(key);
+    keys.delete(RUN_KEY);
     return [...keys].sort();
   }
 

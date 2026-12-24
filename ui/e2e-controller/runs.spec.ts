@@ -94,7 +94,17 @@ test("opens a run that started elsewhere in the middle of its life", async ({ pa
     "completed",
     { timeout: 60_000 },
   );
-  await expect(page.locator(".counter", { hasText: "Sessions attempted" })).toContainText(/[1-9]/);
+  // The page shows the counts of the run, as its summary has them (bug #940).
+  const summary = (await waitForFinalRun(run.id)).summary;
+  expect(summary?.sessions_attempted).toBeGreaterThan(0);
+  for (const [label, count] of [
+    ["Sessions attempted", summary?.sessions_attempted],
+    ["Sessions succeeded", summary?.sessions_succeeded],
+  ] as const) {
+    await expect(page.locator(".counter", { hasText: label }).locator("dd")).toHaveText(
+      (count ?? 0).toLocaleString("en-US"),
+    );
+  }
 });
 
 test("reports a run that does not exist", async ({ page }) => {
