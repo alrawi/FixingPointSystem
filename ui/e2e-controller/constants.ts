@@ -18,7 +18,17 @@ export const AGENT_SPARE = "spare";
 /** Seconds after which every fake agent ends its plan on its own. */
 export const FINISH_AFTER_SECONDS = 10;
 
-/** The port of the preview server that serves the built UI. */
+/**
+ * True when the controller serves the UI from its own binary, and the suite
+ * starts no vite process. The binary then needs the UI in it: run
+ * controller/build-ui.sh before go build.
+ */
+export const CONTROLLER_SERVES_UI = process.env["FPS_E2E_SERVE"] === "controller";
+
+/**
+ * The port that the browser opens: the preview server that serves the built UI,
+ * or the controller itself when CONTROLLER_SERVES_UI is set.
+ */
 export const PREVIEW_PORT = Number(process.env["FPS_E2E_PORT"] ?? "4174");
 
 /** Environment variable that carries the base URL of the controller to the specs. */

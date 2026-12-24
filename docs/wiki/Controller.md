@@ -10,6 +10,7 @@ The module has two packages after CTL-01.
 |---|---|
 | `cmd/fps-controller/` | The binary. It parses flags, loads the configuration, handles SIGINT and SIGTERM, and maps failures to exit codes |
 | `internal/app/` | Configuration loading and validation, the JSON logger, the HTTP server, `/healthz`, and graceful shutdown |
+| `internal/webui/` | The built web UI, embedded in the binary and served beside the API (CTL-57) |
 | `internal/api/` | The REST layer generated from the OpenAPI contract, with problem responses and token scopes (CTL-02) |
 | `internal/compiler/` | Compiles a test configuration and an agent inventory into per agent plans (CTL-05) |
 | `internal/store/` | Stores and validates test configurations and serves the /v1/configs operations (CTL-03) |
@@ -1291,3 +1292,44 @@ The coordinator checks the clocks again when the run starts, because time passes
 The orchestrator feeds every snapshot event of the run to the collector of the coordinator, and a ramp down goes through `Run.Stop`, which sends the stop command to every agent, adds the final snapshots, and releases the reservations. The series and totals of the run come from that collector, so the sum of every counter is exact in unsigned 64 bit integers and converts to a float once, and a sum that overflows fails the run. The orchestrator keeps its own per agent snapshots for the calibration, for the phase, and for one thing that the collector cannot know: the sessions that a failed agent attempted and never finished count as failed, as in a run on one agent. The totals of the metrics aggregator (`internal/metrics`) are separate and the run summary never adds them.
 
 Tests: `TestRESTMultiAgentRunRefusedForAnAgentOffBy15ms` and `TestRESTMultiAgentRunReportsExactTotals` in `internal/runs` run the configuration over REST, against the contract, on three fake agents, and check the 409, the unchanged agents, the converted start instants, and exact sums above 2^32. `TestMultiAgentRunCountsTheOpenSessionsOfAFailedAgent`, `TestSingleAgentRunIgnoresTheClockCheck`, and `TestRESTMultiAgentRunRefusedWithoutAClockMeasurement` cover the failed agent, the unchanged single agent path, and a missing measurement.
+
+## Web UI
+
+The controller serves the built files of [`ui/`](https://github.com/alrawi/FixingPointSystem/tree/main/ui) on the address of the API, from its own binary (CTL-57, `internal/webui/`). One origin means that the UI calls the API at the relative path `/v1` and needs no proxy and no CORS.
+
+### Build it in
+
+```bash
+controller/build-ui.sh                  # npm ci and npm run build in ui/, then copy
+controller/build-ui.sh --from DIR       # only copy a ui/dist that another stage built
+cd controller && go build ./cmd/fps-controller
+```
+
+The script copies the files without source maps into `internal/webui/dist/`, which `go:embed` reads. Git tracks only `dist/.gitignore` there, which ignores everything else. That one file lets a plain `go build`, `go test`, or lint compile in a checkout without Node, and a UI build never shows up as a change. The first form needs Node.js 22.22 or later. A release runs `FPS_REQUIRE_UI=1 go test ./internal/webui/` after the script, which fails when no UI is embedded.
+
+The binary holds what was in `dist/` at the time of `go build`. After a change of the UI, run the script again.
+
+### Build without the UI
+
+`GET /` answers 200 with a short text that says that the UI is not in the build, and the log at start has the warning `the web UI is not in this build, so only the API is served`. Every other path answers as before. A build with the UI logs `web UI is served`. The output of `-version` is the same in both.
+
+### Paths
+
+The UI handler sees only `GET` and `HEAD` requests that match no route and whose path is neither `/v1` nor under `/v1/`. So the API, `/healthz`, and `/metrics` answer as before, their 404 and 405 answers included.
+
+| Request | Answer |
+|---|---|
+| A file of the UI, or `/` for `index.html` | The file |
+| A path of a page, such as `/runs/run_1`, with `text/html` in `Accept` | `index.html`, and the application routes the path |
+| A missing path under `/assets/`, or with a file extension of the content type table | 404 |
+| A missing path without `text/html` in `Accept` | 404, so a probe of a wrong address does not get a page |
+| A directory, a hidden file, or a path with `.`, `..`, an empty segment, or a backslash, plain or encoded | 404 |
+
+A dot alone does not make a path a file, because a page of the UI can end in a module version, as in `/modules/http1/1.0.0`. Nothing lists a directory.
+
+### Headers and access
+
+Every answer of the handler carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY`. The `Content-Type` comes from a table in the package and not from the mime files of the host. Files under `/assets/` have a hash in their names and are cached for a year (`immutable`), every other file is `no-cache`. There is no content security policy yet, and no compression.
+
+The files are public. They hold no data: the UI reads everything through `/v1`, where the token rules are unchanged.
+
