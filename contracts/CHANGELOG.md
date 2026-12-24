@@ -1,5 +1,30 @@
 # Contracts changelog
 
+## Contracts of v1 (2026-12-24)
+
+The versions of v1 are the REST API 0.14.0, the agent protocol 0.2.8, the metric catalog 0.8.0, the module manifest v0.5, the test configuration v0.4, and the scenario contract v0.6. Each line names the entry in `changes/` that says more.
+
+- CON-20: REST 0.8.0 documents the events of the metric stream, catalog 0.4.0 adds the label `source`, and manifest v0.4 adds three provenance fields.
+- CON-21: REST 0.9.0 adds scenario totals, the filter of a criterion result, and the `metric` and `labels` of a realism result to the run report.
+- CON-22: REST 0.10.0 adds `attachRealismReport` and `Agent.reserved_by`, and documents the refusals of `reserveAgent`.
+- CON-23: Catalog 0.5.0 adds the metrics of every check kind of the realism report.
+- CON-24: Protocol 0.2.4 and REST 0.11.0 split the dropped sessions of a capture into overflow, oversize, and cut at stop.
+- CON-25: Catalog 0.6.0 adds the check kind `messages`.
+- CON-26: REST 0.12.0 documents the 409 of a capture download without scope run while the capture runs.
+- CON-27: Catalog 0.7.0 adds the check kind `host_identity`.
+- CON-28: Catalog 0.8.0 adds the packet gap values of the label `property`.
+- CON-30: Manifest v0.5 makes the `extension.wasm` path a constant, and the validator applies the module rules of the registry.
+- CON-31: A session is one run of the entry flow of a scenario, and its other flows add bytes to it. No version changes.
+- CON-32: Protocol 0.2.5 and REST 0.13.0 add the kernel release, the selected backend, and the XDP mode of an agent.
+- CON-33: The example tests pair with the example modules, and a new example runs the first party http1 module. No version changes.
+- CON-34: Test configuration v0.4 and protocol 0.2.6 add DHCP addresses for a client host pool.
+- CON-35: Protocol 0.2.7 and REST 0.14.0 report the backend that ran a plan and the XDP mode that each port bound.
+- CON-36: The DHCP example names one port for each arm. No version changes.
+- CON-37: Protocol 0.2.8 adds `Plan.agent_index`, so the agents of a run draw different streams.
+- bug-692: No two mix entries of the example tests use one server port, and the validator checks it. No version changes.
+- bug-881: Plan rule 6 says that concurrency ramps of equal shares are in step. No version changes.
+- bug-888: Plan rule 3 says what an empty pool name of a mix entry means. No version changes.
+
 ## Scenario contract 0.6, test configuration 0.3, and metric catalog 0.3.0 (2026-11-10)
 
 Contract gaps that CAP-02 and RLM-06 found (CON-19). All changes are additive. See `changes/CON-19.md`.

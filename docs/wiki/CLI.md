@@ -23,6 +23,7 @@ fps report run_1 --format html -o report.html
 
 | Command | API operation | Output |
 |---|---|---|
+| `fps --version` | none | `fps <version>`. A release build sets the version with `-ldflags "-X main.version=..."`, and another build prints `fps dev` |
 | `fps config upload FILE\|-` | `createConfig` | The configuration id on standard output |
 | `fps config validate [--id ID] [FILE\|-]` | `createConfig`, then `validateConfig` | The report with its findings. The API has no dry run, so a file is stored first |
 | `fps config show ID` | `getConfig` | The stored configuration as JSON |
