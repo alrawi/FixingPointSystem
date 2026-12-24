@@ -4,7 +4,7 @@
 
 Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent runs aggregate correctly, every image format boots, and the web UI passes its end to end suite.
 
-This page lists 74 work packages. Packages marked critical path gate the phase.
+This page lists 77 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -54,10 +54,12 @@ flowchart LR
   IMG_08["IMG-08<br/>The image finds its management port and its first boot data on VMware, Hyper-V and Azure"]
   IMG_09["IMG-09<br/>The OVA boots and runs on VMware"]
   IMG_10["IMG-10<br/>The VHD boots and runs on Azure, and the VHDX on Hyper-V"]
+  IMG_11["IMG-11<br/>The image holds all of v1, in five formats that a release can carry"]
   QA_14["QA-14<br/>The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it"]
   QA_15["QA-15<br/>Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite)"]
   CON_37["CON-37<br/>The plan carries the place of the agent among the agents of its run"]
   CTL_56["CTL-56<br/>The compiler gives each agent of a run its index"]
+  CTL_57["CTL-57<br/>The controller serves the web UI"]
   QA_16["QA-16<br/>The multi agent stage of Gate 3 proves that the agents do not send in step"]
   QA_17["QA-17<br/>The T1 stage and the multi agent stage of Gate 3 run again on the shipped build"]
   TRN_17["TRN-17<br/>TCP stack bench harness with a kernel reference stack"]
@@ -85,6 +87,7 @@ flowchart LR
   CTL_52["CTL-52<br/>Multi agent runs through the run orchestrator"]
   CTL_53["CTL-53<br/>The controller reports kernel release, selected backend, and XDP mode"]
   CON_34["CON-34<br/>DHCP configuration of a host pool"]
+  OPS_09["OPS-09<br/>The release says what it is and holds what v1 promises"]
   TRN_10 --> SPK_05
   TRN_17 --> TRN_10
   TRN_18 --> TRN_10
@@ -196,6 +199,7 @@ flowchart LR
   QA_15 --> QA_07
   IMG_08 --> IMG_09
   IMG_08 --> IMG_10
+  CTL_57 --> IMG_11
   QA_06 --> QA_14
   TRN_46 --> QA_14
   CTL_52 --> QA_15
@@ -244,8 +248,9 @@ flowchart LR
   CTL_51 --> CTL_52
   CON_32 --> CTL_53
   AGT_22 --> CTL_53
+  CTL_57 --> OPS_09
   classDef critical stroke-width:3px
-  class QA_07,QA_14,QA_15,QA_16,QA_17,AGT_33 critical
+  class QA_07,IMG_11,QA_14,QA_15,CTL_57,QA_16,QA_17,AGT_33,OPS_09 critical
 ```
 
 ## Summary
@@ -295,10 +300,12 @@ flowchart LR
 | [IMG-08](#img-08-the-image-finds-its-management-port-and-its-first-boot-data-on-vmware-hyper-v-and-azure) | The image finds its management port and its first boot data on VMware, Hyper-V and Azure | M | IMG-03, IMG-07 |  |
 | [IMG-09](#img-09-the-ova-boots-and-runs-on-vmware) | The OVA boots and runs on VMware | M | IMG-08 |  |
 | [IMG-10](#img-10-the-vhd-boots-and-runs-on-azure-and-the-vhdx-on-hyper-v) | The VHD boots and runs on Azure, and the VHDX on Hyper-V | M | IMG-08 |  |
+| [IMG-11](#img-11-the-image-holds-all-of-v1-in-five-formats-that-a-release-can-carry) | The image holds all of v1, in five formats that a release can carry | M | CTL-57 | yes |
 | [QA-14](#qa-14-the-concurrency-levels-of-qa-06-open-at-the-t1-session-rate-and-a-level-counts-only-when-the-server-side-holds-it) | The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it | S | QA-06, TRN-46 | yes |
 | [QA-15](#qa-15-gate-3-suite-the-report-and-the-stages-that-need-no-reference-host-multi-agent-runs-image-formats-ui-suite) | Gate 3 suite: the report and the stages that need no reference host (multi agent runs, image formats, UI suite) | M | QA-05, CTL-52, IMG-03, IMG-04, UI-07 | yes |
 | [CON-37](#con-37-the-plan-carries-the-place-of-the-agent-among-the-agents-of-its-run) | The plan carries the place of the agent among the agents of its run | S | CON-35 |  |
 | [CTL-56](#ctl-56-the-compiler-gives-each-agent-of-a-run-its-index) | The compiler gives each agent of a run its index | S | CON-37 |  |
+| [CTL-57](#ctl-57-the-controller-serves-the-web-ui) | The controller serves the web UI | M | none | yes |
 | [QA-16](#qa-16-the-multi-agent-stage-of-gate-3-proves-that-the-agents-do-not-send-in-step) | The multi agent stage of Gate 3 proves that the agents do not send in step | S | CTL-56, QA-15 | yes |
 | [QA-17](#qa-17-the-t1-stage-and-the-multi-agent-stage-of-gate-3-run-again-on-the-shipped-build) | The T1 stage and the multi agent stage of Gate 3 run again on the shipped build | S | AGT-33, QA-16 | yes |
 | [TRN-17](#trn-17-tcp-stack-bench-harness-with-a-kernel-reference-stack) | TCP stack bench harness with a kernel reference stack | M | TRN-01 |  |
@@ -326,6 +333,7 @@ flowchart LR
 | [CTL-52](#ctl-52-multi-agent-runs-through-the-run-orchestrator) | Multi agent runs through the run orchestrator | M | CTL-51 |  |
 | [CTL-53](#ctl-53-the-controller-reports-kernel-release-selected-backend-and-xdp-mode) | The controller reports kernel release, selected backend, and XDP mode | S | CON-32, AGT-22 |  |
 | [CON-34](#con-34-dhcp-configuration-of-a-host-pool) | DHCP configuration of a host pool | S | none |  |
+| [OPS-09](#ops-09-the-release-says-what-it-is-and-holds-what-v1-promises) | The release says what it is and holds what v1 promises | M | CTL-57 | yes |
 
 ## SPK Phase 0 spikes
 
@@ -439,6 +447,31 @@ Deliverables.
 Acceptance.
 
 - [ ] The contracts validate, the new example passes, the negative cases fail with clear errors, and a dual stack pool with a gateway passes.
+
+## OPS Repository and swarm tooling
+
+### OPS-09 The release says what it is and holds what v1 promises
+
+Phase 3 · size M · workstream OPS · critical path
+
+- **Depends on.** CTL-57
+- **Paths.** `.github/`
+
+A dry run of release.yml on 2026-12-23 made 590 lines of notes with about 500 titles of pull requests and no word on what the product is, no command line tool, no UI, and programs that report 0.0.1 and 0.1.0. The README says that the project is in Phase 0. The coordinator owns release.yml, README.md, contracts/ and the version lines, docs/release/, cli/ and sdk/python/ for this package, outside the path rule, and does it or hands parts out.
+
+Deliverables.
+
+- The version 1.0.0 in the agent, the controller, the command line tool and the Python package, with Cargo.lock refreshed, a version flag for the command line tool, and a check in release.yml that each reports the version of the tag. The agent changes by a string only, and the release file is measured again on fps-qa06 before the tag.
+- release.yml creates the release as a draft, because a push of a tag publishes at once today and no image exists then; the owner attaches the images and publishes. Operations.md has these steps for all five formats.
+- release.yml builds the command line tool and the controller with the UI. Go is fixed to one version in the release, the image and the container.
+- docs/release/v1.0.0.md, written by hand: what it is, how to install and run a first test, what it holds (the modules by the owner's decision on strike, HTTPS in http1 and http2), and the known limits: platforms not booted (IMG-09, IMG-10), #904 part 2 and #910, #880, #857, the 16 flow row (AGT-34), #785, the state of signing, container images that are not published, and the inputs that are not fixed (actions by tag, pip install build, the runner image and its gcc). The notes of the release start with it and hold no list of pull requests.
+- One section of contracts/CHANGELOG.md for CON-20 to CON-37 and the three bug entries, and a README that describes v1 with a quick start that a new user can follow.
+- The notices of third party code for the agent, the controller, the command line tool and the UI, made from the lock files.
+
+Acceptance.
+
+- [ ] A dry run at the commit to be tagged holds the promised files, and every program in it reports 1.0.0.
+- [ ] A person or agent with only the release files and the notes installs them on a clean Ubuntu host, opens the UI, and finishes a first run.
 
 ## QA Test infrastructure and gate suites
 
@@ -1675,6 +1708,26 @@ Acceptance.
 - [ ] Split fails with ErrSplit when two plans carry one index, and still requires one seed.
 - [ ] A plan with index 1 passes MarshalCanonical and protojson into agentpb.Plan and reads 1.
 
+### CTL-57 The controller serves the web UI
+
+Phase 3 · size M · workstream CTL · critical path
+
+- **Depends on.** none
+- **Paths.** `controller/`
+
+The specification makes the web UI a part of v1, and ui/README.md says that the controller serves it. It does not: the controller has no file server, and the UI runs only through vite preview from a checkout. A user of the release, the image or the container gets no UI. Found by the release audit of 2026-12-24.
+
+Deliverables.
+
+- The controller serves the built files of ui/ on the address of the API, from its own binary, with the paths of the single page application falling back to index.html and /v1 untouched. A build without the UI files works as today, answers / with a short text that says so, and says it in the log at start. The version output keeps its one line, which release.yml compares.
+- Content type, no directory listing, basic security headers (a content security policy may follow later), and the authentication rules of the API unchanged: the files are public, the data is not.
+- One documented command that builds the UI files into the controller. The coordinator calls it in mk/, the container, the workflows, release.yml and image/.
+
+Acceptance.
+
+- [ ] The end to end suite of the UI passes against a controller that serves the UI itself, with no vite process. The ui stage of Gate 3 ran with vite preview, so this is new evidence, and the owner gets it with the release.
+- [ ] Tests for the fallback, a missing file, /v1, the headers, and a path that tries to leave the directory.
+
 ### CTL-51 Clock offsets of agents from heartbeats
 
 Phase 3 · size S · workstream CTL
@@ -1798,6 +1851,26 @@ Acceptance.
 - [ ] One boot of the agent role on each platform: the reboot of the tuning profile completes and the identity of the agent stays.
 - [ ] The cost stays under the limit that the owner named, estimated at the end from VM hours and list prices and confirmed from the cost view the next day; no VM runs longer than the session that made it, and the group is empty at the end.
 - [ ] The report says what Azure does not let the agent do, since the virtual network drops frames of addresses that a port does not own, and gives no throughput or session rate as a figure of the platform.
+
+### IMG-11 The image holds all of v1, in five formats that a release can carry
+
+Phase 3 · size M · workstream IMG · critical path
+
+- **Depends on.** CTL-57
+- **Paths.** `image/`
+
+The specification names the qcow2 image as the primary deliverable. image/build.sh stages the modules http1 and dns only, its controller carries no version, and it has no UI. Three of the five formats are above the 2 GiB that GitHub allows for a file of a release. Found by the release audit of 2026-12-24.
+
+Deliverables.
+
+- The image holds the modules by the owner's decision on strike, the controller with the UI and its version, and the agent of the same commit. The set of modules comes from the manifests and not from a list in the script.
+- The Ubuntu base image is pinned by address and checksum.
+- A script that compresses the five formats, splits nothing, and writes checksums, each file below 2 GiB, and a workflow run by hand that builds, boots and keeps them as artifacts for a commit or a tag. It publishes nothing.
+
+Acceptance.
+
+- [ ] In a booted image the list of installed modules equals the manifests, the existing runs of http1 and dns pass, and the UI answers on the management address.
+- [ ] The boots of the images stage of Gate 3 pass on the decompressed files.
 
 ## UI Web UI
 
