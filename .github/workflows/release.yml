@@ -106,6 +106,11 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           bin=target/x86_64-unknown-linux-musl/release/fps-agent
+          # The compiler is the one of rust-toolchain.toml (#931). A build with another
+          # one is not the agent that the run of record of Gate 3 measured.
+          want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$want"
+          readelf -p .comment "$bin" | grep -F "rustc version $want "
           # The symbol is there only when the agent allocates with jemalloc (#927).
           nm "$bin" | grep -E ' T _rjem_malloc$'
           strip "$bin"
