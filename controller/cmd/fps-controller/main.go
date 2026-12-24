@@ -18,8 +18,8 @@
 // Settings come from three layers, where a later layer wins. The layers are the
 // built in defaults, the YAML file named by -config, and the flags that appear on
 // the command line. The process logs JSON lines to standard error, serves
-// GET /healthz, the /v1 REST API, and the Prometheus exposition at
-// GET /metrics on the listen address, and serves the agent gRPC service on the
+// GET /healthz, the /v1 REST API, the Prometheus exposition at
+// GET /metrics, and the web UI that the build holds on the listen address, and serves the agent gRPC service on the
 // grpc_listen address. The gRPC service requires mutual TLS. The controller
 // opens its certificate authority from pki_dir (default data_dir/pki), serves
 // enrollment and renewal of agent certificates over HTTPS on enroll_listen, and
@@ -40,8 +40,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -52,6 +54,7 @@ import (
 	"github.com/alrawi/FixingPointSystem/controller/internal/app"
 	"github.com/alrawi/FixingPointSystem/controller/internal/metrics"
 	"github.com/alrawi/FixingPointSystem/controller/internal/report"
+	"github.com/alrawi/FixingPointSystem/controller/internal/webui"
 	"github.com/alrawi/FixingPointSystem/controller/internal/wiring"
 )
 
@@ -257,6 +260,7 @@ func serve(ctx context.Context, cfg app.Config, logger *slog.Logger) (err error)
 		return err
 	}
 	ctl.Mount(a)
+	mountUI(a, webui.Files(), logger)
 
 	ln, err := a.Listen(ctx)
 	if err != nil {
@@ -299,6 +303,17 @@ func serve(ctx context.Context, cfg app.Config, logger *slog.Logger) (err error)
 		err = errors.Join(err, <-pkiDone)
 	}
 	return err
+}
+
+// mountUI serves the web UI that files hold on the address of the API, and says
+// in the log when the build has none.
+func mountUI(a *app.App, files fs.FS, logger *slog.Logger) {
+	a.HandleUnrouted(func(next http.Handler) http.Handler { return webui.New(files, next) })
+	if webui.Available(files) {
+		logger.Info("web UI is served", "path", "/")
+	} else {
+		logger.Warn("the web UI is not in this build, so only the API is served")
+	}
 }
 
 // closeListener closes ln when it is not nil.

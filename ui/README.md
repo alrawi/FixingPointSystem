@@ -1,6 +1,6 @@
 # Web UI
 
-The web UI of FixingPointSystem is a static single page application that the controller serves. It talks to the controller only through the REST API in [`contracts/openapi/fps-api-v1.yaml`](../contracts/openapi/fps-api-v1.yaml). The stack and the rules for UI packages are in [docs/README.md](docs/README.md) and decision record [D11](../docs/decisions/0011-web-ui-stack.md).
+The web UI of FixingPointSystem is a static single page application that the controller serves from its own binary, on the address of the API. It talks to the controller only through the REST API in [`contracts/openapi/fps-api-v1.yaml`](../contracts/openapi/fps-api-v1.yaml). The stack and the rules for UI packages are in [docs/README.md](docs/README.md) and decision record [D11](../docs/decisions/0011-web-ui-stack.md).
 
 ## Requirements
 
@@ -31,9 +31,18 @@ The npm scripts behind them work on their own inside `ui/`.
 | `npm run check:bundle` | Fails when the initial JavaScript of `dist/` passes 250 kB gzip |
 | `npm test` | Vitest once |
 | `npm run e2e` | Playwright, after `npx playwright install chromium-headless-shell` |
-| `npm run e2e:controller` | The Playwright suite against a real `fps-controller` with fake agents (UI-07), after `npm run build`. It builds the Go binaries with `go build`, or takes `FPS_CONTROLLER_BIN` and `FPS_FAKEAGENT_BIN` |
+| `npm run e2e:controller` | The Playwright suite against a real `fps-controller` with fake agents (UI-07), after `npm run build`. It builds the Go binaries with `go build`, or takes `FPS_CONTROLLER_BIN` and `FPS_FAKEAGENT_BIN`. With `FPS_E2E_SERVE=controller` it starts no vite process and the controller serves the UI, which needs `controller/build-ui.sh` first |
 
 To try the UI against the mock server, run `npm run mock` and `npm run dev` in two terminals, open http://localhost:5173, and sign in with the token `fps-mock-token`.
+
+## Build it into the controller
+
+```bash
+controller/build-ui.sh
+cd controller && go build ./cmd/fps-controller
+```
+
+The script runs `npm ci` and `npm run build`, and copies `dist/` without its source maps to `controller/internal/webui/dist/`, which git ignores and `go:embed` puts into the binary. Where another stage already built `dist/`, `controller/build-ui.sh --from DIR` only copies it. A controller built without this step answers `/` with a text that says so. The production build calls the API at the relative path `/v1`, so the UI and the API share one origin and need no proxy and no CORS. The [Controller](../docs/wiki/Controller.md) page gives the rules of the file server.
 
 ## Layout
 

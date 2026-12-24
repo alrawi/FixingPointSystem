@@ -1,0 +1,5 @@
+# The built files of ui/, which controller/build-ui.sh copies here and go:embed
+# puts into the binary. Git tracks only this file, which also gives go:embed a
+# file to embed in a checkout without a UI build.
+*
+!.gitignore
