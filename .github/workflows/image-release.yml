@@ -1,0 +1,154 @@
+# Release files of the appliance image (IMG-11). Run by hand for a commit or a
+# tag. The job builds the image of that ref (image/build.sh), writes the five
+# formats compressed with zstd and their checksums (image/release-files.sh),
+# boots every one of them after decompression (image/tests/release-boot.sh), and
+# keeps the files as an artifact. It publishes nothing: a person attaches them to
+# a release.
+#
+# Security rules, as in image.yml:
+#   - The job runs on a GitHub hosted runner only, never on a self hosted one.
+#   - The token is read only, and the workflow uses no secrets.
+#   - The ref input reaches actions/checkout only, never a script.
+#
+# The ref must hold image/release-files.sh, so it is this package or later.
+name: image-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit or tag to build, for example v1.0.0."
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  files:
+    name: Build, compress, and boot the release files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          # build.sh takes the version from the tag on HEAD.
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Choose the accelerator
+        id: accel
+        run: |
+          set -euo pipefail
+          accel=tcg
+          if [ -e /dev/kvm ]; then
+            # The standard rule that gives every user access to KVM on a hosted runner.
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sleep 1
+            ls -l /dev/kvm
+            if [ -w /dev/kvm ]; then accel=kvm; fi
+          else
+            echo "/dev/kvm does not exist on this runner"
+          fi
+          echo "accel=$accel" >> "$GITHUB_OUTPUT"
+          echo "accelerator: $accel"
+          df -h /
+
+      - name: Install the host packages
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh \
+            qemu-system-x86 qemu-utils cloud-image-utils xorriso \
+            curl openssh-client openssl python3 file musl-tools zstd
+
+      - name: Install Packer
+        run: |
+          set -euo pipefail
+          if command -v packer >/dev/null 2>&1; then
+            packer version
+            exit 0
+          fi
+          curl -fsSL https://apt.releases.hashicorp.com/gpg |
+            sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" |
+            sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
+          tools/ci/apt-install.sh --install-recommends packer
+          packer version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+      # The base image and its checksum are fixed in image/fps.pkr.hcl.
+      - uses: actions/cache@v4
+        with:
+          path: image/.cache/packer
+          key: ubuntu-cloudimg-${{ hashFiles('image/fps.pkr.hcl') }}
+
+      - name: Build the image
+        env:
+          FPS_ACCEL: ${{ steps.accel.outputs.accel }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-out/logs
+          if [ "$FPS_ACCEL" = tcg ]; then
+            export FPS_ALLOW_TCG=1 FPS_SSH_TIMEOUT=60m
+          fi
+          image/build.sh 2>&1 | tee release-out/logs/build.log
+          cat image/output/fps-release
+          # The build output of the agent is large, and the disks need the room.
+          rm -rf target image/build
+          df -h /
+
+      - name: Compress the five formats
+        run: |
+          set -euo pipefail
+          image/release-files.sh -o release-out/files 2>&1 | tee release-out/logs/release-files.log
+          cp image/output/fps-release release-out/files/
+          ls -l release-out/files
+          rm -rf image/output
+          df -h /
+
+      - name: Boot every decompressed format
+        env:
+          FPS_ACCEL: ${{ steps.accel.outputs.accel }}
+        run: |
+          set -euo pipefail
+          image/tests/release-boot.sh release-out/files release-out/boots 2>&1 |
+            tee release-out/logs/release-boot.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-release-files
+          path: release-out/files/
+          # The files are compressed already.
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-release-logs
+          path: |
+            release-out/logs/
+            release-out/boots/
+          if-no-files-found: warn
+          retention-days: 14
