@@ -57,6 +57,8 @@ type Env struct {
 	IsTerminal func(w io.Writer) bool
 	// Now returns the current time. It defaults to time.Now.
 	Now func() time.Time
+	// Version is what --version prints. An empty value reads as "dev".
+	Version string
 }
 
 // Globals are the settings that every command shares. Each can also appear
@@ -236,6 +238,7 @@ Commands:
   watch RUN_ID                         follow the live metrics of a run
   report RUN_ID [--format FORMAT]      print the report of a run
   help                                 print this text
+  --version                            print the version and exit
 
 Global flags (also accepted after the command name):
   --url URL           controller base URL            env FPS_URL            default https://localhost:8443
@@ -266,6 +269,7 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 	top := flag.NewFlagSet("fps", flag.ContinueOnError)
 	top.SetOutput(io.Discard)
 	a.registerGlobals(top)
+	showVersion := top.Bool("version", false, "print the version and exit")
 	// Only the flags before the command name belong to the top level, so this
 	// stops at the first positional argument.
 	if err := top.Parse(args); err != nil {
@@ -274,6 +278,10 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 			return nil
 		}
 		return &usageError{msg: strings.TrimSpace(err.Error())}
+	}
+	if *showVersion {
+		a.printf("fps %s\n", firstNonEmpty(a.env.Version, "dev"))
+		return nil
 	}
 	rest := top.Args()
 	if len(rest) == 0 {
