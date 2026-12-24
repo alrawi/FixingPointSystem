@@ -11,6 +11,7 @@ on:
     paths:
       - .github/**
       - tools/plan/**
+      - tools/release/**
       - tools/swarm/**
       - plan/**
       - docs/wiki/**
@@ -23,6 +24,7 @@ on:
     paths:
       - .github/**
       - tools/plan/**
+      - tools/release/**
       - tools/swarm/**
       - plan/**
       - docs/wiki/**
@@ -54,3 +56,5 @@ jobs:
           cache: false
       - run: python -m pip install -r tools/contracts/requirements.txt
       - run: make lint-ops test-ops
+      # The notices of third party code that release.yml writes (OPS-09).
+      - run: python -m pytest -q tools/release
