@@ -102,7 +102,7 @@ On `main` the check reports one workflow today: `qa-bench.yml` holds the self ho
 
 ## Release workflow
 
-The workflow `.github/workflows/release.yml` builds the versioned artifacts of a release, writes `SHA256SUMS`, takes the release notes from `docs/release/`, and creates a draft of the GitHub release. The owner attaches the images and publishes the draft. Only the coordinator edits this file, as with every workflow.
+The workflow `.github/workflows/release.yml` builds the versioned artifacts of a release, writes `SHA256SUMS`, takes the release notes from `docs/release/`, and creates a draft of the GitHub release. The owner publishes the draft. Only the coordinator edits this file, as with every workflow.
 
 | Trigger | Result |
 |---|---|
@@ -139,19 +139,10 @@ The release notes are written by hand, one file for each version: `docs/release/
 2. Run the workflow by hand on `main` with `dry_run` set, and inspect the artifact `release-<version>`.
 3. Measure the agent file of that dry run on the reference host with `bench/qa06` (AF_XDP, throughput, 100,000 new sessions a second, 2,000,000 concurrent), and write its SHA-256 and the figures into the issue of the release.
 4. Create and push an annotated tag on that commit, for example `git tag -a v1.0.0 -m "FixingPointSystem 1.0.0"` and `git push origin v1.0.0`. The workflow creates a draft, which only people with write access see.
-5. Attach the images (next section), read the draft, and press **Publish release**. The owner does this step.
+5. Read the draft and press **Publish release**. The owner does this step.
 
-### Attaching the image by hand
+### The virtual machine image
 
-The workflow does not build the VM image, because the Packer build needs KVM on the owner host. After the release exists, the owner builds the image on that host with `image/build.sh` from the tagged commit (see [`image/README.md`](https://github.com/alrawi/FixingPointSystem/blob/main/image/README.md)) and attaches it with its checksum.
+`release.yml` does not build the image. The workflow `.github/workflows/image-release.yml` does, by hand, for the commit or tag in its input `ref`: it builds the image, writes qcow2, raw, VHDX, VHD, and OVA as `fps-image-<version>-x86_64.<format>.zst` with one checksum file, decompresses and boots every one of them, and keeps the files as the artifact `image-release-files` for 14 days. It publishes nothing. An image has the version of the release only when `ref` is its tag.
 
-```bash
-git checkout v0.1.0
-image/build.sh                       # writes image/output/fps-base.qcow2 and fps-base.qcow2.sha256
-cd image/output
-mv fps-base.qcow2 fps-image-0.1.0-x86_64.qcow2
-sha256sum fps-image-0.1.0-x86_64.qcow2 > fps-image-0.1.0-x86_64.qcow2.sha256
-gh release upload v0.1.0 fps-image-0.1.0-x86_64.qcow2 fps-image-0.1.0-x86_64.qcow2.sha256
-```
-
-`SHA256SUMS` of the release stays the list of the workflow files. The `.sha256` file next to the image is the checksum of the image, and the owner may also append its line to `SHA256SUMS` and replace the release asset with `gh release upload --clobber`.
+A release of version 1 carries no image file, unless the owner decides otherwise. The image is a changed Ubuntu, and the [policy of Canonical](https://canonical.com/legal/intellectual-property-policy) asks for its approval before a changed Ubuntu is handed out under that name. A user who builds the image is not affected. To attach the files after a decision for it: run the workflow on the tag, download the artifact, `gh release upload v<version> fps-image-<version>-x86_64.*` to the draft, and say in the notes that `SHA256SUMS` does not cover them.
