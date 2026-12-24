@@ -549,6 +549,14 @@ if [[ "$role" != agent ]]; then
 		fail "GET /v1/capabilities on the management interface answers 200 with a JSON object" "last HTTP status $code"
 	fi
 
+	# --- The web UI, the way the image serves the API: plain HTTP on the management address. ---
+	code="$(api / -o "$work/ui.html" -w '%{http_code}' || true)"
+	if [[ "$code" == 200 ]] && grep -q 'id="root"' "$work/ui.html"; then
+		pass "GET / on the management interface answers 200 with the web UI"
+	else
+		fail "GET / on the management interface answers 200 with the web UI" "HTTP status $code: $(head -c 200 "$work/ui.html" 2>/dev/null)"
+	fi
+
 	# --- Check 2: the API demands a token. ---
 	code="$(api /v1/capabilities -o /dev/null -w '%{http_code}' || true)"
 	if [[ "$code" == 401 ]]; then
@@ -618,8 +626,13 @@ if [[ "$ssh_ok" == yes ]]; then
 	if scp "${scp_opts[@]}" "$root/image/tests/vm-checks.sh" "$root/image/tests/isolation-netns.sh" \
 		"$root/image/tests/ds-identify-test.sh" fps-admin@127.0.0.1:/tmp/ &&
 		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 'chmod +x /tmp/vm-checks.sh /tmp/isolation-netns.sh /tmp/ds-identify-test.sh'; then
-		# shellcheck disable=SC2029 # role and profile are fixed words
-		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 "sudo /tmp/vm-checks.sh $role $profile" >"$vm_out" 2>&1 || true
+		# The modules that the image must hold, as name@version of this checkout.
+		expect_modules=""
+		for m in $("$root/tools/release/modules.sh" "$root"); do
+			expect_modules+="$m@$(sed -n 's/^version: *//p' "$root/modules/$m/manifest.yaml" | head -n 1 | tr -d "\"' \r") "
+		done
+		# shellcheck disable=SC2029 # role and profile are fixed words, and the list holds names and versions
+		ssh "${ssh_opts[@]}" fps-admin@127.0.0.1 "sudo env FPS_EXPECT_MODULES='$expect_modules' /tmp/vm-checks.sh $role $profile" >"$vm_out" 2>&1 || true
 	fi
 	while IFS= read -r line; do
 		echo "$line"

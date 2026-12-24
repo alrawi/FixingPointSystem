@@ -10,7 +10,7 @@
 # namespace harness, two agents, and the realism tools that the image does not
 # have. This run uses what the image has: the controller REST API on the management
 # address with the admin token, and the agent `local`, which enrolled over mutual
-# TLS. It installs the http1 and dns module trees that the agent loads, stores a
+# TLS. It waits for the modules http1 and dns, which the image installed, stores a
 # test configuration with the Gate 1 mix entries (http1/single_fetch and
 # dns/lookup_a) on loopback pools, runs it to its end, and checks the verdict and
 # the succeeded sessions of both applications. Every check prints one line that
@@ -30,7 +30,6 @@ out="${1:-/tmp/fps-run}"
 rate="${FPS_RUN_RATE:-50}"
 steady="${FPS_RUN_STEADY_S:-10}"
 wait_s="${FPS_RUN_WAIT_S:-120}"
-modules=/usr/share/fps/modules
 
 fails=0
 pass() { echo "PASS $1"; }
@@ -210,23 +209,21 @@ else
 	finish
 fi
 
-# Install the module trees that the agent loads, so the controller and the agent
-# see the same digests.
-modules_ok=yes
-for name in http1 dns; do
-	if [[ -f "$modules/$name/manifest.yaml" ]] &&
-		(cd "$modules/$name" && tar -czf "$out/$name.tar.gz" -- *) &&
-		call POST /v1/modules -H 'Content-Type: application/gzip' --data-binary "@$out/$name.tar.gz" >"$out/module-$name.json" 2>&1; then
-		:
-	else
-		modules_ok=no
-		echo "NOTE installing module $name failed: $(head -c 300 "$out/module-$name.json" 2>/dev/null)"
+# fps-modules.service installed the module trees that the agent loads, so the controller
+# and the agent see the same digests. It may still be at work on a slow host.
+modules_ok=no
+for _ in $(seq 60); do
+	list="$(call GET '/v1/modules?page_size=200' 2>/dev/null)"
+	if grep -Eq '"name": ?"http1"' <<<"$list" && grep -Eq '"name": ?"dns"' <<<"$list"; then
+		modules_ok=yes
+		break
 	fi
+	sleep 1
 done
 if [[ "$modules_ok" == yes ]]; then
-	pass "run: the modules http1 and dns are installed through POST /v1/modules"
+	pass "run: the modules http1 and dns are installed in the controller"
 else
-	fail "run: the modules http1 and dns are installed through POST /v1/modules"
+	fail "run: the modules http1 and dns are installed in the controller"
 	finish
 fi
 

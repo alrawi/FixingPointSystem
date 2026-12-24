@@ -26,8 +26,9 @@ on:
       - image/**
       - engine/**
       - controller/**
-      - modules/http1/**
-      - modules/dns/**
+      - modules/**
+      - ui/**
+      - tools/release/modules.sh
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/image.yml
@@ -36,8 +37,9 @@ on:
       - image/**
       - engine/**
       - controller/**
-      - modules/http1/**
-      - modules/dns/**
+      - modules/**
+      - ui/**
+      - tools/release/modules.sh
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/image.yml
@@ -126,29 +128,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: image-musl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
       - uses: actions/setup-go@v5
         with:
           go-version-file: controller/go.mod
           cache-dependency-path: controller/go.sum
 
-      # The base image is cached by its checksum, so a new Ubuntu release builds a
-      # new cache entry and a pinned checksum guards the download.
-      - name: Find the checksum of the Ubuntu cloud image
-        id: base
-        run: |
-          set -euo pipefail
-          sums="$(curl -fsSL https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS)"
-          sha="$(printf '%s\n' "$sums" | awk '$2 ~ /^\*?ubuntu-24\.04-server-cloudimg-amd64\.img$/ { print $1; exit }')"
-          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
-            echo "::error::SHA256SUMS has no checksum for the amd64 cloud image"
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "cloud image sha256 $sha"
+      # The base image and its checksum are fixed in image/fps.pkr.hcl.
       - uses: actions/cache@v4
         with:
           path: image/.cache/packer
-          key: ubuntu-cloudimg-${{ steps.base.outputs.sha }}
+          key: ubuntu-cloudimg-${{ hashFiles('image/fps.pkr.hcl') }}
       - uses: actions/cache@v4
         with:
           path: image/.cache/packer-plugins
@@ -157,12 +151,10 @@ jobs:
       - name: Build the image
         env:
           ACCEL: ${{ steps.accel.outputs.accel }}
-          BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
           set -euo pipefail
           mkdir -p boot-out
           export FPS_ACCEL="$ACCEL"
-          export FPS_BASE_IMAGE_CHECKSUM="sha256:$BASE_SHA"
           if [ "$ACCEL" = tcg ]; then
             export FPS_ALLOW_TCG=1
             export FPS_SSH_TIMEOUT=60m

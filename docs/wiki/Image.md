@@ -4,13 +4,24 @@ This page describes the appliance image of the IMG workstream. IMG-01 builds the
 
 ## Build
 
-`image/build.sh` builds the controller with Go (`CGO_ENABLED=0`) and the agent with `cargo build --release --target x86_64-unknown-linux-musl`, so that both are static and the host's C library does not matter, stages the modules `http1` and `dns`, and runs Packer on `image/fps.pkr.hcl`. The Packer QEMU builder boots the official Ubuntu 24.04 LTS cloud image (`disk_image = true`) with a throwaway ssh user from a NoCloud seed that Packer renders. Three steps follow inside the VM.
+`image/build.sh` builds the controller with Go (`CGO_ENABLED=0`) and the agent with `cargo build --release --target x86_64-unknown-linux-musl`, so that both are static and the host's C library does not matter, stages the modules (see [Version, modules, and web UI](#version-modules-and-web-ui)), and runs Packer on `image/fps.pkr.hcl`. The Packer QEMU builder boots the official Ubuntu 24.04 LTS cloud image (`disk_image = true`) with a throwaway ssh user from a NoCloud seed that Packer renders. Three steps follow inside the VM.
 
 1. `scripts/provision.sh` checks that the kernel is Linux 6.3 or newer, installs `nftables`, `iproute2`, and the guest agent, installs the binaries and the tree of `image/files/`, enables the services, and smoke tests both binaries.
 2. `scripts/cleanup.sh` installs the key only ssh policy, clears package caches, ssh host keys, the machine id, and cloud-init state, and trims free space.
 3. The shutdown command removes the build user and powers the VM off, and Packer compresses the disk to `image/output/fps-base.qcow2`.
 
 When `go` is missing or older than `controller/go.mod` asks for, the script downloads a pinned Go toolchain into `image/.cache` and checks its checksum against the go.dev download index.
+
+## Version, modules, and web UI
+
+IMG-11 made the image hold all of v1.
+
+- **Modules.** `tools/release/modules.sh` names the set, from the manifests, and `release.yml` reads the same list. The trees go into `/usr/share/fps/modules/` without build output, as the release archives them, so their digests agree. The agent loads them from there.
+- **Registry.** The controller keeps its own registry in `/var/lib/fps/modules`, which is empty on a first boot. `fps-modules.service` runs as user `fps` after the controller, in the roles that have one, and posts each tree to `POST /v1/modules` with the admin token. It records what it installed in `/var/lib/fps/modules.loaded`, so a module that the operator deletes stays deleted. When the operator configures a trust store, the unsigned trees of the image are refused and the unit fails.
+- **Web UI.** `build.sh` runs `controller/build-ui.sh` before the Go build. The controller serves the UI on port 8443 of the management address, over plain HTTP as the API.
+- **Version.** The tag on the built commit, otherwise `0.0.0-dev.<short commit>`, stamped into the controller and written with the commit to `/etc/fps-release`.
+- **Base image.** One dated Ubuntu release, fixed by address and SHA-256 in `image/fps.pkr.hcl`.
+- **Release files.** `image/release-files.sh` compresses the five formats with zstd, proves each round trip, holds each below 2 GiB, and writes the checksums. The workflow `image-release` runs it and boots every decompressed format.
 
 ## Services
 

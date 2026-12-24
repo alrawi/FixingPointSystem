@@ -10,6 +10,8 @@
 # ROLE is controller, agent, or all-in-one (the default), and decides which services
 # must run and which tuning must show. PROFILE is the hardware that boot-test.sh
 # gave the VM: virtio (the default), secureboot, vmware-vmxnet3, or vmware-e1000.
+# FPS_EXPECT_MODULES names the modules that the image must hold, as name@version
+# separated by spaces. boot-test.sh takes it from tools/release/modules.sh.
 set -uo pipefail
 
 role="${1:-all-in-one}"
@@ -118,6 +120,53 @@ if [[ "$role" == all-in-one ]]; then
 		sleep 1
 	done
 	check "the local agent registered with the controller over mutual TLS (state online)" test "$registered" = yes
+fi
+
+# The version of the image, its modules, and the web UI (IMG-11).
+image_version="$(sed -n 's/^FPS_VERSION=//p' /etc/fps-release 2>/dev/null)"
+if [[ -n "$image_version" ]] && grep -Eq '^FPS_COMMIT=[0-9a-f]{40}$' /etc/fps-release &&
+	[[ "$(fps-controller -version)" == "fps-controller $image_version" ]]; then
+	pass "/etc/fps-release names version $image_version and its commit, and the controller reports it"
+else
+	fail "/etc/fps-release names the version and the commit, and the controller reports it" \
+		"$(tr '\n' ' ' </etc/fps-release 2>/dev/null); $(fps-controller -version)"
+fi
+want_modules="$(tr ' ' '\n' <<<"${FPS_EXPECT_MODULES:-}" | sed '/^$/d' | sort)"
+disk_modules="$(for m in /usr/share/fps/modules/*/manifest.yaml; do
+	printf '%s@%s\n' "$(basename "$(dirname "$m")")" "$(sed -n 's/^version: *//p' "$m" | head -n 1 | tr -d "\"' \r")"
+done | sort)"
+if [[ -n "$want_modules" && "$disk_modules" == "$want_modules" ]]; then
+	pass "the agent's module directory holds the modules of the manifests ($(wc -l <<<"$want_modules"))"
+else
+	fail "the agent's module directory holds the modules of the manifests" "found: $(tr '\n' ' ' <<<"$disk_modules")"
+fi
+check "the image holds no build output of a module" \
+	test -z "$(find /usr/share/fps/modules -name target -o -name __pycache__)"
+if [[ "$role" != agent ]]; then
+	installed_modules() {
+		curl -s -m 5 -H "Authorization: Bearer $token" "http://$mgmt_addr:8443/v1/modules?page_size=200" |
+			python3 -I -c 'import json, sys
+for m in json.load(sys.stdin)["items"]:
+    print(m["name"] + "@" + m["version"])' 2>/dev/null | sort
+	}
+	got_modules=""
+	# fps-modules.service installs them after the controller started.
+	for _ in $(seq 1 60); do
+		got_modules="$(installed_modules)"
+		[[ "$got_modules" == "$want_modules" ]] && break
+		sleep 1
+	done
+	if [[ -n "$want_modules" && "$got_modules" == "$want_modules" ]]; then
+		pass "the installed modules of the controller equal the manifests"
+	else
+		fail "the installed modules of the controller equal the manifests" "found: $(tr '\n' ' ' <<<"$got_modules")"
+	fi
+	asset="$(curl -s -m 5 "http://$mgmt_addr:8443/" | grep -o '/assets/[A-Za-z0-9_.-]*\.js' | head -n 1)"
+	if [[ -n "$asset" ]] && curl -sf -m 10 -o /dev/null "http://$mgmt_addr:8443$asset"; then
+		pass "the web UI and its script answer on the management address"
+	else
+		fail "the web UI and its script answer on the management address" "asset '${asset:-none}'"
+	fi
 fi
 
 # Mutual TLS (IMG-06). The agent dials https://, passes the AGT-08 flags, and carries
