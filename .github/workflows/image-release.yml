@@ -94,7 +94,8 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - uses: actions/setup-go@v5
         with:
-          go-version-file: controller/go.mod
+          # The version that release.yml builds the controller with.
+          go-version: "1.24.7"
           cache-dependency-path: controller/go.sum
       # The base image and its checksum are fixed in image/fps.pkr.hcl.
       - uses: actions/cache@v4

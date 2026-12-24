@@ -48,7 +48,7 @@ none
 
 ## Pitfalls
 
-`image.yml` and `qa-gate3.yml` set `FPS_BASE_IMAGE_CHECKSUM` from the newest release, which fails the build once Ubuntu publishes after `release-20261213`.
+None. The three workflows that build the image no longer replace the fixed checksum with that of the newest Ubuntu release.
 
 ## Verify the current state
 

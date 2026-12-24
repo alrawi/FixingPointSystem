@@ -15,6 +15,8 @@ IMG_SHELL_FILES := image/build.sh image/boot-test.sh image/tests/static-check.sh
 	image/tests/vm-run.sh image/ci-summary.sh \
 	image/tests/session-gate-test.sh image/tests/boot-loop-test.sh \
 	image/tests/run-count-test.sh image/tests/mgmt-port-test.sh image/tests/ds-identify-test.sh \
+	image/release-files.sh image/tests/release-files-test.sh image/tests/release-boot.sh \
+	image/files/usr/libexec/fps/fps-load-modules \
 	image/containers/run-lab.sh image/containers/static-check.sh \
 	image/containers/lab/enroll.sh image/containers/lab/prep.sh image/containers/lab/run-test.sh
 
