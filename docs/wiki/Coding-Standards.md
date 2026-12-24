@@ -21,7 +21,7 @@ We apply twelve rules in every workstream.
 
 ## Rust
 
-The agent, the engine, backends, and native module code use Rust. The toolchain is current stable, 1.87 or newer, with edition 2021.
+The agent, the engine, backends, and native module code use Rust. The toolchain is the one that `rust-toolchain.toml` names, a stable release, with edition 2021; rustup installs it on the first `cargo` call. A new version changes the shipped agent, so the pull request that raises it repairs the new lints and measures the agent again (#931).
 
 | Tool | Command | Setting |
 |---|---|---|

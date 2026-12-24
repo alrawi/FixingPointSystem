@@ -22,6 +22,7 @@ on:
       - contracts/**
       - bench/qa06/**
       - .cargo/**
+      - rust-toolchain.toml
       - Cargo.toml
       - Cargo.lock
       - tools/ci/apt-install.sh
@@ -33,6 +34,7 @@ on:
       - contracts/**
       - bench/qa06/**
       - .cargo/**
+      - rust-toolchain.toml
       - Cargo.toml
       - Cargo.lock
       - tools/ci/apt-install.sh
@@ -69,6 +71,11 @@ jobs:
           set -euo pipefail
           bin=target/x86_64-unknown-linux-musl/release/fps-agent
           file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          # The compiler is the one of rust-toolchain.toml (#931). A build with another
+          # one is not the agent that the run of record of Gate 3 measured.
+          want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$want"
+          readelf -p .comment "$bin" | grep -F "rustc version $want "
           # The plan does not exist: the start line comes before the agent reads it.
           "$bin" run --plan /nonexistent --modules /nonexistent 2> start.log || true
           cat start.log
