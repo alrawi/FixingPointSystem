@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
 # Release workflow of OPS-05. A tag v* builds the versioned artifacts, writes
-# SHA256SUMS and the release notes, and publishes a GitHub release. A manual run
+# SHA256SUMS, takes the notes from docs/release/, and creates a DRAFT of a GitHub
+# release, which the owner completes with the images and publishes. A manual run
 # (workflow_dispatch) does the same build and keeps everything as workflow
-# artifacts, and it creates no release unless it runs on a tag with dry_run off.
+# artifacts, and it creates no draft unless it runs on a tag with dry_run off.
 #
 # Security rules, which docs/wiki/Operations.md repeats:
 #   - Every job runs on a GitHub hosted runner. This public repository never
@@ -68,7 +69,7 @@ jobs:
             fi
             version="${REF_NAME#v}"
             case "$version" in *-*) prerelease=true ;; esac
-            # A push of a tag always publishes. A manual run on a tag publishes
+            # A push of a tag always creates the draft. A manual run on a tag does
             # only when dry_run is switched off.
             if [ "$EVENT" = push ] || [ "$DRY_RUN" = false ]; then
               publish=true
@@ -101,6 +102,7 @@ jobs:
         run: cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent
       - name: Stage and check
         env:
+          REF_TYPE: ${{ github.ref_type }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
@@ -116,12 +118,22 @@ jobs:
           strip "$bin"
           file "$bin"
           file "$bin" | grep -Eq 'statically linked|static-pie linked'
-          "$bin" capabilities > /dev/null
+          "$bin" capabilities | tee capabilities.txt
+          # On a tag the agent reports the version of the tag, without the suffix of a
+          # pre-release. A dry run of a branch
+          # has a version of its own, which no source file carries.
+          if [ "$REF_TYPE" = tag ]; then
+            grep -Fx "agent_version ${VERSION%%-*}" capabilities.txt
+          fi
           # The allocator of the shipped agent (AGT-33). The plan does not exist:
           # the start line comes before the agent reads it.
           "$bin" run --plan /nonexistent --modules /nonexistent 2> start.log || true
           grep -E '^fps-agent: allocator jemalloc 5\..*, dirty decay 10000 ms, muzzy decay 0 ms$' start.log
           cp "$bin" "dist/fps-agent-${VERSION}-linux-x86_64"
+      - name: Notices of third party code
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 -I tools/release/third_party_notices.py --out dist --version "$VERSION" agent
       - uses: actions/upload-artifact@v4
         with:
           name: agent
@@ -139,8 +151,21 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: controller/go.mod
+          # The version of image/build.sh and of image/containers/Dockerfile.controller.
+          go-version: "1.24.7"
           cache-dependency-path: controller/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build the web UI into the controller
+        run: controller/build-ui.sh
+      - name: The controller holds the web UI
+        working-directory: controller
+        env:
+          FPS_REQUIRE_UI: "1"
+        run: go test ./internal/webui/
       - name: Build
         working-directory: controller
         env:
@@ -167,9 +192,59 @@ jobs:
           echo "$out"
           # The stamped version must be what -version reports.
           [ "$out" = "fps-controller ${VERSION}" ]
+      - name: Notices of third party code
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 -I tools/release/third_party_notices.py --out dist --version "$VERSION" controller ui
       - uses: actions/upload-artifact@v4
         with:
           name: controller
+          path: dist/
+          if-no-files-found: error
+
+  cli:
+    name: Command line tool (linux amd64, CGO off)
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.7"
+          # The module has no dependency and no go.sum.
+          cache: false
+      - name: Build
+        working-directory: cli
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "../dist/fps-${VERSION}-linux-amd64" ./cmd/fps
+      - name: Check
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          bin="dist/fps-${VERSION}-linux-amd64"
+          file "$bin"
+          file "$bin" | grep -q 'statically linked'
+          out="$("$bin" --version)"
+          echo "$out"
+          [ "$out" = "fps ${VERSION}" ]
+      - name: Notices of third party code
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 -I tools/release/third_party_notices.py --out dist --version "$VERSION" cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli
           path: dist/
           if-no-files-found: error
 
@@ -182,30 +257,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Archive every module that has a manifest
+      - name: Archive the modules of the release
         run: |
           set -euo pipefail
           mkdir -p dist
           epoch="$(git log -1 --format=%ct)"
           count=0
-          for dir in modules/*/; do
-            name="$(basename "$dir")"
-            case "$name" in _*) continue ;; esac
-            if [ ! -f "$dir/manifest.yaml" ]; then
-              echo "::notice::modules/$name has no manifest.yaml and is not archived"
-              continue
-            fi
+          # tools/release/modules.sh decides which modules a release holds, and
+          # image/build.sh reads the same list.
+          names="$(tools/release/modules.sh)"
+          for name in $names; do
+            dir="modules/$name/"
             ver="$(awk '/^version:/{print $2; exit}' "$dir/manifest.yaml" | tr -d "\"'")"
             if ! printf '%s' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
               echo "::error::modules/$name/manifest.yaml has no valid version"
               exit 1
             fi
-            # One archive per module with the module tree under <name>/, without
-            # build output. The order, owner, and time are fixed, so the same
+            # One archive per module with the manifest at the root, as the
+            # specification says and as POST /v1/modules takes it, without build output. The order, owner, and time are fixed, so the same
             # commit gives the same archive.
             tar --sort=name --owner=0 --group=0 --numeric-owner \
               --mtime="@${epoch}" --exclude=target --exclude=__pycache__ \
-              -cf - -C modules "$name" | gzip -n -9 > "dist/fps-module-${name}-${ver}.tar.gz"
+              -cf - -C "$dir" $(ls "$dir") | gzip -n -9 > "dist/fps-module-${name}-${ver}.tar.gz"
             count=$((count + 1))
           done
           [ "$count" -gt 0 ]
@@ -242,13 +315,18 @@ jobs:
       - name: Compare the package version with the release version
         env:
           VERSION: ${{ needs.meta.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
           ls -l dist
           whl="$(find dist -name '*.whl' | head -n 1)"
           pkg="$(basename "$whl" | sed -E 's#^fixingpoint-([^-]+)-.*#\1#')"
           if [ "$pkg" != "$VERSION" ]; then
-            echo "::warning::the Python package version is $pkg and the release version is $VERSION. Change sdk/python/pyproject.toml when the two should match."
+            if [ "$REF_TYPE" = tag ] && [ "$pkg" != "${VERSION%%-*}" ]; then
+              echo "::error::the Python package version is $pkg and the release version is $VERSION. Change sdk/python/pyproject.toml."
+              exit 1
+            fi
+            echo "::notice::the Python package version is $pkg and this build is $VERSION."
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -258,7 +336,7 @@ jobs:
 
   bundle:
     name: Checksums and release notes
-    needs: [meta, agent, controller, modules, python]
+    needs: [meta, agent, controller, cli, modules, python]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -283,85 +361,21 @@ jobs:
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # The previous release tag is the newest v* tag that is not this one.
-          prev=""
+          # The notes are written by hand, one file for each version, and a
+          # pre-release uses the file of its version. A dry run of a branch takes the
+          # newest file, so that the artifact shows what the release will say.
           if [ "$REF_TYPE" = tag ]; then
-            prev="$(git tag --list 'v*' --sort=-version:refname | grep -vxF -- "$REF_NAME" | head -n 1 || true)"
+            notes="docs/release/v${VERSION%%-*}.md"
           else
-            prev="$(git tag --list 'v*' --sort=-version:refname | head -n 1 || true)"
+            notes="$(find docs/release -name 'v*.md' | sort -V | tail -n 1)"
           fi
-          PREV_TAG="$prev" HEAD_REF=HEAD python3 -I - <<'PY' > release/RELEASE_NOTES.md
-          import os, re, subprocess
-
-          version = os.environ["VERSION"]
-          prev = os.environ["PREV_TAG"]
-          head = os.environ["HEAD_REF"]
-
-          def git(*args):
-              return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
-
-          prev_date = ""
-          if prev:
-              prev_date = git("log", "-1", "--format=%cs", prev).strip()
-
-          # Contract changelog: the Unreleased section and every dated section
-          # that is newer than the previous release tag (all of them for the
-          # first release).
-          text = open("contracts/CHANGELOG.md", encoding="utf-8").read()
-          sections = re.split(r"(?m)^(?=## )", text)
-          picked = []
-          for sec in sections[1:]:
-              title = sec.splitlines()[0]
-              m = re.search(r"\((\d{4}-\d{2}-\d{2})\)", title)
-              if m is None or not prev_date or m.group(1) > prev_date:
-                  picked.append(sec.rstrip() + "\n")
-
-          # Merged pull requests since the previous tag, from the first parent
-          # history. A merge commit carries the pull request title as the first
-          # line of its body, a squash commit as the subject.
-          rng = f"{prev}..{head}" if prev else head
-          raw = git("log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e", rng)
-          prs = []
-          for rec in raw.split("\x1e"):
-              rec = rec.strip("\n")
-              if not rec:
-                  continue
-              _sha, subj, body = (rec.split("\x1f") + ["", ""])[:3]
-              m = re.match(r"Merge pull request #(\d+) from ", subj)
-              if m:
-                  lines = [l for l in body.splitlines() if l.strip()]
-                  title = lines[0] if lines else subj
-                  prs.append((m.group(1), title))
-                  continue
-              m = re.search(r"\(#(\d+)\)$", subj)
-              if m:
-                  prs.append((m.group(1), subj[: m.start()].rstrip()))
-
-          def clean(s):
-              # Titles are untrusted text. Keep one line and defuse mentions.
-              s = " ".join(s.split())
-              return s.replace("@", "@​")
-
-          print(f"# FixingPointSystem {version}\n")
-          print("Verify the downloads with `sha256sum -c SHA256SUMS`. The appliance image is not part of")
-          print("this release workflow, so a release lists an image only when the owner attached it.\n")
-          print("## Contract changes\n")
-          if picked:
-              for sec in picked:
-                  # Demote the section headings below the page headings.
-                  print(re.sub(r"(?m)^## ", "### ", sec))
-          else:
-              print("No changelog section is newer than the previous release.\n")
-          print("## Merged pull requests" + (f" since {prev}" if prev else "") + "\n")
-          if prs:
-              for num, title in prs:
-                  print(f"- {clean(title)} (#{num})")
-          else:
-              print("No merged pull request found.")
-          PY
+          if [ -z "$notes" ] || [ ! -s "$notes" ]; then
+            echo "::error::there are no release notes for ${VERSION}: write docs/release/v${VERSION%%-*}.md"
+            exit 1
+          fi
+          cp "$notes" release/RELEASE_NOTES.md
           cat release/RELEASE_NOTES.md
       - uses: actions/upload-artifact@v4
         with:
@@ -370,7 +384,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Create the GitHub release
+    name: Create the draft of the GitHub release
     needs: [meta, bundle]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-24.04
@@ -393,7 +407,8 @@ jobs:
           set -euo pipefail
           cd release
           sha256sum -c SHA256SUMS
-          flags=()
+          # A draft: the owner attaches the images, reads it, and publishes it.
+          flags=(--draft)
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
           files=()
           for f in *; do

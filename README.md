@@ -87,7 +87,7 @@ run=$(./fps run list | awk 'NR == 2 { print $1 }')
 kill %2 %1
 ```
 
-The last command of step 5 follows the run and prints its totals and `Verdict:  passed`. `target/quickstart/report.html` is the report. A controller built this way serves no web UI.
+The last command of step 5 follows the run and prints its totals and `Verdict:  passed`. `target/quickstart/report.html` is the report. For the web UI at `http://localhost:8443/`, install Node.js 22.22 or newer and run `controller/build-ui.sh` before you build the controller in step 1.
 
 The [release notes](docs/release/v1.0.0.md) describe the same steps with the files of a release.
 

@@ -33,9 +33,11 @@ cd "$root/ui"
 [[ -d node_modules ]] || die "ui/node_modules is missing, run make ui-deps"
 export GOWORK=off
 
-npm run build >"$out/build.log" 2>&1 || {
+# The controller serves the UI, as in the release (CTL-57).
+export FPS_E2E_SERVE=controller
+"$root/controller/build-ui.sh" >"$out/build.log" 2>&1 || {
   cat "$out/build.log" >&2
-  die "npm run build failed"
+  die "controller/build-ui.sh failed"
 }
 PLAYWRIGHT_JSON_OUTPUT_NAME="$out/list.json" \
   npx --no-install playwright test --config playwright.controller.config.ts --list --reporter=json >/dev/null ||

@@ -94,11 +94,12 @@ jobs:
       - name: Install the Playwright browser
         working-directory: ui
         run: npx playwright install --with-deps chromium-headless-shell
-      - name: Build the UI
+      - name: Build the UI into the controller
+        run: controller/build-ui.sh
+      - name: Run the browser tests against a real controller, which serves the UI itself
         working-directory: ui
-        run: npm run build
-      - name: Run the browser tests against a real controller
-        working-directory: ui
+        env:
+          FPS_E2E_SERVE: controller
         run: npm run e2e:controller
       - name: Keep the Playwright report and the logs of the stack
         if: failure()

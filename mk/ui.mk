@@ -55,4 +55,5 @@ e2e-ui: ui-deps
 # Playwright browser and Go modules, so ui.yml runs it.
 .PHONY: e2e-ui-controller
 e2e-ui-controller: ui-deps
-	cd $(UI_DIR) && $(NPM) run --silent build && $(NPM) run --silent e2e:controller
+	controller/build-ui.sh
+	cd $(UI_DIR) && FPS_E2E_SERVE=controller $(NPM) run --silent e2e:controller

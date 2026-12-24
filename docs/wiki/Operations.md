@@ -102,42 +102,44 @@ On `main` the check reports one workflow today: `qa-bench.yml` holds the self ho
 
 ## Release workflow
 
-The workflow `.github/workflows/release.yml` builds the versioned artifacts of a release, writes `SHA256SUMS` and the release notes, and creates the GitHub release. Only the coordinator edits this file, as with every workflow.
+The workflow `.github/workflows/release.yml` builds the versioned artifacts of a release, writes `SHA256SUMS`, takes the release notes from `docs/release/`, and creates a draft of the GitHub release. The owner attaches the images and publishes the draft. Only the coordinator edits this file, as with every workflow.
 
 | Trigger | Result |
 |---|---|
-| A push of a tag `v*` | A real release. The tag must look like `v1.2.3` or `v1.2.3-rc.1`, and a tag with a suffix becomes a pre-release |
+| A push of a tag `v*` | A draft of a release. The tag must look like `v1.2.3` or `v1.2.3-rc.1`, and a tag with a suffix becomes a pre-release |
 | A manual run of **Run workflow** with `dry_run` set, which is the default | The same build on the chosen branch or tag. It keeps everything as the workflow artifact `release-<version>` and creates no release. A branch run is versioned `0.0.0-dryrun.<short sha>` |
-| A manual run on a tag with `dry_run` cleared | A real release, as for a pushed tag |
+| A manual run on a tag with `dry_run` cleared | A draft, as for a pushed tag |
 
 ### What a release holds
 
 | File | Built as |
 |---|---|
-| `fps-agent-<version>-linux-x86_64` | `cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, stripped, checked with `file` to be static, and checked to start with jemalloc |
-| `fps-controller-<version>-linux-amd64` | `go build -trimpath -ldflags "-s -w -X main.version=<version>"` with `CGO_ENABLED=0`, checked to be static, and started with `-version`, which must print the stamped version |
-| `fps-module-<name>-<module version>.tar.gz` | One archive for each module under `modules/` that has a `manifest.yaml`, with the tree under `<name>/` and without build output. The module version comes from the manifest. The archive is reproducible for one commit |
-| `fixingpoint-<version>.tar.gz` and `fixingpoint-<version>-py3-none-any.whl` | `python -m build` in `sdk/python/`. The version is the one in `pyproject.toml`, and the job warns when it differs from the tag |
+| `fps-agent-<version>-linux-x86_64` | `cargo build --release --locked --target x86_64-unknown-linux-musl -p fps-agent`, stripped, checked to be static, to allocate with jemalloc, to come from the compiler of `rust-toolchain.toml`, and on a tag to report its version |
+| `fps-controller-<version>-linux-amd64` | `go build -trimpath -ldflags "-s -w -X main.version=<version>"` with `CGO_ENABLED=0`, checked to be static, and started with `-version`, which must print the stamped version. It holds the web UI, which `controller/build-ui.sh` builds first |
+| `fps-<version>-linux-amd64` | The command line tool, built as the controller is, and checked to print the version with `--version` |
+| `fps-module-<name>-<module version>.tar.gz` | One archive for each module that `tools/release/modules.sh` prints, with its manifest at the root, as `POST /v1/modules` takes it, and without build output. The module version comes from the manifest. The archive is reproducible for one commit |
+| `fixingpoint-<version>.tar.gz` and `fixingpoint-<version>-py3-none-any.whl` | `python -m build` in `sdk/python/`. The version is the one in `pyproject.toml`, and on a tag the job fails when it differs |
+| `fps-notices-<part>-<version>.txt` | `tools/release/third_party_notices.py`, the licences of the third party code in the agent, the controller, the command line tool and the UI |
 | `SHA256SUMS` | `sha256sum` of every file above, checked with `sha256sum -c` before upload |
 
 The agent links jemalloc on x86_64 Linux (AGT-33), so every machine that builds it needs `make` and a C compiler, and for the static build `musl-gcc` (`musl-tools`). The `ubuntu-24.04` runners and the pinned `rust` image hold `make` already. Build from inside the checkout: `.cargo/config.toml` holds the settings of jemalloc.
 
-The release notes (`RELEASE_NOTES.md`) hold the sections of `contracts/CHANGELOG.md` that are newer than the previous `v*` tag (all of them for the first release, and the Unreleased section always), followed by the titles of the pull requests merged on the first parent history since that tag. The workflow runs no module signing. CTL-11 signs module archives in the registry when it publishes an index.
-
-The controller prints the module version that the Go toolchain stamps into the binary, and `controller/` has no variable that `-ldflags -X` could set. The version of a controller binary is therefore its file name and its line in `SHA256SUMS`. A later CTL package can add such a variable.
+The release notes are written by hand, one file for each version: `docs/release/v<version>.md`. A tag without its file fails, a pre-release uses the file of its version, and a dry run of a branch shows the newest file. The workflow runs no module signing. CTL-11 signs module archives in the registry when it publishes an index.
 
 ### Rules that keep the release safe
 
 - Every job runs on `ubuntu-24.04` of GitHub. The repository is public, so no release job may use the self hosted `fps-bench` runner.
 - The workflow has no `pull_request` trigger. It holds `contents: read` everywhere except the `publish` job, which holds `contents: write`, runs no repository code, and only downloads the checked bundle and calls `gh release create`.
-- Tag names and pull request titles reach scripts through `env`, never inside `run:` text. The notes script shortens each title to one line and defuses `@` mentions.
+- Tag names reach scripts through `env`, never inside `run:` text.
 - It uses only `actions/*` and `dtolnay/rust-toolchain`, pinned like the other workflows. A third party action must be pinned by commit.
 
 ### Cutting a release
 
-1. Check that `contracts/CHANGELOG.md` describes the contract changes, and bump `sdk/python/pyproject.toml` when the Python package should carry the release number.
-2. Run **Run workflow** for `release` on `main` with `dry_run` set, and download the artifact `release-<version>` to inspect it.
-3. Create and push an annotated tag, for example `git tag -a v0.1.0-rc.1 -m "Release candidate 1"` and `git push origin v0.1.0-rc.1`. The workflow creates the release.
+1. Bump the version: `Cargo.toml` with `Cargo.lock`, and `sdk/python/`. Write `docs/release/v<version>.md` and the section of `contracts/CHANGELOG.md`.
+2. Run the workflow by hand on `main` with `dry_run` set, and inspect the artifact `release-<version>`.
+3. Measure the agent file of that dry run on the reference host with `bench/qa06` (AF_XDP, throughput, 100,000 new sessions a second, 2,000,000 concurrent), and write its SHA-256 and the figures into the issue of the release.
+4. Create and push an annotated tag on that commit, for example `git tag -a v1.0.0 -m "FixingPointSystem 1.0.0"` and `git push origin v1.0.0`. The workflow creates a draft, which only people with write access see.
+5. Attach the images (next section), read the draft, and press **Publish release**. The owner does this step.
 
 ### Attaching the image by hand
 
