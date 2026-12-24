@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# The Rust compiler of every build in this repository: CI, release.yml,
+# image/build.sh, the containers and the benchmark host. rustup reads this file
+# and installs what it names. It is the compiler of the run of record of Gate 3
+# (2026-12-23). A new version changes the shipped agent, so the pull request that
+# changes this line measures the agent again (#931).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-unknown-linux-musl"]
