@@ -3045,6 +3045,26 @@ work_packages:
       - "The cost stays under the limit that the owner named, estimated at the end from VM hours and list prices and confirmed from the cost view the next day; no VM runs longer than the session that made it, and the group is empty at the end."
       - "The report says what Azure does not let the agent do, since the virtual network drops frames of addresses that a port does not own, and gives no throughput or session rate as a figure of the platform."
 
+  - id: IMG-11
+    title: The image holds all of v1, in five formats that a release can carry
+    phase: 3
+    workstream: IMG
+    size: M
+    critical: true
+    depends_on: [CTL-57]
+    paths: [image/]
+    summary: >-
+      The specification names the qcow2 image as the primary deliverable. image/build.sh stages the modules http1 and
+      dns only, its controller carries no version, and it has no UI. Three of the five formats are above the 2 GiB
+      that GitHub allows for a file of a release. Found by the release audit of 2026-12-24.
+    deliverables:
+      - "The image holds every application module and content, the controller with the UI and its version, and the agent of the same commit. The set of modules comes from the manifests and not from a list in the script."
+      - "The Ubuntu base image is pinned by address and checksum."
+      - "A script that compresses the five formats, splits nothing, and writes checksums, each file below 2 GiB, and a workflow run by hand that builds, boots and keeps them as artifacts for a commit or a tag. It publishes nothing."
+    acceptance:
+      - "In a booted image a run of every application module that the module suite can run on one host ends with pass, and the UI answers on the management address."
+      - "The boots of the images stage of Gate 3 pass on the decompressed files."
+
   - id: QA-14
     title: "The concurrency levels of QA-06 open at the T1 session rate, and a level counts only when the server side holds it"
     phase: 3
@@ -3177,6 +3197,26 @@ work_packages:
       - The golden plans of one agent are byte identical. The files agent-b.json of pinned_port, small_pool, two_agents and uneven_pool gain agentIndex 1 and nothing else.
       - Split fails with ErrSplit when two plans carry one index, and still requires one seed.
       - A plan with index 1 passes MarshalCanonical and protojson into agentpb.Plan and reads 1.
+
+  - id: CTL-57
+    title: The controller serves the web UI
+    phase: 3
+    workstream: CTL
+    size: M
+    critical: true
+    depends_on: []
+    paths: [controller/]
+    summary: >-
+      The specification makes the web UI a part of v1, and ui/README.md says that the controller serves it. It does
+      not: the controller has no file server, and the UI runs only through vite preview from a checkout. A user of
+      the release, the image or the container gets no UI. Found by the release audit of 2026-12-24.
+    deliverables:
+      - "The controller serves the built files of ui/ on the address of the API, from its own binary, with the paths of the single page application falling back to index.html and /v1 untouched. A build without the UI files works as today, answers / with a short text that says so, and names it in its version output."
+      - "Cache, content type and security headers (a content security policy that the UI passes), no directory listing, and the authentication rules of the API unchanged: the files are public, the data is not."
+      - "The build of the UI files into the controller in make, the container and the workflow containers. release.yml and image/ are the coordinator's and use the same target."
+    acceptance:
+      - "The end to end suite of the UI passes against a controller that serves the UI itself, with no vite process."
+      - "Tests for the fallback, a missing file, /v1, the headers, and a path that tries to leave the directory."
 
   - id: QA-16
     title: The multi agent stage of Gate 3 proves that the agents do not send in step
@@ -5805,6 +5845,29 @@ work_packages:
       - tools/swarm/check_self_hosted.py with tests, and the exact step for the coordinator to add to an existing workflow in the Shared page notes.
     acceptance:
       - The check passes on every workflow on main, and its tests fail a workflow with a self hosted label and a push, pull_request, pull_request_target, issue_comment, workflow_run, or workflow_call trigger.
+  - id: OPS-09
+    title: The release says what it is and holds what v1 promises
+    phase: 3
+    workstream: OPS
+    size: M
+    critical: true
+    depends_on: [CTL-57]
+    paths: [deploy/, docs/release/]
+    summary: >-
+      A dry run of release.yml on 2026-12-23 made 590 lines of notes with about 500 titles of pull requests and no
+      word on what the product is, no command line tool, no UI, and programs that report 0.0.1 and 0.1.0. The README
+      says that the project is in Phase 0. The coordinator owns release.yml, README.md, contracts/ and the version
+      lines, and does this package or hands parts of it out.
+    deliverables:
+      - "The version 1.0.0 in the agent, the controller, the command line tool and the Python package, and a check in release.yml that each reports the version of the tag. The agent changes by a string only, and the release file is measured again on fps-qa06 before the tag."
+      - "release.yml builds the command line tool and the controller with the UI. Go is fixed to one version in the release, the image and the container."
+      - "docs/release/v1.0.0.md, written by hand: what it is, how to install and run a first test, what it holds (14 application modules, HTTPS in http1 and http2), and the known limits: platforms not booted (IMG-09, IMG-10), #904 part 2 and #910, #880, #857, the 16 flow row (AGT-34), #785, and the state of signing. The notes of the release start with it and hold no list of pull requests."
+      - "One section of contracts/CHANGELOG.md for CON-20 to CON-37 and the three bug entries, and a README that describes v1 with a quick start that a new user can follow."
+      - "The notices of third party code for the agent, the controller, the command line tool and the UI, made from the lock files."
+    acceptance:
+      - "A dry run at the commit to be tagged holds the promised files, and every program in it reports 1.0.0."
+      - "A person or agent with only the release files and the notes installs them on a clean Ubuntu host, opens the UI, and finishes a first run."
+
   - id: CON-24
     title: Capture drop counts in the agent protocol and the REST API
     phase: 2
