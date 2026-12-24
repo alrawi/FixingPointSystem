@@ -3,7 +3,9 @@
 // Starts the real stack that the browser tests talk to: the fps-controller
 // binary on free ports with a temporary data directory, the fps-fakeagent
 // helper with two fake agents, the example modules, and the built UI behind
-// `vite preview`, which forwards /v1 to the controller. Nothing here is a mock.
+// `vite preview`, which forwards /v1 to the controller. With
+// FPS_E2E_SERVE=controller there is no vite process: the controller serves the
+// UI that controller/build-ui.sh put into its binary. Nothing here is a mock.
 //
 // The Go binaries come from FPS_CONTROLLER_BIN and FPS_FAKEAGENT_BIN when those
 // are set, and otherwise from `go build` in ../controller, which needs the Go
@@ -27,6 +29,7 @@ import {
   ADMIN_TOKEN,
   AGENT_LOCAL,
   AGENT_SPARE,
+  CONTROLLER_SERVES_UI,
   CONTROLLER_URL_VAR,
   FINISH_AFTER_SECONDS,
   PREVIEW_PORT,
@@ -154,12 +157,13 @@ async function rest(
 /** A running stack. `stop` ends every process and writes their logs. */
 export interface Stack {
   controllerUrl: string;
-  previewUrl: string;
+  /** The address that the browser opens. */
+  uiUrl: string;
   stop: () => Promise<void>;
 }
 
 export async function startStack(): Promise<Stack> {
-  if (!existsSync(join(uiDir, "dist", "index.html"))) {
+  if (!CONTROLLER_SERVES_UI && !existsSync(join(uiDir, "dist", "index.html"))) {
     throw new Error("ui/dist is missing. Run `npm run build` first.");
   }
   const work = mkdtempSync(join(tmpdir(), "fps-ui-e2e-"));
@@ -200,7 +204,7 @@ export async function startStack(): Promise<Stack> {
     writeFileSync(
       configFile,
       [
-        "listen: 127.0.0.1:0",
+        `listen: 127.0.0.1:${CONTROLLER_SERVES_UI ? String(PREVIEW_PORT) : "0"}`,
         "grpc_listen: 127.0.0.1:0",
         "insecure_plain_grpc: true",
         "log_level: debug",
@@ -274,43 +278,52 @@ export async function startStack(): Promise<Stack> {
       exitedEarly(agents),
     );
 
-    const preview = launch(
-      "preview",
-      process.execPath,
-      [
-        join(uiDir, "node_modules", "vite", "bin", "vite.js"),
+    const uiUrl = `http://127.0.0.1:${String(PREVIEW_PORT)}`;
+    if (CONTROLLER_SERVES_UI) {
+      // A controller without the UI answers / with a text, which fails here.
+      const page = await (await fetch(uiUrl)).text();
+      if (!page.includes('id="root"')) {
+        throw new Error(
+          `the controller serves no UI: run controller/build-ui.sh before go build. GET /: ${page}`,
+        );
+      }
+    } else {
+      const preview = launch(
         "preview",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        String(PREVIEW_PORT),
-        "--strictPort",
-      ],
-      { FPS_API_TARGET: controllerUrl },
-    );
-    processes.push(preview);
-    const previewUrl = `http://127.0.0.1:${String(PREVIEW_PORT)}`;
-    await waitFor(
-      "preview server",
-      30_000,
-      async () => {
-        try {
-          return (await fetch(previewUrl)).ok ? true : undefined;
-        } catch {
-          return undefined;
-        }
-      },
-      exitedEarly(preview),
-    );
-    // The proxy must reach the real controller: a token check proves the path.
-    const probe = await fetch(`${previewUrl}/v1/capabilities`, {
+        process.execPath,
+        [
+          join(uiDir, "node_modules", "vite", "bin", "vite.js"),
+          "preview",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(PREVIEW_PORT),
+          "--strictPort",
+        ],
+        { FPS_API_TARGET: controllerUrl },
+      );
+      processes.push(preview);
+      await waitFor(
+        "preview server",
+        30_000,
+        async () => {
+          try {
+            return (await fetch(uiUrl)).ok ? true : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        exitedEarly(preview),
+      );
+    }
+    // The browser must reach the real controller: a token check proves the path.
+    const probe = await fetch(`${uiUrl}/v1/capabilities`, {
       headers: { Authorization: `Bearer ${RUN_TOKEN}` },
     });
-    if (!probe.ok)
-      throw new Error(`GET /v1/capabilities through the preview: ${String(probe.status)}`);
+    if (!probe.ok) throw new Error(`GET /v1/capabilities at ${uiUrl}: ${String(probe.status)}`);
 
     process.env[CONTROLLER_URL_VAR] = controllerUrl;
-    return { controllerUrl, previewUrl, stop };
+    return { controllerUrl, uiUrl, stop };
   } catch (error) {
     for (const managed of processes) {
       process.stderr.write(`--- ${managed.name} stderr ---\n${managed.stderr.slice(-20_000)}\n`);

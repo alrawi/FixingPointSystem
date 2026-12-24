@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/app"
+	"github.com/alrawi/FixingPointSystem/controller/internal/webui"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -501,5 +502,30 @@ func TestBuildVersionFallback(t *testing.T) {
 	version = "9.9.9"
 	if got := buildVersion(); got != "9.9.9" {
 		t.Fatalf("buildVersion = %q, want the stamp", got)
+	}
+}
+
+// The binary serves the UI that it holds, or says that it holds none, and the
+// log at start names which of the two it is.
+func TestRunSaysWhetherItHoldsTheUI(t *testing.T) {
+	addr, logs := startInProcess(t)
+	resp, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody, wantLog := webui.NotBuiltText, "the web UI is not in this build"
+	if webui.Available(webui.Files()) {
+		wantBody, wantLog = `id="root"`, "web UI is served"
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), wantBody) {
+		t.Errorf("GET / = %d %q, want %q", resp.StatusCode, body, wantBody)
+	}
+	if !strings.Contains(logs.String(), wantLog) {
+		t.Errorf("log does not say %q:\n%s", wantLog, logs.String())
 	}
 }

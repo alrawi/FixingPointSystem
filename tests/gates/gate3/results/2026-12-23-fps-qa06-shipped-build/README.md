@@ -1,6 +1,6 @@
 # QA-17: the run of record of Gate 3 on the build that ships, 2026-12-23
 
-**A gate result, waiting for the owner's answer.** Every one of the 46 checks passes, at one commit of main, `5154aeee`. The owner signed off Gate 3 on 2026-12-23 on the [first record](../2026-12-23-fps-qa06-record/README.md). Its T1 rows are of a glibc build that does not ship, and the build that shipped then failed 98% of its sessions at the T1 rate ([#915](https://github.com/alrawi/FixingPointSystem/issues/915)). This record is of the static musl build that `release.yml`, the image and the container make since AGT-33, and the owner signs off, changes or withdraws on it.
+**A gate result, signed off by the owner on 2026-12-24.** Every one of the 46 checks passes, at one commit of main, `5154aeee`. The owner signed off Gate 3 on 2026-12-23 on the [first record](../2026-12-23-fps-qa06-record/README.md). Its T1 rows are of a glibc build that does not ship, and the build that shipped then failed 98% of its sessions at the T1 rate ([#915](https://github.com/alrawi/FixingPointSystem/issues/915)). This record is of the static musl build that `release.yml`, the image and the container make since AGT-33, and it is the record of the sign-off. The repair of the 16 flow row (AGT-34) comes after v1, by his answer of the same day.
 
 | Stage | Where it ran | Result |
 |---|---|---|

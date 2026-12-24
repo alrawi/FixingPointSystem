@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -23,6 +24,9 @@ type App struct {
 	cfg    Config
 	logger *slog.Logger
 	mux    *http.ServeMux
+	// unrouted serves the GET and HEAD requests outside the API that match no
+	// route, or is nil.
+	unrouted http.Handler
 }
 
 // New returns an App for a validated configuration. Later packages mount their
@@ -38,9 +42,32 @@ func (a *App) Handle(pattern string, h http.Handler) {
 	a.mux.Handle(pattern, h)
 }
 
+// HandleUnrouted sets the handler of the GET and HEAD requests that match no
+// route and lie outside the API, which wrap builds around the router of the
+// App. The web UI uses it. A catch all pattern on the router instead would turn
+// the 405 answers of the routes into pages.
+func (a *App) HandleUnrouted(wrap func(next http.Handler) http.Handler) {
+	a.unrouted = wrap(a.mux)
+}
+
+// apiPrefix is the path of the API. No path under it ever reaches the handler
+// of HandleUnrouted.
+const apiPrefix = "/v1"
+
 // Handler returns the root handler of the server, for tests that call it directly.
 func (a *App) Handler() http.Handler {
-	return a.mux
+	return http.HandlerFunc(a.serveHTTP)
+}
+
+func (a *App) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if a.unrouted != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		r.URL.Path != apiPrefix && !strings.HasPrefix(r.URL.Path, apiPrefix+"/") {
+		if _, pattern := a.mux.Handler(r); pattern == "" {
+			a.unrouted.ServeHTTP(w, r)
+			return
+		}
+	}
+	a.mux.ServeHTTP(w, r)
 }
 
 // healthResponse is the body of a successful health check.
@@ -73,7 +100,7 @@ func (a *App) Listen(ctx context.Context) (net.Listener, error) {
 // context.DeadlineExceeded.
 func (a *App) Run(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
-		Handler:           a.mux,
+		Handler:           a.Handler(),
 		ReadHeaderTimeout: time.Duration(a.cfg.ReadHeaderTimeout),
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
