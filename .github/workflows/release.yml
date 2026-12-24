@@ -130,6 +130,10 @@ jobs:
           "$bin" run --plan /nonexistent --modules /nonexistent 2> start.log || true
           grep -E '^fps-agent: allocator jemalloc 5\..*, dirty decay 10000 ms, muzzy decay 0 ms$' start.log
           cp "$bin" "dist/fps-agent-${VERSION}-linux-x86_64"
+      - name: Notices of third party code
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 -I tools/release/third_party_notices.py --out dist --version "$VERSION" agent
       - uses: actions/upload-artifact@v4
         with:
           name: agent
@@ -188,6 +192,10 @@ jobs:
           echo "$out"
           # The stamped version must be what -version reports.
           [ "$out" = "fps-controller ${VERSION}" ]
+      - name: Notices of third party code
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 -I tools/release/third_party_notices.py --out dist --version "$VERSION" controller ui
       - uses: actions/upload-artifact@v4
         with:
           name: controller
@@ -230,6 +238,10 @@ jobs:
           out="$("$bin" --version)"
           echo "$out"
           [ "$out" = "fps ${VERSION}" ]
+      - name: Notices of third party code
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 -I tools/release/third_party_notices.py --out dist --version "$VERSION" cli
       - uses: actions/upload-artifact@v4
         with:
           name: cli
@@ -261,12 +273,12 @@ jobs:
               echo "::error::modules/$name/manifest.yaml has no valid version"
               exit 1
             fi
-            # One archive per module with the module tree under <name>/, without
-            # build output. The order, owner, and time are fixed, so the same
+            # One archive per module with the manifest at the root, as the
+            # specification says and as POST /v1/modules takes it, without build output. The order, owner, and time are fixed, so the same
             # commit gives the same archive.
             tar --sort=name --owner=0 --group=0 --numeric-owner \
               --mtime="@${epoch}" --exclude=target --exclude=__pycache__ \
-              -cf - -C modules "$name" | gzip -n -9 > "dist/fps-module-${name}-${ver}.tar.gz"
+              -cf - -C "$dir" $(ls "$dir") | gzip -n -9 > "dist/fps-module-${name}-${ver}.tar.gz"
             count=$((count + 1))
           done
           [ "$count" -gt 0 ]
