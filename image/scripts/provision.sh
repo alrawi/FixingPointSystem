@@ -4,6 +4,7 @@
 # Runs inside the build VM as root, from the Packer shell provisioner. It expects
 # the staged tree in /tmp/fps-stage:
 #   fps-controller, fps-agent   the binaries
+#   fps-release                 the version and commit of the image
 #   modules/                    the module trees that the agent loads
 #   files/                      the files of image/files, laid out as /
 #   final/                      the files of image/final, laid out as /
@@ -35,6 +36,8 @@ echo "== Install the binaries, modules, and configuration"
 id fps >/dev/null 2>&1 || useradd --system --home-dir /var/lib/fps --shell /usr/sbin/nologin --user-group fps
 install -m 0755 "$STAGE/fps-controller" /usr/bin/fps-controller
 install -m 0755 "$STAGE/fps-agent" /usr/bin/fps-agent
+install -d -m 0755 /etc/fps
+install -m 0644 "$STAGE/fps-release" /etc/fps-release
 install -d -m 0755 /usr/share/fps/modules
 cp -a "$STAGE/modules/." /usr/share/fps/modules/
 chown -R root:root /usr/share/fps
@@ -55,7 +58,7 @@ echo "== Enable the services"
 # fps-role.service enables or disables the controller and the agent again at every
 # boot, from the role in the cloud-init data (all-in-one without it).
 systemctl enable fps-firewall.service fps-role.service fps-tune.service fps-mgmt-net.service fps-mgmt-addr.service \
-	fps-controller.service fps-agent.service qemu-guest-agent.service systemd-networkd.service
+	fps-controller.service fps-modules.service fps-agent.service qemu-guest-agent.service systemd-networkd.service
 
 echo "== Smoke test the binaries"
 /usr/bin/fps-controller -version

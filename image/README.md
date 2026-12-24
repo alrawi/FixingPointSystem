@@ -1,14 +1,15 @@
 # FixingPointSystem appliance image
 
-This directory builds the qcow2 appliance of work package IMG-01 and holds the role selector and the tuning profiles of IMG-02. The image is the official Ubuntu 24.04 LTS cloud image plus the controller, the agent, their systemd units, cloud-init defaults, and nftables rules that keep the management interface apart from the test interfaces. The wiki page [Image](../docs/wiki/Image.md) explains the design.
+This directory builds the qcow2 appliance of work package IMG-01 and holds the role selector and the tuning profiles of IMG-02. The image is the official Ubuntu 24.04 LTS cloud image, of one dated release, plus the controller with the web UI, the agent, their systemd units, cloud-init defaults, and nftables rules that keep the management interface apart from the test interfaces. The wiki page [Image](../docs/wiki/Image.md) explains the design.
 
 ## What the image contains
 
 | Part | Where | Notes |
 |---|---|---|
-| Controller | `/usr/bin/fps-controller`, `fps-controller.service` | Runs as user `fps`. Listens on the management address only: REST on 8443, agent gRPC with mutual TLS on 8444, agent enrollment (HTTPS) on 8445 |
+| Controller | `/usr/bin/fps-controller`, `fps-controller.service` | Runs as user `fps`. Listens on the management address only: the web UI and REST on 8443 (plain HTTP), agent gRPC with mutual TLS on 8444, agent enrollment (HTTPS) on 8445 |
 | Agent | `/usr/bin/fps-agent`, `fps-agent.service` | Runs as root, dials the controller on the management address with agent id `local` |
-| Modules | `/usr/share/fps/modules/{http1,dns}` | The module trees that the agent loads |
+| Modules | `/usr/share/fps/modules/`, `fps-modules.service` | Every module that `tools/release/modules.sh` names, which leaves the strike module out. The agent loads them from there, and the service installs them into the controller |
+| Version | `/etc/fps-release` | `FPS_VERSION` and `FPS_COMMIT` of the image. `fps-controller -version` reports the same version |
 | Management interface | `fps-mgmt-net.service`, `/etc/systemd/network/10-fps-mgmt.network` | One NIC becomes `mgmt0` and takes DHCP (see [Which NIC is the management port](#which-nic-is-the-management-port)). Every other NIC is a test NIC without any address |
 | Isolation | `fps-firewall.service`, `/etc/fps/isolation.nft`, `/etc/sysctl.d/99-fps-isolation.conf` | `ip_forward` off, and nftables drops everything forwarded into or out of `mgmt0` and every connection to ports 22, 8443, and 8444 that arrives on another interface |
 | Role selector | `fps-role.service`, `/etc/fps/role.env` | cloud-init user-data picks `controller`, `agent`, or `all-in-one` (the default). Only the units of the role start. See [Roles and tuning](#roles-and-tuning) |
@@ -26,7 +27,7 @@ Any x86_64 Linux host with KVM works. Ubuntu 24.04 and 26.04 are the tested or e
    ```bash
    sudo apt-get update
    sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils xorriso \
-     curl openssh-client openssl python3 build-essential git gnupg file musl-tools
+     curl openssh-client openssl python3 build-essential git gnupg file musl-tools zstd
    ```
 
 2. Install Packer 1.9 or newer from the HashiCorp repository, unless `packer version` already works.
@@ -57,6 +58,8 @@ Any x86_64 Linux host with KVM works. Ubuntu 24.04 and 26.04 are the tested or e
 
 5. Optional: install ShellCheck (`sudo apt-get install -y shellcheck`) for `make lint-img`. Without it that target skips the ShellCheck run.
 
+6. Install Node.js 22.22 or later with npm, from [nodejs.org](https://nodejs.org/en/download) or a version manager. The package of Ubuntu 24.04 is older. `build.sh` builds the web UI with it (`controller/build-ui.sh`, which runs `npm ci`).
+
 Go needs no installation. `build.sh` uses your `go` when it is at least the version of `controller/go.mod`, and otherwise downloads a pinned Go toolchain (default 1.24.7, checksum checked against the go.dev download index) into `image/.cache/go`.
 
 ## Build the image
@@ -64,11 +67,11 @@ Go needs no installation. `build.sh` uses your `go` when it is at least the vers
 Run from the repository root, on the branch that you want to test.
 
 ```bash
-git fetch origin wp/IMG-01 && git checkout wp/IMG-01
+git checkout v1.0.0   # or the commit that you want
 image/build.sh
 ```
 
-The script runs seven steps and prints a heading `== ...` for each: check the prerequisites (including the musl target), find or install Go, build the controller, build the agent, stage the modules, run Packer (`packer init`, `packer validate`, `packer build`), and check the result with `qemu-img check`. The first run downloads the Ubuntu cloud image (about 600 MB), the Packer QEMU plugin, the Rust dependencies, and the Go modules, and it compiles the agent, so expect 10 to 25 minutes. A rerun reuses the caches in `image/.cache`.
+The script prints a heading `== ...` for each step: check the prerequisites (including the musl target), find or install Go, find the version, build the web UI, build the controller, build the agent, stage the modules, run Packer (`packer init`, `packer validate`, `packer build`), and check the result with `qemu-img check`. The first run downloads the Ubuntu cloud image (about 600 MB), the Packer QEMU plugin, the Rust dependencies, and the Go modules, and it compiles the agent, so expect 10 to 25 minutes. A rerun reuses the caches in `image/.cache`.
 
 On success the last lines are
 
@@ -77,6 +80,12 @@ PASS image built: .../image/output/fps-base.qcow2
 ```
 
 and `image/output/fps-base.qcow2.sha256` holds the checksum. On any problem the script prints a line that starts with `FAIL` and exits with a nonzero code. Set `FPS_PACKER_LOG=1` to see the Packer debug log. Without KVM, `FPS_ALLOW_TCG=1` runs the build under software emulation, which is slow.
+
+### Version and base image
+
+The version of an image is the tag `v*` on the built commit without its `v`, and `0.0.0-dev.<short commit>` without a tag. The image holds it in `/etc/fps-release` with the full commit, and `image/output/fps-release` is a copy.
+
+The base image is one dated release of the Ubuntu cloud image, fixed by address and SHA-256 in `image/fps.pkr.hcl` (now `release-20261213`). To move to a newer release, change both values from the `SHA256SUMS` of its directory. `FPS_BASE_IMAGE_URL` and `FPS_BASE_IMAGE_CHECKSUM` override them, and only together make sense.
 
 ## Roles and tuning
 
@@ -213,6 +222,9 @@ Each check prints `PASS <what>` or `FAIL <what>`, and the last line is `RESULT: 
 | `mgmt0` has an IPv4 address, and the test NIC has none | The first NIC is the management interface and the other stays bare |
 | Ports 8443, 8444, and 8445 listen on the management address only | The controller does not listen on the loopback, a wildcard, or a test NIC |
 | The loopback does not answer on 8443, and the management address answers `/healthz` | Same, from inside |
+| `/etc/fps-release` names the version and the commit, and the controller reports that version | The image says what it is |
+| The module directory and `GET /v1/modules` hold the modules of the manifests | The image holds all of v1, and the controller knows it |
+| `GET /` on the management address answers with the web UI, from the host and inside | The UI is in the controller |
 | `fps-controller.service` and `fps-agent.service` are active, and the local agent is online (it registered over mutual TLS) | Both services start and talk over the management interface |
 | `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding` are 0 | Forwarding is off |
 | Table `inet fps_isolation` is loaded and `fps-firewall.service` is active | The rules apply at boot |
@@ -267,6 +279,32 @@ image/convert.sh --help
 Formats: `raw`, `vhdx`, `vhd`, `ova` (default: all four). The script rounds the virtual size up to a multiple of 1 MiB, converts to raw, and builds the VHD from that raw disk with `-o subformat=fixed,force_size=on`. It then checks that the VHD size minus the 512 byte footer is a multiple of 1 MiB, which Azure demands, and prints a `PASS vhd alignment:` line. The OVA holds `<name>.ovf`, `<name>.vmdk`, and `<name>.mf` in this order. The OVF describes 4 vCPUs, 8192 MiB, one disk, and two E1000 NICs (management first, then a test NIC). `qemu-img check` runs on the qcow2, the VHDX, and the VMDK, and `qemu-img info` on raw and VHD. A format that does not fit into the free space is skipped with a warning when you did not name it with `-f`, and fails when you did. Verify the files later with `cd <out dir> && sha256sum -c SHA256SUMS`.
 
 Test it without a built image: `image/tests/convert-test.sh` (part of `make test-img`) converts a tiny qcow2. It skips with a message when `qemu-img` is missing, and fails then when `FPS_REQUIRE_IMAGE_TOOLS=1`.
+
+## Release files
+
+`image/release-files.sh` writes the files that a release can carry, from the built qcow2: the formats qcow2, raw, vhdx, vhd, and ova, each compressed with zstd, and one checksum file. Nothing is split and nothing is published.
+
+```bash
+image/release-files.sh                          # image/output/fps-base.qcow2 into image/output/release/
+image/release-files.sh -o /data/release /path/to/fps-base.qcow2
+```
+
+The files are `fps-image-<version>-x86_64.<format>.zst` and `fps-image-<version>-x86_64.sha256`. The script decompresses every file again and compares it with its source by digest, and it fails when a file has 2 GiB or more, which GitHub does not take as a release file.
+
+To check and decompress, with the version 1.0.0:
+
+```bash
+sha256sum -c --ignore-missing fps-image-1.0.0-x86_64.sha256
+zstd -d fps-image-1.0.0-x86_64.qcow2.zst   # KVM, Proxmox, OpenStack
+zstd -d fps-image-1.0.0-x86_64.raw.zst     # raw disk, 8 GiB, written sparse
+zstd -d fps-image-1.0.0-x86_64.vhdx.zst    # Hyper-V
+zstd -d fps-image-1.0.0-x86_64.vhd.zst     # Azure, a fixed VHD of 8 GiB plus 512 bytes
+zstd -d fps-image-1.0.0-x86_64.ova.zst     # VMware and other OVF importers
+```
+
+Each command writes the file without the `.zst` beside it. Azure takes the VHD as it is after this step.
+
+The workflow `image-release` (run by hand, input `ref`) does all of it for a commit or a tag: it builds, packs, boots each decompressed format with `image/tests/release-boot.sh`, and keeps the files as the artifact `image-release-files` for 14 days.
 
 ## Run the image by hand
 
