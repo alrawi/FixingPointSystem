@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/compiler"
+	"github.com/alrawi/FixingPointSystem/controller/internal/mixcontrol"
 	"github.com/alrawi/FixingPointSystem/controller/internal/runs/calibrate"
 )
 
@@ -193,5 +194,34 @@ func TestRatesCommand(t *testing.T) {
 	cmd = ratesCommand(one, c.entries, 2)
 	if len(cmd.GetRates()) != 1 || cmd.GetRates()[0].GetMixEntry() != "web_get" || cmd.GetRates()[0].GetSessionsPerSecond() != 16 {
 		t.Errorf("single entry command %v", cmd)
+	}
+}
+
+// partPlans returns plans without a split whose first agent holds only one of
+// the two mix entries, as with ports that are pinned to agents (CTL-63).
+func partPlans() []compiler.Plan {
+	ps := throughputPlans()
+	whole := ps[0].Mix
+	ps[0].Mix, ps[1].Mix = whole[1:], whole
+	return ps
+}
+
+func TestCalibrationTakesTheMixOfEveryPlan(t *testing.T) {
+	c, err := newCalibrator(CalibrationConfig{}, partPlans(), catalogOf(200, 4000))
+	if err != nil || c == nil {
+		t.Fatalf("calibrator %v, error %v", c, err)
+	}
+	if len(c.entries) != 2 || !c.scenarios["query"] || !c.scenarios["web_get"] {
+		t.Fatalf("entries %+v, want query and web_get", c.entries)
+	}
+	if got, want := c.state.BaseSessionsPerSecond(), 8e6/(8*3050); math.Abs(got-want) > 1e-9 {
+		t.Errorf("base rate %v, want %v over the whole mix", got, want)
+	}
+	m, err := newByteMix(mixcontrol.Config{}, partPlans(), catalogOf(200, 4000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Multipliers(); len(got) != 2 {
+		t.Errorf("multipliers %v, want one for each of the two entries", got)
 	}
 }

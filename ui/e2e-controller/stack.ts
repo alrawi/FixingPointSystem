@@ -31,7 +31,9 @@ import {
   AGENT_SPARE,
   CONTROLLER_SERVES_UI,
   CONTROLLER_URL_VAR,
+  FAKEAGENT_BIN_VAR,
   FINISH_AFTER_SECONDS,
+  GRPC_ADDR_VAR,
   PREVIEW_PORT,
   READ_TOKEN,
   RUN_TOKEN,
@@ -323,6 +325,8 @@ export async function startStack(): Promise<Stack> {
     if (!probe.ok) throw new Error(`GET /v1/capabilities at ${uiUrl}: ${String(probe.status)}`);
 
     process.env[CONTROLLER_URL_VAR] = controllerUrl;
+    process.env[FAKEAGENT_BIN_VAR] = fakeAgentBin;
+    process.env[GRPC_ADDR_VAR] = grpcAddr;
     return { controllerUrl, uiUrl, stop };
   } catch (error) {
     for (const managed of processes) {

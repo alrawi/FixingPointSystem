@@ -529,3 +529,30 @@ func TestRunSaysWhetherItHoldsTheUI(t *testing.T) {
 		t.Errorf("log does not say %q:\n%s", wantLog, logs.String())
 	}
 }
+
+func TestLoadConfigLayersMaxClockOffset(t *testing.T) {
+	path := writeConfig(t, "max_clock_offset: 25ms\n")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want time.Duration
+	}{
+		{"defaults", nil, 10 * time.Millisecond},
+		{"file", []string{"-config", path}, 25 * time.Millisecond},
+		{"flag over file", []string{"-config", path, "-max-clock-offset", "40ms"}, 40 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := parseFlags(tc.args, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := loadConfig(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := time.Duration(cfg.MaxClockOffset); got != tc.want {
+				t.Errorf("MaxClockOffset = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

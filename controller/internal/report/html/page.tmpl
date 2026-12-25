@@ -118,7 +118,9 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 </header>
 
 {{if .Reason}}<div class="note bad" role="note"><strong>Reason.</strong> {{.Reason}}</div>{{end}}
-{{if .FailedAgents}}<div class="note warn" role="note"><strong>Failed agents.</strong> {{range $i, $a := .FailedAgents}}{{if $i}}, {{end}}<code>{{$a}}</code>{{end}}</div>{{end}}{{if .Backends}}<div class="note warn" role="note"><strong>Backend.</strong> {{range $i, $b := .Backends}}{{if $i}}; {{end}}<code>{{$b.Agent}}</code> ran <code>{{$b.Backend}}</code>{{range $b.Ports}}, port <code>{{.Name}}</code> in <code>{{.Value}}</code> mode{{end}}{{if $b.Mismatch}}, MISMATCH: the inventory listed <code>{{$b.Selected}}</code>{{end}}{{end}}</div>{{end}}
+{{if .FailedAgents}}<div class="note warn" role="note"><strong>Failed agents.</strong> {{range $i, $a := .FailedAgents}}{{if $i}}, {{end}}<code>{{$a}}</code>{{end}}</div>{{end}}{{if .Backends}}<div class="note warn" role="note"><strong>Backend.</strong> {{range $i, $b := .Backends}}{{if $i}}; {{end}}<code>{{$b.Agent}}</code> ran <code>{{$b.Backend}}</code>{{range $b.Ports}}, port <code>{{.Name}}</code> in <code>{{.Value}}</code> mode{{end}}{{if $b.Mismatch}}, MISMATCH: the inventory listed <code>{{$b.Selected}}</code>{{end}}{{end}}</div>{{end}}{{if .BackendNote}}
+<div class="note" role="note">{{.BackendNote}}</div>{{end}}{{with .Arrival}}
+<div class="note{{if .Conclusion}} warn{{end}}" role="note">Arrived at the servers: {{.Arrived}} of {{.Started}} sessions<br>Finished at the servers: {{.Finished}} sessions{{if .Conclusion}}<br><strong>{{.Conclusion}}</strong>{{end}}</div>{{end}}
 
 <section aria-labelledby="summary">
 <h2 id="summary">Summary</h2>
@@ -134,7 +136,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
   <dt>Ended</dt><dd class="num">{{if .Ended}}{{.Ended}}{{else}}-{{end}}</dd>
   <dt>Seed</dt><dd class="num">{{.Seed}}</dd>
   <dt>Engine</dt><dd>{{if .Engine}}{{.Engine}}{{else}}-{{end}}</dd>
-  <dt>Agents</dt><dd>{{if .Agents}}{{range $i, $a := .Agents}}{{if $i}}, {{end}}<code>{{$a}}</code>{{end}}{{else}}-{{end}}</dd>
+  <dt>Agents</dt><dd>{{if .Roles}}{{range $i, $a := .Roles}}{{if $i}}, {{end}}<code>{{$a.Name}}</code> ({{$a.Value}}){{end}}{{else if .Agents}}{{range $i, $a := .Agents}}{{if $i}}, {{end}}<code>{{$a}}</code>{{end}}{{else}}-{{end}}</dd>
   {{range .Modules}}<dt>Module {{.Name}}</dt><dd>{{.Value}}</dd>
   {{end}}
 </dl>

@@ -175,6 +175,16 @@ func walkModule(root string, fn func(rel string, dir bool, data []byte) error) e
 	})
 }
 
+// sameModule reports whether two module trees hold the same files.
+func sameModule(a, b string) (bool, error) {
+	one, err := packModule(a)
+	if err != nil {
+		return false, err
+	}
+	two, err := packModule(b)
+	return bytes.Equal(one, two), err
+}
+
 // packModule returns the archive of a module tree, with manifest.yaml at its
 // root.
 func packModule(root string) ([]byte, error) {

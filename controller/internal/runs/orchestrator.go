@@ -148,6 +148,18 @@ type Config struct {
 	Logger *slog.Logger
 }
 
+// AgentPlan is what the compiled plan of one agent asks of it.
+type AgentPlan struct {
+	Agent string
+	// Role says which sides of the sessions the agent runs.
+	Role multiagent.Role
+	// Split is true when the agent takes part in a mix entry whose clients
+	// and servers run on different agents.
+	Split bool
+	// Ports names the test ports of the plan.
+	Ports []string
+}
+
 // StartRequest is the body of POST /v1/runs.
 type StartRequest struct {
 	// ConfigID names the stored test configuration.
@@ -180,6 +192,9 @@ type Run struct {
 	// the ones that failed during the run.
 	Agents       []string
 	FailedAgents []string
+	// AgentPlans holds what the plan of each agent asks of it, ordered by
+	// agent id. A run that a controller before CTL-63 stored has none.
+	AgentPlans []AgentPlan
 	// Reason says in words why the run failed or was aborted, such as the
 	// criteria that failed, the failure of every agent, or the stop request.
 	// It is set for every run that ends as failed or aborted, and empty in
@@ -216,13 +231,23 @@ type AgentRun struct {
 	SelectedBackend string
 	// Ports has one entry for each port of the plan, in plan order.
 	Ports []AgentRunPort
+	// Role and Split are those of the AgentPlan of the agent.
+	Role  multiagent.Role
+	Split bool
+}
+
+// PlannedFallback reports an agent that selected AF_XDP and ran the kernel
+// backend because its plan is split between agents, which only the kernel
+// backend can run.
+func (a AgentRun) PlannedFallback() bool {
+	return a.Split && a.SelectedBackend == "af_xdp" && a.Backend == "kernel"
 }
 
 // Mismatch reports a run that did not measure the backend that the inventory
 // promised: both backends are known and they differ. It is false while the
 // inventory backend is unknown, because nothing then says what was promised.
 func (a AgentRun) Mismatch() bool {
-	return a.Backend != "" && a.SelectedBackend != "" && a.Backend != a.SelectedBackend
+	return a.Backend != "" && a.SelectedBackend != "" && a.Backend != a.SelectedBackend && !a.PlannedFallback()
 }
 
 // AgentRunPort is the XDP mode that one port of a plan bound in.
@@ -277,6 +302,9 @@ type runAgent struct {
 	selected   string
 	runBackend string
 	runPorts   []AgentRunPort
+	// serversOnly is true when the agent only serves while others start
+	// sessions.
+	serversOnly bool
 	// seq is the sequence of the newest snapshot, and counters holds the
 	// newest value of every unlabeled counter and gauge. series holds the
 	// newest value of every counter by metric and labels. Counters are
@@ -308,18 +336,28 @@ func (a *runAgent) absorb(snap *agentpb.CounterSnapshot) bool {
 	for _, c := range snap.GetCounters() {
 		switch c.GetValue().(type) {
 		case *agentpb.CounterValue_Count:
+			if len(c.GetLabels()) == 0 && !a.countsRunTotal(c.GetMetric()) {
+				continue
+			}
 			s := Series{Metric: c.GetMetric(), Labels: maps.Clone(c.GetLabels()), Value: float64(c.GetCount())}
 			a.series[seriesKey(s.Metric, s.Labels)] = s
 			if len(c.GetLabels()) == 0 {
 				a.counters[c.GetMetric()] = s.Value
 			}
 		case *agentpb.CounterValue_Gauge:
-			if len(c.GetLabels()) == 0 {
+			if len(c.GetLabels()) == 0 && a.countsRunTotal(c.GetMetric()) {
 				a.counters[c.GetMetric()] = c.GetGauge()
 			}
 		}
 	}
 	return true
+}
+
+// countsRunTotal reports whether a value of metric without labels counts in
+// the totals of the run. A total over both sides counts each session twice, so
+// an agent that only serves adds nothing to a metric that has a side.
+func (a *runAgent) countsRunTotal(metric string) bool {
+	return !a.serversOnly || !multiagent.HasSide(metric)
 }
 
 // absorbRun takes the run backend and the bound ports of a heartbeat of the
@@ -350,7 +388,9 @@ type run struct {
 	saved    bool
 	criteria []Criterion
 	agents   map[string]*runAgent
-	stop     stopRequest
+	// serversOnly names the agents of agents that only serve.
+	serversOnly map[string]bool
+	stop        stopRequest
 	// cal is the throughput calibration, or nil for another objective.
 	cal *calibrator
 	// cfg and scenarios are what the plans were compiled from, and multi is
@@ -698,6 +738,12 @@ func (o *Orchestrator) newRun(id string, req StartRequest, cfg compiler.Config, 
 		r.Agents = append(r.Agents, p.AgentID)
 	}
 	slices.Sort(r.Agents)
+	r.AgentPlans, r.serversOnly = agentPlans(plans, r.Agents)
+	for id := range r.serversOnly {
+		if a := r.agents[id]; a != nil {
+			a.serversOnly = true
+		}
+	}
 	if len(plans) > 0 {
 		r.Seed = plans[0].Seed
 		r.EngineVersion = plans[0].EngineAPI
@@ -709,6 +755,36 @@ func (o *Orchestrator) newRun(id string, req StartRequest, cfg compiler.Config, 
 	return r
 }
 
+// agentPlans returns what the plans ask of the agents of ids, in that order,
+// and the agents that only serve while others start sessions.
+func agentPlans(plans []compiler.Plan, ids []string) ([]AgentPlan, map[string]bool) {
+	byAgent := map[string]compiler.Plan{}
+	for _, p := range plans {
+		byAgent[p.AgentID] = p
+	}
+	split := multiagent.SplitAgents(plans)
+	var out []AgentPlan
+	servers := map[string]bool{}
+	for _, id := range ids {
+		p, ok := byAgent[id]
+		if !ok {
+			continue
+		}
+		a := AgentPlan{Agent: id, Role: multiagent.PlanRole(p), Split: split[id]}
+		for _, b := range p.Ports {
+			a.Ports = append(a.Ports, b.Name)
+		}
+		if a.Role == multiagent.RoleServers {
+			servers[id] = true
+		}
+		out = append(out, a)
+	}
+	if len(servers) == len(out) {
+		servers = nil
+	}
+	return out, servers
+}
+
 // copy returns a deep copy of the public state. The caller holds the lock.
 func (r *run) copy() Run {
 	out := r.Run
@@ -716,6 +792,10 @@ func (r *run) copy() Run {
 	out.ModuleVersions = maps.Clone(r.ModuleVersions)
 	out.Agents = slices.Clone(r.Agents)
 	out.FailedAgents = slices.Clone(r.FailedAgents)
+	out.AgentPlans = slices.Clone(r.AgentPlans)
+	for i := range out.AgentPlans {
+		out.AgentPlans[i].Ports = slices.Clone(out.AgentPlans[i].Ports)
+	}
 	out.Calibration = slices.Clone(r.Calibration)
 	out.AgentRuns = nil
 	if r.agents == nil {
@@ -730,9 +810,11 @@ func (r *run) copy() Run {
 		if a == nil || a.runBackend == "" {
 			continue
 		}
-		out.AgentRuns = append(out.AgentRuns, AgentRun{
-			Agent: id, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts),
-		})
+		run := AgentRun{Agent: id, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts)}
+		if i := slices.IndexFunc(r.AgentPlans, func(p AgentPlan) bool { return p.Agent == id }); i >= 0 {
+			run.Role, run.Split = r.AgentPlans[i].Role, r.AgentPlans[i].Split
+		}
+		out.AgentRuns = append(out.AgentRuns, run)
 	}
 	out.Totals = maps.Clone(r.Totals)
 	out.Series = slices.Clone(r.Series)
@@ -996,7 +1078,7 @@ func (o *Orchestrator) drive(r *run) {
 			stopCalibration()
 			o.finish(r, Failed, "every agent failed")
 			return
-		case stop == stopGraceful || active == 0:
+		case stop == stopGraceful || active == 0 || o.onlyServersLeft(r):
 			stopCalibration()
 			o.stopping(r)
 			return
@@ -1024,7 +1106,12 @@ func (o *Orchestrator) startEach(r *run) bool {
 	if o.transition(r, Running) != nil {
 		return false
 	}
-	if err := o.forEach(r, everyAgent, o.startAgent); err != nil {
+	// The servers listen before the first client dials.
+	err = o.forEach(r, func(a *runAgent) bool { return a.serversOnly }, o.startAgent)
+	if err == nil {
+		err = o.forEach(r, func(a *runAgent) bool { return !a.serversOnly }, o.startAgent)
+	}
+	if err != nil {
 		if o.stopState(r) == stopForce {
 			o.abort(r, o.abortReason("stopped while starting"))
 			return false
@@ -1132,6 +1219,23 @@ func (o *Orchestrator) progress(r *run) (stop stopRequest, active, failed int) {
 	return stop, active, failed
 }
 
+// onlyServersLeft reports whether every agent that starts sessions has ended.
+// The agents that only serve listen until a stop command, so the run stops
+// them then.
+func (o *Orchestrator) onlyServersLeft(r *run) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(r.serversOnly) == 0 {
+		return false
+	}
+	for id, a := range r.agents {
+		if a.status == agentActive && !r.serversOnly[id] {
+			return false
+		}
+	}
+	return true
+}
+
 // stopping ramps down the active agents of r, evaluates the criteria, and
 // ends the run. A forced stop during the ramp down aborts the run.
 func (o *Orchestrator) stopping(r *run) {
@@ -1157,11 +1261,15 @@ func (o *Orchestrator) stopping(r *run) {
 		}
 		res = &out
 	} else {
-		active := func(a *runAgent) bool { return a.status == agentActive && a.started }
+		active := func(servers bool) func(*runAgent) bool {
+			return func(a *runAgent) bool { return a.status == agentActive && a.started && a.serversOnly == servers }
+		}
 		rampDown := func(ctx context.Context, a *runAgent) error {
 			return o.stopAgent(ctx, a, r, agentpb.StopMode_STOP_MODE_RAMP_DOWN)
 		}
-		_ = o.forEach(r, active, rampDown)
+		// The clients finish their sessions while the servers still answer.
+		_ = o.forEach(r, active(false), rampDown)
+		_ = o.forEach(r, active(true), rampDown)
 	}
 	if o.stopState(r) == stopForce {
 		o.abort(r, o.abortReason("stopped by request"))

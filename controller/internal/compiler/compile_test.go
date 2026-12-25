@@ -186,6 +186,20 @@ func goldenCases() []goldenCase {
 			config: filepath.Join(contracts, "examples", "tests", "dhcp_clients.yaml"),
 			agents: []Agent{{ID: "local", Cores: 2, Interfaces: []string{"eth1", "eth2"}}},
 		},
+		{
+			name:   "split_two_agents",
+			config: filepath.Join("testdata", "split_two_agents.yaml"),
+			agents: []Agent{{ID: "agent-a", Cores: 2, EngineAPI: "0.2.9"}, {ID: "agent-b", Cores: 2, EngineAPI: "0.2.9"}},
+		},
+		{
+			name:   "split_two_to_one",
+			config: filepath.Join("testdata", "split_two_to_one.yaml"),
+			agents: []Agent{
+				{ID: "agent-a", Cores: 4, Interfaces: []string{"eth3"}},
+				{ID: "agent-b", Cores: 2, Interfaces: []string{"eth3"}},
+				{ID: "agent-c", Cores: 2, Interfaces: []string{"eth1"}},
+			},
+		},
 	}
 }
 
@@ -272,6 +286,18 @@ func checkInvariants(t *testing.T, plans []Plan) {
 		}
 		objective += p.Load.ObjectiveValue
 		for _, s := range p.HostPools {
+			if s.Count == 0 {
+				// The hosts of this pool run on other agents (CON-41), so the
+				// slice covers nothing and no worker has a range in it.
+				for _, w := range p.Workers {
+					for _, r := range w.Hosts {
+						if r.Pool == s.Name {
+							t.Errorf("%s worker %d has a host range in pool %s, whose slice has count 0", p.AgentID, w.WorkerID, s.Name)
+						}
+					}
+				}
+				continue
+			}
 			if s.Offset != covered[s.Name] {
 				t.Errorf("%s: pool %s slice starts at %d, want %d", p.AgentID, s.Name, s.Offset, covered[s.Name])
 			}

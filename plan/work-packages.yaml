@@ -6503,6 +6503,23 @@ work_packages:
       - "check_plans.py passes both examples and the plan of the second agent of #910, and fails count 0 on a client slice and count 0 with a worker range."
       - "Every plan of v1.0.0 stays valid, and the generated code differs in comments only."
 
+  - id: CON-42
+    title: The role of an agent and the sessions that reached the servers
+    phase: 4
+    workstream: CON
+    size: S
+    depends_on: [CON-41]
+    paths: [contracts/, tools/contracts/]
+    summary: >-
+      REST 0.15.0 with three optional response properties: the role of each agent of a run, and the sessions that
+      arrived at the servers and that finished there. The controller decides once what arrived means, and the text
+      report, fps preflight and the web UI read it. Two counters, because a firewall can pass the handshake and drop
+      the data. Vetted under D13 on 2026-12-25.
+    deliverables:
+      - "The properties, contracts/changes/CON-42.md, and the generated code of the controller, the SDK and the web UI."
+    acceptance:
+      - "The check for breaking changes of the REST contract finds none, and validate.py passes."
+
   - id: CTL-62
     title: The compiler puts clients and servers on different agents
     phase: 4
@@ -6526,7 +6543,7 @@ work_packages:
     phase: 4
     workstream: CTL
     size: S
-    depends_on: [CTL-62]
+    depends_on: [CTL-62, CON-42]
     paths: [controller/internal/multiagent/, controller/internal/runs/, controller/internal/report/]
     summary: >-
       Agents without clients start half a lead earlier, and clients stop before servers. The totals of a run count
@@ -6538,6 +6555,22 @@ work_packages:
     acceptance:
       - "With 100 attempts of the client side and 60 of the server side, the total is 100, and the report says 60 of 100."
       - "With none at the servers, the run ends failed by its criterion, with degraded false."
+
+  - id: AGT-41
+    title: Two more rules for the module check
+    phase: 4
+    workstream: AGT
+    size: S
+    depends_on: [AGT-36]
+    paths: [engine/fps-agent/]
+    summary: >-
+      The author of the module guide met two faults that every tool accepts. A run uses the value under vars and never
+      the default of the manifest, so two different values mislead. Single quotes in YAML send a backslash and a
+      letter where CR LF was meant. The check warns about both, and the guide then needs no rule for them.
+    deliverables:
+      - "The rules with a failing and a passing fixture each, and their rows for the table of rules of the guide in the Shared page notes."
+    acceptance:
+      - "First party modules and the template give no finding, or the module is corrected."
 
   - id: AGT-39
     title: The agent runs a plan whose servers are on another agent

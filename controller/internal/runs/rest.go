@@ -251,6 +251,9 @@ func ToAPI(run Run) api.Run {
 	}
 	if run.Totals != nil {
 		out.Summary = summary(run.Totals)
+		if n, ok := CountSessions(run.AgentPlans, run.Series); ok {
+			AddServerSessions(out.Summary, n)
+		}
 	}
 	if v := run.Verdict; v != nil {
 		out.Verdict = &api.RunVerdict{Passed: ptr(v.Passed)}
@@ -281,6 +284,9 @@ func agentRuns(in []AgentRun) []api.AgentRun {
 		o := api.AgentRun{Agent: a.Agent, Backend: api.AgentRunBackend(a.Backend)}
 		if !o.Backend.Valid() {
 			continue
+		}
+		if role := api.AgentRunRole(a.Role); role.Valid() {
+			o.Role = &role
 		}
 		if sb := api.AgentRunSelectedBackend(a.SelectedBackend); sb.Valid() {
 			o.SelectedBackend = &sb

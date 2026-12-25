@@ -53,6 +53,13 @@ type Report struct {
 	// configuration, which are the targets of the realism check. It is nil
 	// when the test declares none or the report has no source for them.
 	Declared *compiler.Declarations
+	// Arrival says how many sessions reached the servers. It is nil unless
+	// clients and servers of the run are on different agents.
+	Arrival *Arrival
+
+	// servers holds the session counts of a run whose plans run servers, for
+	// the summary of the REST report.
+	servers *runs.SessionCounts
 
 	cat *metrics.Catalog
 }
@@ -79,7 +86,9 @@ func (e *Evaluator) Build(run runs.Run, merged map[string]float64) Report {
 		}
 	}
 	totals = e.Derive(totals)
-	return e.report(run, totals, Data{Totals: totals})
+	rep := e.report(run, totals, Data{Totals: totals})
+	rep.countSides(run.Series)
+	return rep
 }
 
 // BuildSeries returns the report of run over the merged series of the
@@ -97,7 +106,16 @@ func (e *Evaluator) BuildSeries(run runs.Run, agg []*metrics.Series) Report {
 	rows := scenarioRows(series)
 	rep.Scenarios = scenarioTable(rows)
 	rep.ScenarioTotals = scenarioTotals(rows)
+	rep.countSides(sessionSeries(series))
 	return rep
+}
+
+// countSides fills the server side counts and the arrival from series.
+func (r *Report) countSides(series []runs.Series) {
+	if n, ok := runs.CountSessions(r.Run.AgentPlans, series); ok {
+		r.servers = &n
+	}
+	r.Arrival = arrival(r.Run, series)
 }
 
 // report evaluates the criteria of run over d and assembles the report with
@@ -132,6 +150,12 @@ func (e *Evaluator) report(run runs.Run, totals map[string]float64, d Data) Repo
 func (r Report) API() api.RunReport {
 	out := api.RunReport{Run: runs.ToAPI(r.Run)}
 	out.Run.Summary = summary(r.Totals)
+	if r.servers != nil {
+		if out.Run.Summary == nil {
+			out.Run.Summary = &api.RunSummary{}
+		}
+		runs.AddServerSessions(out.Run.Summary, *r.servers)
+	}
 	if v, stored := out.Run.Verdict, r.Run.Verdict; v != nil && v.Criteria != nil && stored != nil {
 		cs := *v.Criteria
 		for i, c := range stored.Criteria {
@@ -192,6 +216,19 @@ func (r Report) CSV() ([]byte, error) {
 	text("agents", strings.Join(run.Agents, " "))
 	text("failed_agents", strings.Join(run.FailedAgents, " "))
 	rows = append(rows, r.backendRows()...)
+	if a := r.Arrival; a != nil {
+		for _, p := range run.AgentPlans {
+			text("role."+p.Agent, string(p.Role))
+		}
+		field("arrived_at_servers", fmt.Sprintf("%d of %d sessions", a.Arrived, a.Started))
+		field("finished_at_servers", fmt.Sprintf("%d sessions", a.Finished))
+		if a.Conclusion != "" {
+			text("arrival", a.Conclusion)
+		}
+	}
+	if note := PlannedFallbackNote(run); note != "" {
+		text("backend_note", note)
+	}
 	verdict := "not evaluated"
 	if r.Evaluation != nil {
 		verdict = "fail"
