@@ -12,6 +12,7 @@ Issue #956, branch `wp/CLI-05`.
 - [x] 2. End to end test as root with systemd, and the workflow job
 - [x] 3. CLI wiki page, log entry, pull request, CI
 - [x] 4. Review of #966: links of the service users
+- [ ] 5. Second review of #966: B1, S1 to S5, notes
 
 ## Done and verified
 
@@ -19,11 +20,11 @@ Issue #956, branch `wp/CLI-05`.
 
 ## Remaining
 
-Ready for review. The coordinator may send findings of a second reviewer.
+In progress. The second review of #966: B1 (the copy of the data is the truth while the record is absent or incomplete), S1 to S5, and the small notes. The pull request is not to be merged without them.
 
 ## Next action
 
-Answer the review of #966.
+Fix B1 first, one commit for each finding.
 
 ## Blockers and open questions
 
@@ -51,3 +52,4 @@ cd cli && GOWORK=off go test ./internal/...
 | 2026-12-25 | CLI-05 worker | checkpoint | | e2e test, job, wiki page, log entry |
 | 2026-12-25 | CLI-05 worker | review fix | | root no longer follows links of the service users (coordinator review of #966) |
 | 2026-12-25 | CLI-05 worker | ready for review | | 100% |
+| 2026-12-25 | CLI-05 worker | in progress | | second review of #966 |
