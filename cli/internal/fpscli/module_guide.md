@@ -23,7 +23,7 @@ Run this in the directory of the download, as a user that is not root:
 ./fps module install ./acme_kv --bump
 ```
 
-`check` finds what a run would refuse. `test` runs the clients against the servers in memory, with each integer parameter at its minimum, minimum + 1, default, and maximum. Correct every warning too: `unread-bytes` means that a message is longer than its length says.
+`check` finds what a run would refuse. `test` runs the clients against the servers in memory, with each integer parameter at its minimum, minimum + 1, default, and maximum. Correct every warning too.
 
 ## 2. The files
 
@@ -67,7 +67,7 @@ flows:
 
 Each side runs its actions in order. `expect` with `pattern` reads through the first match, and with `bytes` it reads exactly that many. `last` is what the previous `expect` of this side read. `set` stores it, byte for byte.
 
-A test can set `body_size` because the manifest lists it under `parameters`. A run without that uses the value under `vars` and never the `default` of the manifest, so keep the two equal. There are also the actions `loop`, `delay`, and `branch`, and the functions `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, and `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
+A test can set `body_size` because the manifest lists it under `parameters`. Without a test value, a run uses `vars`, never the manifest's `default`. There are also the actions `loop`, `delay`, and `branch`, and the functions `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, and `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
 
 ## 3. A length that is right for every size
 
@@ -100,7 +100,7 @@ Store each result with `set` before you use it as a count or an argument.
 ## 4. Rules that no tool decides
 
 - **Take every message from the specification, not from memory.** You write both sides, so a pass proves only that they agree.
-- **Write `"\r\n"` in double quotes.** Single quotes send a backslash and a letter.
+- **Write `"\r\n"` in double quotes.**
 - **Use `fill(n)` for bodies only.** It holds spaces, quotes, and LF, but no CR. A body that you read up to LF ends too early, and a key with a space breaks the protocol. Write a key as `key{{ rand_int(1, 999999) }}`.
 - **Store a drawn value before you use it twice.** Each `fill` and `rand_int` draws a new value. `set` comes after `connect` or `accept`.
 - **Read a fixed reply with its whole text**, such as `pattern: "STORED\r\n"`. Another reply then fails. A pattern is literal, so it cannot hold `{{ }}`.

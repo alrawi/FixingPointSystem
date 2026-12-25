@@ -100,7 +100,7 @@ The [release notes](docs/release/v1.0.0.md) describe the same steps with the fil
 | `cli/` | The command line tool `fps` (Go) |
 | `ui/` | The web UI (React and TypeScript) |
 | `sdk/python/` | The Python SDK |
-| `modules/` | One directory for each module, and `modules/_template/` for new ones |
+| `modules/` | One directory for each module. To write one of your own, read [`modules/AGENTS.md`](modules/AGENTS.md), which `fps module guide` prints; it starts from `modules/_template/` |
 | `contracts/` | The REST API, the agent protocol, the schemas, the metric catalog, and examples |
 | `image/` | The virtual machine image and the container images |
 | `realism/`, `capture/` | Realism checks of generated traffic, and the tools that turn captures into scenarios |

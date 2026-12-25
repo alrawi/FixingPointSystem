@@ -374,8 +374,13 @@ func TestModuleReferenceRules(t *testing.T) {
 		want[r.ID] = r.Level
 	}
 	page := readText(t, referencePath)
+	// The table after this one has the findings of `module test`, in the same form.
+	table, _, ok := strings.Cut(page, "\n`fps module test` names what it finds")
+	if !ok {
+		t.Fatal("the end of the table of rules is not where it was")
+	}
 	got := map[string]string{}
-	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\| (error|warning) \\| (.+) \\|$").FindAllStringSubmatch(page, -1) {
+	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\| (error|warning) \\| (.+) \\|$").FindAllStringSubmatch(table, -1) {
 		got[m[1]] = m[2]
 		if !strings.Contains(m[3], "](#") {
 			t.Errorf("the rule %s names no section", m[1])

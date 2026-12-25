@@ -657,3 +657,44 @@ mod properties {
         }
     }
 }
+
+// ---- numbers with white space ---------------------------------------------
+
+/// The rule of `contracts/README.md`, Variables across `after`: a length that
+/// was read up to its line end is a count, and it is sent as it came.
+#[test]
+fn a_length_with_its_line_end_is_a_number_and_keeps_its_bytes() {
+    for text in ["64\r\n", "64\n", "64 ", " 64", "064\r\n"] {
+        let stored = Value::from_rendered(text.as_bytes());
+        let vars = vars_of(&[("size", stored)]);
+        let t = Template::compile("{{ vars.size }}").unwrap();
+        assert_eq!(
+            render_at(&t, &vars, &PinnedClock::new(T0_MS)).unwrap(),
+            text.as_bytes()
+        );
+
+        let filler = Filler::new(1);
+        let mut rng = Pcg64Mcg::new(7);
+        let mut none = NoFunctions;
+        let mut ctx = RenderCtx {
+            vars: &vars,
+            overlay: &Vars::new(),
+            session_id: 1,
+            flow: "f",
+            last: &[],
+            rng: &mut rng,
+            filler: &filler,
+            functions: &mut none,
+            clock: &PinnedClock::new(T0_MS),
+        };
+        assert_eq!(t.render_int(&mut ctx).unwrap(), 64, "{text:?} as a count");
+        assert_eq!(
+            bytes("{{ int_bytes(vars.size, 2) }}", &vars).unwrap(),
+            [0, 64],
+            "{text:?}"
+        );
+    }
+    // Any other text around the number is no number.
+    let vars = vars_of(&[("size", Value::from_rendered(b"64:"))]);
+    assert!(bytes("{{ int_bytes(vars.size, 2) }}", &vars).is_err());
+}

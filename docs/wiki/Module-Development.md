@@ -20,14 +20,17 @@ This page is the reference for a module that lives outside the project. It holds
 | `function-not-run` | error | [Template functions of your own](#template-functions-of-your-own) |
 | `other-side-variable` | warning | [Templates](#templates) |
 | `missing-expected-bytes` | warning | [`expected_bytes`](#expected_bytes-bytes-per-session-of-each-scenario) |
+| `default-not-used` | warning | [The manifest](#the-manifest) |
+| `literal-backslash` | warning | [Lengths and text](#lengths-and-text) |
 
-`fps module test` gives its warnings a kind in the same form.
+`fps module test` names what it finds in the same form.
 
-| Kind | Section |
-|---|---|
-| `expected-bytes` | [`expected_bytes`](#expected_bytes-bytes-per-session-of-each-scenario) |
-| `parameter-bound` | [Check and test](#check-and-test) |
-| `unread-bytes` | [Lengths and text](#lengths-and-text) |
+| Kind | Level | Section |
+|---|---|---|
+| `expected-bytes` | warning | [`expected_bytes`](#expected_bytes-bytes-per-session-of-each-scenario) |
+| `parameter-bound` | warning | [Check and test](#check-and-test) |
+| `late-data` | warning | [Timing and pacing](#timing-and-pacing) |
+| `unread-bytes` | error | [Lengths and text](#lengths-and-text) |
 
 ## What you can do today
 
@@ -125,7 +128,7 @@ Three details need care. The next subsection explains `expected_bytes`.
 
 - **The version line.** The agent reads the top level `version` as YAML (AGT-35), so quotes and a comment on its line are no part of the version.
 - **Parameters name variables.** An entry of `profile.mix[].params` overrides a scenario variable, and the engine refuses a parameter that names no variable of the scenario (`engine/fps-flow/src/program.rs`, `override_vars`). Give every property of `parameters` the name of a `vars` entry. The validator checks a test configuration against the `parameters` schema (`check_test_config`), and it does not check that the names agree. `fps module check` reports a parameter that names no `vars` entry of any scenario. A parameter that names a variable of some scenarios only is correct, and a test sets it only on a mix entry of one of those.
-- **A `default` changes nothing.** A run without a value for a parameter uses the value under `vars`, and nothing reads the `default` of the manifest for a run. Keep the two equal, because no tool compares them (MOD-33).
+- **A `default` changes nothing.** A run without a value for a parameter uses the value under `vars`, and nothing reads the `default` of the manifest for a run. `fps module check` warns with `default-not-used` when no scenario has the default as its value (AGT-41). It says nothing when only one of several scenarios differs, because that is often on purpose, so compare those yourself.
 
 #### `expected_bytes`: bytes per session of each scenario
 
@@ -229,7 +232,7 @@ An action is a mapping with exactly one key.
 | `send` | A template | Renders and writes the bytes |
 | `expect` | One of `pattern`, `bytes`, `min_bytes`, plus `timeout_ms` and, for UDP, `max_datagram` | `pattern` is literal text: placeholders are not rendered in it, so `{{ vars.x }}` waits for those very characters. It consumes through the first match, `bytes` consumes exactly N, `min_bytes` waits for N and consumes everything buffered. `bytes` and `min_bytes` may be templates. The default timeout is 10,000 ms. The consumed bytes become `last`. |
 | `delay` | `ms`, or `dist` with `exponential`, `uniform`, `lognormal`, or `pareto` and their parameters | `lognormal` parameters apply to the natural log of the delay in `unit`, which defaults to seconds |
-| `set` | A mapping from variable names to templates | The variable keeps the rendered bytes. It is an `int`, `float`, or `boolean` only when that value renders back to the same bytes, so `42` binds an integer. `03`, `.4`, `2.`, and `+5` stay text, and bytes that are not UTF-8 stay bytes. Text such as `03` still reads as 3 in a count, in a core function, and in an `int` or `float` parameter that takes the variable. White space around the number does not matter there, so a length that was read with its CR LF is a count (MOD-33). Command line overrides and test parameters read `03` as the integer 3 |
+| `set` | A mapping from variable names to templates | The variable keeps the rendered bytes. It is an `int`, `float`, or `boolean` only when that value renders back to the same bytes, so `42` binds an integer. `03`, `.4`, `2.`, and `+5` stay text, and bytes that are not UTF-8 stay bytes. Text such as `03` still reads as 3 in a count, in a core function, and in an `int` or `float` parameter that takes the variable. White space around the number does not matter in a count and in a core function, so a length that was read with its CR LF is a count (MOD-33). A parameter of a module function gets such text as it is. Command line overrides and test parameters read `03` as the integer 3 |
 | `loop` | `count` (integer or template) and `do` | |
 | `branch` | A list of at least two arms with `p` and `do` | The probabilities must sum to 1 |
 | `spawn` | `flow` | The named flow must declare `spawned: true` |
@@ -430,9 +433,9 @@ What the repository does for first party modules goes further than what it does 
 
 ## Check and test
 
-`fps module check DIR` loads and compiles your module as a run does and reports what would fail, with no controller and no Python. `fps module test DIR` then runs each scenario, client against server, in memory. Run both after every edit, in this order. They call `fps-agent module check` and `fps-agent module test`, which take the same options ([Agent](Agent.md#module-check)). Both exit with 0 for a clean module or warnings, 1 for an error or a failed session, and 2 for a wrong command line, and `--json` gives the findings to a program. The modules of `requires` come from the installed modules, or from `--modules DIR`.
+`fps module check DIR` loads and compiles your module as a run does and reports what would fail, with no controller and no Python. `fps module test DIR` then runs each scenario, client against server, in memory. Run both after every edit, in this order. They call `fps-agent module check` and `fps-agent module test`, which take the same options ([Agent](Agent.md#module-check)). Both exit with 0 for a clean module or warnings, 1 for an error or a failed session, and 2 for a wrong command line. The test runs the check first. It prints its seed, and `--seed N` repeats a run, and `--json` gives the findings to a program. The modules of `requires` come from the installed modules, or from `--modules DIR`.
 
-**What the test runs.** It runs each scenario with its `vars`, and then with each integer parameter alone at `minimum`, `minimum` + 1, `default`, and `maximum`, or at each value of its `enum`. So the bounds of the manifest are the sizes that the test proves. It runs up to 4,096 sessions for each of these sets, so a fault that depends on the random data has a chance to show. A value above 4 MiB is skipped and named. A value that a module function refuses, or that passes the 16 MiB that `expect` with `pattern` buffers, is a `parameter-bound` warning: narrow `minimum` or `maximum`.
+**What the test runs.** It runs each scenario with its `vars`, and then with each integer parameter alone at `minimum`, `minimum` + 1, `default`, and `maximum`, or at each value of its `enum`. So the bounds of the manifest are the sizes that the test proves. Bytes that a side never read are an error, except at a side that looks for a marker in the middle of a line and hangs up. It runs up to 4,096 sessions for each of these sets, so a fault that depends on the random data has a chance to show. A value above 4 MiB is skipped and named. A value that a module function refuses, or that passes the 16 MiB that `expect` with `pattern` buffers, is a `parameter-bound` warning: narrow `minimum` or `maximum`.
 
 **What the test cannot know.** Both sides have one author, so a pass proves that they agree and not that they speak the protocol. The test finds a wrong length only when a side reads by that length, see [Lengths and text](#lengths-and-text). Prove the rest with a capture of a run and a protocol decoder, as the short guide shows. `--transcript DIR` writes the bytes of one session of each scenario with the default parameters.
 
@@ -562,15 +565,15 @@ These are problems that the project has already met while it built modules, with
 
 ### Lengths and text
 
-**A wrong length passes the test and the run.** You see 100 percent passed sessions, and a decoder, or a real peer, reads the messages wrongly. A header said `$65` before 64 bytes, and 3 bytes followed a body, and both passed. The cause is a side that reads the body by its own parameter: it never looks at the length that came. Read the length first, store it with `set`, and give the variable to `expect` with `bytes`, as `length_prefix` of the template does. A length that is wrong by one then fails `fps module test`, or gives an `unread-bytes` warning, which is a fault as well although the exit code is 0 (MOD-33).
+**A wrong length passes the test and the run.** You see 100 percent passed sessions, and a decoder, or a real peer, reads the messages wrongly. A header said `$65` before 64 bytes, and 3 bytes followed a body, and both passed. The cause is a side that reads the body by its own parameter: it never looks at the length that came. Read the length first, store it with `set`, and give the variable to `expect` with `bytes`, as `length_prefix` of the template does. A length that is wrong by one then fails `fps module test`, with `unread-bytes` when it is too small (MOD-33).
 
-**A pattern hides a body that is too long.** You see a pass, although bytes stand between the body and its line end. `pattern` skips everything before its match. Read the bytes after a body of known length with `bytes`, such as `bytes: 2` for a CR LF (MOD-33).
+**A pattern takes what precedes it.** You see a pass, although a reply is longer than its header says and bytes stand between the body and its line end. `pattern` consumes everything up to its match, surplus bytes too. Read a body with `bytes`, and the line end after it as well, such as `bytes: 2` for a CR LF, and check the capture with a decoder (AGT-36, MOD-33).
 
 **A length that is no plain number in the text.** You want to read a binary length, or one that ends with a character other than white space, such as `12:`, or to write one that counts a header as well as the body. The core functions cannot do it, and a constant is right for one size only. Call the functions of `ftp` and `smb2` in the table of [Templates](#templates), so the length still follows the message at every size and the other side still reads by it (MOD-33).
 
-**A line end that comes twice.** You see an `unread-bytes` warning that starts with `\r\n`. A variable that was read up to the line end holds the line end, and a `send` writes it again. Leave the `\r\n` out after such a variable (MOD-33).
+**A line end that comes twice.** You see an `unread-bytes` error that starts with `\r\n`. A variable that was read up to the line end holds the line end, and a `send` writes it again. Leave the `\r\n` out after such a variable (MOD-33).
 
-**Single quotes send a backslash.** You see a protocol error in the decoder and a pass in the test. YAML reads `\r\n` as CR LF only in double quotes. In single quotes it is four characters, and both sides agree on them (MOD-33).
+**Single quotes send a backslash.** You see a protocol error in the decoder and a pass in the test. YAML reads `\r\n` as CR LF only in double quotes. In single quotes it is four characters, and both sides agree on them. `fps module check` warns with `literal-backslash` (AGT-41, MOD-33).
 
 **`fill` is not a word.** You see a key or a name that the decoder cuts in two, in some sessions only. `fill(n)` draws spaces, quotes, and LF. Use it for a body, and use `key{{ rand_int(100000, 999999) }}` for a word: it always has the same length, so the length can stand in the message as a constant. Store it with `set` before you send it twice, because each call draws a new value (MOD-33).
 
@@ -580,11 +583,13 @@ These are problems that the project has already met while it built modules, with
 
 **A stored number is text when it is not written as the engine writes it (ENG-32).** You see a module function fail with `argument 'value' of 'next' ...`, or a text comparison that gets `007` where it got `7` before. `set` keeps the bytes that it rendered. Declare a parameter that needs a number as `int` or `float`, which reads such text, and do not declare it `any` when the function expects an integer.
 
+**A parameter at its bound (AGT-36).** You see `parameter-bound` in `fps module test`, or a failure for one value only. The `minimum` or `maximum` of the manifest allows a value that the scenario or a function cannot take, such as more fetches than messages. Narrow the bound, or make the scenario handle it.
+
 ### Upload and load
 
 **An edited module under the same version.** You see an upload that is refused with 409, or a run that fails because the digest differs from the plan. A version never changes, and the agent needs the files of the upload. Run `fps module install DIR --bump` (CLI-06).
 
-**The default of a parameter has no effect.** You change `default` in the manifest, and the run sends the old size. A run uses the value under `vars` when the test sets none. Change both (MOD-33).
+**The default of a parameter has no effect.** You change `default` in the manifest, and the run sends the old size. A run uses the value under `vars` when the test sets none. Change both. `fps module check` warns with `default-not-used` when no scenario has the default (AGT-41, MOD-33).
 
 ### Listeners, ports, and spawned flows
 
@@ -609,6 +614,8 @@ These are problems that the project has already met while it built modules, with
 **A test fails with `EADDRNOTAVAIL` on a fixed local port.** A test that needs exact local ports in an `IP_LOCAL_PORT_RANGE` must pick a free block inside `ip_local_port_range` at run time and retry with a new block on `EADDRNOTAVAIL`. A fixed block can be taken by any other socket, and the kernel ignores a range outside `ip_local_port_range` (bug 669).
 
 ### Timing and pacing
+
+**A delay can pass a timeout (AGT-36).** You see `late-data` in `fps module test`, or a rare `expect_timeout` in a run. A `lognormal` delay has a long tail. Give the `timeout_ms` of the other side room for it.
 
 **Sleeps drift.** A plain `delay` of the packet time after every packet drifts, because every sleep wakes late and the delays add up: the harness showed 21.5 ms for a 20 ms packet time. Keep an absolute due time per flow side, so that a late wake shortens the next sleep, as `sip_rtp.pace` does (MOD-14).
 
@@ -654,7 +661,7 @@ These are problems that the project has already met while it built modules, with
 
 **A wrong length is no error for tshark.** You see no malformed frame and no expert item, although the length in a header is wrong: a decoder that expects more data waits for it and says nothing. Print the length field of every message and compare it with the size that the test set, as the short guide does. Then break a length on purpose, and look whether your check shows it (MOD-33).
 
-**A capture of the agent cuts a large session.** You see requests without replies in the file of `startCapture`, for sessions with large bodies only, while `dropped` is 0. The agent keeps the first 1 MiB of each session (`engine/fps-capture`, `max_session_bytes`) and the answer of the API does not say that it cut one. Use a smaller size, or capture the interface with tcpdump as root (MOD-33).
+**A capture of the agent cuts a large session.** You see requests without replies in the file of `startCapture`, for sessions with large bodies only, while `dropped` is 0. The agent keeps the first 1 MiB of each session (`engine/fps-capture`, `max_session_bytes`), and the answer of the API does not say that it cut one (bug #986). Use a smaller size, or capture the interface with tcpdump as root (MOD-33).
 
 **Sessions still open at the capture stop count as dropped.** Quiesce a run before you stop its capture (AGT-18, ENG-27).
 
@@ -718,8 +725,9 @@ The table in [What you can do today](#what-you-can-do-today) names what does not
 1. **No signed upload in the SDK, and no tool for a registry index.** `install_module` of the Python SDK cannot send the signature headers (`sdk/python/fixingpoint/_generated.py`), and no tooling builds or signs an index (`docs/wiki/Controller.md`).
 2. **Decision D10 still has the status Proposed** (`docs/decisions/0010-native-extensions.md`).
 3. **Declared and not enforced.** `engine_api` is read by nothing that compares it with an engine version, `assets` and `fixtures[].expect` are never read beyond the existence of a file, and `provides` and the version of `requires` document only (`controller/internal/registry/manifest.go`, `tools/contracts/validate.py`). The module types `tunnel`, `strike`, `evasion`, and `fuzzer` are reserved in the schema text and no reader rejects them.
-4. **No realism job for third party modules.** The job selects modules that have a native crate and a recording script, and the harness records only the traffic of first party peers (`realism/modules.py`).
-5. **No arithmetic among the core functions.** A sum, the length of a text, and the number in binary bytes come from first party modules, see [Templates](#templates). No function reads a little endian number.
+4. **No check of a flow with `transport` and a server side.** The profile names of the client and of the server do not overlap, so such a flow does not pass `fps module check`, and `fps module test` cannot run it (AGT-36). Use `tls_upgrade` on each side.
+5. **No realism job for third party modules.** The job selects modules that have a native crate and a recording script, and the harness records only the traffic of first party peers (`realism/modules.py`).
+6. **No arithmetic among the core functions.** A sum, the length of a text, and the number in binary bytes come from first party modules, see [Templates](#templates). No function reads a little endian number.
 
 ## Sources
 
