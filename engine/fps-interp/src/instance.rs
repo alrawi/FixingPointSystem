@@ -33,6 +33,7 @@ use fps_flow::Clock;
 use fps_flow::{Scenario, TemplateFn, Vars};
 use tokio::sync::watch;
 
+use crate::detail::{DetailBudget, FailureDetail};
 use crate::failure::{Failure, FailureKind, Reason};
 use crate::open::{DatagramOpener, Opener};
 use crate::rng::{session_rng, Side};
@@ -197,6 +198,10 @@ pub struct SideRecord {
     pub stats: SideStats,
     /// The catalog reason when the side failed.
     pub failed: Option<Reason>,
+    /// Where the side failed and what it saw, when the instance has a
+    /// [`DetailBudget`] with one left. Boxed, so that the record of a side
+    /// that passed grows by one pointer.
+    pub detail: Option<Box<FailureDetail>>,
 }
 
 /// The failure that failed a scenario instance.
@@ -241,6 +246,7 @@ pub struct ScenarioInstance<'s> {
     error: Option<InstanceError>,
     aborting: bool,
     clock: Option<Arc<dyn Clock>>,
+    budget: Option<Arc<DetailBudget>>,
 }
 
 /// What a finished side task returns.
@@ -251,6 +257,7 @@ struct SideDone {
     result: Result<(), Failure>,
     stats: SideStats,
     overlay: Vars,
+    detail: Option<Box<FailureDetail>>,
 }
 
 type SideTask<'a> = Pin<Box<dyn Future<Output = SideDone> + 'a>>;
@@ -267,6 +274,7 @@ struct SideJob<'a> {
     functions: Box<dyn TemplateFn>,
     upgrader: Option<Box<dyn TlsUpgrader>>,
     clock: Option<Arc<dyn Clock>>,
+    budget: Option<Arc<DetailBudget>>,
     config: InstanceConfig,
     queue: SpawnQueue,
     abort: watch::Receiver<bool>,
@@ -286,8 +294,15 @@ impl SideJob<'_> {
         }
     }
 
-    fn done(&self, result: Result<(), Failure>, stats: SideStats, overlay: Vars) -> SideDone {
+    fn done(
+        &self,
+        result: Result<(), Failure>,
+        stats: SideStats,
+        overlay: Vars,
+        detail: Option<Box<FailureDetail>>,
+    ) -> SideDone {
         SideDone {
+            detail,
             flow: self.flow_index,
             side: self.side,
             session_id: self.session_id,
@@ -311,19 +326,27 @@ async fn run_stream<O: Opener>(mut job: SideJob<'_>, mut opener: O) -> SideDone 
     );
     let upgrader = job.upgrader.take();
     let stop = aborted(job.abort.clone());
-    let (result, stats, overlay) = {
+    let (result, stats, overlay, detail) = {
         let mut session = Session::new(job.ctx(functions.as_mut()));
         session.set_spawn_queue(job.queue.clone());
         if let Some(clock) = job.clock.as_deref() {
             session.set_clock(clock);
         }
+        if let Some(budget) = job.budget.as_deref() {
+            session.set_detail_budget(budget);
+        }
         if let Some(upgrader) = upgrader.as_deref() {
             session.set_tls_upgrader(upgrader);
         }
         let result = session.run_program(&mut opener, job.program, stop).await;
-        (result, session.stats(), session.overlay().clone())
+        (
+            result,
+            session.stats(),
+            session.overlay().clone(),
+            session.take_detail(),
+        )
     };
-    job.done(result, stats, overlay)
+    job.done(result, stats, overlay, detail)
 }
 
 async fn run_datagram<O: DatagramOpener>(mut job: SideJob<'_>, mut opener: O) -> SideDone {
@@ -332,18 +355,26 @@ async fn run_datagram<O: DatagramOpener>(mut job: SideJob<'_>, mut opener: O) ->
         Box::new(fps_flow::function::NoFunctions),
     );
     let stop = aborted(job.abort.clone());
-    let (result, stats, overlay) = {
+    let (result, stats, overlay, detail) = {
         let mut session = Session::new(job.ctx(functions.as_mut()));
         session.set_spawn_queue(job.queue.clone());
         if let Some(clock) = job.clock.as_deref() {
             session.set_clock(clock);
         }
+        if let Some(budget) = job.budget.as_deref() {
+            session.set_detail_budget(budget);
+        }
         let result = session
             .run_datagram_program(&mut opener, job.program, stop)
             .await;
-        (result, session.stats(), session.overlay().clone())
+        (
+            result,
+            session.stats(),
+            session.overlay().clone(),
+            session.take_detail(),
+        )
     };
-    job.done(result, stats, overlay)
+    job.done(result, stats, overlay, detail)
 }
 
 impl<'s> ScenarioInstance<'s> {
@@ -372,7 +403,14 @@ impl<'s> ScenarioInstance<'s> {
             error: None,
             aborting: false,
             clock: None,
+            budget: None,
         }
+    }
+
+    /// Lets the failed sides of the instance fill [`SideRecord::detail`] while
+    /// `budget` has one left. The instances of one worker share its budget.
+    pub fn set_detail_budget(&mut self, budget: Arc<DetailBudget>) {
+        self.budget = Some(budget);
     }
 
     /// Makes `now()` in every side of the instance read `clock` instead of
@@ -476,10 +514,13 @@ impl<'s> ScenarioInstance<'s> {
     }
 
     fn reset(&mut self) {
-        // The clock is a setting of the instance and survives a rerun.
+        // The clock and the budget are settings of the instance and survive a
+        // rerun.
         let clock = self.clock.take();
+        let budget = self.budget.take();
         let mut fresh = ScenarioInstance::new(self.scenario, self.config);
         fresh.clock = clock;
+        fresh.budget = budget;
         *self = fresh;
     }
 
@@ -582,6 +623,7 @@ impl<'s> ScenarioInstance<'s> {
                 L4::Udp => None,
             },
             clock: self.clock.clone(),
+            budget: self.budget.clone(),
             config: self.config,
             queue: starter.queue.clone(),
             abort: starter.abort.clone(),
@@ -655,6 +697,7 @@ impl<'s> ScenarioInstance<'s> {
             session_id: done.session_id,
             stats: done.stats,
             failed: done.result.as_ref().err().map(|f| f.reason),
+            detail: done.detail,
         });
         match done.result {
             Ok(()) => {
@@ -722,6 +765,14 @@ mod tests {
     #[test]
     fn instance_error_stays_small() {
         assert!(std::mem::size_of::<InstanceError>() <= 128);
+    }
+
+    /// The detail of ENG-33 is boxed, so a record grows by one pointer.
+    #[test]
+    fn side_record_grows_by_one_pointer() {
+        let pointer = std::mem::size_of::<usize>();
+        assert_eq!(std::mem::size_of::<Option<Box<FailureDetail>>>(), pointer);
+        assert!(std::mem::size_of::<SideRecord>() <= 72);
     }
 
     #[test]
