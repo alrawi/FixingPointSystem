@@ -15,4 +15,5 @@
 
 ## Left
 
+- Done since: `README.txt` in the bundle names `fps setup` and `fps module guide`.
 - `docs/release/v1.1.0.md`, the first screen of README with the install from the bundle, and the build from source in CONTRIBUTING.md.
