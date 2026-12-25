@@ -93,6 +93,9 @@ pub enum TlsRole {
 /// A compiled `tls_upgrade` action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TlsUpgrade {
+    /// True for the upgrade that the loader inserts for the flow keyword
+    /// `transport`. The author wrote no action for it, so it takes no index.
+    pub from_transport: bool,
     /// The name of the TLS profile of the run, which the engine resolves.
     pub profile: String,
     /// The role in the handshake, or `None` for the role that matches the
@@ -776,6 +779,7 @@ fn tls_upgrade(body: &Yaml) -> Result<TlsUpgrade, LoadError> {
         profile,
         role,
         server_name: text("server_name")?,
+        from_transport: false,
     })
 }
 
@@ -858,6 +862,7 @@ impl Compiler {
             // The flow keyword `transport` is sugar for a tls_upgrade right
             // after the opener. The server name is for the client handshake.
             let mut upgrade = upgrade.clone();
+            upgrade.from_transport = true;
             if side == Side::Server {
                 upgrade.server_name = None;
             }
@@ -1102,6 +1107,7 @@ flows:
                 profile: "strict".into(),
                 role: None,
                 server_name: Some("mail.example.test".into()),
+                from_transport: false,
             })
         );
         assert!(matches!(&ops[1], Op::UpgradeTls(u) if u.role == Some(TlsRole::Server)));
@@ -1143,6 +1149,7 @@ flows:
                 profile: "strict".into(),
                 role: None,
                 server_name: Some("www.example.test".into()),
+                from_transport: true,
             })
         );
         assert_eq!(
@@ -1151,6 +1158,7 @@ flows:
                 profile: "strict".into(),
                 role: None,
                 server_name: None,
+                from_transport: true,
             })
         );
         // The jump targets of the body account for the extra leading op.
