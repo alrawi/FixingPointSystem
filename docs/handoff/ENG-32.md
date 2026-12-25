@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #951 (with #950) |
 | Branch | `wp/ENG-32` |
-| Pull request | none yet |
-| Status | in progress |
-| Progress | 90% (3 of 4 plan steps and most of step 4) |
+| Pull request | #964 |
+| Status | ready for review |
+| Progress | 100% (4 of 4 plan steps) |
 | Current holder | claude-e32a9c, lease on #950 (#951 is in backlog until CON-38 merges, so the tool refuses its claim) |
-| Last verified commit | the commit that adds this line |
+| Last verified commit | 1350a2e, all CI checks green |
 
 ## Goal
 
@@ -19,11 +19,11 @@ A `set` result becomes a number or boolean only when it renders back to the same
 - [x] 1. `Value::Bytes`, the canonical rule, text to number binding for typed module arguments
 - [x] 2. Property test, allocation test, argument tests
 - [x] 3. Contract sentences, schema description, contracts/changes/CON-38.md
-- [ ] 4. Module tests, log entry, pull request, CI
+- [x] 4. Module tests, log entry, pull request, CI
 
 ## Next action
 
-Open the pull request and wait for CI.
+Coordinator review of #964.
 
 ## Done and verified
 
@@ -43,3 +43,4 @@ Open the pull request and wait for CI.
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-25 | claude-e32a9c | start | - | claimed #950 |
+| 2026-12-25 | claude-e32a9c | finish | 1350a2e | PR #964, CI green |
