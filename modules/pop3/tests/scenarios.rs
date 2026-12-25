@@ -373,6 +373,8 @@ async fn check(name: &str, s: &Scenario, session_id: u64) -> Vec<usize> {
     let (greeting, resps) = parse_server(&r.s2c, &cmds);
     let messages = var(s, "messages");
     let fetches = s.vars.get("fetches").and_then(Value::as_i64).unwrap_or(0) as usize;
+    // A client downloads no more messages than the maildrop holds.
+    let fetches = fetches.min(messages);
 
     // The greeting carries the timestamp banner of RFC 1939.
     let banner = greeting
@@ -682,6 +684,20 @@ async fn a_one_message_maildrop_still_runs() {
     let one = [("messages", Value::Int(1)), ("fetches", Value::Int(1))];
     for (name, s) in scenarios_with(&one) {
         check(&name, &s, 3).await;
+    }
+}
+
+/// `fetches` above `messages` downloads every message once (bug #992).
+#[tokio::test(start_paused = true)]
+async fn fetches_above_the_maildrop_downloads_what_is_there() {
+    for (messages, fetches) in [(1, 3), (2, 1000)] {
+        let few = [
+            ("messages", Value::Int(messages)),
+            ("fetches", Value::Int(fetches)),
+        ];
+        for (name, s) in scenarios_with(&few) {
+            check(&name, &s, 4).await;
+        }
     }
 }
 

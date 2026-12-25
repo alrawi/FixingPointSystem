@@ -136,6 +136,15 @@ pub const NEXT: FunctionSpec = FunctionSpec {
     ],
 };
 
+/// `pop3.fetch_count`, the number of messages that a client downloads.
+pub const FETCH_COUNT: FunctionSpec = FunctionSpec {
+    name: "fetch_count",
+    params: &[
+        req("fetches", ValueType::Int),
+        req("messages", ValueType::Int),
+    ],
+};
+
 /// `pop3.banner`, the timestamp banner of the server greeting.
 pub const BANNER: FunctionSpec = FunctionSpec {
     name: "banner",
@@ -221,6 +230,7 @@ pub const FUNCTIONS: &[FunctionSpec] = &[
     ADDRESS,
     MESSAGE,
     NEXT,
+    FETCH_COUNT,
     BANNER,
     APOP_DIGEST,
     DOT_STUFF,

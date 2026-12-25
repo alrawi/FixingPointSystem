@@ -17,7 +17,7 @@ parameters:
     server_port: { type: integer, minimum: 1, maximum: 65535, default: 110, description: TCP port of the server side. }
     server_name: { type: string, minLength: 1, default: pop3.example.test, description: Host name that the server gives in the timestamp banner of its greeting. }
     messages: { type: integer, minimum: 1, maximum: 1000, default: 6, description: Messages in the maildrop, which STAT and LIST report and the client walks through. }
-    fetches: { type: integer, minimum: 1, maximum: 1000, default: 3, description: Messages that the retrieve_all and fetch_delete scenarios download, and that top_preview previews. It must not exceed messages. }
+    fetches: { type: integer, minimum: 1, maximum: 1000, default: 3, description: Messages that the retrieve_all and fetch_delete scenarios download, and that top_preview previews. A value above messages takes every message once. }
     preview_lines: { type: integer, minimum: 0, maximum: 1000, default: 10, description: Lines of the body that the TOP command of the top_preview scenario asks for. }
     body_size: { type: integer, minimum: 0, maximum: 1048576, default: 1800, description: Size of the text part of a message in bytes. }
     attachment_min: { type: integer, minimum: 1, maximum: 16777216, default: 24000, description: Smallest attachment in bytes. Each message draws its attachment size between attachment_min and attachment_max. }
@@ -51,6 +51,11 @@ functions:
     params:
       - { name: value, type: any }
       - { name: step, type: int, default: 1 }
+  - name: fetch_count
+    summary: The number of messages that a client downloads, which is fetches, or messages when the maildrop holds fewer.
+    params:
+      - { name: fetches, type: int }
+      - { name: messages, type: int }
   - name: banner
     summary: Timestamp banner of the form <pid.clock@host> that the server puts in its greeting, as RFC 1939 section 7 defines it. A seed of zero or more fixes the value, and -1 draws from the session generator.
     params:

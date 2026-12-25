@@ -131,6 +131,11 @@ impl TemplateFn for Pop3 {
                 let a = args::bind(&catalog::NEXT, &call.args)?;
                 push(out, &reply::next(&a.any_text("value")?, a.int("step")?)?);
             }
+            "fetch_count" => {
+                let a = args::bind(&catalog::FETCH_COUNT, &call.args)?;
+                let count = a.int("fetches")?.min(a.int("messages")?).max(0);
+                push(out, &count.to_string());
+            }
             "banner" => {
                 let a = args::bind(&catalog::BANNER, &call.args)?;
                 let host = a.text("host")?;

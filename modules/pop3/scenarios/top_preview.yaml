@@ -28,7 +28,7 @@ flows:
       - send: "LIST\r\n"
       - expect: { pattern: "\r\n.\r\n", timeout_ms: 5000 }
       - loop:
-          count: "{{ vars.fetches }}"
+          count: "{{ pop3.fetch_count(vars.fetches, vars.messages) }}"
           do:
             - set: { n: "{{ pop3.next(vars.n) }}" }
             - send: "TOP {{ vars.n }} {{ vars.preview_lines }}\r\n"
@@ -54,7 +54,7 @@ flows:
       - expect: { pattern: "\r\n", timeout_ms: 5000 }
       - send: "{{ pop3.list_reply(last, vars.messages, vars.box) }}"
       - loop:
-          count: "{{ vars.fetches }}"
+          count: "{{ pop3.fetch_count(vars.fetches, vars.messages) }}"
           do:
             - expect: { pattern: "\r\n", timeout_ms: 30000 }
             - set: { sid: "{{ rand_int(1, 2000000000) }}" }
