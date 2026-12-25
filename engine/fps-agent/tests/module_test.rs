@@ -408,12 +408,6 @@ fn a_wrong_command_line_exits_with_two() {
 /// The full run of the command takes a release build, so this one is smaller:
 /// 32 sessions with the defaults, one for each other value, and at most 1 MiB
 /// in a session of another value.
-/// The first party modules with a parameter value of their manifest that
-/// fails: ldap with a `size_limit` of 1, pop3 with fewer messages than fetches, ntp with a poll interval above
-/// its timeouts, and sip_rtp with `rtp_port_min` 65535, which overflows in
-/// `sip_rtp.port` (a panic in a debug build).
-const KNOWN: [&str; 4] = ["ldap", "ntp", "pop3", "sip_rtp"];
-
 #[test]
 fn the_first_party_modules_pass_or_say_what_they_skip() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
@@ -443,20 +437,12 @@ fn the_first_party_modules_pass_or_say_what_they_skip() {
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         let json = report.json();
         assert_eq!(json["errors"], serde_json::json!([]), "{name}");
-        for failure in json["failures"].as_array().expect("failures") {
-            // Faults of these trees at a parameter value other than the
-            // default, which this package does not change.
-            assert!(
-                KNOWN.contains(&name.as_str()) && failure["parameters"] != "defaults"
-                    // One of the 32 sessions of ldap is more than 1 percent.
-                    || name == "ldap"
-                        && failure["hint"]
-                            .as_str()
-                            .is_some_and(|h| h.contains("after the timeout")),
-                "{name}:\n{}",
-                report.text()
-            );
-        }
+        assert_eq!(
+            json["failures"],
+            serde_json::json!([]),
+            "{name}:\n{}",
+            report.text()
+        );
         for warning in json["warnings"].as_array().expect("warnings") {
             let kind = warning["kind"].as_str().expect("kind");
             assert!(
