@@ -558,6 +558,14 @@ func TestSetupRefusals(t *testing.T) {
 	}
 }
 
+func TestSetupWarnsAboutAnOpenBinDirectory(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	if err := os.Chmod(filepath.Join(f.root, "usr/local/bin"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, f.must(b, "1.1.0", "setup"), "warning: every user", "chmod o-w /usr/local/bin")
+}
+
 func TestUninstallFollowsNoLink(t *testing.T) {
 	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
 	f.must(b, "1.1.0", "setup")

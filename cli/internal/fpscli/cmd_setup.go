@@ -380,6 +380,12 @@ func (s *installer) preflight(ctx context.Context) error {
 			return fmt.Errorf("%s is a link or a file; setup needs a directory there", a.at(d))
 		}
 	}
+	// Not a reason to refuse, as some systems are set up so, but the
+	// administrator should know who can replace the command that sudo runs.
+	bin := filepath.Dir(linkPath)
+	if fi, err := os.Stat(a.at(bin)); err == nil && fi.Mode().Perm()&0o002 != 0 {
+		a.eprintf("fps: warning: every user of this computer can write to %s, so any of them can replace the command fps that you run with sudo; take that away with: sudo chmod o-w %s\n", bin, bin)
+	}
 	if s.old != nil {
 		return nil
 	}
