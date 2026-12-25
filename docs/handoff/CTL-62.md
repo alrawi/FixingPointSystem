@@ -6,7 +6,7 @@
 | Branch | `wp/CTL-62` |
 | Pull request | none yet |
 | Status | in progress |
-| Progress | 0% (0 of 3 plan steps) |
+| Progress | 66% (2 of 3 plan steps) |
 | Current holder | claude-606407, lease until 2026-12-25T09:07:54Z |
 | Last verified commit | 0f06eee8 |
 
@@ -16,21 +16,21 @@ A test whose client port and server port run on different agents compiles to pla
 
 ## Plan
 
-- [ ] 1. Failing tests for each case and refusal
-- [ ] 2. Implementation, golden files, checker
+- [x] 1. Failing tests for each case and refusal
+- [x] 2. Implementation, golden files, checker
 - [ ] 3. Controller.md, log entry, pull request
 
 ## Done and verified
 
-Nothing yet.
+Tests in `twoagents_test.go`, seen to fail, then `twoagents.go` and the goldens. `GOPROXY=off go test ./internal/compiler/` passes, `golangci-lint run ./internal/compiler/...` reports 0 issues, `check_plans.py` passes the 18 golden plans.
 
 ## Remaining
 
-All steps.
+CI and the pull request.
 
 ## Next action
 
-Write the tests in `controller/internal/compiler/twoagents_test.go`.
+Open the pull request and wait for CI.
 
 ## Blockers and open questions
 

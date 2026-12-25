@@ -8,8 +8,9 @@
 // The compiler normalizes the mix by sessions, splits every host pool across
 // the workers of the agents that run its port in proportion to their cores,
 // splits every rate across the workers that own hosts of the client pool of
-// its mix entry, and derives the load phase fractions. Byte based mix
-// correction arrives in CTL-12.
+// its mix entry, and derives the load phase fractions. When the client port and
+// the server port of an entry run on different agents, the client agents get the
+// server pool as a slice of count 0. Byte based mix correction arrives in CTL-12.
 package compiler
 
 import (
@@ -25,7 +26,6 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,7 +49,7 @@ var (
 	ErrAmbiguousScenario = errors.New("ambiguous scenario")
 	// ErrPoolTooSmall reports a host pool that cannot give every agent at least one host.
 	ErrPoolTooSmall = errors.New("host pool too small for the agents")
-	// ErrAgentTooOld reports an agent whose engine_api cannot apply a part of the plan. A criterion with labels needs engine_api 0.2.3 or later, because an older agent skips the labels and would count every series of the metric.
+	// ErrAgentTooOld reports an agent whose engine_api cannot apply a part of the plan. A criterion with labels needs engine_api 0.2.3 or later, because an older agent skips the labels and would count every series of the metric. Clients and servers on different agents need SplitEngineAPI.
 	ErrAgentTooOld = errors.New("agent engine api is too old for the plan")
 	// ErrNoByteEstimate reports a scenario that has no bytes per session estimate where the test needs one: a throughput objective, or the profile basis bytes.
 	ErrNoByteEstimate = errors.New("no bytes per session estimate")
@@ -63,6 +63,11 @@ type Agent struct {
 	Cores uint32
 	// Backend is kernel, af_xdp, or dpdk. Empty means kernel.
 	Backend string
+	// BackendForced says that the operator forced Backend. A test with the
+	// clients and the servers on different agents refuses an agent that is
+	// forced to af_xdp. No version of the agent protocol up to 0.2.9 reports
+	// it, so it is false for every registered agent.
+	BackendForced bool
 	// Interfaces lists the traffic interfaces of the agent. When it is not
 	// empty, a port that spreads across agents skips the agent unless the
 	// port interface appears in it, and a port pinned to the agent needs it.
@@ -256,7 +261,8 @@ func compile(req Request) ([]Plan, error) {
 			hasRate[workers[g].agent][i] = true
 		}
 	}
-	if err := checkServerArms(cfg, c.mix, agents, hasRate, onAgent); err != nil {
+	remote, err := placeSides(cfg, c.mix, agents, onAgent)
+	if err != nil {
 		return nil, err
 	}
 	plans := make([]Plan, len(agents))
@@ -304,11 +310,17 @@ func compile(req Request) ([]Plan, error) {
 			p.Mix = append(p.Mix, e)
 		}
 		for i, pool := range c.pools {
-			if !onAgent[i][a] {
+			s := pool
+			switch {
+			case onAgent[i][a]:
+				s.Offset, s.Count = slices[i][a].offset, slices[i][a].count
+			case remote[i][a] != "":
+				// The hosts run on other agents, so the slice keeps offset
+				// and count 0 and names the port that reaches them.
+				s.Port = remote[i][a]
+			default:
 				continue
 			}
-			s := pool
-			s.Offset, s.Count = slices[i][a].offset, slices[i][a].count
 			p.HostPools = append(p.HostPools, s)
 		}
 		for g, w := range workers {
@@ -346,37 +358,6 @@ func runsServers(cfg Config, e MixEntry, a int, onAgent [][]bool) bool {
 		}
 	}
 	return true
-}
-
-// checkServerArms refuses an app_sim test in which an agent has client rates
-// for a mix entry and no slice of its server pool. The clients take the server
-// addresses from that slice, so the agent would refuse the plan (bug #904).
-func checkServerArms(cfg Config, mix []MixEntry, agents []Agent, hasRate, onAgent [][]bool) error {
-	if cfg.Topology != "app_sim" {
-		return nil
-	}
-	for i, e := range mix {
-		name := e.ServerPool
-		if name == "" {
-			name = defaultPool(cfg.Network.HostPools, "server")
-		}
-		for a, ag := range agents {
-			if !hasRate[a][i] || holdsPool(cfg, name, a, onAgent) {
-				continue
-			}
-			for _, hp := range cfg.Network.HostPools {
-				if hp.Name != name {
-					continue
-				}
-				n := slices.IndexFunc(cfg.Network.Ports, func(p Port) bool { return p.Name == hp.Port })
-				return invalid(fmt.Sprintf("network.ports[%d]", n),
-					"port %s does not run on agent %s, which starts clients of mix entry %s and so needs a slice of server pool %s on that port; "+
-						"put the port on every agent that runs the client port",
-					hp.Port, ag.ID, e.ID, name)
-			}
-		}
-	}
-	return nil
 }
 
 // holdsPool reports whether agent a holds a slice of the named host pool. An
