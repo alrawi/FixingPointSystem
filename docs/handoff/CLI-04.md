@@ -4,11 +4,11 @@
 |---|---|
 | Issue | #955 |
 | Branch | `wp/CLI-04` |
-| Pull request | none yet |
-| Status | in progress |
-| Progress | 90% (3 of 3 plan steps, CI open) |
+| Pull request | #962 |
+| Status | ready for review |
+| Progress | 100% (3 of 3 plan steps) |
 | Current holder | claude-5437c9, lease until 2026-12-25T06:46:28Z |
-| Last verified commit | none |
+| Last verified commit | 2ea1151c |
 
 ## Goal
 
@@ -26,7 +26,7 @@ A user unpacks one bundle directory and runs `./fps up`, `./fps demo`, `./fps do
 
 ## Next action
 
-Open the pull request and wait for CI.
+Review of #962. The coordinator adds the agent to `cli-go.yml`.
 
 ## Pitfalls
 
