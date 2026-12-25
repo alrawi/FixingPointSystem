@@ -167,6 +167,8 @@ pub struct Report {
     notes: Vec<String>,
     /// Scenario files that loaded and compiled.
     compiled: usize,
+    /// The module directory as the caller named it.
+    dir: PathBuf,
 }
 
 impl Report {
@@ -193,6 +195,18 @@ impl Report {
         });
         let last = self.findings.len() - 1;
         &mut self.findings[last]
+    }
+
+    /// True when a finding is a warning.
+    pub fn warned(&self) -> bool {
+        self.count(Level::Warning) > 0
+    }
+
+    /// The findings and notes as `text` prints them, without the last line.
+    pub fn findings_text(&self) -> String {
+        let text = self.text();
+        let body = text.trim_end().rsplit_once('\n').map_or("", |(a, _)| a);
+        body.to_owned()
     }
 
     /// The report for people. The last line counts the errors and warnings.
@@ -234,6 +248,9 @@ impl Report {
                 plural("scenario", self.compiled),
                 RULES.len()
             );
+        }
+        if errors == 0 {
+            let _ = write!(out, ". Next: fps-agent module test {}", self.dir.display());
         }
         out.push('\n');
         out
@@ -305,7 +322,10 @@ struct Seen {
 /// Checks the module tree `dir`. Required modules are read from
 /// `<modules>/<name>`.
 pub fn check_module(dir: &Path, modules: &Path) -> Report {
-    let mut report = Report::default();
+    let mut report = Report {
+        dir: dir.to_path_buf(),
+        ..Report::default()
+    };
     let manifest_path = dir.join("manifest.yaml");
     let label = dir
         .canonicalize()
@@ -816,7 +836,7 @@ const FOUND: &str = "found the place";
 ///
 /// The parser gives an error the position of the node that raised it, so the
 /// search raises one at its target.
-fn line_of(text: &str, pointer: &str) -> Option<usize> {
+pub(crate) fn line_of(text: &str, pointer: &str) -> Option<usize> {
     let path: Vec<&str> = pointer.split('/').skip(1).collect();
     if path.is_empty() {
         return None;

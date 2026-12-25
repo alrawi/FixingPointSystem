@@ -42,6 +42,7 @@ pub mod fdlimit;
 pub mod identity;
 pub mod lanes;
 pub mod memory;
+pub mod module_test;
 pub mod modules;
 pub mod pb;
 pub mod plan;
