@@ -127,7 +127,7 @@ With two agents that can take a side, the new configuration page shows the choic
 | Text | The two locations, the benchmarking pools `198.18.0.0/24` (clients) and `198.19.0.0/24` (servers) of RFC 2544, and the same scenario and load as on one machine |
 | Edited text | A choice replaces only a text that the page wrote. After an edit, a button asks for the replacement |
 | AF_XDP agent | When a chosen agent selected AF_XDP, one sentence says that the test runs on the kernel backend there, and that an agent started with `--backend af_xdp` refuses it |
-| Old agent | The page does not judge the version, because the REST `Agent` has none. The check of the controller (Validate on controller) names an agent below `engine_api` 0.2.9 and says what to do |
+| Old agent | The page does not judge the version, because the REST `Agent` has none. The check of the controller (Validate on controller) names an agent below `engine_api` 0.2.10 and says what to do |
 
 Below the choice the page lists what each machine needs, as root: the local route of the pool of its side (`ip route add local PREFIX dev lo`), and the route to the other pool, either `via REPLACE_WITH_GATEWAY` through a firewall or router, or directly on the port when both machines share a network. A device between them needs a route to each pool through the machine of that side. The clocks must agree within 10 ms, unless the controller sets another limit. A device that blocks the traffic gives a failed verdict.
 

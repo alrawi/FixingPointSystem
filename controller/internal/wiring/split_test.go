@@ -83,7 +83,7 @@ func splitController(t *testing.T, engine string, mutate func(*app.Config)) (htt
 }
 
 // TestCheckReportsAnAgentTooOldForASplit covers the check of a test: the
-// agents have engine_api 0.1.0, and a split needs 0.2.9.
+// agents have engine_api 0.1.0, and a split needs 0.2.10.
 func TestCheckReportsAnAgentTooOldForASplit(t *testing.T) {
 	h, id := splitController(t, "0.1.0", nil)
 	rec := do(t, h, http.MethodPost, "/v1/configs/"+id+":validate", adminToken, "")
@@ -91,15 +91,15 @@ func TestCheckReportsAnAgentTooOldForASplit(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatalf("decode %s: %v", rec.Body, err)
 	}
-	if rep.Valid || !strings.Contains(rec.Body.String(), "0.2.9") {
-		t.Fatalf("report %s, want an error that names engine_api 0.2.9", rec.Body)
+	if rep.Valid || !strings.Contains(rec.Body.String(), "0.2.10") {
+		t.Fatalf("report %s, want an error that names engine_api 0.2.10", rec.Body)
 	}
 }
 
 func TestClockLimitIsASetting(t *testing.T) {
 	start := func(t *testing.T, mutate func(*app.Config)) (int, string) {
 		t.Helper()
-		h, id := splitController(t, "0.2.9", mutate)
+		h, id := splitController(t, "0.2.10", mutate)
 		var rec = do(t, h, http.MethodPost, "/v1/runs", adminToken, `{"config_id":"`+id+`","agents":["agent-a","agent-b"]}`)
 		return rec.Code, rec.Body.String()
 	}

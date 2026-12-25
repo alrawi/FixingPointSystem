@@ -64,7 +64,9 @@ func TestSplitClientAndServerPlans(t *testing.T) {
 			t.Errorf("%s: mix %v, want both entries", p.AgentID, got)
 		}
 	}
-	if _, ok := poolOf(server, "clients"); ok || rateCount(server) != 0 || len(server.Mix) != 2 {
+	// It holds the client pool that dials it, without a host.
+	if s, ok := poolOf(server, "clients"); !ok || s.Count != 0 || s.Offset != 0 || s.PoolCount != 600 || s.Port != "server0" ||
+		rateCount(server) != 0 || len(server.Mix) != 2 {
 		t.Errorf("agent-c must run servers only: pools %+v, %d rates, mix %v", server.HostPools, rateCount(server), mixIDs(server))
 	}
 	// Each client agent carries its share of the load and of the client pool.
@@ -104,7 +106,7 @@ func twoPairs(t *testing.T, locations [4]string, agents ...Agent) Request {
 }
 
 func twoAgents() []Agent {
-	return []Agent{{ID: "agent-a", Cores: 2, EngineAPI: "0.2.9"}, {ID: "agent-b", Cores: 2, EngineAPI: "0.2.9"}}
+	return []Agent{{ID: "agent-a", Cores: 2, EngineAPI: "0.2.10"}, {ID: "agent-b", Cores: 2, EngineAPI: "0.2.10"}}
 }
 
 // describe lists the slices of a plan as name:port:count, in plan order.
@@ -128,13 +130,13 @@ func TestSplitAcrossSeveralEntries(t *testing.T) {
 			// agent-a alone.
 			"one entry split and one not",
 			[4]string{"agent-a/eth1", "agent-b/eth1", "agent-a/eth2", "agent-a/eth3"},
-			[2]string{"users:c0:10 web:c0:0 staff:c1:10 names:s1:4", "web:s0:4"},
+			[2]string{"users:c0:10 web:c0:0 staff:c1:10 names:s1:4", "users:s0:0 web:s0:4"},
 			[2]int{2, 1},
 		},
 		{
 			"each agent is a client of one entry and a server of the other",
 			[4]string{"agent-a/eth1", "agent-b/eth1", "agent-b/eth2", "agent-a/eth2"},
-			[2]string{"users:c0:10 web:c0:0 names:s1:4", "web:s0:4 staff:c1:10 names:c1:0"},
+			[2]string{"users:c0:10 web:c0:0 staff:s1:0 names:s1:4", "users:s0:0 web:s0:4 staff:c1:10 names:c1:0"},
 			[2]int{2, 2},
 		},
 		{
@@ -164,6 +166,64 @@ func TestSplitAcrossSeveralEntries(t *testing.T) {
 			}
 			if math.Abs(objective-200) > 1e-9 {
 				t.Errorf("objective shares sum to %v, want 200", objective)
+			}
+		})
+	}
+}
+
+// TestSplitGivesTheServersTheirClientPools checks the client slices of count 0
+// of the agents that serve a split entry (bug #1006): one for each client pool,
+// naming the port that its servers sit on, and none when they sit on several.
+func TestSplitGivesTheServersTheirClientPools(t *testing.T) {
+	locations := [4]string{"agent-a/eth1", "agent-b/eth1", "agent-a/eth2", "agent-b/eth2"}
+	for _, tt := range []struct {
+		name                   string
+		firstPool, secondPool  [2]string // client and server pool of each mix entry
+		wantClient, wantServer string
+	}{
+		{
+			"two client pools and one server pool",
+			[2]string{"users", "web"}, [2]string{"staff", "web"},
+			"users:c0:10 web:c0:0 staff:c1:10",
+			"users:s0:0 web:s0:4 staff:s0:0 names:s1:4",
+		},
+		{
+			"one client pool and two entries to one server pool",
+			[2]string{"users", "web"}, [2]string{"users", "web"},
+			"users:c0:10 web:c0:0 staff:c1:10",
+			"users:s0:0 web:s0:4 names:s1:4",
+		},
+		{
+			"the servers of one client pool on two ports",
+			[2]string{"users", "web"}, [2]string{"users", "names"},
+			"users:c0:10 web:c0:0 staff:c1:10 names:c0:0",
+			"web:s0:4 names:s1:4",
+		},
+		{
+			"two ports for one client pool and one port for another",
+			[2]string{"users", "web"}, [2]string{"staff", "names"},
+			"users:c0:10 web:c0:0 staff:c1:10 names:c1:0",
+			"users:s0:0 web:s0:4 staff:s1:0 names:s1:4",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := twoPairs(t, locations, twoAgents()...)
+			mix := req.Config.Profile.Mix
+			mix[0].ClientPool, mix[0].ServerPool = tt.firstPool[0], tt.firstPool[1]
+			mix[1].ClientPool, mix[1].ServerPool = tt.secondPool[0], tt.secondPool[1]
+			plans, err := Compile(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range []string{tt.wantClient, tt.wantServer} {
+				if got := describe(plans[i]); got != want {
+					t.Errorf("%s: slices %q, want %q", plans[i].AgentID, got, want)
+				}
+			}
+			for _, e := range plans[1].Mix {
+				if e.ClientPool != "" {
+					t.Errorf("entry %s of the servers names client pool %s, want none", e.ID, e.ClientPool)
+				}
 			}
 		})
 	}
@@ -218,9 +278,9 @@ func TestSplitRefusals(t *testing.T) {
 		},
 		{
 			name:   "old client agent",
-			mutate: func(r *Request) { r.Agents[0].EngineAPI = "0.2.8" },
+			mutate: func(r *Request) { r.Agents[0].EngineAPI = "0.2.9" },
 			want:   ErrAgentTooOld,
-			text:   []string{"network.ports[0]: port c0", "agent agent-a reports engine_api 0.2.8", "0.2.9 or later", "upgrade the agent"},
+			text:   []string{"network.ports[0]: port c0", "agent agent-a reports engine_api 0.2.9", "0.2.10 or later", "upgrade the agent"},
 		},
 		{
 			name:   "old server agent",
