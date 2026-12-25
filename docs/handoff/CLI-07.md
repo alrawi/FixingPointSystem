@@ -46,7 +46,7 @@ The metric view sums over `reason`, so the copy carries criteria that cannot fai
 
 ## Pitfalls
 
-none
+CI runs golangci-lint v2.12.2 (`ci.yml`, job `test`). An older local one, such as 2.5.0, does not report gosec G703.
 
 ## Verify the current state
 
@@ -61,3 +61,4 @@ cd cli && GOWORK=off go test ./...
 | 2026-12-25 | claude-53bdd5 | claim | - | started |
 | 2026-12-25 | claude-53bdd5 | checkpoint | - | tests and namespace runs done |
 | 2026-12-25 | claude-53bdd5 | checkpoint | - | review: long sessions, one computer, counts in the sentences |
+| 2026-12-25 | claude-53bdd5 | checkpoint | a6e724ce | lint finding of CI fixed |

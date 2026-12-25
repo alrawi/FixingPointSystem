@@ -164,7 +164,7 @@ criteria:
 		t.Fatal(err)
 	}
 	changed := strings.Replace(string(test), "http1/web_get", "ntp/poll_cycle", 1)
-	if err := os.WriteFile(long, []byte(changed), 0o600); err != nil {
+	if err := os.WriteFile(long, []byte(changed), 0o600); err != nil { //nolint:gosec // G703: a file of the temporary directory of the test
 		t.Fatal(err)
 	}
 	o = f.fps(t, "", "preflight", long).expect(t, "preflight of a long scenario", 0)
