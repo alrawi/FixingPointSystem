@@ -34,6 +34,7 @@ pub use net::MAX_SESSION_BYTES;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::future::{poll_fn, Future};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -357,6 +358,8 @@ struct Ran {
     result: Result<(), InstanceError>,
     records: Vec<SideRecord>,
     net: Net,
+    /// The message of a panic in a module function, which ended the session.
+    panic: Option<String>,
 }
 
 impl Ran {
@@ -401,9 +404,12 @@ impl Runner<'_> {
             },
         );
         instance.set_detail_budget(Arc::new(DetailBudget::new(u32::MAX)));
-        let result = instance
-            .run(&mut env, &self.filler, tokio::time::sleep(STUCK))
-            .await;
+        let ended =
+            unpanicked(instance.run(&mut env, &self.filler, tokio::time::sleep(STUCK))).await;
+        let (result, panic) = match ended {
+            Ok(result) => (result, None),
+            Err(message) => (Ok(()), Some(message)),
+        };
         env.finish();
         let records = instance.records().to_vec();
         let net = std::mem::take(
@@ -415,7 +421,48 @@ impl Runner<'_> {
             result,
             records,
             net,
+            panic,
         }
+    }
+}
+
+/// The output of `future`, or the message of the panic that ended it. A native
+/// function of a module can panic, and the report names the module's fault.
+async fn unpanicked<F: Future>(future: F) -> Result<F::Output, String> {
+    let mut future = std::pin::pin!(future);
+    poll_fn(
+        |cx| match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(cx))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+            Err(panic) => Poll::Ready(Err(panic
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_default())),
+        },
+    )
+    .await
+}
+
+/// The failure of a session that a panic ended.
+fn panicked(scenario: &Scenario, message: &str) -> Failed {
+    Failed {
+        scenario: scenario.name.clone(),
+        parameters: String::new(),
+        flow: "unknown".to_owned(),
+        side: Side::Client,
+        action: "a module function".to_owned(),
+        reason: Reason::Aborted,
+        waited: None,
+        received: None,
+        head: None,
+        message: format!("a module function panicked: {message}"),
+        hint: None,
+        bound: false,
+        late: false,
+        failed_sessions: 1,
+        sessions: 0,
+        also: Vec::new(),
     }
 }
 
@@ -1017,7 +1064,12 @@ async fn one(
         loop {
             for (id, exact, session) in ran {
                 result.sessions += 1;
-                if session.net.over_limit {
+                if let Some(message) = &session.panic {
+                    match result.failures.iter_mut().find(|f| f.flow == "unknown") {
+                        Some(f) => f.failed_sessions += 1,
+                        None => result.failures.push(panicked(&folded, message)),
+                    }
+                } else if session.net.over_limit {
                     result.over_limit = true;
                 } else if session.result.is_ok() {
                     result.payload.push(session.payload());
