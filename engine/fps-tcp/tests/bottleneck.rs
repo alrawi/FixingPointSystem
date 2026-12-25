@@ -159,8 +159,9 @@ async fn options_do_not_collapse_the_sender_in_a_short_queue() {
 /// TRN-34: with HyStart, RACK and tail loss probes switched on the
 /// sender retransmits close to what the kernel does on this link, which is 8
 /// to 9 segments in a transfer of 2 MiB with CUBIC. The bound is twice that.
-/// HyStart sometimes misses its exit when the acknowledgments of a round are
-/// spread (about one run in ten), so a few of the runs may miss the bound.
+/// About one run in ten sends more than the bound on an idle host, so a few of
+/// the runs may miss it. The cause is not known: HyStart leaves the slow start
+/// once in these runs too, as in the others.
 #[tokio::test(flavor = "current_thread")]
 async fn the_loss_switches_keep_the_retransmissions_near_the_kernels() {
     let legacy = best_of(3, &options(true), 9610).await;
