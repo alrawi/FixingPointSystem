@@ -4,7 +4,7 @@
 |---|---|
 | Issue | #972 |
 | Branch | `wp/AGT-39` |
-| Pull request | none yet |
+| Pull request | #990 |
 | Status | in progress |
 | Progress | 80% (3 of 4 plan steps) |
 | Current holder | claude-bc26d8, lease until 2026-12-25T12:09:56Z |
@@ -23,17 +23,17 @@ Clients dial the whole pool of a slice of count 0. AF_XDP refuses such a plan an
 
 ## Done and verified
 
-- `cargo test -p fps-agent --lib` 213 passed, `--test split` 9 passed, `--test run_control servers_only` passed (before the merge of #989).
-- `tests/netns_split.sh` passed as root; with `--linger 5` on the slow run it fails with 105 of 105 sessions failed.
-- `tests/controller_e2e.sh` passed with the split section: 42 started, arrived, and finished.
+- After the merge of #991: `cargo test -p fps-agent --lib` 214 passed, `--test split` 10 passed, `--test run_control` 6 passed and 1 ignored, fmt and clippy clean on those targets.
+- `tests/netns_split.sh` passed as root with three runs. Negative controls: `--linger 5` on the slow run fails 105 of 105 sessions, and with `serves_remote` switched off the run in both directions fails all 63 slow sessions.
+- `tests/controller_e2e.sh` passed with the split section: 42 started, arrived, and finished (before the rule for both directions).
 
 ## Remaining
 
-Pull request and CI. The workflow step for `netns_split.sh` is the coordinator's (see the log entry).
+CI and review of #990.
 
 ## Next action
 
-Open the pull request and wait for CI.
+Wait for CI on #990.
 
 ## Blockers and open questions
 
@@ -41,6 +41,7 @@ none
 
 ## Decisions taken in this package
 
+- An agent of both directions stays until its servers are quiet for the linger time, at most 35 s after the load.
 - The 35 s bound applies to app_sim plans without a rate. A server_sim plan keeps the linger of v1.0.0.
 - Only criteria that count the client side are skipped; `side: server` and port criteria are judged.
 - The Rust agent does not add plan rule 5 to `Plan::check`: existing tests accept slices without a count.
@@ -52,7 +53,7 @@ none
 ## Verify the current state
 
 ```bash
-cargo test -p fps-agent --test split   # 9 pass
+cargo test -p fps-agent --test split   # 10 pass
 ```
 
 ## Session log
