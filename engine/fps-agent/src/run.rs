@@ -131,6 +131,9 @@ pub enum RunError {
     /// The plan needs something that the standalone mode does not run.
     #[error("unimplemented: {0}")]
     Unimplemented(String),
+    /// The host lacks an address or a route that the plan needs (AGT-40).
+    #[error("{0}")]
+    Host(String),
     /// A TCP worker failed.
     #[error("runtime")]
     Runtime(#[from] RuntimeError),
@@ -1039,6 +1042,9 @@ pub fn run_with_backend(
         keys.begin();
     }
     let mut prepared = prepare_with(plan, &opts.modules, opts.sides, &opts.policy, &keys)?;
+    if prepared.backend() == BackendKind::Kernel {
+        crate::hostcheck::check(prepared.plan(), opts.sides)?;
+    }
     prepared.set_memory(opts.memory);
     if !opts.tuning.is_default() && prepared.backend() != BackendKind::AfXdp {
         return Err(RunError::rule(

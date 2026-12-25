@@ -69,11 +69,11 @@ impl Sides {
         }
     }
 
-    fn client(self) -> bool {
+    pub(crate) fn client(self) -> bool {
         self != Sides::Server
     }
 
-    fn server(self) -> bool {
+    pub(crate) fn server(self) -> bool {
         self != Sides::Client
     }
 }
@@ -216,13 +216,13 @@ pub(crate) fn pool_of(slice: &HostPoolSlice) -> Result<HostPool, RunError> {
 }
 
 /// The parsed host pools of a plan with the slice of this agent.
-struct Pools<'p> {
+pub(crate) struct Pools<'p> {
     plan: &'p Plan,
     parsed: HashMap<String, HostPool>,
 }
 
 impl<'p> Pools<'p> {
-    fn new(plan: &'p Plan) -> Result<Self, RunError> {
+    pub(crate) fn new(plan: &'p Plan) -> Result<Self, RunError> {
         let mut parsed = HashMap::new();
         for p in &plan.host_pools {
             let pool = if p.dhcp4.is_some() {
@@ -235,7 +235,11 @@ impl<'p> Pools<'p> {
         Ok(Self { plan, parsed })
     }
 
-    fn get(&self, name: &str, role: HostRole) -> Result<(&'p HostPoolSlice, &HostPool), RunError> {
+    pub(crate) fn get(
+        &self,
+        name: &str,
+        role: HostRole,
+    ) -> Result<(&'p HostPoolSlice, &HostPool), RunError> {
         let slice = self.plan.pool(name, role)?;
         let pool = self
             .parsed
@@ -245,7 +249,7 @@ impl<'p> Pools<'p> {
     }
 
     /// The range of `worker` in the pool, or `None` when it owns none.
-    fn range(worker: &WorkerPlan, slice: &HostPoolSlice) -> Option<HostRange> {
+    pub(crate) fn range(worker: &WorkerPlan, slice: &HostPoolSlice) -> Option<HostRange> {
         worker
             .hosts
             .iter()
@@ -255,24 +259,24 @@ impl<'p> Pools<'p> {
 
     /// The addresses of `range`, IPv4 when the pool has an IPv4 prefix.
     fn addresses(pool: &HostPool, range: HostRange) -> Result<Vec<IpAddr>, RunError> {
-        range
-            .indexes()
-            .map(|i| {
-                let a = if pool.ipv4().is_some() {
-                    pool.ipv4_addr(i).map(|a| a.map(IpAddr::V4))
-                } else {
-                    pool.ipv6_addr(i).map(|a| a.map(IpAddr::V6))
-                };
-                match a {
-                    Ok(Some(a)) => Ok(a),
-                    Ok(None) => Err(RunError::rule(format!(
-                        "pool {} has no prefix",
-                        pool.name()
-                    ))),
-                    Err(e) => Err(RunError::rule(format!("pool {}: {e}", pool.name()))),
-                }
-            })
-            .collect()
+        range.indexes().map(|i| Self::address(pool, i)).collect()
+    }
+
+    /// The address of the host `index`.
+    pub(crate) fn address(pool: &HostPool, index: u32) -> Result<IpAddr, RunError> {
+        let a = if pool.ipv4().is_some() {
+            pool.ipv4_addr(index).map(|a| a.map(IpAddr::V4))
+        } else {
+            pool.ipv6_addr(index).map(|a| a.map(IpAddr::V6))
+        };
+        match a {
+            Ok(Some(a)) => Ok(a),
+            Ok(None) => Err(RunError::rule(format!(
+                "pool {} has no prefix",
+                pool.name()
+            ))),
+            Err(e) => Err(RunError::rule(format!("pool {}: {e}", pool.name()))),
+        }
     }
 }
 
