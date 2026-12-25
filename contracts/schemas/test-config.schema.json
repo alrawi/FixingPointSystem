@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/alrawi/FixingPointSystem/contracts/schemas/test-config.schema.json",
   "title": "FixingPointSystem test configuration",
-  "description": "Contract v0.4. Composes network, profile, load, timeline, criteria, and module settings. Names for ports and devices follow Open Traffic Generator vocabulary.",
+  "description": "Contract v0.5. Composes network, profile, load, timeline, criteria, and module settings. Names for ports and devices follow Open Traffic Generator vocabulary.",
   "type": "object",
   "additionalProperties": false,
   "required": ["apiVersion", "kind", "metadata", "topology", "network", "profile", "load"],
@@ -124,6 +124,13 @@
             "type": { "enum": ["concurrent_sessions", "sessions_per_second", "throughput_bps", "simulated_users"] },
             "value": { "type": "number", "exclusiveMinimum": 0 }
           }
+        },
+        "drain_s": {
+          "description": "Optional (v0.5). The seconds that the sessions still open when the last load phase ends may take to finish. No new session starts in this time. A session that is still open after it is reset and counts as failed with the reason aborted. Absent means 30. A stop of the run by request does not wait this long.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 30
         },
         "phases": {
           "type": "array",
