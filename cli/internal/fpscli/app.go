@@ -65,6 +65,11 @@ type Env struct {
 	Executable string
 	// Geteuid returns the effective user id. It defaults to os.Geteuid.
 	Geteuid func() int
+
+	// root and host are for tests of setup: a directory that stands for "/",
+	// and fakes of the programs of the system.
+	root string
+	host *hostOps
 }
 
 // Globals are the settings that every command shares. Each can also appear
@@ -81,13 +86,16 @@ type Globals struct {
 
 // app is one invocation of the command.
 type app struct {
-	env Env
-	g   Globals
+	env  Env
+	args []string // the command line, for hints
+	g    Globals
 	// local is true when the command talks to the local install, and
 	// localToken is then the token file of that install, unless a flag or a
 	// variable names a token.
 	local      bool
 	localToken string
+	// system is the permanent install, when the command talks to it.
+	system *record
 }
 
 // usageError marks a bad command line.
@@ -126,7 +134,7 @@ func Execute(ctx context.Context, args []string, env Env) int {
 	if env.Executable == "" {
 		env.Executable, _ = os.Executable()
 	}
-	a := &app{env: env}
+	a := &app{env: env, args: args}
 	a.g = Globals{
 		URL:          env.Getenv("FPS_URL"),
 		TokenFile:    "",
@@ -256,6 +264,11 @@ First test on this host, without root:
   token                                print the password of the web UI
   down                                 stop the controller and the agent, and keep the data
 
+Permanent install, as root, on a Linux with systemd:
+  setup [--dry-run] [--operator USER]... [--port N]
+                                       install from the unpacked download and start at boot
+  uninstall [--dry-run] [--purge]      remove it; --purge also deletes the data
+
 Commands:
   config validate [--id ID] [FILE|-]   upload a test configuration and validate it, or validate a stored one
   config upload FILE|-                 store a test configuration
@@ -321,6 +334,10 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 	}
 	cmd, rest := rest[0], rest[1:]
 	switch cmd {
+	case "setup":
+		return a.setupCmd(ctx, rest)
+	case "uninstall":
+		return a.uninstallCmd(ctx, rest)
 	case "up":
 		return a.upCmd(ctx, rest)
 	case "down":

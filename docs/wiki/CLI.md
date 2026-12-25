@@ -44,12 +44,87 @@ The bundle holds `fps`, `fps-controller`, `fps-agent`, one plain tree per module
 
 **Errors.** A busy port names the program that holds it, or its user when the program is not yours. A server that answers without the problem documents of the API is named as not being a controller. `http` to a TLS server and `https` to a plain one give the `--url` to use, and the client never changes the scheme itself. A run that fails for `agent offline` or `no agents for the run` names the log of the local agent and its last error.
 
+## The permanent install
+
+On a Linux host with systemd, an administrator installs from the same unpacked bundle for the whole computer, and the programs start at every boot (CLI-05):
+
+```bash
+sudo ./fps setup --dry-run                 # print every step, change nothing
+sudo ./fps setup --operator "$USER"        # install, start, and let you use it
+sudo /usr/local/bin/fps demo               # or plain `fps demo` after you log in again
+sudo /usr/local/bin/fps uninstall          # remove it and keep the data
+sudo /usr/local/bin/fps uninstall --purge  # remove it with the data and the users
+```
+
+The full path is there because `sudo` does not search `/usr/local/bin` on every system. A host without systemd uses [`fps up`](#the-local-install).
+
+**Tested on Ubuntu 24.04 only**, with the job `permanent-install` on a hosted runner. Hosts with SELinux enforcing and Debian are not tested, and neither is any other distribution.
+
+setup fetches nothing from the network and changes no firewall, sysctl, kernel module, package, or unit of others. It makes these:
+
+| What | Where | Owner and mode |
+|---|---|---|
+| Programs and modules of the bundle | `/opt/fixingpoint/<version>/`, with `/opt/fixingpoint/current` pointing at it | root, 0755 and 0644 |
+| Modules of the agent | `/opt/fixingpoint/modules/<name>/` | root, 0755: only root adds one |
+| The command | `/usr/local/bin/fps`, a link | root |
+| Settings | `/etc/fps/controller.yaml`, `ca.crt`, `install.json` (the record) | root, 0644 |
+| API token | `/etc/fps/admin.token` | root:fps, 0640 |
+| Data of the controller | `/var/lib/fps` | fps:fps, 0750 |
+| Data of the agent | `/var/lib/fps-agent` | fps-agent, 0700 |
+| What `--purge` may delete | `/var/lib/fps-setup` | root |
+| Units | `/etc/systemd/system/fps-controller.service`, `fps-agent.service` | root, 0644 |
+| Users and groups | `fps` for the controller, `fps-agent` for the agent, no login | |
+
+`/opt` holds one directory per version, so an upgrade switches one link and going back switches it again. Logs are in the journal: `journalctl -u fps-controller -u fps-agent`.
+
+**The bundle must be safe to read as root.** The files of the bundle, its directory, and every directory above it must belong to root or to the user who runs `sudo`, and no other user may write to them. A group may write when its only member is the owner, which is how many systems set up home directories, and a shared directory with the sticky bit, such as `/tmp`, may be above the bundle. A download unpacked in your home directory passes. `SHA256SUMS` must list every installed file. setup copies a file, checks the copy, and only then renames it into place. `SHA256SUMS` finds damage, not forgery: take the download from the release page.
+
+**Who can use it.** setup makes the token and never prints it. `sudo /usr/local/bin/fps token`, or `fps token` of a member, shows it when somebody asks for the password of the web UI. Only `--operator USER` adds a user to the group `fps`, and setup prints who can read the token. A member can do everything that the API allows, including the upload of modules, which the agent does not run until root also places them in `/opt/fixingpoint/modules`. The user logs in again before the group applies. Without `--url`, the commands use the `fps up` install of the user while that runs, and otherwise the permanent install. They send the token only when every socket on the port belongs to the user `fps`.
+
+**Network.** The controller listens on `127.0.0.1` only, ports 8443 to 8445 (`--port N` moves all three). There is no `--listen`, because the REST API and the web UI have no TLS yet. From another computer: `ssh -L 8443:127.0.0.1:8443 <host>`, then open `http://127.0.0.1:8443/`. A test can send traffic to other hosts: only the control ports stay local.
+
+**The agent** runs as `fps-agent` on the kernel backend with one capability, `CAP_NET_BIND_SERVICE`, for test servers on ports below 1024. It cannot read the data of the controller or the token. The pool addresses of a test must be local to the host, as for every agent.
+
+For **AF_XDP** an administrator writes the backend into `/etc/fps/agent.env`, which the unit reads and setup never writes:
+
+```
+FPS_AGENT_BACKEND=af_xdp
+```
+
+The agent needs more rights for it, which a drop-in gives (`sudo systemctl edit fps-agent`, then `sudo systemctl restart fps-agent`). [Transport](Transport.md) says that this list was only tested as root, so treat it as a starting point and read the journal:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW CAP_BPF
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW CAP_BPF
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK AF_XDP AF_PACKET
+LimitMEMLOCK=infinity
+```
+
+**Root in the data of the service users.** An account `fps` or `fps-agent` that was taken over must not get root, or a file of root, when an administrator later runs setup or uninstall. setup copies and restores the data by opening every entry from the open handle of its directory, without following a link, leaves links, sockets, and pipes behind, refuses a file with a second name, and sets owners on the open file. It asks the controller for the enrollment token with the rights of the user `fps`.
+
+**A second setup** of the same bundle changes nothing and says so. It can add an operator with `--operator`, and so can the installed program: `sudo /usr/local/bin/fps setup --operator NAME`. setup does not install an older version over a newer one, not even over data that `uninstall` kept.
+
+**An upgrade** is `sudo ./fps setup` in the newer bundle. It stops both services and does not start them at boot until the new version runs, copies the data of the controller without the captures, the units, the settings, and the modules to `/var/lib/fps-setup/backup`, switches the version, and starts them. When the new version does not come up, setup puts all of that back, starts it, and says so. A successful upgrade removes the old version and the copy. A `controller.yaml` that you changed is kept, and so are a drop-in and `agent.env`. setup reads the ports from a kept `controller.yaml` and refuses one that the agent and `fps` cannot reach. A module of the same version with other files is not replaced, and setup names it.
+
+**A failure, a kill, or a reboot in the middle.** A failed first install removes what it made, and if something cannot be removed, the message names it. After a setup that was killed or cut off by a reboot, `status`, `token`, and `demo` say that it did not finish: run `sudo ./fps setup` again. An upgrade that was cut off first goes back to the version before, with its data, and then goes on; the download of the version before works too. A dropped ssh session is treated as Ctrl-C.
+
+**The copy of the data.** Before setup changes data or an installed version, it copies the data to `/var/lib/fps-setup/backup`, with the version that wrote it and, for an upgrade, the record that the copy was made from. Every file and directory of the copy is synced to the disk, and so is each rename, before anything relies on it. While the record of the install is not complete, this copy is the truth: the next setup restores it first. setup restores it only over the install that it was made from, and never into an older version; else it changes nothing and says where the copy is and of which version. The way out is then `sudo /usr/local/bin/fps uninstall` without `--purge`, followed by `sudo ./fps setup`. The copy is deleted after a setup that ends well or a restore that went through, by the next setup when a complete record shows that it is left over, and by `uninstall` of a complete install or with `--purge`. An `uninstall` without `--purge` of an incomplete install keeps it and says so.
+
+**A restore deletes nothing.** It moves the data that it replaces, without the captures, to `/var/lib/fps-setup/replaced-<time>`, which only root can read, and names the directory. Delete it when you do not need it; `uninstall --purge` deletes it too, and setup names the directories with their size at its end and when the room is short. A restore that is cut off or fails can be repeated: a marker in `/var/lib/fps` shows that it holds only a half copy, which the next try clears instead of keeping it, and a move aside that was cut off goes on into the same directory. Before an upgrade, setup checks that there is room below `/var/lib` for the copy and for a restore, and else says how many bytes are needed.
+
+**uninstall** stops both services and removes what the record lists. It removes a directory only when it is empty, never follows a link, and keeps a module or a file that you added and a configuration that you changed. It keeps the data and the users who own it. `--purge` deletes `/var/lib/fps` and `/var/lib/fps-agent` and the users that setup created. When the note about the accounts, `/var/lib/fps-setup/accounts.json`, is damaged, uninstall goes on, removes no user and no group, and says so.
+
+**A damaged or missing record.** `uninstall` then stops both services and removes the fixed paths of what setup writes, and says so. Of the directories below `/opt/fixingpoint` it removes those that setup marked with `.made-by-fps-setup` and names the others. The data stays without `--purge`. setup names this command when it meets such an install.
+
+**An agent that stays offline** after the host was off for a long time may have an expired certificate. `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` enroll it again and keep the data.
+
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `cmd/fps/` | The binary, which handles SIGINT and SIGTERM and calls `fpscli.Execute` |
-| `internal/fpscli/` | The commands, the HTTP client, the output, and their tests against a stub server. `local.go`, `bundle.go`, and `cmd_up.go`, `cmd_local.go`, `cmd_demo.go` are the local install, and `sys_linux.go` holds its system calls, so the client also builds for other systems |
+| `cmd/fps/` | The binary, which handles SIGINT, SIGTERM, and SIGHUP (unless ignored, as under `nohup`) and calls `fpscli.Execute` |
+| `internal/fpscli/` | The commands, the HTTP client, the output, and their tests against a stub server. `local.go`, `bundle.go`, and `cmd_up.go`, `cmd_local.go`, `cmd_demo.go` are the local install, `system.go`, `setup_files.go`, `units.go`, `cmd_setup.go`, and `cmd_uninstall.go` the permanent one, and `sys_linux.go` holds its system calls, so the client also builds for other systems |
 | `e2e/` | End to end tests against a real controller, with fake agents, and with a real agent for the local install |
 | `.golangci.yml` | The linter configuration of the controller, unchanged |
 
@@ -69,6 +144,7 @@ The bundle holds `fps`, `fps-controller`, `fps-agent`, one plain tree per module
 | `fps watch RUN_ID` | `getRun`, `streamRunMetrics` or `getRunMetrics` | Live metrics, then the final state and verdict |
 | `fps report RUN_ID [--format text\|json\|csv\|html] [-o FILE]` | `getRunReport` | `text` is a summary that the client renders from the JSON report |
 | `fps up`, `down`, `status`, `demo`, `token` | several | See The local install |
+| `fps setup`, `uninstall` | several | See The permanent install |
 
 Flags and arguments mix freely, so `fps run stop r1 --force` and `fps run stop --force r1` both work. `fps help` prints the usage, and `fps <command> -h` prints the flags of one command.
 
@@ -121,7 +197,7 @@ A watch ends with the final run state, the totals, and the criteria of the verdi
 | 4 | HTTP 404 |
 | 5 | Any other error response, including 422 on an upload and 501 |
 | 6 | The controller is unreachable, TLS verification failed, or the request timed out |
-| 130 | Interrupted by SIGINT or SIGTERM |
+| 130 | Interrupted by SIGINT, SIGTERM, or SIGHUP |
 
 `fps run show`, `fps report`, and `fps run list` print what they find and exit 0 even for a failed run, because they describe a run rather than wait for it.
 
@@ -133,6 +209,8 @@ A watch ends with the final run state, the totals, and the criteria of the verdi
 | End to end test `TestEndToEnd` in `e2e/` | The real `fps-controller` in plain mode on loopback with a temporary data directory and three tokens, and fake agents. It validates, uploads, lists, and shows a configuration, starts a run, watches it to completion, reads the run and its report in text, JSON, CSV, and HTML, starts a run whose criterion fails and expects exit 1, stops a run, and checks the 401, 403, 404, and unreachable codes |
 
 | End to end tests in `e2e/local_test.go` | A bundle directory with `fps`, the controller of the checkout, an agent, and three modules, run as a user that is not root: `up` in a shell that is then hung up, modes, loopback listeners, no token on a command line or in a log, `demo`, `status`, each error, the repair after a killed program, and `down`. `FPS_E2E_AGENT` names the agent binary, for example that of a release. Without it the tests that need it skip, and with `FPS_REQUIRE_AGENT=1` they fail |
+| Unit tests in `internal/fpscli/setup_test.go` | setup and uninstall against a directory that stands for `/`, with fakes of `useradd`, `systemctl`, and the controller: dry run, modes, a second run, upgrade, rollback, interrupt, a kill after every step followed by each way forward, a lost record, each refusal, and links |
+| End to end test `TestPermanentInstall` in `e2e/setup_test.go` | The same on a real systemd host, as root, with two upgrades killed by `kill -9`. It installs for the whole machine, so it runs only with `FPS_ALLOW_SETUP_TEST=1`, on a machine that may be thrown away, such as a hosted runner |
 
 `TestMain` builds `fps`, `fps-controller`, and `fps-fakeagent` into a temporary directory. When `../controller` cannot build, for example without access to the Go module proxy, the end to end test skips with the build error, and `-short` skips it on purpose.
 

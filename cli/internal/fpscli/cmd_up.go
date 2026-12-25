@@ -88,6 +88,9 @@ func (a *app) upCmd(ctx context.Context, args []string) error {
 	if a.env.Geteuid() == 0 {
 		return errors.New("fps up does not run as root: run it as your own user, without sudo. For a permanent install as root use: fps setup")
 	}
+	if err := a.unfinished(); err != nil {
+		a.eprintf("fps: note: %v\n", err)
+	}
 	release, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	if err := checkPlatform(runtime.GOOS, runtime.GOARCH, string(release)); err != nil {
 		return err
@@ -125,6 +128,9 @@ func (a *app) upCmd(ctx context.Context, args []string) error {
 	if !ctlUp {
 		for _, p := range []int{s.Port, s.Port + 1, s.Port + 2} {
 			if portBusy(p) {
+				if sys := a.permanent(); sys != nil && p >= sys.Port && p <= sys.Port+2 {
+					return fmt.Errorf("this computer has a permanent install, which uses port %d; use it (sudo ./fps demo), or run a second one of your own with: ./fps up --port N", p)
+				}
 				return fmt.Errorf("port %d is in use by %s; stop that program, or choose other ports with: ./fps up --port N", p, portOwner(p))
 			}
 		}
