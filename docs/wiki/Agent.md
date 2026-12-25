@@ -206,14 +206,15 @@ The command runs the module check first and stops with its findings on an error.
 | Failure | Scenario, parameters, flow, side, action path as in the file, what the action waited for, the count of bytes that came, the first bytes escaped, and for an `expect` the usual cause when the session shows it. When the defaults fail, the other sets do not run |
 | Skipped | A scenario with a flow that has no server side, and a module without scenarios |
 
+`unread-bytes` is an error with exit code 1: bytes that one side sent and the other never read, such as a reply that is longer than its length says. It is a warning in one case: the last read of the reader is an `expect pattern` that ends in the middle of a line, with only `delay` and `close` after it. Such a side looks for a marker, such as a status code, and hangs up without the rest, as the probes of `strike` do.
+
 | Warning | What it finds |
 |---|---|
-| `unread-bytes` | Bytes that one side sent and the other never read, such as a reply that is too long |
 | `expected-bytes` | An `expected_bytes` value that differs by more than 5 percent from the measured payload of a session with the defaults. `--write-expected-bytes` replaces that number in the manifest and leaves every other byte. Without the option no file changes |
 | `parameter-bound` | The defaults pass, and a value of the manifest makes a module function refuse its argument or an `expect pattern` pass its buffer limit. The exit code stays 0 |
 | `late-data` | At most 1 percent of the sessions of a set fail on a timeout, and the same session passes with longer timeouts: a random delay of the other side can pass `timeout_ms`. A run fails the same share. A larger share is a failure |
 
-`--transcript DIR` writes, for one session of each scenario with the defaults, `<scenario>.<flow>.client-to-server.bin`, `<scenario>.<flow>.server-to-client.bin`, and `<scenario>.sends.txt` with the order of the sends. TLS flows show the plaintext. The exit code is 0 for a pass, with or without warnings, 1 for a failure or an error of the check, and 2 for a wrong command line.
+`--transcript DIR` writes, for one session of each scenario with the defaults, `<scenario>.<flow>.client-to-server.bin`, `<scenario>.<flow>.server-to-client.bin`, and `<scenario>.sends.txt` with the order of the sends. TLS flows show the plaintext. The exit code is 0 for a pass, with or without warnings, 1 for a failure, an error of `unread-bytes`, or an error of the check, and 2 for a wrong command line.
 
 A pass does not prove the protocol:
 

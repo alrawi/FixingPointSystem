@@ -133,15 +133,15 @@ fn a_reply_one_byte_short_fails() {
 }
 
 #[test]
-fn a_reply_three_bytes_long_is_a_warning() {
+fn a_reply_three_bytes_long_is_an_error() {
     let server = SERVER.replace("{{ fill(vars.size) }}", "{{ fill(vars.size) }}XY\\n");
     let m = module("long", 64, 72, CLIENT, &server);
     let (code, out) = test(&m, &[]);
-    assert_eq!(code, 0, "{out}");
+    assert_eq!(code, 1, "{out}");
     has(
         &out,
         &[
-            "warning[unread-bytes]",
+            "error[unread-bytes]",
             "the server sent 3 bytes that the client never read",
             "\"XY\\n\"",
         ],
@@ -149,7 +149,7 @@ fn a_reply_three_bytes_long_is_a_warning() {
 }
 
 #[test]
-fn a_long_reply_over_tls_is_a_warning() {
+fn a_long_reply_over_tls_is_an_error() {
     let client = CLIENT.replace(
         "      - send",
         "      - tls_upgrade: { profile: chrome-136, server_name: www.example.test }\n      - send",
@@ -162,7 +162,7 @@ fn a_long_reply_over_tls_is_a_warning() {
         .replace("{{ fill(vars.size) }}", "{{ fill(vars.size) }}XY\\n");
     let m = module("tls", 64, 72, &client, &server);
     let (code, out) = test(&m, &[]);
-    assert_eq!(code, 0, "{out}");
+    assert_eq!(code, 1, "{out}");
     has(
         &out,
         &["the server sent 3 bytes that the client never read"],
@@ -376,6 +376,26 @@ fn a_delay_that_rarely_passes_a_timeout_is_a_warning() {
 }
 
 #[test]
+fn a_client_that_hangs_up_at_a_marker_is_a_warning() {
+    let client = r#"
+      - connect: { port: 9000 }
+      - send: "REQ\r\n"
+      - expect: { pattern: "HTTP 200", timeout_ms: 1000 }
+      - close: fin
+"#;
+    let server = r#"
+      - accept: { port: 9000 }
+      - expect: { pattern: "REQ\r\n", timeout_ms: 1000 }
+      - send: "HTTP 200 OK\r\n"
+      - close: fin
+"#;
+    let m = module("marker", 64, 18, client, server);
+    let (code, out) = test(&m, &[]);
+    assert_eq!(code, 0, "{out}");
+    has(&out, &["warning[unread-bytes]", "hung up"]);
+}
+
+#[test]
 fn a_wrong_command_line_exits_with_two() {
     let m = module("usage", 64, 69, CLIENT, SERVER);
     assert_eq!(test(&m, &["--what"]).0, 2);
@@ -389,10 +409,10 @@ fn a_wrong_command_line_exits_with_two() {
 /// 32 sessions with the defaults, one for each other value, and at most 1 MiB
 /// in a session of another value.
 /// The first party modules with a parameter value of their manifest that
-/// fails: pop3 with fewer messages than fetches, ntp with a poll interval above
+/// fails: ldap with a `size_limit` of 1, pop3 with fewer messages than fetches, ntp with a poll interval above
 /// its timeouts, and sip_rtp with `rtp_port_min` 65535, which overflows in
 /// `sip_rtp.port` (a panic in a debug build).
-const KNOWN: [&str; 3] = ["ntp", "pop3", "sip_rtp"];
+const KNOWN: [&str; 4] = ["ldap", "ntp", "pop3", "sip_rtp"];
 
 #[test]
 fn the_first_party_modules_pass_or_say_what_they_skip() {
@@ -422,6 +442,7 @@ fn the_first_party_modules_pass_or_say_what_they_skip() {
         })
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         let json = report.json();
+        assert_eq!(json["errors"], serde_json::json!([]), "{name}");
         for failure in json["failures"].as_array().expect("failures") {
             // Faults of these trees at a parameter value other than the
             // default, which this package does not change.
