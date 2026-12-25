@@ -144,7 +144,8 @@ var backendNames = map[agentpb.Backend]string{
 //  3. Reserve the agents for the run.
 //  4. Prepare every agent.
 //  5. Send every agent the same start instant, converted to the clock of that
-//     agent with its measured offset.
+//     agent with its measured offset. An agent that only serves gets an instant
+//     half of the start lead earlier, so that it listens when the clients dial.
 //
 // When a step from 3 on fails, Start aborts the agents that hold a plan,
 // releases the reservations, and returns the error. Counter snapshots reach
@@ -200,6 +201,8 @@ func (c *Coordinator) Start(ctx context.Context, req Request) (*Run, error) {
 		c: c, id: req.RunID, ids: ids, plans: plans, offsets: offsets, planOf: planOf,
 		coll: NewCollector(func(id string) string { return planOf[id] }),
 	}
+	r.servers = serversOnly(plans)
+	r.coll.ServersOnly(r.servers...)
 	if err := r.begin(ctx, pb); err != nil {
 		return nil, err
 	}
@@ -215,11 +218,29 @@ type Run struct {
 	offsets []Offset
 	planOf  map[string]string
 	coll    *Collector
+	// servers lists the agents that only serve, when other agents of the run
+	// start sessions.
+	servers []string
 
 	startAt time.Time
 
 	mu      sync.Mutex
 	stopped bool
+}
+
+// serversOnly returns the ids of the plans whose agents only serve. It is empty
+// when no plan has a client side, because nothing then has to wait for them.
+func serversOnly(plans []compiler.Plan) []string {
+	var out []string
+	for _, p := range plans {
+		if PlanRole(p) == RoleServers {
+			out = append(out, p.AgentID)
+		}
+	}
+	if len(out) == len(plans) {
+		return nil
+	}
+	return out
 }
 
 // ID returns the run id.
@@ -330,6 +351,10 @@ func (r *Run) begin(ctx context.Context, pb map[string]*agentpb.Plan) error {
 		sctx, cancel := cmdCtx()
 		defer cancel()
 		at := r.startAt.Add(byAgent[id])
+		if slices.Contains(r.servers, id) {
+			// The servers listen before the first client dials.
+			at = at.Add(-c.cfg.StartLead / 2)
+		}
 		_, err := c.cfg.Agents.Start(sctx, id, &agentpb.StartCommand{PlanId: r.planOf[id], StartAt: timestamppb.New(at)})
 		return err
 	})
@@ -350,7 +375,8 @@ type Result struct {
 	Final []string
 }
 
-// Stop stops every agent, adds the final snapshot of each StopResult, releases
+// Stop stops every agent, the agents that only serve after the others unless
+// the mode aborts, adds the final snapshot of each StopResult, releases
 // the reservations, and returns the aggregate. A graceful stop waits up to
 // the drain timeout, and StopMode_STOP_MODE_ABORT resets the open sessions at
 // once. Stop returns the result together with an error when an agent did not
@@ -368,7 +394,7 @@ func (r *Run) Stop(ctx context.Context, mode agentpb.StopMode) (Result, error) {
 	if mode != agentpb.StopMode_STOP_MODE_ABORT {
 		cmdTimeout += c.cfg.DrainTimeout
 	}
-	errs := r.each(r.ids, func(id string) error {
+	stop := func(id string) error {
 		sctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 		defer cancel()
 		res, err := c.cfg.Agents.Stop(sctx, id, &agentpb.StopCommand{
@@ -379,7 +405,16 @@ func (r *Run) Stop(ctx context.Context, mode agentpb.StopMode) (Result, error) {
 		}
 		r.coll.Add(id, res.GetFinalSnapshot())
 		return nil
-	})
+	}
+	// A graceful stop lets the clients finish their sessions while the servers
+	// still answer. An error of one agent stops none of the others.
+	first, last := r.ids, []string(nil)
+	if mode != agentpb.StopMode_STOP_MODE_ABORT && len(r.servers) > 0 {
+		first = slices.DeleteFunc(slices.Clone(r.ids), func(id string) bool { return slices.Contains(r.servers, id) })
+		last = r.servers
+	}
+	errs := r.each(first, stop)
+	maps.Copy(errs, r.each(last, stop))
 	for _, id := range r.ids {
 		if _, err := c.cfg.Agents.Release(id, r.id); err != nil {
 			c.log.Warn("release after stop", "run_id", r.id, "agent_id", id, "error", err)
