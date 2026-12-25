@@ -6,9 +6,9 @@
 | Branch | `wp/CLI-06` |
 | Pull request | none yet |
 | Status | in progress |
-| Progress | 0% (0 of 4 plan steps) |
+| Progress | 90% (3 of 4 plan steps) |
 | Current holder | claude-7a2fe0, no lease yet: the claim waits for #954 to close |
-| Last verified commit | none |
+| Last verified commit | see the pull request |
 
 ## Goal
 
@@ -16,39 +16,43 @@
 
 ## Plan
 
-- [ ] 1. `new` (embedded template), `check` and `test` (pass through to fps-agent)
-- [ ] 2. `pack`
-- [ ] 3. `install`, `--bump`, `--force`, placement, test configuration
-- [ ] 4. End to end tests, CLI.md, log entry, pull request, CI
+- [x] 1. `new` (embedded template), `check` and `test` (pass through to fps-agent)
+- [x] 2. `pack`
+- [x] 3. `install`, `--bump`, `--force`, placement, test configuration
+- [ ] 4. End to end tests, CLI.md, log entry (done), pull request, CI
 
 ## Done and verified
 
-nothing yet
+- `go test ./internal/fpscli/` and `golangci-lint run ./...` in `cli/`: pass, 0 issues.
+- `TestLocalInstallModule` passes with the released agent v1.0.0 and with the agent of `wp/AGT-36` at 66381478.
+- `TestModuleLoop` passes with the agent of `wp/AGT-36` at 66381478 and skips with v1.0.0.
 
 ## Remaining
 
-Steps 1 to 4.
+CI of the pull request. In CI `TestModuleLoop` skips until a job builds an agent with `module test` (log entry, shared page notes).
 
 ## Next action
 
-Write the failing tests of `new`.
+Wait for CI; claim #957 once #954 is closed, then `fps_swarm.py review`.
 
 ## Blockers and open questions
 
-AGT-36 (#954) is open: `fps-agent module test` is on `wp/AGT-36` only.
+#954 (AGT-36) is open, so the claim is refused.
 
 ## Decisions taken in this package
 
-none yet
+- `install` writes `NAME-test.yaml` beside the module (not `new`), so a module made by hand gets one too.
+- The API does not give the digest of a version: the registry index on this computer, or the note of own uploads, tells it.
+- The tree is swapped with `renameat2(RENAME_EXCHANGE)`, so there is no moment without it.
 
 ## Pitfalls
 
-none yet
+- Full `go test ./internal/fpscli/` takes about 4 minutes on a loaded machine; `-run 'Module|Template'` takes seconds.
 
 ## Verify the current state
 
 ```bash
-cd cli && GOWORK=off go test ./...
+cd cli && GOWORK=off go test ./internal/fpscli/ -run 'Module|Template'
 ```
 
 ## Session log
