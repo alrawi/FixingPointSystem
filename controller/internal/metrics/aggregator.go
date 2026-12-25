@@ -77,6 +77,9 @@ type runMetrics struct {
 	updated time.Time
 	// merged caches mergeSources until the next snapshot.
 	merged []*Series
+	// restored marks a run that was read back with Load. It has no sources,
+	// so no snapshot changes it.
+	restored bool
 }
 
 // Aggregator merges the counter snapshots of every agent of a run into run
@@ -89,6 +92,7 @@ type Aggregator struct {
 
 	mu   sync.Mutex
 	runs map[string]*runMetrics
+	load Loader
 }
 
 // New returns an Aggregator. Pass Observe as, or call it from,
@@ -165,6 +169,8 @@ func (a *Aggregator) Add(agentID string, at time.Time, snap *agentpb.CounterSnap
 	}
 	sec := at.UTC().Truncate(time.Second)
 
+	// A run that left the memory, but was stored, keeps what was stored.
+	a.find(runID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r := a.runs[runID]
@@ -172,6 +178,9 @@ func (a *Aggregator) Add(agentID string, at time.Time, snap *agentpb.CounterSnap
 		r = &runMetrics{id: runID, sources: map[string]*source{}, updated: sec}
 		a.runs[runID] = r
 		a.evict(r)
+	}
+	if r.restored {
+		return false
 	}
 	srcKey := agentID + "\x00aggregate"
 	if !snap.GetAggregate() {
@@ -258,31 +267,31 @@ func (a *Aggregator) Forget(runID string) {
 	delete(a.runs, runID)
 }
 
-// Runs returns the ids of the runs that the aggregator holds, in order.
+// Runs returns the ids of the runs that the aggregator holds and took
+// snapshots of, in order. It leaves out the runs that were read back with
+// Load, so a query of an old run adds nothing to the Prometheus exposition.
 func (a *Aggregator) Runs() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := make([]string, 0, len(a.runs))
-	for id := range a.runs {
-		out = append(out, id)
+	for id, r := range a.runs {
+		if !r.restored {
+			out = append(out, id)
+		}
 	}
 	sort.Strings(out)
 	return out
 }
 
 // Has reports whether the aggregator holds metrics of a run.
-func (a *Aggregator) Has(runID string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.runs[runID] != nil
-}
+func (a *Aggregator) Has(runID string) bool { return a.find(runID) != nil }
 
 // Series returns the merged series of a run, ordered by catalog position and
 // labels, with derived gauges. Callers must not modify them.
 func (a *Aggregator) Series(runID string) ([]*Series, error) {
+	r := a.find(runID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := a.runs[runID]
 	if r == nil {
 		return nil, fmt.Errorf("series of run %s: %w", runID, ErrRunUnknown)
 	}
@@ -293,9 +302,9 @@ func (a *Aggregator) Series(runID string) ([]*Series, error) {
 // catalog name, with histogram statistics under <metric>.<stat> as metric
 // references in test criteria name them.
 func (a *Aggregator) Totals(runID string) (map[string]float64, error) {
+	r := a.find(runID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := a.runs[runID]
 	if r == nil {
 		return nil, fmt.Errorf("totals of run %s: %w", runID, ErrRunUnknown)
 	}
@@ -317,9 +326,9 @@ type Window struct {
 // Samples returns the samples of view v of a run over the window, in time
 // order, then in view key order.
 func (a *Aggregator) Samples(runID string, v api.MetricView, w Window) ([]Sample, error) {
+	r := a.find(runID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := a.runs[runID]
 	if r == nil {
 		return nil, fmt.Errorf("samples of run %s: %w", runID, ErrRunUnknown)
 	}
@@ -372,9 +381,9 @@ func (a *Aggregator) LatestSide(runID string, v api.MetricView, side string) ([]
 	if side == "" {
 		side = SideClient
 	}
+	r := a.find(runID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := a.runs[runID]
 	if r == nil {
 		return nil, fmt.Errorf("latest samples of run %s: %w", runID, ErrRunUnknown)
 	}
@@ -389,9 +398,10 @@ func (a *Aggregator) LatestSide(runID string, v api.MetricView, side string) ([]
 // aggregator dropped because the catalog does not admit them, their
 // histogram encoding was malformed, or the run reached MaxSeries.
 func (a *Aggregator) Dropped(runID string) int {
+	r := a.find(runID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if r := a.runs[runID]; r != nil {
+	if r != nil {
 		return r.dropped
 	}
 	return 0

@@ -57,6 +57,8 @@ func TestParseConfigRejectsBadInput(t *testing.T) {
 		{"negative read header timeout", "read_header_timeout: -1s\n", "read_header_timeout", true},
 		{"zero capture retention", "capture_retention: 0s\n", "capture_retention", true},
 		{"negative capture retention", "capture_retention: -1h\n", "capture_retention", true},
+		{"zero kept runs", "kept_runs: 0\n", "kept_runs", true},
+		{"negative kept runs", "kept_runs: -1\n", "kept_runs", true},
 		{"capture retention in days", "capture_retention: 7d\n", "unknown unit", false},
 		{"list instead of mapping", "- a\n", "cannot unmarshal", false},
 		{"grpc listen without port", "grpc_listen: localhost\n", "grpc_listen", true},
@@ -107,6 +109,7 @@ func TestLoadConfigFileReadsExample(t *testing.T) {
 		AdminSocket:       "/run/fps/admin.sock",
 		AgentAutoEnroll:   true,
 		CaptureRetention:  Duration(DefaultCaptureRetention),
+		KeptRuns:          7,
 		Tokens: []Token{
 			{Name: "ci", Scope: "run", Token: "example-run-token-0123456789"},
 			{Name: "ops", Scope: "admin", TokenFile: "/etc/fps/admin.token"}, //nolint:gosec // G101: a file path from testdata/controller.yaml, not a credential

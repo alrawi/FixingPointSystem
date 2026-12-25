@@ -14,6 +14,7 @@ pki_dir: /var/lib/fps/pki
 tls_names: [ctl.lab.example, 10.0.0.5]
 admin_socket: /run/fps/admin.sock
 agent_auto_enroll: true
+kept_runs: 7
 tokens:
   - { name: ci, scope: run, token: example-run-token-0123456789 }
   - { name: ops, scope: admin, token_file: /etc/fps/admin.token }

@@ -43,12 +43,14 @@ import (
 	"github.com/alrawi/FixingPointSystem/controller/internal/api"
 	"github.com/alrawi/FixingPointSystem/controller/internal/app"
 	"github.com/alrawi/FixingPointSystem/controller/internal/captures"
+	"github.com/alrawi/FixingPointSystem/controller/internal/metrics"
 	"github.com/alrawi/FixingPointSystem/controller/internal/multiagent"
 	"github.com/alrawi/FixingPointSystem/controller/internal/pki"
 	"github.com/alrawi/FixingPointSystem/controller/internal/registry"
 	"github.com/alrawi/FixingPointSystem/controller/internal/report"
 	"github.com/alrawi/FixingPointSystem/controller/internal/report/html"
 	"github.com/alrawi/FixingPointSystem/controller/internal/runs"
+	"github.com/alrawi/FixingPointSystem/controller/internal/runstore"
 	"github.com/alrawi/FixingPointSystem/controller/internal/store"
 )
 
@@ -103,6 +105,8 @@ type Controller struct {
 	grpc     *grpc.Server
 	tempDir  string
 	captures *captures.Service
+	// history keeps the runs below data_dir. It is nil without data_dir.
+	history *runstore.Store
 
 	grpcTLS   *tls.Config
 	enrollTLS *tls.Config
@@ -190,7 +194,19 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 	}
 	catalog := Catalog{Registry: c.Registry}
 	inventory := Inventory{Agents: c.Agents}
+	var history runs.History
+	if path := cfg.RunsPath(); path != "" {
+		if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
+			return nil, fmt.Errorf("open run store %s: %w", path, err)
+		}
+		if c.history, err = runstore.Open(ctx, path, logger); err != nil {
+			return nil, err
+		}
+		history = c.history
+	}
 	if c.Runs, err = runs.New(runs.Config{
+		History:   history,
+		KeptRuns:  cfg.KeptRuns,
 		Store:     c.Store,
 		Agents:    c.Agents,
 		Catalog:   catalog,
@@ -319,6 +335,18 @@ func (c *Controller) SetMetrics(h MetricsHandler) {
 	c.API.metrics = h
 }
 
+// UseMetrics stores the metrics of every ended run with the run and lets agg
+// read them back, when data_dir is set. Call it after agg.Observe was added
+// to the observers.
+func (c *Controller) UseMetrics(agg *metrics.Aggregator) {
+	if c.history == nil {
+		return
+	}
+	c.history.SetMetrics(agg)
+	agg.SetLoader(c.history.Metrics)
+	c.Observe(c.history.Observe)
+}
+
 // SetReport routes the report operation of a run to h. Call it before Mount.
 // New routes it to a report.API without merged metrics, and the binary
 // replaces that handler with one that reads the metrics aggregator.
@@ -331,8 +359,12 @@ func (c *Controller) SetReport(h ReportHandler) {
 
 // htmlReport makes a serve format=html. It sets the page renderer of
 // report/html and the objective source over the stored test configurations.
+// With data_dir it keeps the realism reports in the run store.
 func (c *Controller) htmlReport(a *report.API) *report.API {
 	a.UseHTML(html.Renderer)
+	if c.history != nil {
+		a.UseRealism(c.history)
+	}
 	if c.Store != nil {
 		a.UseObjectives(report.ConfigObjectives{Store: c.Store})
 	}
@@ -425,6 +457,12 @@ func (c *Controller) Close() error {
 		c.Agents.Shutdown()
 	}
 	var errs []error
+	if c.history != nil {
+		if err := c.history.Close(); err != nil {
+			errs = append(errs, err)
+		}
+		c.history = nil
+	}
 	if c.Store != nil {
 		if err := c.Store.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("close store: %w", err))
