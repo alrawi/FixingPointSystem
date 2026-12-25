@@ -333,9 +333,13 @@ func (p *preflight) judge(ctx context.Context, run Run) error {
 	case run.State == "aborted":
 		p.setup("stopped", "The preflight run was stopped: "+run.Reason+"\nRun preflight again.")
 		return nil
+	case run.State == "failed" && agentFailure.MatchString(run.Reason):
+		// A run on two agents that fails at its start is degraded too, so the
+		// answer of the agent goes first.
+		p.failed(run.Reason)
+		return nil
 	case run.Degraded:
-		p.setup("agent_failed", "An agent failed during the preflight run, so its counts say nothing. "+run.Reason+
-			"\nLook at the log of each agent, then run preflight again.")
+		p.degraded(run.Reason)
 		return nil
 	case run.State == "failed":
 		p.failed(run.Reason)
@@ -433,7 +437,7 @@ func (p *preflight) entry(name, clientPool string, n sessionCounts, served bool,
 	case kind == arrivalNoData:
 		f.Finding = kind
 		f.Text = fmt.Sprintf("Blocked. %s (%d of %d arrived)\n"+
-			"The device under test drops or changes the data, or the servers' computer has no route back to the clients.", n.sentence(), n.Arrived, n.Started)
+			"The device under test drops or changes the data, on the way there or back, or the servers' computer has no route back to the clients.", n.sentence(), n.Arrived, n.Started)
 		p.wayBack(&f, clientPool, agents)
 	case kind == arrivalNoAnswers:
 		f.Finding = kind
@@ -479,7 +483,7 @@ func (p *preflight) wayBack(f *preflightFinding, clientPool string, agents []rep
 			}
 		}
 	}
-	f.Agent = strings.Join(servers, ", ")
+	f.Agent = firstNonEmpty(strings.Join(servers, ", "), p.test.serverAgents())
 	f.Check = "ip route get " + address
 	where := "on the servers' computer"
 	if f.Agent != "" {
@@ -537,8 +541,43 @@ func (p *preflight) failed(reason string) {
 	}
 }
 
-// startPrefix is what the controller puts before the cause of a refused run.
-var startPrefix = regexp.MustCompile(`^start run( of config)? [A-Za-z0-9_-]+: `)
+// degraded words a run of which an agent failed after its start. The API does
+// not give the cause, so the finding names the usual one.
+func (p *preflight) degraded(reason string) {
+	text := "An agent stopped working during the preflight run, so the counts say nothing."
+	if reason != "" {
+		text += " The run says: " + reason + "."
+	}
+	servers := p.test.serverAgents()
+	on := "on the servers' computer"
+	if servers != "" {
+		on += " (agent " + servers + ")"
+	}
+	p.ans.Findings = append(p.ans.Findings, preflightFinding{
+		Finding: "agent_failed", ExitCode: preflightSetup, Agent: servers, Check: "ss -lntup",
+		Text: text + "\nA common cause is a port of the servers that another program holds. Check " + on + ": ss -lntup" +
+			"\nThe log of the agent names the cause.",
+	})
+}
+
+// serverAgents returns the agents that the ports of the server pools name.
+func (t *testDoc) serverAgents() string {
+	var ids []string
+	for _, pool := range t.Network.Pools {
+		for _, port := range t.Network.Ports {
+			id, _, ok := strings.Cut(port.Location, "/")
+			if ok && id != "*" && pool.Role == "server" && port.Name == pool.Port {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return strings.Join(slices.Compact(ids), ", ")
+}
+
+// startPrefix is what the controller puts before the cause of a refused run,
+// which says nothing to the person who runs preflight.
+var startPrefix = regexp.MustCompile(`^(start run( of config)? [A-Za-z0-9_-]+: )?(invalid run request: )?(compile test "[^"]*": )?(invalid agent inventory: )?`)
 
 // refused words a test or a run that the controller refuses.
 func (p *preflight) refused(e *APIError) {

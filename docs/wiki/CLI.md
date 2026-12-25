@@ -231,7 +231,8 @@ It prints one finding for each scenario of the mix (two entries of one scenario 
 | `agent_setup` | 2 | `On the computer of agent A:` and the lines of the agent as they are, for a missing address or route the causes and `run:` with the commands |
 | `clocks_apart` | 2 | `The controller refuses the test: agent clock offset above the limit (limit 10ms): ...` |
 | `agent_missing`, `agent_busy`, `no_agent`, `interface_missing`, `module_missing`, `refused` | 2 | `The controller refuses the test:`, the cause, and the next step |
-| `agent_failed`, `run_failed`, `stopped`, `no_end` | 2 | What happened to the preflight run, and where to look |
+| `agent_failed` | 2 | `An agent stopped working during the preflight run, so the counts say nothing.`, the usual cause, a port of the servers that another program holds, and `ss -lntup` on their computer. The API gives no cause; the log of the agent names it |
+| `run_failed`, `stopped`, `no_end` | 2 | What happened to the preflight run, and where to look |
 | `not_started` | 2 | `No session started, so nothing was tested.` |
 | `unsupported` | 2 | A `server_sim` test: its clients are real, so preflight starts nothing |
 

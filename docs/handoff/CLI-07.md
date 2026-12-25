@@ -6,7 +6,7 @@
 | Branch | `wp/CLI-07` |
 | Pull request | not opened |
 | Status | in progress |
-| Progress | 33% (1 of 3 plan steps) |
+| Progress | 66% (2 of 3 plan steps) |
 | Current holder | claude-53bdd5, lease until 2026-12-25T15:14:43Z |
 | Last verified commit | none |
 
@@ -17,20 +17,22 @@
 ## Plan
 
 - [x] 1. Command, shared sentences, text report, CLI.md table
-- [ ] 2. Stub tests for each finding, end to end test, netns runs
+- [x] 2. Stub tests for each finding, end to end test, netns runs
 - [ ] 3. PR and CI
 
 ## Done and verified
 
-`GOWORK=off go build ./... && go vet ./internal/...` in `cli/`: clean.
+- `GOWORK=off go test ./...` in `cli/`; `golangci-lint run`: clean.
+- `FPS_E2E_AGENT=<agent of this checkout> go test -run '^TestModulePreflight$' ./e2e/`: pass.
+- Network namespaces with `tests/harness/netns.sh`, two agents, nftables on the router: output in the pull request.
 
 ## Remaining
 
-Steps 2 and 3.
+Step 3.
 
 ## Next action
 
-Write `cli/internal/fpscli/preflight_test.go`.
+Open the pull request and wait for CI.
 
 ## Blockers and open questions
 
@@ -55,3 +57,4 @@ cd cli && GOWORK=off go test ./...
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-25 | claude-53bdd5 | claim | - | started |
+| 2026-12-25 | claude-53bdd5 | checkpoint | - | tests and namespace runs done |
