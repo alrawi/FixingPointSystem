@@ -641,6 +641,9 @@ export async function startMockServer(
           if (error) reject(error);
           else resolve();
         });
+        // A page that still polls keeps its connection busy, and close() waits
+        // for every connection.
+        server.closeAllConnections();
       }),
   };
 }
