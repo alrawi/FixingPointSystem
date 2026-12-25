@@ -279,30 +279,29 @@ def check_plan(
             pool.get("poolCount", 0),
         )
         if count == 0:
-            # Rule 5 of the plan (agent protocol 0.2.9): a server slice of count 0
+            # Rule 5 of the plan (agent protocol 0.2.9 and 0.2.10): a slice of count 0
             # names a pool whose hosts run on other agents. The clients of this plan
-            # dial the indices 0 to poolCount - 1.
-            if pool.get("role") != "HOST_ROLE_SERVER":
+            # dial the indices 0 to poolCount - 1 of a server slice, and its servers
+            # answer those of a client slice.
+            if offset != 0:
                 report.error(
                     file,
-                    where + "/count",
-                    f"host pool '{name}': count must be at least 1, because only "
-                    "a server slice may have count 0",
+                    where + "/offset",
+                    f"host pool '{name}': a slice of count 0 needs offset 0",
                 )
-            else:
-                if offset != 0:
-                    report.error(
-                        file,
-                        where + "/offset",
-                        f"host pool '{name}': a slice of count 0 needs offset 0",
-                    )
-                if total == 0:
-                    report.error(
-                        file,
-                        where + "/poolCount",
-                        f"host pool '{name}': a slice of count 0 needs a poolCount "
-                        "of at least 1",
-                    )
+            if total == 0:
+                report.error(
+                    file,
+                    where + "/poolCount",
+                    f"host pool '{name}': a slice of count 0 needs a poolCount "
+                    "of at least 1",
+                )
+            if pool.get("role") == "HOST_ROLE_CLIENT" and "dhcp4" in pool:
+                report.error(
+                    file,
+                    where + "/dhcp4",
+                    f"host pool '{name}': a slice of count 0 takes no dhcp4",
+                )
         if offset + count > total:
             report.error(
                 file, where, f"slice {offset}+{count} exceeds poolCount {total}"
@@ -344,6 +343,11 @@ def check_plan(
             )
 
     roles = {p.get("role") for p in pools.values()}
+    # A client slice of count 0 names clients of other agents, which start nothing here.
+    client_hosts = any(
+        p.get("role") == "HOST_ROLE_CLIENT" and p.get("count", 0) > 0
+        for p in pools.values()
+    )
     topology = d.get("topology")
     # An agent that only runs servers holds no client pool slice (bug #910). Such
     # a plan has no rate, and it runs at least one server host itself.
@@ -352,7 +356,7 @@ def check_plan(
         for p in pools.values()
     )
     if topology == "TOPOLOGY_APP_SIM" and not (
-        "HOST_ROLE_SERVER" in roles and ("HOST_ROLE_CLIENT" in roles or servers_only)
+        "HOST_ROLE_SERVER" in roles and (client_hosts or servers_only)
     ):
         report.error(
             file,
@@ -396,6 +400,13 @@ def check_plan(
                         file,
                         where + f"/{key}",
                         f"host pool '{entry[key]}' has role {pool.get('role')}",
+                    )
+                elif role == "HOST_ROLE_CLIENT" and pool.get("count", 0) == 0:
+                    report.error(
+                        file,
+                        where + f"/{key}",
+                        f"host pool '{entry[key]}' has count 0, so its clients run on "
+                        "other agents; leave clientPool empty",
                     )
     if mix and abs(sum(e.get("weight", 0) for e in mix.values()) - 1) > 1e-9:
         report.error(file, "/mix", "mix weights must sum to 1")

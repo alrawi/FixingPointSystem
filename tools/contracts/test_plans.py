@@ -407,8 +407,8 @@ def test_the_agent_protocol_version_is_the_same_in_the_proto_header_buf_yaml_and
     proto = (cp.v.CONTRACTS / "proto" / "fps" / "agent" / "v1" / "agent.proto").read_text(encoding="utf-8")
     buf = (cp.v.CONTRACTS / "proto" / "buf.yaml").read_text(encoding="utf-8")
     readme = (cp.v.CONTRACTS / "README.md").read_text(encoding="utf-8")
-    assert "contract version 0.2.9." in proto and "contract version 0.2.9." in buf
-    assert "Agent control protocol 0.2.9 " in readme and "the agent protocol 0.2.9," in readme
+    assert "contract version 0.2.10." in proto and "contract version 0.2.10." in buf
+    assert "Agent control protocol 0.2.10 " in readme and "the agent protocol 0.2.10," in readme
 
 
 # The place of an agent among the agents of its run (agent protocol 0.2.8, CON-37).
@@ -442,8 +442,9 @@ def test_plan_with_an_agent_index_round_trips_as_a_number(plan: dict, tmp_path: 
     assert errors_for(doc, tmp_path) == []
 
 
-# A pool that other agents serve (agent protocol 0.2.9, CON-41). A server slice of count 0
-# lists no host of this agent, and the clients dial the indices 0 to poolCount - 1.
+# A pool that other agents run (agent protocol 0.2.9, CON-41, and 0.2.10, bug #1006). A slice
+# of count 0 lists no host of this agent: the clients dial the indices 0 to poolCount - 1 of a
+# server slice, and the servers answer those of a client slice.
 
 SPLIT_CLIENT = cp.PLANS / "split_client.json"
 SPLIT_SERVER = cp.PLANS / "split_server.json"
@@ -476,14 +477,60 @@ def test_server_slice_of_count_0_passes(plan: dict, tmp_path: Path) -> None:
     assert errors_for(_clients_only(plan), tmp_path) == []
 
 
-def test_count_0_on_a_client_slice_fails(plan: dict, tmp_path: Path) -> None:
-    del plan["hostPools"][0]["count"]
-    for worker in plan["workers"]:
-        worker["hosts"] = [h for h in worker["hosts"] if h["pool"] != "clients"]
+def _with_remote_clients(tmp: dict) -> dict:
+    """The plan of the servers' agent, with the client pool that dials it from other agents."""
+    doc = _servers_only(tmp)
+    doc["hostPools"].append({
+        "name": "clients", "port": "server0", "role": "HOST_ROLE_CLIENT",
+        "ipv4Prefix": "198.18.1.0/24", "poolCount": 100, "macBase": "02:00:10:00:00:01",
+    })
+    return doc
+
+
+def test_a_client_slice_of_count_0_passes(plan: dict, tmp_path: Path) -> None:
+    assert errors_for(_with_remote_clients(plan), tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "text"),
+    [("offset", 1, "offset 0"), ("poolCount", 0, "poolCount")],
+)
+def test_a_client_slice_of_count_0_has_the_rules_of_a_server_slice(
+    plan: dict, tmp_path: Path, key: str, value: int, text: str
+) -> None:
+    doc = _with_remote_clients(plan)
+    doc["hostPools"][-1][key] = value
+    assert any("host pool 'clients'" in m and text in m for m in errors_for(doc, tmp_path))
+
+
+def test_a_client_slice_of_count_0_takes_no_worker_range(plan: dict, tmp_path: Path) -> None:
+    doc = _with_remote_clients(plan)
+    doc["workers"][0]["hosts"].append({"pool": "clients", "count": 1})
+    assert any("no host range" in m for m in errors_for(doc, tmp_path))
+
+
+def test_an_entry_that_names_a_client_slice_of_count_0_fails(plan: dict, tmp_path: Path) -> None:
+    doc = _with_remote_clients(plan)
+    doc["mix"][0]["clientPool"] = "clients"
     assert any(
-        "host pool 'clients'" in m and "only a server slice" in m
-        for m in errors_for(plan, tmp_path)
+        "host pool 'clients'" in m and "leave clientPool empty" in m
+        for m in errors_for(doc, tmp_path)
     )
+
+
+def test_dhcp4_on_a_client_slice_of_count_0_fails(plan: dict, tmp_path: Path) -> None:
+    doc = _with_remote_clients(plan)
+    del doc["hostPools"][-1]["ipv4Prefix"]
+    doc["hostPools"][-1]["dhcp4"] = {}
+    assert any(
+        "host pool 'clients'" in m and "dhcp4" in m for m in errors_for(doc, tmp_path)
+    )
+
+
+def test_a_client_slice_of_count_0_is_no_client_pool_for_a_rate(plan: dict, tmp_path: Path) -> None:
+    doc = _with_remote_clients(plan)
+    doc["workers"][0]["rates"] = [{"mixEntry": "web_get", "sessionsPerSecond": 1}]
+    assert any("app_sim needs" in m for m in errors_for(doc, tmp_path))
 
 
 def test_count_0_with_a_worker_range_fails(plan: dict, tmp_path: Path) -> None:
@@ -557,7 +604,7 @@ def test_split_examples_are_the_two_plans_of_one_test(tmp_path: Path) -> None:
         assert client[key] == server[key], key
     assert (client["agentId"], server["agentId"]) == ("agent-a", "agent-b")
     assert (client.get("agentIndex", 0), server["agentIndex"]) == (0, 1)
-    assert client["engineApi"] == "0.2.9"
+    assert client["engineApi"] == "0.2.10"
 
     def without(items: list[dict], *keys: str) -> list[dict]:
         return [{k: v for k, v in item.items() if k not in keys} for item in items]
@@ -565,7 +612,10 @@ def test_split_examples_are_the_two_plans_of_one_test(tmp_path: Path) -> None:
     assert without(client["mix"], "clientPool") == without(server["mix"], "clientPool")
     assert all("clientPool" not in e for e in server["mix"])
     pools = {p["name"]: p for p in client["hostPools"]}
-    (servers,) = server["hostPools"]
+    servers, clients = server["hostPools"]
+    assert clients["role"] == "HOST_ROLE_CLIENT" and clients["port"] == "server0"
+    assert "count" not in clients and "offset" not in clients
+    assert without([pools[clients["name"]]], "port", "count") == without([clients], "port")
     assert servers["role"] == "HOST_ROLE_SERVER" and servers["count"] == servers["poolCount"]
     assert "count" not in pools[servers["name"]] and "offset" not in pools[servers["name"]]
     assert without([pools[servers["name"]]], "port") == without([servers], "port", "count")
