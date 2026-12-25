@@ -250,7 +250,13 @@ func (u *uninstaller) leftovers() {
 func (u *uninstaller) purge(ctx context.Context, acc *accounts) {
 	a := u.a
 	if acc == nil {
-		return // no data of setup
+		// Without the note of setup, the data may be somebody else's.
+		for _, dir := range []string{ctlData, agentData} {
+			if exists(a.at(dir)) {
+				u.left = append(u.left, dir+" was not deleted, because "+accountsPath+" is gone; delete it by hand if it is yours")
+			}
+		}
+		return
 	}
 	for _, dir := range []string{ctlData, agentData} {
 		if !exists(a.at(dir)) {

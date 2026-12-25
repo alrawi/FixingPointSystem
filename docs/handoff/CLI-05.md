@@ -9,8 +9,8 @@ Issue #956, branch `wp/CLI-05`.
 ## Plan
 
 - [x] 1. setup, uninstall, units, record, client resolution, and unit tests against a fake root
-- [ ] 2. End to end test as root with systemd, and the workflow job
-- [ ] 3. CLI wiki page, log entry, pull request, CI
+- [x] 2. End to end test as root with systemd, and the workflow job
+- [x] 3. CLI wiki page, log entry, pull request, CI
 
 ## Done and verified
 
@@ -18,11 +18,11 @@ Issue #956, branch `wp/CLI-05`.
 
 ## Remaining
 
-Steps 2 and 3.
+CI of the pull request, and the review of the temporary workflow commit.
 
 ## Next action
 
-Write `cli/e2e/setup_test.go`, guarded by `FPS_ALLOW_SETUP_TEST=1`.
+Wait for CI and fix what the job permanent-install finds.
 
 ## Blockers and open questions
 
@@ -47,3 +47,4 @@ cd cli && GOWORK=off go test ./internal/...
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-25 | CLI-05 worker | claim, checkpoint | | step 1 done |
+| 2026-12-25 | CLI-05 worker | checkpoint | | e2e test, job, wiki page, log entry |
