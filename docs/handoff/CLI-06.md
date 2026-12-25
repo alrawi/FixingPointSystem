@@ -48,6 +48,7 @@ Claim #957 once #954 is closed, then `fps_swarm.py review 957 --pr 985`.
 
 ## Pitfalls
 
+- The agent of a permanent install on a hosted runner reports no `lo`, so a test must never assume it (`loopbackPort`).
 - The settings file of the permanent install is `/etc/fps/controller.yaml`.
 - `TestPermanentInstall` cannot run without systemd; the module part of it (`moduleOfOperator`) runs in the job `permanent-install` only.
 - Full `go test ./internal/fpscli/` takes about 4 minutes on a loaded machine; `-run 'Module|Template'` takes seconds.

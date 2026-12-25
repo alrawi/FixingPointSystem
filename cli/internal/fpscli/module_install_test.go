@@ -26,15 +26,25 @@ type moduleStub struct {
 	mu      sync.Mutex
 	modules map[string]string // "name version" to tree digest
 	index   string            // the index file of the registry, when it has one
+	agents  string            // the answer of GET /v1/agents, "" for an error
 }
 
 func newModuleStub(t *testing.T) *moduleStub {
 	t.Helper()
-	m := &moduleStub{modules: map[string]string{}}
+	m := &moduleStub{
+		modules: map[string]string{},
+		agents:  `[{"id":"far","state":"online","ports":[{"name":"eth0"}]},{"id":"local","state":"online","ports":[{"name":"eth0"},{"name":"lo"}]}]`,
+	}
 	m.stub = newStub(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/agents":
-			writeJSON(w, 200, `[{"id":"far","state":"online","ports":[{"name":"eth0"}]},{"id":"local","state":"online","ports":[{"name":"eth0"},{"name":"lo"}]}]`)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.agents == "" {
+				problem(w, http.StatusInternalServerError, "no list")
+				return
+			}
+			writeJSON(w, 200, m.agents)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/modules":
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -522,5 +532,58 @@ func TestModuleInstallWithoutTheIndex(t *testing.T) {
 	// What the message tells root to do works.
 	if res = e.runAs(t, 0, "module", "install", "--bump", e.mod); res.code != ExitOK || digestOf(t, placed) != e.srv.modules["acme 0.1.1"] {
 		t.Errorf("--bump: exit %d, %s", res.code, res.stderr)
+	}
+}
+
+// The first step of a permanent install writes the test file with an interface
+// that the agent reports, which need not be lo.
+func TestModuleInstallPermanentAgentWithoutLo(t *testing.T) {
+	e := newInstallEnv(t, false)
+	e.permanent(t)
+	e.srv.agents = `[{"id":"local","state":"online","ports":[{"name":"eth0"}]}]`
+	res := e.runAs(t, 1000, "module", "install", e.mod)
+	if res.code != ExitOK || !strings.Contains(res.stdout, "--agent local --watch") {
+		t.Fatalf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+	}
+	test := filepath.Join(filepath.Dir(e.mod), "acme-test.yaml")
+	if text := readFile(t, test); !strings.Contains(text, "location: local/eth0") || strings.Contains(text, "local/lo") {
+		t.Errorf("test file:\n%s", text)
+	}
+}
+
+// With no agent to name, no test file is guessed. The next command writes it.
+func TestModuleInstallWritesNoTestWithoutAnAgent(t *testing.T) {
+	for name, agents := range map[string]string{
+		"no list":    "",
+		"none":       `[]`,
+		"offline":    `[{"id":"local","state":"offline","ports":[{"name":"eth0"}]}]`,
+		"no network": `[{"id":"local","state":"online","ports":[]}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newInstallEnv(t, false)
+			e.permanent(t)
+			e.srv.agents = agents
+			test := filepath.Join(filepath.Dir(e.mod), "acme-test.yaml")
+			res := e.runAs(t, 1000, "module", "install", e.mod)
+			if res.code != ExitOK || !strings.Contains(res.stdout, "next command writes the test file") || !strings.Contains(res.stdout, "Next: sudo ") {
+				t.Fatalf("first step: exit %d, %s %s", res.code, res.stdout, res.stderr)
+			}
+			if _, err := os.Stat(test); !os.IsNotExist(err) {
+				t.Fatal("a test file was guessed")
+			}
+			// Still none for the second step: it says to run again.
+			res = e.runAs(t, 0, "module", "install", e.mod)
+			if res.code != ExitOK || !strings.Contains(res.stdout, "Next: ") || !strings.Contains(res.stdout, "module install "+e.mod) {
+				t.Errorf("second step: exit %d, %s %s", res.code, res.stdout, res.stderr)
+			}
+			if _, err := os.Stat(test); !os.IsNotExist(err) {
+				t.Error("a test file was guessed by the second step")
+			}
+			e.srv.agents = `[{"id":"local","state":"online","ports":[{"name":"eth0"}]}]`
+			res = e.runAs(t, 0, "module", "install", e.mod)
+			if res.code != ExitOK || !strings.Contains(readFile(t, test), "location: local/eth0") {
+				t.Errorf("with an agent: exit %d, %s %s", res.code, res.stdout, res.stderr)
+			}
+		})
 	}
 }

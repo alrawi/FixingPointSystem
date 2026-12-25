@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 )
 
@@ -101,19 +100,10 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 	}
 	iface := ""
 	for _, ag := range list {
-		if ag.ID != localAgentID || ag.State == "offline" || (sys == nil && !s.Agent.alive(d)) || len(ag.Ports) == 0 {
+		if ag.ID != localAgentID || !usable(ag) || (sys == nil && !s.Agent.alive(d)) {
 			continue
 		}
-		// Loopback traffic ignores the interface, but the test must name one
-		// that the agent reports.
-		iface = ag.Ports[0].Name
-		if slices.ContainsFunc(ag.Ports, func(p struct {
-			Name string `json:"name"`
-		}) bool {
-			return p.Name == "lo"
-		}) {
-			iface = "lo"
-		}
+		iface = loopbackPort(ag)
 	}
 	if iface == "" {
 		return fmt.Errorf("the local agent is not ready, see fps status\n%s", agentLog())
@@ -169,6 +159,22 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		a.eprintf("fps: %s\n", agentLog())
 	}
 	return outcome
+}
+
+// usable reports whether a test can name the agent: it is online and reports
+// an interface.
+func usable(ag apiAgent) bool { return ag.State != "offline" && len(ag.Ports) > 0 }
+
+// loopbackPort is the interface that a test over loopback names on a usable
+// agent: lo when the agent reports it, else its first one. Loopback traffic
+// ignores the interface, but the test must name one that the agent reports.
+func loopbackPort(ag apiAgent) string {
+	for _, p := range ag.Ports {
+		if p.Name == "lo" {
+			return p.Name
+		}
+	}
+	return ag.Ports[0].Name
 }
 
 // follow waits for the end of a run and says every two seconds that it still
