@@ -37,7 +37,7 @@ cd fixingpoint
 | Agent | `fps-agent`, a static binary with a kernel socket backend and an AF_XDP backend |
 | Images | A virtual machine image and container images, both built from this repository |
 
-On 2026-12-23 the agent that ships held 100,000 new sessions a second and 2,000,000 concurrent sessions, and moved about 17.9 Gbit/s (both directions added), with one AF_XDP agent that ran both sides on a KVM guest with 16 vCPUs and two 10G ports. The [run of record](tests/gates/gate3/results/2026-12-23-fps-qa06-shipped-build/README.md) says what that run did and did not cover.
+On 2026-12-25 the agent of 1.1 held 100,000 new sessions a second and 2,000,000 concurrent sessions, and moved about 17.9 Gbit/s (both directions added), with one AF_XDP agent that ran both sides on a KVM guest with 16 vCPUs and two 10G ports. The [run of record of 1.0](tests/gates/gate3/results/2026-12-23-fps-qa06-shipped-build/README.md), with the same figures and longer runs, says what was and was not covered.
 
 ## Repository layout
 
