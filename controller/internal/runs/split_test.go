@@ -46,7 +46,7 @@ func splitHarness(t *testing.T, clocks bool) (*harness, runs.Run, *fakeagent.Age
 	order := &stopOrder{}
 	start := func(id string) *fakeagent.Agent {
 		caps := fakeagent.DefaultCapabilities()
-		caps.EngineApi = "0.2.9"
+		caps.EngineApi = "0.2.10"
 		a, err := fakeagent.Start(testContext(t), fakeagent.Options{
 			ID: id, Dial: h.dial, Clock: h.clock, Capabilities: caps,
 			OnCommand: func(cmd *agentpb.SessionResponse) *agentpb.CommandError {

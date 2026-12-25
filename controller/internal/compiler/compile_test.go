@@ -189,7 +189,7 @@ func goldenCases() []goldenCase {
 		{
 			name:   "split_two_agents",
 			config: filepath.Join("testdata", "split_two_agents.yaml"),
-			agents: []Agent{{ID: "agent-a", Cores: 2, EngineAPI: "0.2.9"}, {ID: "agent-b", Cores: 2, EngineAPI: "0.2.9"}},
+			agents: []Agent{{ID: "agent-a", Cores: 2, EngineAPI: "0.2.10"}, {ID: "agent-b", Cores: 2, EngineAPI: "0.2.10"}},
 		},
 		{
 			name:   "split_two_to_one",

@@ -75,7 +75,7 @@ func startAgent(ctx context.Context, t *testing.T, addr, id string, ifaces ...st
 	t.Helper()
 	caps := fakeagent.DefaultCapabilities()
 	// A current agent: the check of a test refuses one that is too old for it.
-	caps.EngineApi = "0.2.9"
+	caps.EngineApi = "0.2.10"
 	caps.Ports = nil
 	for i, name := range ifaces {
 		caps.Ports = append(caps.Ports, &agentpb.PortInfo{Name: name, Driver: "veth", SpeedMbps: 10000, Mac: fmt.Sprintf("02:00:00:00:00:%02x", i+1), Mtu: 1500})
