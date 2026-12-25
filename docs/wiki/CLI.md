@@ -95,6 +95,8 @@ ExecStart=
 ExecStart=<the ExecStart line of the unit, with --backend af_xdp>
 ```
 
+**Root in the data of the service users.** An account `fps` or `fps-agent` that was taken over must not get root, or a file of root, when an administrator later runs setup or uninstall. setup copies and restores the data by opening every entry from the open handle of its directory, without following a link, leaves links, sockets, and pipes behind, refuses a file with a second name, and sets owners on the open file. It asks the controller for the enrollment token with the rights of the user `fps`.
+
 **A second setup** of the same bundle changes nothing and says so. It can add an operator with `--operator`. **An upgrade** is `sudo ./fps setup` in the newer bundle: it stops both services, copies the data of the controller without the captures, switches the version, and starts them. When the new version does not come up, setup puts the old programs, units, modules, and data back, starts them, and says so. A successful upgrade removes the old version and the copy. setup does not install an older version over a newer one, not even over data that `uninstall` kept. A `controller.yaml` that you changed is kept, and so is a drop-in. Keep its addresses, which the agent and `fps` expect.
 
 **A failure** of a first install removes what it made. If something cannot be removed, the message names it. After a setup that was killed, run it again, or run `sudo ./fps uninstall`.

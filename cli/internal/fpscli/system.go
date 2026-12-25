@@ -122,8 +122,11 @@ func (r *record) url() string { return "http://127.0.0.1:" + strconv.Itoa(r.Port
 type hostOps struct {
 	// run runs a program and returns its standard output. A getent that finds
 	// nothing gives errNoEntry.
-	run   func(ctx context.Context, name string, args ...string) ([]byte, error)
-	chown func(path string, uid, gid int) error
+	run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// runAs runs a program with the rights of that user only.
+	runAs func(ctx context.Context, uid, gid int, name string, args ...string) ([]byte, error)
+	// chown changes the owner of an open file.
+	chown func(f *os.File, uid, gid int) error
 	// busy returns who holds the loopback port, or "" when it is free.
 	busy            func(port int) string
 	waitController  func(ctx context.Context, r *record) error
@@ -139,8 +142,13 @@ func (a *app) host() *hostOps {
 		return a.env.host
 	}
 	return &hostOps{
-		run:   runProgram,
-		chown: os.Lchown,
+		run: runProgram,
+		runAs: func(ctx context.Context, uid, gid int, name string, args ...string) ([]byte, error) {
+			cmd := programCommand(ctx, name, args...)
+			asUser(cmd, uid, gid)
+			return output(cmd)
+		},
+		chown: func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) },
 		busy: func(port int) string {
 			if !portBusy(port) {
 				return ""
@@ -156,8 +164,18 @@ func (a *app) host() *hostOps {
 
 // runProgram runs a program of the system by its name, with no shell.
 func runProgram(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return output(programCommand(ctx, name, args...))
+}
+
+func programCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- fixed programs and checked arguments
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	cmd.Dir = "/"
+	return cmd
+}
+
+func output(cmd *exec.Cmd) ([]byte, error) {
+	name, args := cmd.Args[0], cmd.Args[1:]
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

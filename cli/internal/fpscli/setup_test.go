@@ -21,7 +21,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 type fakeUser struct {
@@ -121,8 +123,14 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 
 func (f *fakeHost) ops() *hostOps {
 	return &hostOps{
-		run:   f.run,
-		chown: func(string, int, int) error { return nil },
+		run: f.run,
+		runAs: func(ctx context.Context, uid, gid int, name string, args ...string) ([]byte, error) {
+			if u := f.users[ctlUser]; uid != u.uid || gid != u.gid {
+				return nil, fmt.Errorf("%s ran as %d:%d and not as the user fps", name, uid, gid)
+			}
+			return f.run(ctx, name, args...)
+		},
+		chown: func(*os.File, int, int) error { return nil },
 		busy: func(p int) string {
 			if p == f.busyPort {
 				return "the program \"other\""
@@ -135,8 +143,12 @@ func (f *fakeHost) ops() *hostOps {
 			if err := os.MkdirAll(pki, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(pki, "ca.crt"), []byte("-----BEGIN CERTIFICATE-----\n"), 0o644); err != nil {
-				return err
+			// A test may have planted something else there.
+			ca := filepath.Join(pki, "ca.crt")
+			if st, err := os.Lstat(ca); err != nil || st.Mode().IsRegular() {
+				if err := os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\n"), 0o644); err != nil {
+					return err
+				}
 			}
 			if err := os.WriteFile(filepath.Join(f.root, ctlData, "configs.db"), []byte("written by "+f.current()), 0o644); err != nil {
 				return err
@@ -586,5 +598,148 @@ func TestOwnPath(t *testing.T) {
 		if ownPath(p) != want {
 			t.Errorf("ownPath(%q) = %v", p, !want)
 		}
+	}
+}
+
+// The tests below plant what a taken over account fps or fps-agent could plant
+// before an administrator runs setup.
+
+// secretDir is a directory outside the install with a file of root, say.
+func secretDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"shadow", "ca.crt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("-----BEGIN CERTIFICATE-----\nsecret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestCopyDataFollowsNoLink(t *testing.T) {
+	f := newFakeHost(t)
+	a := &app{env: Env{host: f.ops()}}
+	outside := secretDir(t)
+	src, dst := t.TempDir(), t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(filepath.Join(src, "pki"), 0o750))
+	must(os.WriteFile(filepath.Join(src, "pki", "key"), []byte("k"), 0o600))
+	must(os.Mkdir(filepath.Join(src, "captures"), 0o750))
+	must(os.Symlink(outside, filepath.Join(src, "modules")))
+	must(os.Symlink(filepath.Join(outside, "shadow"), filepath.Join(src, "configs.db")))
+	must(syscall.Mkfifo(filepath.Join(src, "pipe"), 0o600))
+	must(a.copyData(src, dst, "captures"))
+	entries, err := os.ReadDir(dst)
+	must(err)
+	if len(entries) != 1 || entries[0].Name() != "pki" {
+		t.Errorf("copied %v, want only the real directory", entries)
+	}
+
+	// A link where the copy wants a directory, then one where it wants a file.
+	for _, plant := range []string{"pki", "pki/key"} {
+		must(os.RemoveAll(filepath.Join(dst, "pki")))
+		if plant == "pki/key" {
+			must(os.Mkdir(filepath.Join(dst, "pki"), 0o750))
+		}
+		target := outside
+		if plant == "pki/key" {
+			target = filepath.Join(outside, "new")
+		}
+		must(os.Symlink(target, filepath.Join(dst, plant)))
+		if err := a.copyData(src, dst, "captures"); err == nil {
+			t.Errorf("a link at %s was followed", plant)
+		}
+		if e, err := os.ReadDir(outside); err != nil || len(e) != 2 {
+			t.Errorf("a link at %s: root wrote outside: %v %v", plant, e, err)
+		}
+	}
+
+	// A second name of a file that may belong to somebody else.
+	must(os.Link(filepath.Join(outside, "shadow"), filepath.Join(src, "pki", "stolen")))
+	if err := a.copyData(src, t.TempDir()); err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Errorf("a hard link was copied: %v", err)
+	}
+}
+
+func TestUpgradeFollowsNoLinkOfTheData(t *testing.T) {
+	f := newFakeHost(t)
+	f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+	outside := secretDir(t)
+	if err := os.Symlink(outside, filepath.Join(f.root, ctlData, "modules")); err != nil {
+		t.Fatal(err)
+	}
+	f.failAgent = "1.2.0"
+	code, out := f.exec(fakeBundle(t, "1.2.0"), "1.2.0", "setup")
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantAll(t, out, "runs again")
+	if exists(filepath.Join(f.root, ctlData, "modules")) {
+		t.Error("the way back made something where the link was")
+	}
+	if e, err := os.ReadDir(outside); err != nil || len(e) != 2 {
+		t.Errorf("outside changed: %v %v", e, err)
+	}
+}
+
+func TestSetupDoesNotReadThroughTheData(t *testing.T) {
+	for _, what := range []string{"a pipe", "a link", "a directory that is a link"} {
+		t.Run(what, func(t *testing.T) {
+			f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+			f.must(b, "1.1.0", "setup")
+			f.must(b, "1.1.0", "uninstall")
+			pki, outside := filepath.Join(f.root, ctlData, "pki"), secretDir(t)
+			ca := filepath.Join(pki, "ca.crt")
+			if err := os.Remove(ca); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch what {
+			case "a pipe":
+				err = syscall.Mkfifo(ca, 0o600)
+			case "a link":
+				err = os.Symlink(filepath.Join(outside, "ca.crt"), ca)
+			default:
+				if err = os.Remove(pki); err == nil {
+					err = os.Symlink(outside, pki)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan string)
+			go func() {
+				_, out := f.exec(b, "1.1.0", "setup")
+				done <- out
+			}()
+			select {
+			case out := <-done:
+				wantAll(t, out, "setup failed")
+			case <-time.After(20 * time.Second):
+				t.Fatal("setup waits")
+			}
+			if exists(filepath.Join(f.root, caPath)) {
+				t.Error("the file was copied to " + caPath)
+			}
+		})
+	}
+}
+
+func TestEnrollTokenReplacesALink(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	f.must(b, "1.1.0", "uninstall")
+	outside := filepath.Join(secretDir(t), "shadow")
+	if err := os.Symlink(outside, filepath.Join(f.root, enrollTokenPath)); err != nil {
+		t.Fatal(err)
+	}
+	f.must(b, "1.1.0", "setup")
+	if data, err := os.ReadFile(outside); err != nil || !strings.HasSuffix(string(data), "secret") {
+		t.Errorf("the target of the link changed: %q %v", data, err)
 	}
 }

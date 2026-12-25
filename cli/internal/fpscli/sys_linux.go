@@ -3,8 +3,10 @@
 package fpscli
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 )
 
@@ -30,6 +32,44 @@ func freeBytes(dir string) (uint64, error) {
 // not wait on a pipe.
 func openNoFollow(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the callers choose the path
+}
+
+// openAt opens name in the open directory dir. It never follows a link and
+// does not wait on a pipe. Every step below a directory of a service user goes
+// through it, so that the user cannot redirect root while root is at work.
+func openAt(dir *os.File, name string, flags int, perm os.FileMode) (*os.File, error) {
+	path := filepath.Join(dir.Name(), name)
+	fd, err := syscall.Openat(int(dir.Fd()), name, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, uint32(perm)) //nolint:gosec // G115: a file descriptor fits an int
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(fd), path), nil //nolint:gosec // G115: a descriptor is not negative
+}
+
+// mkdirAt makes a directory in the open directory dir.
+func mkdirAt(dir *os.File, name string, perm os.FileMode) error {
+	if err := syscall.Mkdirat(int(dir.Fd()), name, uint32(perm)); err != nil { //nolint:gosec // G115: a file descriptor fits an int
+		return &os.PathError{Op: "mkdir", Path: filepath.Join(dir.Name(), name), Err: err}
+	}
+	return nil
+}
+
+// notForCopy reports whether err of openAt means a link or a socket.
+func notForCopy(err error) bool {
+	return errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO)
+}
+
+// links returns the number of names of a file.
+func links(fi os.FileInfo) uint64 {
+	if sys, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return uint64(sys.Nlink) //nolint:unconvert // the type differs between systems
+	}
+	return 0
+}
+
+// asUser makes the program run as that user, without other groups.
+func asUser(cmd *exec.Cmd, uid, gid int) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}} //nolint:gosec // G115: ids of getent
 }
 
 // owner returns the user and the group of a file.

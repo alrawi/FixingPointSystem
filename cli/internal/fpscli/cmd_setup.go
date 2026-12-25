@@ -541,7 +541,11 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 				return err
 			}
 			s.onFail("the directory "+p, func(context.Context) error { return os.RemoveAll(p) })
-			return errors.Join(os.Chmod(p, d.mode), s.h.chown(p, d.uid, d.gid))
+			f, err := openDir(p)
+			if err != nil {
+				return err
+			}
+			return errors.Join(s.h.chown(f, d.uid, d.gid), f.Chmod(d.mode), f.Close())
 		})
 		if err != nil {
 			return err
@@ -565,7 +569,7 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 	if err := s.writeLinksAndUnits(ctx); err != nil {
 		return err
 	}
-	if err := s.start(ctx, versionDir, agentUID, agentGID); err != nil {
+	if err := s.start(ctx, versionDir, ctlUID, ctlGID, agentUID, agentGID); err != nil {
 		return err
 	}
 	if err := s.addOperators(ctx, operators); err != nil {
@@ -893,7 +897,7 @@ func (s *installer) writeLinksAndUnits(ctx context.Context) error {
 
 // start brings up the controller, installs the modules, and enrolls and starts
 // the agent.
-func (s *installer) start(ctx context.Context, versionDir string, agentUID, agentGID int) error {
+func (s *installer) start(ctx context.Context, versionDir string, ctlUID, ctlGID, agentUID, agentGID int) error {
 	a := s.a
 	s.onFail("the services, which still run", s.stopUnits)
 	err := s.do(ctx, "start "+controllerUnit+" and wait until it answers", func() error {
@@ -906,7 +910,7 @@ func (s *installer) start(ctx context.Context, versionDir string, agentUID, agen
 		return err
 	}
 	err = s.do(ctx, "copy the certificate authority of the controller to "+caPath, func() error {
-		ca, err := readSmall(a.at(ctlData + "/pki/ca.crt"))
+		ca, err := readBelow(a.at(ctlData), "pki/ca.crt")
 		if err != nil {
 			return err
 		}
@@ -925,7 +929,9 @@ func (s *installer) start(ctx context.Context, versionDir string, agentUID, agen
 		}
 	}
 	err = s.do(ctx, "enroll the agent "+localAgentID, func() error {
-		token, err := s.h.run(ctx, a.at(currentDir+"/"+controllerName), "token",
+		// As the user of the controller: the socket is below its data, where
+		// it could put a link to the socket of another service.
+		token, err := s.h.runAs(ctx, ctlUID, ctlGID, a.at(currentDir+"/"+controllerName), "token",
 			"-admin-socket", a.at(ctlData+"/pki/admin.sock"), "-agent-id", localAgentID)
 		if err != nil {
 			return err

@@ -66,6 +66,10 @@ func (a *app) readHistory() (historyFile, error) {
 // recordUpload adds an uploaded configuration to the history. A failure only
 // warns, because the upload itself succeeded.
 func (a *app) recordUpload(ref ConfigRef, source string) {
+	// sudo keeps the home of the caller, where root writes nothing.
+	if a.system != nil && a.env.Geteuid() == 0 {
+		return
+	}
 	path := a.historyPath()
 	if path == "" {
 		return

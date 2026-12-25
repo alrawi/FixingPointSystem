@@ -40,6 +40,9 @@ func readSums(dir string) (sumList, string, error) {
 		return nil, "", err
 	}
 	defer func() { _ = f.Close() }()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%s is not a regular file", f.Name())
+	}
 	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {
 		return nil, "", err
@@ -261,10 +264,9 @@ func (a *app) writeFile(path string, data []byte, mode os.FileMode, uid, gid int
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(data)
-	if err := errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err := a.host().chown(f.Name(), uid, gid); err != nil {
+	// Owner and mode are set on the open file: in a directory of a service
+	// user, the name can stand for something else a moment later.
+	if err := errors.Join(err, a.host().chown(f, uid, gid), f.Chmod(mode), f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), path)
@@ -295,54 +297,123 @@ func readSmall(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 1<<20))
 }
 
+// openDir opens the directory path, whose parent only root can change.
+func openDir(path string) (*os.File, error) {
+	f, err := openNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err != nil || !st.IsDir() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a directory", path)
+	}
+	return f, nil
+}
+
+// readBelow reads the regular file rel, of at most 1 MB, below the directory
+// dir of a service user. No part of the path may be a link.
+func readBelow(dir, rel string) ([]byte, error) {
+	f, err := openDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range strings.Split(rel, "/") {
+		next, err := openAt(f, name, os.O_RDONLY, 0)
+		_ = f.Close()
+		if err != nil {
+			return nil, err
+		}
+		f = next
+	}
+	defer func() { _ = f.Close() }()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", f.Name())
+	}
+	return io.ReadAll(io.LimitReader(f, 1<<20))
+}
+
 // copyData copies the regular files and directories of src into dst with their
-// modes and owners, without the top entries that skip names. Links and sockets
-// stay behind.
+// modes and owners, without the top entries that skip names. One of the two
+// belongs to a service user, so every entry is opened from the open handle of
+// its directory without following a link, and nothing is done by path.
 func (a *app) copyData(src, dst string, skip ...string) error {
-	return filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
-		if err != nil {
+	from, err := openDir(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = from.Close() }()
+	to, err := openDir(dst)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = to.Close() }()
+	return a.copyTree(from, to, skip)
+}
+
+func (a *app) copyTree(from, to *os.File, skip []string) error {
+	names, err := from.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if slices.Contains(skip, name) {
+			continue
+		}
+		if err := a.copyEntry(from, to, name); err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil || rel == "." {
+	}
+	return nil
+}
+
+// copyEntry copies one entry. Links, sockets, and pipes stay behind.
+func (a *app) copyEntry(from, to *os.File, name string) error {
+	in, err := openAt(from, name, os.O_RDONLY, 0)
+	if notForCopy(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	var out *os.File
+	switch {
+	case fi.IsDir():
+		// A directory that is there already is taken only when it is a real
+		// one: opening a link fails.
+		if err := mkdirAt(to, name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if slices.Contains(skip, rel) {
-			if e.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+		if out, err = openAt(to, name, os.O_RDONLY, 0); err != nil {
+			return fmt.Errorf("%s is in the way and is not a directory: %w", filepath.Join(to.Name(), name), err)
 		}
-		fi, err := e.Info()
-		if err != nil {
+		defer func() { _ = out.Close() }()
+		if st, err := out.Stat(); err != nil || !st.IsDir() {
+			return fmt.Errorf("%s is in the way and is not a directory", out.Name())
+		}
+		if err := a.copyTree(in, out, nil); err != nil {
 			return err
 		}
-		uid, gid, _ := owner(fi)
-		to := filepath.Join(dst, rel)
-		switch {
-		case e.IsDir():
-			if err := os.Mkdir(to, fi.Mode().Perm()); err != nil && !errors.Is(err, fs.ErrExist) {
-				return err
-			}
-		case fi.Mode().IsRegular():
-			in, err := openNoFollow(p)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = in.Close() }()
-			out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fi.Mode().Perm()) //nolint:gosec // G304: below the copy that setup made
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(out, in)
-			if err := errors.Join(err, out.Close()); err != nil {
-				return err
-			}
-		default:
-			return nil
+	case fi.Mode().IsRegular():
+		if links(fi) > 1 {
+			return fmt.Errorf("%s has a second name (a hard link), which the controller never makes; remove it", in.Name())
 		}
-		return a.host().chown(to, uid, gid)
-	})
+		if out, err = openAt(to, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+			return err
+		}
+		defer func() { _ = out.Close() }()
+		if _, err := io.Copy(out, in); err != nil {
+			return err
+		}
+	default:
+		return nil
+	}
+	uid, gid, _ := owner(fi)
+	return errors.Join(a.host().chown(out, uid, gid), out.Chmod(fi.Mode().Perm()))
 }
 
 // clearDir removes what dir holds, without the entries that keep names. A link

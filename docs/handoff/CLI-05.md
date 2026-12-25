@@ -48,3 +48,4 @@ cd cli && GOWORK=off go test ./internal/...
 |---|---|---|---|---|
 | 2026-12-25 | CLI-05 worker | claim, checkpoint | | step 1 done |
 | 2026-12-25 | CLI-05 worker | checkpoint | | e2e test, job, wiki page, log entry |
+| 2026-12-25 | CLI-05 worker | review fix | | root no longer follows links of the service users (coordinator review of #966) |
