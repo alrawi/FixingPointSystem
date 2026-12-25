@@ -6,7 +6,7 @@
 | Branch | `wp/ENG-33` |
 | Pull request | none yet |
 | Status | in progress |
-| Progress | 0% (0 of 3 plan steps) |
+| Progress | 66% (2 of 3 plan steps) |
 | Current holder | claude-aef2e2, lease until 2026-12-25T08:08:21Z |
 | Last verified commit | none |
 
@@ -16,13 +16,13 @@
 
 ## Plan
 
-- [ ] 1. Detail types, budget and capture in `engine/fps-interp`
-- [ ] 2. Tests, cost measurement, `docs/wiki/Engine.md`, log entry
+- [x] 1. Detail types, budget and capture in `engine/fps-interp`
+- [x] 2. Tests, cost measurement, `docs/wiki/Engine.md`, log entry
 - [ ] 3. Pull request and CI
 
 ## Next action
 
-Step 1.
+Open the pull request and wait for CI.
 
 ## Blockers and open questions
 
@@ -33,3 +33,4 @@ none
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-25T06:08 | claude-aef2e2 | claim | none | |
+| 2026-12-25T06:58 | claude-aef2e2 | checkpoint | 8eac703e | code, tests, docs |
