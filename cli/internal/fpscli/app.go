@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -59,6 +60,11 @@ type Env struct {
 	Now func() time.Time
 	// Version is what --version prints. An empty value reads as "dev".
 	Version string
+	// Executable is the path of this program, beside which fps up expects the
+	// other programs. It defaults to os.Executable.
+	Executable string
+	// Geteuid returns the effective user id. It defaults to os.Geteuid.
+	Geteuid func() int
 }
 
 // Globals are the settings that every command shares. Each can also appear
@@ -77,6 +83,11 @@ type Globals struct {
 type app struct {
 	env Env
 	g   Globals
+	// local is true when the command talks to the local install, and
+	// localToken is then the token file of that install, unless a flag or a
+	// variable names a token.
+	local      bool
+	localToken string
 }
 
 // usageError marks a bad command line.
@@ -109,9 +120,15 @@ func Execute(ctx context.Context, args []string, env Env) int {
 	if env.Stdin == nil {
 		env.Stdin = strings.NewReader("")
 	}
+	if env.Geteuid == nil {
+		env.Geteuid = os.Geteuid
+	}
+	if env.Executable == "" {
+		env.Executable, _ = os.Executable()
+	}
 	a := &app{env: env}
 	a.g = Globals{
-		URL:          firstNonEmpty(env.Getenv("FPS_URL"), defaultURL),
+		URL:          env.Getenv("FPS_URL"),
 		TokenFile:    "",
 		CAFile:       env.Getenv("FPS_CA_FILE"),
 		JSON:         truthy(env.Getenv("FPS_JSON")),
@@ -153,6 +170,12 @@ func (a *app) exitCode(ctx context.Context, err error) int {
 		apiErr.printFindings(a.env.Stderr)
 		if hint := apiErr.hint(); hint != "" {
 			a.eprintf("fps: %s\n", hint)
+		}
+		if apiErr.Status == http.StatusUnauthorized && a.local && a.localToken == "" {
+			a.eprintf("fps: --token-file, FPS_TOKEN_FILE, or FPS_TOKEN overrides the token of the local install, unset it to use that one\n")
+		}
+		if strings.Contains(apiErr.Detail, "agent offline") || strings.Contains(apiErr.Detail, "no agents for the run") {
+			a.eprintf("fps: %s\n", a.agentHint())
 		}
 		return apiErr.exitCode()
 	case errors.As(err, &netErr):
@@ -226,6 +249,13 @@ const usageText = `fps is the command line client of the FixingPointSystem contr
 Usage:
   fps [global flags] <command> [arguments]
 
+First test on this host, without root:
+  up [--port N]                        start a controller and an agent that keep running
+  demo                                 run a sample test over loopback and write report.html
+  status                               show what runs and where the logs are
+  token                                print the password of the web UI
+  down                                 stop the controller and the agent, and keep the data
+
 Commands:
   config validate [--id ID] [FILE|-]   upload a test configuration and validate it, or validate a stored one
   config upload FILE|-                 store a test configuration
@@ -241,7 +271,8 @@ Commands:
   --version                            print the version and exit
 
 Global flags (also accepted after the command name):
-  --url URL           controller base URL            env FPS_URL            default https://localhost:8443
+  --url URL           controller base URL            env FPS_URL            default: the controller of
+                      fps up if it ran for this user, else https://localhost:8443
   --token-file FILE   file that holds the API token  env FPS_TOKEN_FILE
                       the token itself               env FPS_TOKEN
   --ca-file FILE      PEM CA certificates for HTTPS  env FPS_CA_FILE
@@ -290,6 +321,16 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 	}
 	cmd, rest := rest[0], rest[1:]
 	switch cmd {
+	case "up":
+		return a.upCmd(ctx, rest)
+	case "down":
+		return a.downCmd(ctx, rest)
+	case "status":
+		return a.statusCmd(ctx, rest)
+	case "token":
+		return a.tokenCmd(rest)
+	case "demo":
+		return a.demoCmd(ctx, rest)
 	case "help", "-h", "--help":
 		a.printf("%s", usageText)
 		return nil
