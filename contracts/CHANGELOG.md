@@ -1,9 +1,14 @@
 # Contracts changelog
 
-## Unreleased
+## Contracts of v1.1
 
-- CON-42: REST 0.15.0 gives the role of each agent of a run, and the number of sessions that arrived at the servers and that finished there.
+The versions of v1.1 are the REST API 0.15.0 and the agent protocol 0.2.10. The metric catalog 0.8.0, the module manifest v0.5, the test configuration v0.4, and the scenario contract v0.6 are those of v1. CON-38 changes how a stored value reads, and the other changes are additive. The protocol version 0.2.9 was never released.
+
+- CON-38: A `set` result is a number or a boolean only when that value renders back to the same bytes, and `expect.pattern` is literal text. No version changes.
 - CON-41: Protocol 0.2.9 gives a server slice of `count` 0 a meaning, a pool that other agents serve, and the plan checker accepts a plan with servers only and no rate. No field changes.
+- CON-42: REST 0.15.0 gives the role of each agent of a run, and the number of sessions that arrived at the servers and that finished there.
+- MOD-33: White space around a stored integer does not matter where a count or an `int` argument is asked for. No version changes.
+- bug-1006: Protocol 0.2.10 gives a client slice of `count` 0 a meaning, a pool whose clients dial the servers of this agent. No field changes.
 
 ## Contracts of v1 (2026-12-24)
 
