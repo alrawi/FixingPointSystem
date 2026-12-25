@@ -9,6 +9,7 @@ on:
       - controller/**
       - contracts/**
       - modules/_template/**
+      - modules/AGENTS.md
       - .github/**
       - Makefile
       - mk/cli.mk
@@ -18,6 +19,7 @@ on:
       - controller/**
       - contracts/**
       - modules/_template/**
+      - modules/AGENTS.md
       - .github/**
       - Makefile
       - mk/cli.mk

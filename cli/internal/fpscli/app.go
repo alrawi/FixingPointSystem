@@ -283,7 +283,7 @@ Commands:
   run stop ID [--force]                stop a run
   watch RUN_ID                         follow the live metrics of a run
   report RUN_ID [--format FORMAT]      print the report of a run
-  module new|check|test|pack|install   write, check, and install a module, see fps module --help
+  module new|check|test|pack|install   write and install a module; read fps module guide first
   help                                 print this text
   --version                            print the version and exit
 

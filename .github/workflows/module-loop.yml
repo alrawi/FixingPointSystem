@@ -2,7 +2,8 @@
 #
 # The loop of an outside module author with the programs of this commit (CLI-06):
 # fps module new, check, test and install, and a run of the new module, with no
-# file edited. The jobs of cli-go.yml use the agent of the release v1.0.0, which
+# file edited. Then every command of modules/AGENTS.md as it is written, with the
+# captures decoded by tshark (MOD-33). The jobs of cli-go.yml use the agent of the release v1.0.0, which
 # has no `module check` and no `module test`, so this one builds the agent.
 name: module-loop
 
@@ -14,6 +15,8 @@ on:
       - controller/**
       - engine/**
       - modules/_template/**
+      - modules/AGENTS.md
+      - docs/wiki/Module-Development.md
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/module-loop.yml
@@ -23,6 +26,8 @@ on:
       - controller/**
       - engine/**
       - modules/_template/**
+      - modules/AGENTS.md
+      - docs/wiki/Module-Development.md
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/module-loop.yml
@@ -50,12 +55,15 @@ jobs:
         with:
           go-version-file: cli/go.mod
           cache-dependency-path: controller/go.sum
-      - name: new, check, test, install, run
+      - name: Install the decoder and the capture tool
+        run: tools/ci/apt-install.sh tshark tcpdump
+      - name: new, check, test, install, run, and the module guide
         working-directory: cli
         env:
           GOWORK: "off"
           FPS_REQUIRE_AGENT: "1"
           FPS_REQUIRE_MODULE_TEST: "1"
+          FPS_REQUIRE_DECODER: "1"
         run: |
           FPS_E2E_AGENT="$GITHUB_WORKSPACE/target/release/fps-agent" \
-            go test -count=1 -v -timeout 10m -run '^TestModuleLoop$' ./e2e/
+            go test -count=1 -v -timeout 10m -run '^TestModule' ./e2e/

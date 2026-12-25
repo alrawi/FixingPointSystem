@@ -2,6 +2,8 @@
 
 This file is the schema for every agent that works in this repository. It names the sources of truth, the coordination rules, and the wiki operations. Read it at the start of every session.
 
+If you write a module with a download of a release and do not develop this repository, read `modules/AGENTS.md` instead.
+
 ## Sources of truth
 
 | Question | Source |

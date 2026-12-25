@@ -1,0 +1,44 @@
+# Scenario contract v0.6. A message that carries the length of its body in front
+# of the body, which is where most modules go wrong. The example is the ECHO
+# command of redis, because tshark decodes it: *2 CRLF $4 CRLF ECHO CRLF $<size>
+# CRLF <body> CRLF, and the reply $<size> CRLF <body> CRLF.
+#
+# Each side reads the length that the other side wrote, and then exactly that
+# many bytes. A wrong length then fails `fps module test`. A side that reads by
+# its own parameter instead would pass with any length in the header.
+scenario: length_prefix
+description: A client sends a body after its length, and the server reads by that length and sends the body back.
+vars:
+  server_port: 9000
+  body_size: 64
+flows:
+  - id: echo
+    module: template
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      # One variable gives the length and the size of the body, so the two agree
+      # for every size. "\r\n" needs double quotes: single quotes send a backslash.
+      - send: "*2\r\n$4\r\nECHO\r\n${{ vars.body_size }}\r\n{{ fill(vars.body_size) }}\r\n"
+      # The first pattern takes what stands before the length. The second one
+      # takes the length with its CR LF, which `last` then holds.
+      - expect: { pattern: "$" }
+      - expect: { pattern: "\r\n" }
+      # The variable keeps "64\r\n". As a count it reads as 64, because white
+      # space around a number does not matter there.
+      - set: { reply_line: "{{ last }}" }
+      - expect: { bytes: "{{ vars.reply_line }}" }
+      # The CR LF after the body, by its size. A pattern would skip a body that
+      # is too long and hide the fault.
+      - expect: { bytes: 2 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - expect: { pattern: "*2\r\n$4\r\nECHO\r\n$" }
+      - expect: { pattern: "\r\n" }
+      - set: { size_line: "{{ last }}" }
+      - expect: { bytes: "{{ vars.size_line }}" }
+      - set: { body: "{{ last }}" }
+      - expect: { bytes: 2 }
+      # size_line already ends with CR LF, so no second one follows it.
+      - send: "${{ vars.size_line }}{{ vars.body }}\r\n"
+      - close: fin

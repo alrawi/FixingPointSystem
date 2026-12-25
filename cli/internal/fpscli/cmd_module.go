@@ -28,9 +28,16 @@ import (
 //go:embed template
 var moduleTemplate embed.FS
 
+// moduleGuideText is a copy of modules/AGENTS.md, which fps module guide prints,
+// because an author with a download has no checkout. TestEmbeddedGuideIsNotStale
+// fails when it is stale.
+//
+//go:embed module_guide.md
+var moduleGuideText string
+
 const moduleGuide = "https://github.com/alrawi/FixingPointSystem/wiki/Module-Development"
 
-const moduleUsage = `fps module writes, checks, and installs a module. The loop of an author:
+const moduleUsage = `fps module writes, checks, and installs a module. Read first: fps module guide
   fps module new NAME [--dir DIR]      write a module that passes check and test
   fps module check DIR                 find what a run would refuse or get wrong
   fps module test DIR                  run its scenarios in memory, without a controller
@@ -38,7 +45,7 @@ const moduleUsage = `fps module writes, checks, and installs a module. The loop 
   fps module pack DIR [--output FILE]  only build the archive, for another computer
 Edit, then check, test, and install --bump again. install writes NAME-test.yaml
 beside the module and prints the command that runs it.
-Guide: ` + moduleGuide + `
+Reference: ` + moduleGuide + `
 `
 
 // exitStatus is the exit code of a program that fps ran for the user. The
@@ -52,11 +59,17 @@ func (a *app) moduleCmd(ctx context.Context, args []string) error {
 		a.printf("%s", moduleUsage)
 		return nil
 	}
-	sub, rest, err := subcommand("module", args, "new", "check", "test", "pack", "install")
+	sub, rest, err := subcommand("module", args, "guide", "new", "check", "test", "pack", "install")
 	if err != nil {
 		return err
 	}
 	switch sub {
+	case "guide":
+		if err := a.noArgs("module guide", rest); err != nil {
+			return err
+		}
+		a.printf("%s", moduleGuideText)
+		return nil
 	case "new":
 		return a.moduleNew(rest)
 	case "pack":
@@ -118,11 +131,29 @@ func (a *app) moduleNew(args []string) error {
 		_ = os.RemoveAll(dir) // it was made just above
 		return err
 	}
-	a.printf("wrote the module %s in %s\nNext: %s module test %s\n", name, shownDir(dir), a.self(), shellWord(shownDir(dir)))
+	a.printf("wrote the module %[1]s in %[2]s\nHow to change it: %[3]s module guide\nNext: %[3]s module test %[4]s\n", name, shownDir(dir), a.self(), shellWord(shownDir(dir)))
 	return nil
 }
 
+// agentsName is a note to an agent that works in the directory of a module. It
+// is no part of the module, so an archive leaves it out.
+const agentsName = "AGENTS.md"
+
+const moduleAgents = `# The FixingPointSystem module %[1]s
+
+Run ` + "`fps module guide`" + ` before you change a file here. It prints how to write a
+module, the mistakes that no tool finds, and how to prove the protocol. fps is
+in the download of FixingPointSystem.
+
+After each change, run ` + "`fps module check`, then `fps module test`" + `, on this directory.
+
+This file is for you and not a part of the module: the archive leaves it out.
+`
+
 func writeTemplate(dir, name string) error {
+	if err := os.WriteFile(filepath.Join(dir, agentsName), fmt.Appendf(nil, moduleAgents, name), 0o644); err != nil { //nolint:gosec // G306: a source file of the user
+		return err
+	}
 	return fs.WalkDir(moduleTemplate, "template", func(p string, e fs.DirEntry, err error) error {
 		if err != nil || p == "template" {
 			return err
@@ -150,8 +181,8 @@ func ownHeader(data []byte, name string) []byte {
 	for len(lines) > 0 && strings.HasPrefix(lines[0], "#") {
 		lines = lines[1:]
 	}
-	head := "# Manifest of the module " + name + ", written by fps module new. The module guide\n" +
-		"# explains every field: " + moduleGuide + "\n" +
+	head := "# Manifest of the module " + name + ", written by fps module new. Read first what\n" +
+		"# fps module guide prints. Every field: " + moduleGuide + "\n" +
 		"# A version that a controller has cannot change: raise it, or install with --bump.\n"
 	return []byte(head + strings.Join(lines, ""))
 }

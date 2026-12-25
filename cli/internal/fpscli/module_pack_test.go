@@ -97,6 +97,8 @@ func TestModulePack(t *testing.T) {
 		put(t, filepath.Join(dir, f), "left")
 	}
 	put(t, filepath.Join(dir, "README.md"), "kept")
+	// Only the one at the root is the note that fps module new writes.
+	put(t, filepath.Join(dir, "tools", "AGENTS.md"), "kept")
 	out := filepath.Join(t.TempDir(), "a.tar.gz")
 	res := local(t, nil, "module", "pack", dir, "--output", out)
 	if res.code != ExitOK {
@@ -109,11 +111,11 @@ func TestModulePack(t *testing.T) {
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	want := []string{"README.md", "manifest.yaml", "native/", "scenarios/", "scenarios/request_response.yaml", "tools/"}
+	want := []string{"README.md", "manifest.yaml", "native/", "scenarios/", "scenarios/length_prefix.yaml", "scenarios/request_response.yaml", "tools/", "tools/AGENTS.md"}
 	if !slices.Equal(names, want) {
 		t.Errorf("entries %v, want %v", names, want)
 	}
-	for _, left := range []string{".git", ".env", ".hidden.swp", "manifest.yaml~", "#draft.yaml#", "notes.bak", "x.orig", "native/target", "__pycache__", "acme-0.0.9.tar.gz"} {
+	for _, left := range []string{".git", ".env", ".hidden.swp", "manifest.yaml~", "#draft.yaml#", "notes.bak", "x.orig", "native/target", "__pycache__", "acme-0.0.9.tar.gz", "left out: ", " AGENTS.md"} {
 		if !strings.Contains(res.stdout, left) {
 			t.Errorf("the output does not say that %s was left out:\n%s", left, res.stdout)
 		}
