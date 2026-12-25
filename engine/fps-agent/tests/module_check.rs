@@ -302,3 +302,53 @@ fn a_version_that_yaml_types_as_a_number_stays_the_text_of_its_line() {
     let (root, _) = versioned("number", "version: 1.10");
     assert_eq!(modules::installed(&root)[0].version, "1.10");
 }
+
+#[test]
+fn a_default_that_no_run_uses_is_a_warning() {
+    let f = pair("default-not-used", "warning", "pass");
+    let message = f["message"].as_str().expect("message");
+    assert!(message.contains("vars.size is 4"), "{message}");
+    assert!(message.contains("default: 64"), "{message}");
+    assert!(f["file"].as_str().expect("file").ends_with("manifest.yaml"));
+    // One scenario with the default is enough, because another may differ on
+    // purpose.
+    let (code, two) = report(&fixture("default-not-used/pass-two"));
+    assert_eq!(code, 0, "{two}");
+    assert!(findings(&two).is_empty(), "{two}");
+}
+
+#[test]
+fn a_literal_backslash_is_a_warning() {
+    let f = pair("literal-backslash", "warning", "pass");
+    assert_eq!(f["side"], "server");
+    let (code, pattern) = report(&fixture("literal-backslash/fail-pattern"));
+    assert_eq!(code, 0, "{pattern}");
+    let found = findings(&pattern);
+    assert_eq!(found.len(), 1, "{pattern}");
+    assert_eq!(found[0]["rule"], "literal-backslash", "{pattern}");
+    assert!(found[0]["message"]
+        .as_str()
+        .expect("message")
+        .contains("pattern"));
+}
+
+/// Neither rule of AGT-41 finds anything in the first party modules or the
+/// template.
+#[test]
+fn the_first_party_modules_have_one_value_and_real_line_breaks() {
+    for dir in std::fs::read_dir(repo().join("modules")).expect("modules") {
+        let dir = dir.expect("entry").path();
+        if !dir.join("manifest.yaml").is_file() {
+            continue;
+        }
+        let (_, report) = report(&dir);
+        for f in findings(&report) {
+            let rule = f["rule"].as_str().expect("rule");
+            assert!(
+                !["default-not-used", "literal-backslash"].contains(&rule),
+                "{}: {f}",
+                dir.display()
+            );
+        }
+    }
+}

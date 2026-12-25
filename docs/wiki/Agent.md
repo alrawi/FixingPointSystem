@@ -182,6 +182,8 @@ A required module is read from `<modules>/<name>`, and `--modules` defaults to t
 | `function-not-run` | error | A call of a module function that neither the agent nor the `extension.wasm` of the module serves |
 | `other-side-variable` | warning | A side that reads a variable which only the `set` actions of the other side bind |
 | `missing-expected-bytes` | warning | A scenario without an entry in `expected_bytes` |
+| `default-not-used` | warning | A `default` of a parameter that is the value under `vars` of no scenario (AGT-41). A run uses the value under `vars` |
+| `literal-backslash` | warning | A `send` or an `expect.pattern` with a backslash before `r` or `n`, which single quotes in YAML leave as two characters (AGT-41). The string literals inside `{{ }}` have escapes of their own and are not looked at |
 
 The rules live in `check.rs` only, and `--rules --json` prints them with their sentence and advice, so a guide can be compared with the program. A finding names the file, the flow, the side, the action, and the line. In the JSON report `action` counts from 0, as `pointer` does, and the text for people counts from 1. The exit code is 0 for a clean module or for warnings, 1 for an error, and 2 for a wrong command line.
 

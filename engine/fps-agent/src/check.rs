@@ -105,6 +105,19 @@ const SCENARIO_FILE: Rule = Rule {
     advice: "Create the file, or remove its line from `scenarios`.",
 };
 
+const DEFAULT: Rule = Rule {
+    id: "default-not-used",
+    level: Level::Warning,
+    sentence: "The `default` of a parameter is the value under `vars` of no scenario, and a run uses the value under `vars`, never the default.",
+    advice: "Give `default` and `vars` the same value, or remove `default`.",
+};
+const BACKSLASH: Rule = Rule {
+    id: "literal-backslash",
+    level: Level::Warning,
+    sentence: "A `send` or a `pattern` holds a backslash followed by r or n, which goes on the wire as those two characters.",
+    advice: "Write the text in double quotes, where YAML reads \\r\\n as CR LF.",
+};
+
 /// Every rule of the check, in the order that `--rules` prints them.
 pub const RULES: &[Rule] = &[
     LOAD,
@@ -115,6 +128,8 @@ pub const RULES: &[Rule] = &[
     FUNCTION,
     OTHER_SIDE,
     EXPECTED_BYTES,
+    DEFAULT,
+    BACKSLASH,
 ];
 
 /// The table of rules as `--rules` prints it.
@@ -312,6 +327,8 @@ fn chain(e: &ModuleError) -> String {
 struct Seen {
     /// The names under `vars` of any scenario.
     vars: BTreeSet<String>,
+    /// The value of each variable, with the scenario file that declares it.
+    values: BTreeMap<String, Vec<(String, Yaml)>>,
     /// False when a listed scenario file could not be read as YAML, so `vars`
     /// may be incomplete.
     complete: bool,
@@ -495,6 +512,13 @@ pub fn check_module(dir: &Path, modules: &Path) -> Report {
         }
     }
 
+    defaults(
+        &mut report,
+        &seen,
+        &doc,
+        &manifest_path,
+        &source.manifest_text,
+    );
     parameters(
         &mut report,
         &seen,
@@ -631,8 +655,18 @@ fn index(side: Side) -> usize {
 /// Applies the rules that read the actions of a scenario.
 fn walk_scenario(report: &mut Report, seen: &mut Seen, path: &Path, text: &str, doc: &Yaml) {
     if let Some(vars) = doc.get("vars").and_then(Yaml::as_mapping) {
-        seen.vars
-            .extend(vars.keys().filter_map(Yaml::as_str).map(str::to_owned));
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        for (name, value) in vars {
+            let Some(name) = name.as_str() else { continue };
+            seen.vars.insert(name.to_owned());
+            seen.values
+                .entry(name.to_owned())
+                .or_default()
+                .push((file.clone(), value.clone()));
+        }
     }
     let mut walk = Walk {
         path,
@@ -713,12 +747,23 @@ impl Walk<'_> {
                         self.template(seen, side, body.get(name), &field(name));
                     }
                 }
-                "send" => self.template(seen, side, Some(body), &at),
+                "send" => {
+                    self.template(seen, side, Some(body), &at);
+                    if body
+                        .as_str()
+                        .is_some_and(|t| holds_backslash(outside_braces(t)))
+                    {
+                        self.backslash(report, "send", &at);
+                    }
+                }
                 "expect" => {
                     for name in ["bytes", "min_bytes"] {
                         self.template(seen, side, body.get(name), &field(name));
                     }
                     let pattern = body.get("pattern").and_then(Yaml::as_str);
+                    if pattern.is_some_and(|p| holds_backslash([p])) {
+                        self.backslash(report, "`expect.pattern`", &field("pattern"));
+                    }
                     if pattern.is_some_and(holds_placeholder) {
                         let at = field("pattern");
                         let finding = report.add(
@@ -762,6 +807,16 @@ impl Walk<'_> {
         }
     }
 
+    fn backslash(&self, report: &mut Report, what: &str, at: &Location) {
+        let finding = report.add(
+            &BACKSLASH,
+            self.path,
+            format!("{what} holds a literal backslash before r or n, not a line break"),
+        );
+        finding.line = line_of(self.text, &at.pointer());
+        finding.at = at.clone();
+    }
+
     /// Records the variables and module calls of one template. A template that
     /// does not compile is a finding of the loader.
     fn template(&mut self, seen: &mut Seen, side: Side, value: Option<&Yaml>, at: &Location) {
@@ -792,6 +847,62 @@ fn holds_placeholder(pattern: &str) -> bool {
     pattern
         .split_once("{{")
         .is_some_and(|(_, rest)| rest.contains("}}"))
+}
+
+/// The text of a template without its `{{ }}` expressions, whose string
+/// literals have escapes of their own.
+fn outside_braces(text: &str) -> impl Iterator<Item = &str> {
+    text.split("{{")
+        .enumerate()
+        .map(|(i, part)| match part.split_once("}}") {
+            Some((_, rest)) if i > 0 => rest,
+            _ => part,
+        })
+}
+
+/// True when a part holds the two characters `\r` or `\n`.
+fn holds_backslash<'a>(parts: impl IntoIterator<Item = &'a str>) -> bool {
+    parts
+        .into_iter()
+        .any(|p| p.contains("\\r") || p.contains("\\n"))
+}
+
+/// The rule for a `default` that no run uses. A scenario may differ on
+/// purpose, such as in its port, so one scenario with the default is enough.
+fn defaults(report: &mut Report, seen: &Seen, doc: &Yaml, path: &Path, text: &str) {
+    // With an unreadable scenario the values are not all known.
+    if !seen.complete {
+        return;
+    }
+    let properties = doc
+        .get("parameters")
+        .and_then(|p| p.get("properties"))
+        .and_then(Yaml::as_mapping);
+    for (name, spec) in properties.into_iter().flatten() {
+        let Some(name) = name.as_str() else { continue };
+        let (Some(default), Some(used)) = (spec.get("default"), seen.values.get(name)) else {
+            continue;
+        };
+        if used.iter().any(|(_, value)| value == default) {
+            continue;
+        }
+        let show = |v: &Yaml| serde_json::to_string(v).unwrap_or_default();
+        let used: Vec<String> = used
+            .iter()
+            .map(|(file, value)| format!("vars.{name} is {} in {file}", show(value)))
+            .collect();
+        report
+            .add(
+                &DEFAULT,
+                path,
+                format!(
+                    "`default: {}` of parameter {name} is what no run uses: {}",
+                    show(default),
+                    used.join(", ")
+                ),
+            )
+            .line = line_of(text, &format!("/parameters/properties/{name}"));
+    }
 }
 
 /// The rule for the parameters of the manifest.
