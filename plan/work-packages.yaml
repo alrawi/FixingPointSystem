@@ -6562,13 +6562,13 @@ work_packages:
     workstream: AGT
     size: S
     depends_on: [AGT-36]
-    paths: [engine/fps-agent/, docs/wiki/Module-Development.md]
+    paths: [engine/fps-agent/]
     summary: >-
       The author of the module guide met two faults that every tool accepts. A run uses the value under vars and never
       the default of the manifest, so two different values mislead. Single quotes in YAML send a backslash and a
       letter where CR LF was meant. The check warns about both, and the guide then needs no rule for them.
     deliverables:
-      - "The rules with a failing and a passing fixture each, and their rows in the table of rules of the guide."
+      - "The rules with a failing and a passing fixture each, and their rows for the table of rules of the guide in the Shared page notes."
     acceptance:
       - "First party modules and the template give no finding, or the module is corrected."
 
