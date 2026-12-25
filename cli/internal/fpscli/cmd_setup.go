@@ -260,6 +260,17 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	if s.old == nil && (a.ourUnit(controllerUnit) || a.ourUnit(agentUnit)) {
 		return fmt.Errorf("an install is here, but its record %s is gone; remove it, which keeps the data, with: sudo ./fps uninstall, then set up again", a.at(recordPath))
 	}
+	// Beside a complete record, the record of a version before and the copy of
+	// its data are what a setup that was killed after its end left. A later
+	// setup must not take them for its own.
+	if s.old != nil && s.old.Complete && !s.dry {
+		if err := a.removeIfThere(previousPath); err != nil {
+			return err
+		}
+		if err := a.dropPoint(); err != nil {
+			return err
+		}
+	}
 	if err := s.recoverFirst(ctx); err != nil {
 		return err
 	}
@@ -335,9 +346,6 @@ func (s *installer) alreadyThere(ctx context.Context, operators []string) error 
 			if err != nil {
 				return err
 			}
-		}
-		if err := errors.Join(a.removeIfThere(previousPath), a.dropPoint()); err != nil {
-			return err
 		}
 	}
 	if err := s.addOperators(ctx, operators); err != nil {

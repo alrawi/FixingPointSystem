@@ -1459,3 +1459,63 @@ func TestBrokenCopyLeavesTheData(t *testing.T) {
 		t.Errorf("the live data changed to %q\n%s", got, out)
 	}
 }
+
+// An upgrade that was killed after its end leaves the record of the version
+// before and the copy of its data. A later upgrade, stopped before its own
+// copy, must not restore them.
+func TestLeftoverCopyOfAFinishedUpgrade(t *testing.T) {
+	const newData = "the runs since the first upgrade\n"
+	three := func(t *testing.T) string { return fakeBundle(t, "1.3.0") }
+	f, _, two := withUserData(t)
+	var first []string
+	ops := f.ops()
+	ops.step = func(what string) { first = append(first, what) }
+	f.execWith(ops, two, "1.2.0", "setup")
+	var second []string
+	ops.step = func(what string) { second = append(second, what) }
+	f.execWith(ops, three(t), "1.3.0", "setup")
+	before := slices.IndexFunc(second, func(s string) bool { return strings.HasPrefix(s, "copy the data") })
+	if before < 3 {
+		t.Fatalf("the steps %v", second)
+	}
+	kill := func(at int) func(string) {
+		n := 0
+		return func(string) {
+			if n == at {
+				panic(errKilled)
+			}
+			n++
+		}
+	}
+	for k1 := range first {
+		for k2 := range second[:before] {
+			t.Run(fmt.Sprintf("%02d then %02d %s", k1, k2, second[k2]), func(t *testing.T) {
+				f, _, two := withUserData(t)
+				ops := f.ops()
+				ops.step = kill(k1)
+				if _, out, killed := f.execWith(ops, two, "1.2.0", "setup"); !killed {
+					t.Fatalf("not killed:\n%s", out)
+				}
+				rec, err := (&app{env: Env{root: f.root}}).readRecord()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !rec.Complete || rec.Version != "1.2.0" {
+					f.must(two, "1.2.0", "setup")
+				}
+				if err := os.WriteFile(filepath.Join(f.root, ctlData, "runs.db"), []byte(newData), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				ops.step = kill(k2)
+				if _, out, killed := f.execWith(ops, three(t), "1.3.0", "setup"); !killed {
+					t.Fatalf("not killed:\n%s", out)
+				}
+				f.must(two, "1.2.0", "setup")
+				f.wantInstalled("1.2.0")
+				if got := f.read(ctlData + "/runs.db"); got != newData {
+					t.Errorf("the data is %q", got)
+				}
+			})
+		}
+	}
+}
