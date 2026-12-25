@@ -180,6 +180,7 @@ After the upload, `install` writes `NAME-test.yaml` beside the module directory,
 | `fps run list [--state S] [--page-size N] [--page-token T] [--all]` | `listRuns` | One line per run, newest first |
 | `fps run show ID` | `getRun` | State, reason, totals, and the criteria of the verdict |
 | `fps run stop ID [--force]` | `stopRun` | The new state |
+| `fps preflight TEST.yaml\|CONFIG_ID [--agent ID]...` | `createConfig`, `getConfig`, `startRun`, `getRun`, `getRunReport`, `getRunMetrics`, `stopRun`, `getModule` | See [Preflight](#preflight) |
 | `fps watch RUN_ID` | `getRun`, `streamRunMetrics` or `getRunMetrics` | Live metrics, then the final state and verdict |
 | `fps report RUN_ID [--format text\|json\|csv\|html] [-o FILE]` | `getRunReport` | `text` is a summary that the client renders from the JSON report |
 | `fps module guide\|new\|check\|test\|pack\|install` | `installModule`, `listAgents` | See [Modules](#modules) |
@@ -213,6 +214,40 @@ The token comes from `--token-file`, then `FPS_TOKEN_FILE`, then `FPS_TOKEN`, an
 
 Without `--json`, results are text: tables for lists, `Key: value` blocks for one object. Data goes to standard output and messages such as "stored configuration" go to standard error, so `id=$(fps config upload smoke.yaml)` works. With `--json` the client prints the controller's answer unchanged, indented. `fps config list --json` and `fps run list --json` print an object with `items`. Errors always go to standard error as text.
 
+## Preflight
+
+`fps preflight TEST.yaml` (or the id of an uploaded configuration) tells a blocked path from a missing setup before a long run. It runs a copy of the test, named `preflight-<name>`, with the same ports, pools, modules, and parameters. Every entry of the mix starts 4 sessions a second for 5 seconds, whatever its weight, with no ramp, warm up, or criteria. The starts are random in time, so an entry gets about 20 sessions, and fewer than 5 in about 2 of 100,000 runs. It waits at most 90 seconds for the end of the run, and a run with long sessions takes about 30. Without `--agent`, it runs on the agents that the ports name, when every port names one, and otherwise on the reserved agents. It uploads the file as well as the copy, so the command of the full run that it prints at the end works as it stands.
+
+It prints one finding for each scenario of the mix (two entries of one scenario share a finding), or the findings of the setup, and one last line. The exit code is the highest of the findings. A wrong setup gives no finding per entry, because the counts would say nothing.
+
+| `finding` in `--json` | Exit | Text |
+|---|---|---|
+| `ok` | 0 | `All N sessions arrived and came back.` |
+| `still_running` | 0 | `Traffic passes in both directions. M of N sessions had not ended when preflight stopped: this scenario takes longer than preflight waits, so their end was not checked.` |
+| `nothing_arrives` | 1 | `Blocked. None of N sessions arrived at the servers: the traffic is dropped on the way, or there is no route. If a rule of the device under test blocks this traffic, this is the wanted result.` A connection counts only when the first answer gets back, so the route check follows |
+| `data_dropped` | 1 | `Blocked. R of N sessions arrived at the servers and none finished there: the handshake passed and the data was dropped.` For a module whose protocols are all TCP: `The device under test drops or changes the data after the handshake, on the way there or back.`, and no route check, as the handshake proves the way back. Else: the device, then `For UDP, the servers' computer can also have no route back to the clients.` and the route check |
+| `no_answers` | 1 | `Blocked. Requests arrive and answers do not come back. M sessions finished on the servers and failed on the clients: the answers did not come back.`, both causes (the device drops the answers, or no route back), and the route check |
+| `partly_arrives` | 1 | `Blocked in part. M of N sessions did not arrive at the servers.` |
+| `some_fail` | 1 | `Blocked in part. M of N sessions did not succeed.` |
+| `local_failure` | 2 | `M of N sessions failed on this computer, without a device in the path. Most frequent reason: R.`, and where to look. It takes the place of every `Blocked` finding on one computer |
+| `agent_setup` | 2 | `On the computer of agent A:` and the lines of the agent as they are, for a missing address or route the causes and `run:` with the commands |
+| `clocks_apart` | 2 | `The controller refuses the test: agent clock offset above the limit (limit 10ms): ...` |
+| `agent_missing`, `agent_busy`, `no_agent`, `interface_missing`, `module_missing`, `refused` | 2 | `The controller refuses the test:`, the cause, and the next step |
+| `agent_failed` | 2 | `An agent stopped working during the preflight run, so the counts say nothing.`, the usual cause, a port of the servers that another program holds, and `ss -lntup` on their computer. The API gives no cause; the log of the agent names it |
+| `run_failed`, `stopped`, `no_end` | 2 | What happened to the preflight run, and where to look |
+| `not_started` | 2 | `No session started, so nothing was tested.` |
+| `unsupported` | 2 | A `server_sim` test: its clients are real, so preflight starts nothing |
+
+The route check is `Check on the servers' computer (agent B): ip route get <first client address>`. The last line is `All is well. Start the full run: fps run start ID --agent A --agent B --watch`, `Blocked. If that is not wanted, change the device or the route, then check again: fps preflight TEST.yaml`, or `The setup is not ready. Do what the lines above say, then check again: fps preflight TEST.yaml`. When the run is on one computer, a line before it says that the traffic stays there, and no finding says `Blocked`. A run is on one computer when one agent runs both sides on the kernel backend, or with every port on one interface; one agent with AF_XDP on two interfaces can have a device between them. When nothing is blocked and a scenario is `still_running`, the last line is `Nothing was blocked, but the end of the sessions of SCENARIO was not seen. Start the full run: ...`.
+
+**Long sessions.** When the run is still going 15 seconds after it started running, preflight stops it, and the sessions that stay open for 10 seconds more are cut, which counts them as failed with the reason `aborted`. A scenario is `still_running`, not blocked, when all its sessions arrived, it has no failure with another reason, and both the clients and the servers received bytes. A dropped packet shows as `expect_timeout` or `connect_timeout` when the scenario waits less than that, and else as a side that received no byte. To get the counts by reason, the copy carries the criteria `sessions.failed >= 0` filtered by scenario and reason, which cannot fail.
+
+Exit code 2 also means a command line that `fps` cannot read, as for every command. A script reads `--json`: preflight prints a document for every finding, whatever its exit code, and exit 2 with no document means a command line that `fps` cannot read, which also says `Run 'fps help' for usage.` on standard error. Codes 3 to 6 and 130 keep their meaning, and print no document.
+
+`--json` prints `{result, exit_code, config_id, run_id, one_computer, findings[], summary, next_command}`, where `result` is `ok`, `blocked`, or `setup`. Each finding has `finding`, `exit_code`, `text`, and, where they apply, `failure_reason`, `entry`, `agent`, `check`, and `sessions_started`, `sessions_succeeded`, `sessions_arrived`, `sessions_finished`.
+
+The text report of a run on more than one agent (`fps report`) adds the role of each agent, the sessions that arrived and finished at the servers, and the same sentences.
+
 ## Watching a run
 
 `fps watch` reads the Server Sent Events stream of `GET /runs/{id}/metrics:stream`, which sends one event per second per view. It follows the views `application`, `scenario`, and `port` unless `--view` names others, and `--side server` counts the server side.
@@ -231,8 +266,8 @@ A watch ends with the final run state, the totals, and the criteria of the verdi
 | Code | Meaning |
 |---|---|
 | 0 | Success. A command that waits for a run exits 0 when the run completed and its verdict did not fail |
-| 1 | Negative result: an invalid configuration, or a run that failed, was aborted, or missed its criteria |
-| 2 | Usage error |
+| 1 | Negative result: an invalid configuration, a run that failed, was aborted, or missed its criteria, or a [preflight](#preflight) that found the traffic blocked |
+| 2 | Usage error. `fps preflight` also exits 2 when the setup is missing something |
 | 3 | HTTP 401 or 403. The message names the missing scope when the controller does |
 | 4 | HTTP 404 |
 | 5 | Any other error response, including 422 on an upload and 501 |

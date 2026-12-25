@@ -1,5 +1,6 @@
 # Scenario contract v0.6 (contracts/schemas/scenario.schema.json). The reference
-# docs/wiki/Module-Development.md, section "Scenarios", explains every action.
+# https://github.com/alrawi/FixingPointSystem/wiki/Module-Development
+# explains every action in its section "Scenarios".
 #
 # One client session sends `request_size` bytes and reads `response_size` bytes,
 # and the server side reads the request and answers. Both sides run their action

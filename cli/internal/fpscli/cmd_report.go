@@ -87,6 +87,7 @@ func reportBytes(format string, data []byte) []byte {
 
 func (a *app) writeReport(rep *RunReport) {
 	writeRun(a.env.Stdout, &rep.Run)
+	a.writeSplit(&rep.Run)
 	if len(rep.Realism) == 0 {
 		return
 	}
@@ -101,4 +102,38 @@ func (a *app) writeReport(rep *RunReport) {
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", res, r.Property, fmtNum(r.Observed), r.Target)
 	}
 	_ = tw.Flush()
+}
+
+// writeSplit prints the roles of the agents, and the sessions that arrived and
+// finished at the servers, of a run on more than one computer. The controller
+// sends the counts of the servers only when an agent serves.
+func (a *app) writeSplit(r *Run) {
+	arrived, served := r.Summary["server_sessions_arrived"]
+	if !served || len(r.Agents) < 2 {
+		return
+	}
+	n := sessionCounts{
+		Started:   uint64(r.Summary["sessions_attempted"]),
+		Succeeded: uint64(r.Summary["sessions_succeeded"]),
+		Arrived:   uint64(arrived),
+		Finished:  uint64(r.Summary["server_sessions_finished"]),
+	}
+	a.printf("\nAgents:\n")
+	tw := newTable(a.env.Stdout)
+	for _, ag := range r.Agents {
+		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", ag.Agent, dash(ag.Role))
+	}
+	_ = tw.Flush()
+	a.printf("\nAt the servers:\n  %d of %d sessions arrived, %d finished\n", n.Arrived, n.Started, n.Finished)
+	sentence := ""
+	switch {
+	case !finalState(r.State) || n.Started == 0:
+	case r.Degraded:
+		sentence = serversFailed
+	default:
+		sentence = n.sentence()
+	}
+	if sentence != "" {
+		a.printf("%s\n", sentence)
+	}
 }

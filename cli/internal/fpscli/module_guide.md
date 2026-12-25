@@ -27,7 +27,7 @@ Run this in the directory of the download, as a user that is not root:
 
 ## 2. The files
 
-`manifest.yaml` names the module, its parameters, and its scenarios. Its comments explain every field. For a new scenario, add its file under `scenarios`, the values that a test may set under `parameters`, and any number under `expected_bytes`. Delete the scenarios that you do not need from the same places. Delete `acme_kv-test.yaml` too: `install` then writes a new one for the new scenarios. Let the test write the right number:
+`manifest.yaml` names the module, its parameters, and its scenarios. Its comments explain every field. For a new scenario, add its file under `scenarios`, its settable values under `parameters`, and any number under `expected_bytes`. Delete the scenarios that you do not need there too. Delete `acme_kv-test.yaml` if `install` wrote it before, so that it writes a new one. Let the test write the right number:
 
 ```bash
 ./fps module test ./acme_kv --write-expected-bytes
@@ -67,14 +67,14 @@ flows:
 
 Each side runs its actions in order. `expect` with `pattern` reads through the first match, and with `bytes` it reads exactly that many. `last` is what the previous `expect` of this side read. `set` stores it, byte for byte.
 
-A test can set `body_size` because the manifest lists it under `parameters`. Without a test value, a run uses `vars`, never the manifest's `default`. There are also the actions `loop`, `delay`, and `branch`, and the functions `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, and `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
+A test can set `body_size` because the manifest lists it under `parameters`. Otherwise a run uses `vars`, never the manifest's `default`. There are also the actions `loop`, `delay`, and `branch` (by chance), and the functions `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, and `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
 
 ## 3. A length that is right for every size
 
 - **Write** the length and the body from the same variable, as the client does.
-- **Read** the length that came, and then read the body by it, as both sides do. A wrong length then fails `module test`. If a side reads by its own parameter instead, every length passes, also a wrong one.
-- A stored length still holds its line end. As a count, `64\r\n` reads as 64. In a `send` it writes the line end too, so do not add a second one.
-- **Read what follows the body** with `bytes`, not with `pattern`. A pattern skips a body that is too long.
+- **Read** the length that came, and then read the body by it, as both sides do. A wrong length then fails `module test`. If a side reads by its own parameter, every length passes.
+- A stored length still holds its line end. As a count, `64\r\n` reads as 64. In a `send` it writes the line end too.
+- **Read what follows the body** with `bytes` and its exact size, not with `pattern`. A pattern skips a body that is too long. Surplus bytes then stay unread, and `module test` fails with `unread-bytes`. A run passes.
 
 If words stand before the length, as in `VALUE key 0 64\r\n`, read each word with `pattern: " "`, and then the length with `pattern: "\r\n"`.
 
@@ -109,11 +109,11 @@ Subtract the headers between them too. A length that no side reads by passes eve
 
 ## 4. Rules that no tool decides
 
-- **Take every message from the specification, not from memory.** You write both sides, so a pass proves only that they agree.
+- **Take every message from the specification, not from memory.** A pass proves only that your two sides agree.
 - **Write `"\r\n"` in double quotes.**
-- **Use `fill(n)` for bodies only.** It holds letters, digits, spaces, LF, and `.,;:-_<>/="'`, but no CR, `$`, or backslash. A body that you read up to LF ends too early, and a key with a space breaks the protocol. Write a key as `key{{ rand_int(1, 999999) }}`.
+- **Use `fill(n)` for bodies only.** It holds letters, digits, spaces, LF, and `.,;:-_<>/="'`, but no CR, `$`, or backslash. A body that you read up to LF ends too early, and a key with a space breaks the protocol. Write a key as `key{{ rand_int(1, 999999) }}`. Name its type `text/plain`: a decoder marks filler as malformed SDP or JSON.
 - **Store a drawn value before you use it twice.** Each `fill` and `rand_int` draws a new value. `set` comes after `connect` or `accept`.
-- **Read a fixed reply with its whole text**, such as `pattern: "STORED\r\n"`. Another reply then fails. A pattern is literal, so it cannot hold `{{ }}`.
+- **Read a fixed reply with its whole text**, such as `pattern: "STORED\r\n"`. Another reply then fails. A pattern cannot hold `{{ }}`.
 - **Let the server take from the request what its reply repeats**, with `set` from `last`. The two sides share no variables.
 
 ## 5. Prove the protocol
@@ -125,7 +125,7 @@ tshark -G protocols | grep -i redis
 tshark -G fields | grep -P '\tresp\.'
 ```
 
-The third column of the first command is the name for `-d`, here `resp`. Write a test that runs each size on a port of its own:
+The third column is the name for `-d`, here `resp`. Then run each size on a port of its own:
 
 ```bash
 { sed '/^  mix:/q' acme_kv-test.yaml
@@ -158,7 +158,7 @@ api --json '{"port":"client0"}' "$url"
 api -o run.pcap "$url/$(api "$url" | grep -o 'cap-[0-9a-f]*')"
 ```
 
-Decode it. The first command must print nothing. The others count each length per server port, in requests and in replies. It must be the size of that port, plus what else your protocol counts. The requests also show the 4 of `ECHO`:
+Decode it. The first command must print nothing. The others count each length per server port, in requests and in replies: the size of that port, plus what else your protocol counts. The requests also show the 4 of `ECHO`:
 
 ```bash
 tshark -r run.pcap -d tcp.port==9001-9007,resp -Y '_ws.malformed || _ws.expert.severity == error'
@@ -166,11 +166,11 @@ tshark -r run.pcap -d tcp.port==9001-9007,resp -Y 'resp.bulk_string.length && tc
 tshark -r run.pcap -d tcp.port==9001-9007,resp -Y 'resp.bulk_string.length && tcp.srcport in {9001..9007}' -T fields -e tcp.srcport -e resp.bulk_string.length | sort | uniq -c
 ```
 
-For your protocol, replace `resp`, `resp.bulk_string.length`, and `body_size`. List **every** length field, because the first command misses wrong lengths.
+For your protocol, replace `resp`, `resp.bulk_string.length`, and `body_size`. List **every** length field, because the first command misses wrong lengths. Only `module test` finds a body that is longer than its length.
 
-Then prove that this check can fail: decode a run of a copy with a wrong length.
+Then prove that your check can fail, with a wrong length in a copy.
 
-If there is no decoder, write the bytes of one session to files, and give them to a real client or server of the protocol, or compare them with the examples of the specification:
+If there is no decoder, write the bytes of one session to files, and give them to a real client or server, or compare them with the specification:
 
 ```bash
 ./fps module test ./acme_kv --transcript bytes
