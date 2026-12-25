@@ -11,6 +11,7 @@ Issue #956, branch `wp/CLI-05`.
 - [x] 1. setup, uninstall, units, record, client resolution, and unit tests against a fake root
 - [x] 2. End to end test as root with systemd, and the workflow job
 - [x] 3. CLI wiki page, log entry, pull request, CI
+- [x] 4. Review of #966: links of the service users
 
 ## Done and verified
 
@@ -18,11 +19,11 @@ Issue #956, branch `wp/CLI-05`.
 
 ## Remaining
 
-CI of the pull request, and the review of the temporary workflow commit.
+Ready for review. The coordinator may send findings of a second reviewer.
 
 ## Next action
 
-Wait for CI and fix what the job permanent-install finds.
+Answer the review of #966.
 
 ## Blockers and open questions
 
@@ -49,3 +50,4 @@ cd cli && GOWORK=off go test ./internal/...
 | 2026-12-25 | CLI-05 worker | claim, checkpoint | | step 1 done |
 | 2026-12-25 | CLI-05 worker | checkpoint | | e2e test, job, wiki page, log entry |
 | 2026-12-25 | CLI-05 worker | review fix | | root no longer follows links of the service users (coordinator review of #966) |
+| 2026-12-25 | CLI-05 worker | ready for review | | 100% |
