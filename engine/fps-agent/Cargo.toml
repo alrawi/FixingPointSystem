@@ -76,7 +76,10 @@ serde_norway = "0.9"
 sha2 = "0.10"
 # Error enums for library code, as docs/wiki/Coding-Standards.md requires.
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+# test-util is for the paused clock of `module test` (AGT-36), in which a
+# timeout costs no time. Nothing else pauses the clock, and until it is paused
+# tokio reads the time as without the feature, after one atomic load.
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 # The gRPC client of ControllerService and its generated stubs. The
 # generated server stub lets tests run a fake controller in process. MIT.
 tonic = { version = "0.14", features = ["tls-ring"] }

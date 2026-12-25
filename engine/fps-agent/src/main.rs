@@ -23,6 +23,12 @@
 //!   that the host cannot run ends the process with [`EXIT_ERROR`] before the
 //!   agent dials, and the agent never falls back to the other backend
 //!   (AGT-22, see [`fps_agent::select`]).
+//! - `fps-agent module test DIR [--modules DIR] [--scenario NAME]
+//!   [--transcript DIR] [--write-expected-bytes] [--seed N] [--json]` checks a
+//!   module and then runs its scenarios, client against server, in memory
+//!   (AGT-36, see [`fps_agent::module_test`]). It exits with [`EXIT_PASS`]
+//!   when every session passes, [`EXIT_FAIL`] when one fails or the check
+//!   finds an error, and [`EXIT_ERROR`] for a wrong command line.
 //! - `fps-agent module check DIR [--modules DIR] [--json]` tells the author of
 //!   a module what a run would refuse or get wrong, and `fps-agent module
 //!   check --rules [--json]` prints its rules (AGT-35, see [`fps_agent::check`]).
@@ -47,6 +53,7 @@ use std::time::Duration;
 use fps_agent::assemble::Sides;
 use fps_agent::capabilities::{AfXdpSupport, HostCapabilities};
 use fps_agent::check;
+use fps_agent::module_test;
 use fps_agent::identity::{parse_fingerprint, TlsConfig, TokenSource, DEFAULT_ENROLL_PORT};
 use fps_agent::session::Config;
 use fps_agent::session::SessionError;
@@ -61,10 +68,12 @@ use fps_backend_afxdp::BackendKind;
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 const CHECK_USAGE: &str = "usage: fps-agent module check DIR [--modules DIR] [--json]
-       fps-agent module check --rules [--json]";
+       fps-agent module check --rules [--json]
+       fps-agent module test DIR [--modules DIR] [--scenario NAME] [--transcript DIR] [--write-expected-bytes] [--seed N] [--json]";
 
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
        fps-agent module check DIR [--modules DIR] [--json] | module check --rules [--json]
+       fps-agent module test DIR [--modules DIR] [--scenario NAME] [--transcript DIR] [--write-expected-bytes] [--seed N] [--json]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
                       [--lane-spin-passes N] [--lane-idle-sleep-us N] [--lane-timer-slack-ns N] [--tcp-backlog N] [--tcp-rto-ms N] [--lanes N]   (settings for measurement, AF_XDP only)
        fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] [--memory-limit auto|off|SIZE]
@@ -112,9 +121,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// `fps-agent module check`.
+/// `fps-agent module check` and `module test`.
 fn module(args: &[String]) -> ExitCode {
-    match module_check(args) {
+    let result = match args.first().map(String::as_str) {
+        Some("test") => module_test(&args[1..]),
+        _ => module_check(args),
+    };
+    match result {
         Ok((text, failed)) => {
             // A reader that closes the pipe early, such as `head`, is no
             // failure of the check.
@@ -133,7 +146,7 @@ fn module(args: &[String]) -> ExitCode {
 fn module_check(args: &[String]) -> Result<(String, bool), String> {
     let mut args = args.iter();
     if args.next().map(String::as_str) != Some("check") {
-        return Err("fps-agent module takes the command check".to_owned());
+        return Err("fps-agent module takes the commands check and test".to_owned());
     }
     let (mut dir, mut modules, mut rules, mut json) = (None, None, false, false);
     while let Some(arg) = args.next() {
@@ -166,19 +179,84 @@ fn module_check(args: &[String]) -> Result<(String, bool), String> {
             return Err(format!("{} is not a directory", d.display()));
         }
     }
-    // The other modules lie beside the module by default.
-    let modules = match modules {
-        Some(m) => m,
-        None => {
-            let real = dir
-                .canonicalize()
-                .map_err(|e| format!("{}: {e}", dir.display()))?;
-            real.parent().map_or(real.clone(), Path::to_path_buf)
-        }
-    };
+    let modules = required_modules(&dir, modules)?;
     let report = check::check_module(&dir, &modules);
     let text = if json {
         format!("{:#}\n", report.json())
+    } else {
+        report.text()
+    };
+    Ok((text, report.failed()))
+}
+
+/// The directory of the required modules. They lie beside the module by
+/// default.
+fn required_modules(dir: &Path, given: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(modules) = given {
+        return Ok(modules);
+    }
+    let real = dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(real.parent().map_or(real.clone(), Path::to_path_buf))
+}
+
+/// Returns the output of `module test` and whether it failed. An `Err` is a
+/// wrong command line, or a module that could not run.
+fn module_test(args: &[String]) -> Result<(String, bool), String> {
+    let (mut dir, mut modules, mut scenario, mut transcript) = (None, None, None, None);
+    let (mut json, mut write_expected_bytes, mut seed) = (false, false, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = |what: &str| args.next().ok_or_else(|| format!("{arg} needs {what}"));
+        match arg.as_str() {
+            "--json" => json = true,
+            "--write-expected-bytes" => write_expected_bytes = true,
+            "--modules" => modules = Some(PathBuf::from(value("a directory")?)),
+            "--transcript" => transcript = Some(PathBuf::from(value("a directory")?)),
+            "--scenario" => scenario = Some(value("a name")?.clone()),
+            "--seed" => {
+                let text = value("a number")?;
+                let number: u64 = text.parse().map_err(|_| format!("invalid --seed {text:?}"))?;
+                seed = Some(number);
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option {other}")),
+            other if dir.is_none() => dir = Some(PathBuf::from(other)),
+            other => return Err(format!("one module at a time: unexpected {other}")),
+        }
+    }
+    let dir = dir.ok_or("fps-agent module test needs the directory of a module")?;
+    for d in std::iter::once(&dir).chain(modules.as_ref()) {
+        if !d.is_dir() {
+            return Err(format!("{} is not a directory", d.display()));
+        }
+    }
+    let modules = required_modules(&dir, modules)?;
+    let checked = check::check_module(&dir, &modules);
+    if checked.failed() {
+        let text = if json {
+            format!("{:#}\n", checked.json())
+        } else {
+            checked.text()
+        };
+        return Ok((text, true));
+    }
+    let options = module_test::Options {
+        dir,
+        modules,
+        scenario,
+        transcript,
+        write_expected_bytes,
+        // A new seed each time finds more, and the report names it.
+        seed: seed.unwrap_or_else(|| clock_seed() % 1_000_000_000),
+    };
+    let report = module_test::run(&options)?;
+    let text = if json {
+        let mut all = report.json();
+        all["check"] = checked.json();
+        format!("{all:#}\n")
+    } else if checked.warned() {
+        format!("{}\n{}", checked.findings_text(), report.text())
     } else {
         report.text()
     };
