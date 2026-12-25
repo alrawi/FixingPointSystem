@@ -66,6 +66,17 @@ First test, inside this computer, without root. Run these in this directory:
 ./fps status shows what runs. ./fps token shows the password of the web UI at
 http://127.0.0.1:8443/
 
+To keep it on this computer, so that it starts again after a restart (needs root
+and systemd, tested on Ubuntu 24.04), run ./fps down, and then:
+
+  sudo ./fps setup --operator "\$USER"
+  sudo /usr/local/bin/fps demo
+
+sudo ./fps setup --dry-run shows every step first and changes nothing.
+sudo /usr/local/bin/fps uninstall removes it and keeps your data.
+
+To write a module for a protocol of your own: ./fps module guide
+
 Documents: https://github.com/alrawi/FixingPointSystem
 License: GPL-3.0-only, see LICENSE. Third party code: see notices/.
 TEXT
