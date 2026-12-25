@@ -1,0 +1,91 @@
+# A test on two machines through a real kernel firewall (QA-19), in
+# tests/gates/split/. Network namespaces stand for the two computers and the
+# firewall. Each part of run.sh has a job: the firewall cases, every first party
+# scenario, and the commands of docs/wiki/Two-Machines.md, which install with
+# fps setup on the runner itself.
+#
+# Security rules, which docs/wiki/Operations.md repeats: the jobs run on GitHub
+# hosted runners only, the token is read only, and the workflow uses no secret.
+# Event text never reaches a script through ${{ }}.
+name: qa-split
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - tests/gates/split/**
+      - tests/harness/netns.sh
+      - docs/wiki/Two-Machines.md
+      - engine/**
+      - controller/**
+      - cli/**
+      - modules/**
+      - contracts/**
+      - tools/release/modules.sh
+      - Cargo.lock
+      - .github/workflows/qa-split.yml
+  pull_request:
+    paths:
+      - tests/gates/split/**
+      - tests/harness/netns.sh
+      - docs/wiki/Two-Machines.md
+      - engine/**
+      - controller/**
+      - cli/**
+      - modules/**
+      - contracts/**
+      - tools/release/modules.sh
+      - Cargo.lock
+      - .github/workflows/qa-split.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-split-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  split:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cases, modules, guide]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: controller/go.sum
+      - name: Install the tools
+        run: tools/ci/apt-install.sh iproute2 nftables curl
+      - name: Build the programs as the runner user
+        run: |
+          cargo build -p fps-agent
+          go build -o bin/fps-controller ./controller/cmd/fps-controller
+          go build -o bin/fps ./cli/cmd/fps
+      - name: Two machines and a firewall, as root
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          sudo env "FPS_SPLIT_PARTS=$PART" FPS_SPLIT_GUIDE=require \
+            tests/gates/split/run.sh "$PWD/bin/fps-controller" "$PWD/target/debug/fps-agent" \
+            "$PWD/bin/fps" "$RUNNER_TEMP/split"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-split-${{ matrix.part }}
+          path: ${{ runner.temp }}/split
+          retention-days: 7
+          if-no-files-found: ignore

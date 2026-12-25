@@ -21,6 +21,30 @@ saw_packets() {
   grep -q 'counter packets [1-9]' <<<"${rules}"
 }
 
+# preflight NAME EXIT FINDING... runs fps preflight on OUT/NAME/test.yaml and
+# compares its exit code and the findings of --json, not its sentences. A
+# finding WANT may name alternatives, as ok|still_running.
+preflight() {
+  judge_preflight "$@"
+  mgmt_is_clean
+}
+
+# run_preflight_only NAME is for the known bug: preflight says that all is
+# well, and its packets cross the management link.
+run_preflight_only() {
+  judge_preflight "$1" 0 ok ok
+}
+
+judge_preflight() {
+  local name="$1" want="$2" rc=0
+  shift 2
+  timeout 200 ip netns exec "${NS_A}" env "FPS_HISTORY_FILE=${WORK}/history" "${FPS}" --url "http://${REST}" \
+    --token-file "${WORK}/token" preflight "${OUT}/${name}/test.yaml" --json >"${OUT}/${name}/preflight.json" \
+    2>"${OUT}/${name}/preflight.log" || rc=$?
+  python3 -I "${HERE}/check_preflight.py" "${OUT}/${name}/preflight.json" "${rc}" "${want}" "$@" ||
+    die "${name}: preflight differs, see ${OUT}/${name}"
+}
+
 # judge NAME CASE runs OUT/NAME/test.yaml and checks the result and that no
 # test traffic crossed the management link.
 judge() {
@@ -119,6 +143,36 @@ transparent() {
   routed_up
 }
 
+# long_sessions runs preflight on scenarios whose sessions can outlast its
+# wait: a session of ntp/poll_cycle takes 192 s, and a SIP call some seconds.
+long_sessions() {
+  local poll='    - { scenario: ntp/poll_cycle, weight: 1 }'
+  local call='    - { scenario: sip_rtp/call_pcmu, weight: 1 }'
+  fw_clear
+  MIX="${poll}" test_file poll-open
+  preflight poll-open 0 'ok|still_running'
+  MIX="${call}" test_file call-open
+  preflight call-open 0 'ok|still_running'
+  # The first request passes and every answer is dropped.
+  forward "ip saddr ${SERVERS} meta l4proto udp drop"
+  MIX="${poll}" test_file poll-answers
+  preflight poll-answers 1 'data_dropped|no_answers'
+  # The signalling passes and the voice is dropped.
+  forward "udp dport != 5060 drop"
+  MIX="${call}" test_file call-media
+  preflight call-media 1 data_dropped
+  fw_clear
+}
+
+# missing_address takes the addresses of the clients from their computer.
+missing_address() {
+  fw_clear
+  on a ip route del local "${CLIENTS}" dev lo
+  MIX="${WEB_AND_NAMES}" test_file no-address
+  preflight no-address 2 agent_setup
+  on a ip route add local "${CLIENTS}" dev lo
+}
+
 mgmt_packets() {
   on a nft list counter inet mgmt_watch test_packets | sed -n 's/.*packets \([0-9]*\) .*/\1/p'
 }
@@ -128,6 +182,7 @@ no_way_back() {
   fw_clear
   on b ip route del "${CLIENTS}"
   one noway nothing "${WEB_AND_NAMES}"
+  preflight noway 1 nothing_arrives nothing_arrives
 
   # A computer has a default route through its management network. The answers
   # then go around the firewall, and the run passes: a bug of the product,
@@ -140,7 +195,13 @@ no_way_back() {
   local around side
   around="$(mgmt_packets)"
   [[ "${around}" -gt 0 ]] || die "noway-default: no answer went over the management link"
-  log "BUG: noway-default passed, with ${around} test packets on the management link of computer A"
+  log "KNOWN BUG: noway-default passed, with ${around} test packets on the management link of computer A"
+  for side in a b; do
+    on "${side}" nft reset counter inet mgmt_watch test_packets >/dev/null
+  done
+  # fps preflight does not notice it either.
+  run_preflight_only noway-default
+  [[ "$(mgmt_packets)" -gt 0 ]] || die "noway-default: preflight sent nothing over the management link"
   for side in a b; do
     on "${side}" nft reset counter inet mgmt_watch test_packets >/dev/null
   done
@@ -148,6 +209,7 @@ no_way_back() {
   # The page adds an unreachable route behind the route, which closes this.
   on b ip route add unreachable "${CLIENTS}" metric 4000
   one noway-guarded nothing "${WEB_AND_NAMES}"
+  preflight noway-guarded 1 nothing_arrives nothing_arrives
   on b ip route del unreachable "${CLIENTS}" metric 4000
   on b ip route del default
   routed_up
@@ -179,19 +241,24 @@ json.dump(plan, open(sys.argv[2], "w"))' "${ROOT}/contracts/examples/plans/split
 run_cases() {
   fw_clear
   one open passed "${WEB_AND_NAMES}"
+  preflight open 0 ok ok
 
   forward "tcp dport 8080 drop"
   one port port-dropped "${WEB_AND_DIRECTORY}"
+  preflight port 1 nothing_arrives ok
 
   forward "counter" drop
   one all nothing "${WEB_AND_NAMES}"
+  preflight all 1 nothing_arrives nothing_arrives
 
   # A SYN is 60 bytes here and a bare ACK 52, so the handshake passes.
   forward "meta l4proto tcp ip length > 60 drop"
   one handshake data-dropped '    - { scenario: http1/single_fetch, weight: 1 }'
+  preflight handshake 1 data_dropped
 
   forward "ip saddr ${SERVERS} meta l4proto udp drop"
   one udp-answers answers-dropped '    - { scenario: dns/lookup_a, weight: 1 }'
+  preflight udp-answers 1 no_answers
 
   fw_clear
   on fw nft -f - <<NFT
@@ -207,6 +274,8 @@ NFT
   saw_packets ip || die "nat: nothing was translated"
   fw_clear
 
+  long_sessions
+  missing_address
   both_directions
   transparent
   no_way_back

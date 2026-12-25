@@ -95,7 +95,7 @@ if len(found) != total:
     sys.exit(f"guide.sh: {total - len(found)} bash blocks of the page have no split: line")
 want = {
     "a-address", "b-address", "a-route", "b-route", "a-setup", "a-open", "a-token", "copy", "b-agent",
-    "a-testfile", "a-upload", "a-run", "a-report", "a-transparent", "b-transparent",
+    "a-testfile", "a-preflight", "b-guard", "a-run", "a-report", "a-transparent", "b-transparent",
 }
 names = [name for name, _ in found]
 if sorted(names) != sorted(want):
@@ -184,10 +184,27 @@ sleep 2
 start_b
 
 a a-testfile
-CONFIG_ID="$(a a-upload | tail -n 1)"
-[[ "${CONFIG_ID}" == cfg_* ]] || die "the upload printed no identifier: ${CONFIG_ID}"
-sed -i "s/CONFIG_ID/${CONFIG_ID}/" "${BLOCKS}/a-run.sh"
+cp "${BLOCKS}/a-run.sh" "${WORK}/a-run.template"
 cp "${BLOCKS}/a-report.sh" "${WORK}/a-report.template"
+
+# preflight NAME WANT_EXIT runs the block of step 6, and takes the identifier
+# of the configuration from the command that it prints.
+preflight() {
+  local name="$1" want="$2" rc=0 config
+  a a-preflight >"${OUT}/${name}-preflight.txt" 2>&1 || rc=$?
+  cat "${OUT}/${name}-preflight.txt"
+  [[ "${rc}" -eq "${want}" ]] || die "${name}: preflight ended with code ${rc}, not ${want}"
+  config="$(grep -om1 'cfg_[0-9a-f]\{8,\}' "${OUT}/${name}-preflight.txt" || true)"
+  [[ -z "${config}" ]] || sed "s/CONFIG_ID/${config}/" "${WORK}/a-run.template" >"${BLOCKS}/a-run.sh"
+}
+
+# The route of the answers, as the page says to check it.
+guard() {
+  local route
+  route="$(b b-guard)"
+  echo "${route}"
+  grep -q 'dev eth1' <<<"${route}" || die "computer B does not send the answers through the test port: ${route}"
+}
 
 # run_and_report NAME WANT_EXIT runs the blocks of steps 6 and 7.
 run_and_report() {
@@ -207,6 +224,9 @@ reports() {
 }
 
 WHOLE='Arrived at the servers: ([1-9][0-9]*) of \1 sessions'
+preflight open 0
+grep -q 'All is well' "${OUT}/open-preflight.txt" || die "open: preflight does not say that all is well"
+guard
 run_and_report open 0
 reports open "${WHOLE}"
 
@@ -215,6 +235,8 @@ table inet case {
   chain forward { type filter hook forward priority 0; policy accept; tcp dport 8080 drop; }
 }
 NFT
+preflight blocked 1
+grep -q '^Blocked' "${OUT}/blocked-preflight.txt" || die "blocked: preflight does not say Blocked"
 run_and_report blocked 1
 reports blocked 'sessions did not arrive at the servers'
 fw nft delete table inet case
@@ -228,6 +250,8 @@ fw ip link set srv0 master br0
 fw ip link set br0 up
 a a-transparent
 b b-transparent
+preflight transparent 0
+guard
 run_and_report transparent 0
 reports transparent "${WHOLE}"
 

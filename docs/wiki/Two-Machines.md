@@ -171,16 +171,45 @@ EOF
 
 The two lines under `ports` say where each side runs: `local/eth1` is port `eth1` of computer A, and `agent-b/eth1` that of computer B. This test fetches web pages (TCP port 8080) and looks up names (UDP port 53), 10 sessions a second for 10 seconds. A *session* is one such exchange from start to end.
 
-## Step 6: run it
+## Step 6: check the setup with preflight
 
-On computer A, store the test. The command prints an identifier that starts with `cfg_`:
+On computer A:
 
-<!-- split:a-upload -->
+<!-- split:a-preflight -->
 ```bash
-sudo fps config upload two-machines.yaml
+sudo fps preflight two-machines.yaml
 ```
 
-Start the run with that identifier in place of `CONFIG_ID`. Name both agents:
+Preflight runs the test for a few seconds and tells you one of three things:
+
+| Its last line starts with | Meaning | What to do |
+|---|---|---|
+| `All is well` | Every session arrived and came back | Start the full run |
+| `Blocked` | Some traffic did not get through. If your firewall should block it, this is the result that you wanted | Otherwise change the firewall or the route, and run preflight again |
+| `The setup is not ready` | Something is wrong on a computer, for example a missing address | Do what the lines above it say |
+
+For each scenario it prints what happened. When a line starts with `Blocked. None of` or says that answers do not come back, it also prints a command to check the way back on computer B. A scenario with long sessions, such as `ntp/poll_cycle`, ends with `Nothing was blocked, but the end of the sessions ... was not seen`, which is not a fault.
+
+## Before you trust a result
+
+Run this on computer B, the computer of the servers:
+
+<!-- split:b-guard -->
+```bash
+ip route get 198.18.0.1
+```
+
+The answer must name `dev eth1`, the test port. If it names your management port, the answers of the servers go around the firewall, and **neither preflight nor the run notices it: both say that all is well**. One command on computer B prevents this, the third line of step 2:
+
+```text
+sudo ip route add unreachable 198.18.0.0/24 metric 4000
+```
+
+With it, a lost route to the clients shows as blocked traffic instead of a passed test.
+
+## Step 7: run it
+
+Preflight prints the command of the full run, with an identifier that starts with `cfg_`. Run it on computer A with `sudo` in front, or type it with that identifier in place of `CONFIG_ID`:
 
 <!-- split:a-run -->
 ```bash
@@ -189,7 +218,7 @@ sudo fps run start CONFIG_ID --agent local --agent agent-b --watch
 
 The command prints an identifier that starts with `run_`, follows the run, and ends when the run ends.
 
-## Step 7: read the result
+## Step 8: read the result
 
 Write the report as a web page, with the identifier of the run in place of `RUN_ID`, and open the file in a browser:
 
@@ -198,7 +227,7 @@ Write the report as a web page, with the identifier of the run in place of `RUN_
 sudo fps report RUN_ID --format html > report.html
 ```
 
-The short text that `fps report` prints without `--format` does not show what arrived at the servers, so use the web page.
+Without `--format html`, `fps report` prints a short text with the same sentences.
 
 Look at three things:
 
@@ -254,7 +283,7 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 ## Limits
 
 - **The kernel backend only.** An agent that was started with `--backend af_xdp` refuses a test on two computers.
-- **Long sessions are cut off.** When the load ends, the controller waits 10 seconds for the sessions that are still open, and counts those that are not done as failed. You cannot change the wait. These scenarios last longer as they are, on one computer too. Make them shorter with `params` in the mix, for example `- { scenario: hls/vod_segments, weight: 1, params: { segment_ms: 250 } }`:
+- **A full run cuts long sessions off.** When the load ends, the controller waits 10 seconds for the sessions that are still open, and counts those that are not done as failed. You cannot change the wait. These scenarios last longer as they are, on one computer too. Make them shorter with `params` in the mix, for example `- { scenario: hls/vod_segments, weight: 1, params: { segment_ms: 250 } }`:
 
 | Scenario | Length of a session as it is | `params` that pass |
 |---|---|---|
