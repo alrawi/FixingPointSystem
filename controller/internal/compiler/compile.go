@@ -10,7 +10,8 @@
 // splits every rate across the workers that own hosts of the client pool of
 // its mix entry, and derives the load phase fractions. When the client port and
 // the server port of an entry run on different agents, the client agents get the
-// server pool as a slice of count 0. Byte based mix correction arrives in CTL-12.
+// server pool as a slice of count 0, and the server agents the client pool.
+// Byte based mix correction arrives in CTL-12.
 package compiler
 
 import (
@@ -65,7 +66,7 @@ type Agent struct {
 	Backend string
 	// BackendForced says that the operator forced Backend. A test with the
 	// clients and the servers on different agents refuses an agent that is
-	// forced to af_xdp. No version of the agent protocol up to 0.2.9 reports
+	// forced to af_xdp. No version of the agent protocol up to 0.2.10 reports
 	// it, so it is false for every registered agent.
 	BackendForced bool
 	// Interfaces lists the traffic interfaces of the agent. When it is not
@@ -301,9 +302,10 @@ func compile(req Request) ([]Plan, error) {
 			if !hasRate[a][i] && !runsServers(cfg, e, a, onAgent) {
 				continue
 			}
-			// An agent that keeps the entry only for its servers may hold no
-			// slice of the client pool, and a plan must not name a pool that
-			// it does not list (bug #888). e is a copy of the shared entry.
+			// An agent that keeps the entry only for its servers holds no
+			// host of the client pool. A plan must not name a pool that it
+			// does not list (bug #888) or one that is listed with count 0
+			// (bug #1006). e is a copy of the shared entry.
 			if !holdsPool(cfg, e.ClientPool, a, onAgent) {
 				e.ClientPool = ""
 			}

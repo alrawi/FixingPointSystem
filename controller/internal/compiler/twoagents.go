@@ -7,10 +7,10 @@ import (
 	"slices"
 )
 
-// SplitEngineAPI is the first engine_api version whose agents run a plan with
-// a server slice of count 0 (CON-41), and so the first one that can run the
-// clients or the servers of a test without the other side.
-const SplitEngineAPI = "0.2.9"
+// SplitEngineAPI is the first engine_api version whose agents run both sides of
+// a split test: a server slice of count 0 (CON-41) and a client slice of count 0
+// (bug #1006), with which the servers' agent checks the way back.
+const SplitEngineAPI = "0.2.10"
 
 // sideFix says how to repair a mix entry whose sides overlap without the
 // server port covering the client port.
@@ -28,8 +28,11 @@ const sideFix = "put the clients and the servers on different agents, or the ser
 //     the server pool (bug #904) while another one runs both sides.
 //
 // It returns, by pool index and agent index, the port that the slice of count
-// 0 of a server pool names, which is the client port of the first entry that
-// needs the slice, and the empty string where the agent gets no such slice.
+// 0 of a pool names, and the empty string where the agent gets no such slice.
+// For a server pool that is the client port of the first entry that needs the
+// slice. For a client pool of a split entry, on an agent of S, it is the port
+// of the server pool, and there is no slice when the servers that the pool
+// dials sit on several ports of the agent, because a slice names one.
 func placeSides(cfg Config, mix []MixEntry, agents []Agent, onAgent [][]bool) ([][]string, error) {
 	remote := make([][]string, len(cfg.Network.HostPools))
 	for i := range remote {
@@ -38,6 +41,8 @@ func placeSides(cfg Config, mix []MixEntry, agents []Agent, onAgent [][]bool) ([
 	if cfg.Topology != "app_sim" {
 		return remote, nil
 	}
+	// By client pool and agent index, the ports of the servers that answer it.
+	answers := make([]map[int]map[string]bool, len(cfg.Network.HostPools))
 	for _, e := range mix {
 		client := poolNamed(cfg, e.ClientPool, "client")
 		server := poolNamed(cfg, e.ServerPool, "server")
@@ -68,6 +73,28 @@ func placeSides(cfg Config, mix []MixEntry, agents []Agent, onAgent [][]bool) ([
 		for _, a := range alone {
 			if remote[server][a] == "" {
 				remote[server][a] = cfg.Network.HostPools[client].Port
+			}
+		}
+		for a := range agents {
+			if !onAgent[server][a] {
+				continue
+			}
+			if answers[client] == nil {
+				answers[client] = map[int]map[string]bool{}
+			}
+			if answers[client][a] == nil {
+				answers[client][a] = map[string]bool{}
+			}
+			answers[client][a][cfg.Network.HostPools[server].Port] = true
+		}
+	}
+	for client, byAgent := range answers {
+		for a, ports := range byAgent {
+			if len(ports) != 1 {
+				continue
+			}
+			for port := range ports {
+				remote[client][a] = port
 			}
 		}
 	}

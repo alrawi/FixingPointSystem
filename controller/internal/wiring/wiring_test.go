@@ -366,7 +366,7 @@ func (f fakeLister) List() []agents.Agent { return f }
 
 func TestInventoryAdaptsAgents(t *testing.T) {
 	caps := &agentpb.Capabilities{
-		EngineApi: "0.2.9",
+		EngineApi: "0.2.10",
 		Cores:     4,
 		Backends:  []agentpb.Backend{agentpb.Backend_BACKEND_UNSPECIFIED, agentpb.Backend_BACKEND_AF_XDP, agentpb.Backend_BACKEND_KERNEL},
 		Ports:     []*agentpb.PortInfo{{Name: "eth1"}, {Name: "eth2"}},
