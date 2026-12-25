@@ -14,11 +14,17 @@
 # answer after 20 s, so every session is still open 10 s after the end of the
 # load. All of them must succeed.
 #
+# The third run is a test in both directions: each agent runs the clients of one
+# entry and the servers of the other. The clients of the first send the slow
+# HTTP sessions, and the clients of the second send DNS, which ends with the
+# load. The second agent has to keep its servers 20 s longer than its own
+# clients run, and both agents have to end well before the bound of 35 s.
+#
 # Each pool becomes a local route on the loopback of its namespace
 # (`ip route add local`), and the router routes it to its arm.
 #
 # Usage: sudo engine/fps-agent/tests/netns_split.sh AGENT_BINARY [OUT_DIR]
-# It takes about 75 seconds.
+# It takes about two minutes.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -198,4 +204,134 @@ EOF
 done
 run_pair slow "${OUT}/slow_client.json" "${OUT}/slow_server.json" 35
 check slow 20 http1
-echo "netns_split.sh: the two agents passed, also with sessions open 10 s after the load"
+
+# The third run. The first agent keeps the pools of the first two runs, and the
+# second direction takes a client pool on the second machine and a server pool
+# on the first.
+BACK_CLIENTS=198.18.2.0/24
+BACK_SERVERS=198.19.2.0/24
+"${HARNESS}" exec router ip route add "${BACK_CLIENTS}" via "$(info SERVER_ADDR)"
+"${HARNESS}" exec router ip route add "${BACK_SERVERS}" via "$(info CLIENT_ADDR)"
+"${HARNESS}" exec server ip route add local "${BACK_CLIENTS}" dev lo
+"${HARNESS}" exec client ip route add local "${BACK_SERVERS}" dev lo
+
+python3 -I - "${OUT}/slow_client.json" "${OUT}/slow_server.json" "${PLANS}/split_client.json" \
+  "${OUT}/both_a.json" "${OUT}/both_b.json" "${BACK_CLIENTS}" "${BACK_SERVERS}" <<'EOF'
+import copy
+import json
+import sys
+
+slow_client, slow_server, example = (json.load(open(p)) for p in sys.argv[1:4])
+out_a, out_b, back_clients, back_servers = sys.argv[4:]
+dns = next(m for m in example["mix"] if m["id"] == "dns_lookup")
+pools = {p["name"]: p for p in slow_client["hostPools"]}
+# No session starts in the first 3 s, so that both agents listen by then.
+phases = [
+    {"name": name, "duration": duration, "shape": "PHASE_SHAPE_HOLD", "startFraction": f, "endFraction": f}
+    for name, duration, f in (("wait", "3s", 0), ("steady", "10s", 1))
+]
+
+
+def pool(name, like, prefix, port, here):
+    count = pools[like]["poolCount"] if here else 0
+    return dict(pools[like], name=name, ipv4Prefix=prefix, port=port, count=count)
+
+
+def plan(base, host_pools, mix, rate_entry, rate, hosts):
+    made = copy.deepcopy(base)
+    made["mix"] = mix
+    made["hostPools"] = host_pools
+    made["load"]["phases"] = phases
+    for i, worker in enumerate(made["workers"]):
+        worker["hosts"] = [{"pool": name, "offset": i * n, "count": n} for name, n in hosts]
+        worker["rates"] = [{"mixEntry": rate_entry, "sessionsPerSecond": rate}]
+    return made
+
+
+prefix = {name: p["ipv4Prefix"] for name, p in pools.items()}
+http_a, http_b = slow_client["mix"][0], slow_server["mix"][0]
+back = dict(dns, serverPool="back")
+served = {k: v for k, v in back.items() if k != "clientPool"}
+a = plan(
+    slow_client,
+    [
+        pool("clients", "clients", prefix["clients"], "client0", True),
+        pool("servers", "servers", prefix["servers"], "client0", False),
+        pool("back", "servers", back_servers, "client0", True),
+    ],
+    [http_a, served],
+    "web_get",
+    3,
+    [("clients", 50), ("back", 1)],
+)
+b = plan(
+    slow_server,
+    [
+        pool("servers", "servers", prefix["servers"], "server0", True),
+        pool("back", "servers", back_servers, "server0", False),
+        pool("clients_b", "clients", back_clients, "server0", True),
+    ],
+    [http_b, dict(back, clientPool="clients_b")],
+    "dns_lookup",
+    10,
+    [("servers", 1), ("clients_b", 50)],
+)
+json.dump(a, open(out_a, "w"))
+json.dump(b, open(out_b, "w"))
+EOF
+
+"${HARNESS}" exec server "${AGENT}" run --plan "${OUT}/both_b.json" --modules "${MODULES}" \
+  >"${OUT}/both-b.jsonl" 2>"${OUT}/both-b.log" &
+B_PID=$!
+for ((i = 0; i < 100; i++)); do
+  if "${HARNESS}" exec server ss -Hltn src "${FIRST_SERVER}" | grep -q .; then
+    break
+  fi
+  kill -0 "${B_PID}" 2>/dev/null || { cat "${OUT}/both-b.log" >&2; die "the second agent ended early"; }
+  sleep 0.1
+done
+A_RC=0
+"${HARNESS}" exec client "${AGENT}" run --plan "${OUT}/both_a.json" --modules "${MODULES}" \
+  >"${OUT}/both-a.jsonl" 2>"${OUT}/both-a.log" || A_RC=$?
+B_RC=0
+wait "${B_PID}" || B_RC=$?
+echo "--- both directions: first agent (exit ${A_RC})"
+cat "${OUT}/both-a.log"
+echo "--- both directions: second agent (exit ${B_RC})"
+cat "${OUT}/both-b.log"
+[[ "${A_RC}" -eq 0 ]] || die "both directions: the first agent exited with ${A_RC}, not the pass code 0"
+[[ "${B_RC}" -eq 0 ]] || die "both directions: the second agent exited with ${B_RC}, not the pass code 0"
+
+python3 -I - "${OUT}/both-a.jsonl" "${OUT}/both-b.jsonl" <<'EOF'
+import json
+import sys
+
+a, b = ([json.loads(line) for line in open(p) if line.strip()] for p in sys.argv[1:])
+
+
+def total(lines, metric, side, app):
+    return sum(
+        int(c.get("count", "0"))
+        for c in lines[-1].get("counters", [])
+        if c["metric"] == metric and c["labels"].get("side") == side and c["labels"].get("application") == app
+    )
+
+
+for app, clients, servers in (("http1", a, b), ("dns", b, a)):
+    started = total(clients, "sessions.attempted", "client", app)
+    counts = [
+        total(clients, "sessions.succeeded", "client", app),
+        total(servers, "sessions.attempted", "server", app),
+        total(servers, "sessions.succeeded", "server", app),
+    ]
+    print(f"{app}: {started} started; succeeded at the clients, arrived, and finished: {counts}")
+    if started == 0 or counts != [started] * 3:
+        sys.exit(f"{app}: the sessions do not add up")
+# One snapshot line a second. The load ends at second 13, the last slow session
+# 20 s later, and the bound is at second 48.
+for name, lines in (("first", a), ("second", b)):
+    print(f"the {name} agent wrote {len(lines)} snapshot lines")
+    if len(lines) > 44:
+        sys.exit(f"the {name} agent waited for its bound")
+EOF
+echo "netns_split.sh: the two agents passed, with sessions open 10 s after the load and in both directions"
