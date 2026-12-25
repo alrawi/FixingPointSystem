@@ -639,6 +639,46 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// AGT-40: the check of the host fails `prepare` itself, so a test that starts
+/// through the controller learns the cause before any traffic.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prepare_names_the_missing_address_and_keeps_the_agent_idle() {
+    let dir = scratch("host-check");
+    let mut h = Harness::start("agent-a", &dir).await;
+    h.wait_state(AgentState::Idle).await;
+    let good = loopback_plan(109, 110, 18_941, 15_941, phases(1, 1));
+    // The client pool moves to a range that no host of this test holds.
+    let mut missing = good.clone();
+    missing.host_pools[0].ipv4_prefix = "198.18.1.0/24".into();
+    let pool = &missing.host_pools[0];
+    let interface = &missing
+        .ports
+        .iter()
+        .find(|p| p.name == pool.port)
+        .expect("the port of the pool")
+        .interface_name;
+    let want = format!(
+        "host pool {} (198.18.1.0/24) of port {} on {interface} is not on this host\n\
+         run: sudo ip route add local 198.18.1.0/24 dev lo",
+        pool.name, pool.port
+    );
+
+    let r = h.command(prepare(&missing)).await;
+    assert_eq!(error_code(&r), Some(ErrorCode::FailedPrecondition), "{r:?}");
+    assert_eq!(r.error.as_ref().expect("an error").message, want);
+    let after = loop {
+        if let (_, session_request::Body::Heartbeat(hb)) = h.recv().await {
+            break hb;
+        }
+    };
+    assert_eq!(after.state, AgentState::Idle as i32, "{after:?}");
+
+    let r = h.command(prepare(&good)).await;
+    assert!(r.error.is_none(), "{r:?}");
+    h.wait_state(AgentState::Prepared).await;
+    h.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fake_controller_changes_rates_and_reads_a_capture() {
     let dir = scratch("run-control");

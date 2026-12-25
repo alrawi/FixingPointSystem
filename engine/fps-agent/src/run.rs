@@ -1042,9 +1042,6 @@ pub fn run_with_backend(
         keys.begin();
     }
     let mut prepared = prepare_with(plan, &opts.modules, opts.sides, &opts.policy, &keys)?;
-    if prepared.backend() == BackendKind::Kernel {
-        crate::hostcheck::check(prepared.plan(), opts.sides)?;
-    }
     prepared.set_memory(opts.memory);
     if !opts.tuning.is_default() && prepared.backend() != BackendKind::AfXdp {
         return Err(RunError::rule(
@@ -1052,6 +1049,11 @@ pub fn run_with_backend(
              --tcp-rto-ms, --lanes) apply to the AF_XDP backend, and this run uses the kernel backend"
                 .to_owned(),
         ));
+    }
+    // After the flags: a wrong command line is refused before the host is
+    // looked at.
+    if prepared.backend() == BackendKind::Kernel {
+        crate::hostcheck::check(prepared.plan(), opts.sides)?;
     }
     prepared.set_tuning(opts.tuning.clone());
     for warning in prepared.warnings() {
