@@ -19,8 +19,8 @@ The agent protocol moves from 0.2.8 to 0.2.9. No field, message, command, or num
 ## Consumers
 
 - **Compiler (CTL-62).** Writes the slice only for agents whose `engine_api` is 0.2.9 or later, and names a port of the client agent in it.
-- **Agent (AGT-39).** Reports `ENGINE_API` 0.2.9, dials the whole pool of the slice, and refuses the slice on AF_XDP. `engine/fps-agent/tests/contract.rs` ties `ENGINE_API` to the header comment of the proto file, so that test fails until the constant moves. `engine/fps-agent/tests/detect.rs` asserts the version too. `HostPool` of `fps-hosts` refuses a count of 0, so the agent builds the addresses of the pool from `pool_count`.
-- **Controller.** The Go bindings in `controller/internal/agents/agentpb` differ in comments only and need `regen-agentpb`.
+- **Agent (AGT-39).** Dials the whole pool of the slice, and refuses the slice on AF_XDP. `ENGINE_API` is 0.2.9 already, because `engine/fps-agent/tests/contract.rs` ties it to the header comment of the proto file, so this change moved it, and AGT-39 brings the behaviour. Until then an agent refuses the slice at Prepare. `HostPool` of `fps-hosts` refuses a count of 0, so the agent builds the addresses of the pool from `pool_count`.
+- **Controller.** The Go bindings in `controller/internal/agents/agentpb` differ in comments only and are regenerated with this change.
 
 ## Compatibility
 
