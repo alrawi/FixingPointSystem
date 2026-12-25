@@ -138,6 +138,12 @@ type Config struct {
 	// multiagent.MaxClockOffset and multiagent.DefaultStartLead.
 	MaxClockOffset time.Duration
 	StartLead      time.Duration
+	// History keeps the runs beyond the life of the process. New loads it.
+	// Nil keeps the runs in memory only.
+	History History
+	// KeptRuns bounds the finished runs when History is set. The run that
+	// ended first is deleted first. Zero or less keeps every run.
+	KeptRuns int
 	// Logger receives structured logs. The default discards them.
 	Logger *slog.Logger
 }
@@ -337,7 +343,11 @@ type run struct {
 	Run
 	// seq orders the runs by creation. The orchestrator assigns it under its
 	// lock, starting at one, so it is unique and never changes.
-	seq      uint64
+	seq uint64
+	// saved says that the final record was handed to the history. A run that
+	// the history loaded has no agents, criteria, or channel to wake, and its
+	// done channel is closed.
+	saved    bool
 	criteria []Criterion
 	agents   map[string]*runAgent
 	stop     stopRequest
@@ -402,10 +412,17 @@ func New(cfg Config) (*Orchestrator, error) {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Orchestrator{
+	o := &Orchestrator{
 		cfg: cfg, log: cfg.Logger, ctx: ctx, cancel: cancel,
 		runs: map[string]*run{}, byAgent: map[string]*run{},
-	}, nil
+	}
+	if cfg.History != nil {
+		if err := o.load(); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+	return o, nil
 }
 
 // RunIDPrefix starts every run id that RandomID returns, so run ids differ
@@ -506,6 +523,7 @@ func (o *Orchestrator) Create(ctx context.Context, req StartRequest) (Run, error
 	out := r.copy()
 	o.mu.Unlock()
 	o.log.Info("run created", "run_id", id, "config_id", req.ConfigID, "agents", strings.Join(r.Agents, ","))
+	o.save(r)
 	go o.drive(r)
 	return out, nil
 }
@@ -700,6 +718,13 @@ func (r *run) copy() Run {
 	out.FailedAgents = slices.Clone(r.FailedAgents)
 	out.Calibration = slices.Clone(r.Calibration)
 	out.AgentRuns = nil
+	if r.agents == nil {
+		// A loaded run holds what its agents ran in the record itself.
+		out.AgentRuns = slices.Clone(r.AgentRuns)
+		for i := range out.AgentRuns {
+			out.AgentRuns[i].Ports = slices.Clone(out.AgentRuns[i].Ports)
+		}
+	}
 	for _, id := range r.Agents {
 		a := r.agents[id]
 		if a == nil || a.runBackend == "" {
@@ -955,6 +980,8 @@ func (o *Orchestrator) drive(r *run) {
 	// From here on, a forced stop ends the run with the reason "stopped by
 	// request", and before it, with a reason that names the phase.
 	o.log.Info("run started on every agent", "run_id", r.ID)
+	// Saved after the start, so the disk never delays a start command.
+	o.save(r)
 	// The calibration must end before the run leaves the running state,
 	// because an agent accepts UpdateRates only while it runs.
 	stopCalibration := o.startCalibration(r)
@@ -1366,6 +1393,10 @@ func (o *Orchestrator) finish(r *run, to State, reason string) {
 	o.mu.Unlock()
 	o.release(r.ID, rs)
 	o.log.Info("run ended", "run_id", r.ID, "from", from, "state", next, "degraded", degraded, "reason", reason)
+	// The agents are free before the write, which may take a moment for a
+	// long run.
+	o.save(r)
+	o.prune()
 	r.forceCancel()
 	close(r.done)
 }

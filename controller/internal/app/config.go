@@ -53,6 +53,10 @@ const (
 	// DefaultCaptureRetention is how long the controller keeps a stored
 	// capture file: seven days.
 	DefaultCaptureRetention = 7 * 24 * time.Hour
+	// RunsFile is the name of the run store under DataDir.
+	RunsFile = "runs.db"
+	// DefaultKeptRuns is how many finished runs the run store keeps.
+	DefaultKeptRuns = 100
 	// MinTokenLength is the shortest API token that the controller accepts.
 	MinTokenLength = 16
 )
@@ -130,6 +134,10 @@ type Config struct {
 	// when nothing below it changed for this long. It is a Go duration, so seven
 	// days is "168h".
 	CaptureRetention Duration `yaml:"capture_retention"`
+	// KeptRuns is how many finished runs the controller keeps in
+	// DataDir/runs.db. The run that ended first is deleted first. Without
+	// DataDir runs live in memory, and the setting has no effect.
+	KeptRuns int `yaml:"kept_runs"`
 }
 
 // Token is one bearer token of the REST API. Exactly one of Token and
@@ -179,6 +187,7 @@ func DefaultConfig() Config {
 		GRPCListen:        DefaultGRPCListen,
 		EnrollListen:      DefaultEnrollListen,
 		CaptureRetention:  Duration(DefaultCaptureRetention),
+		KeptRuns:          DefaultKeptRuns,
 	}
 }
 
@@ -229,6 +238,9 @@ func (c Config) Validate() error {
 	}
 	if c.CaptureRetention <= 0 {
 		return fmt.Errorf("%w: capture_retention must be positive", ErrInvalidConfig)
+	}
+	if c.KeptRuns <= 0 {
+		return fmt.Errorf("%w: kept_runs must be positive", ErrInvalidConfig)
 	}
 	if _, _, err := net.SplitHostPort(c.GRPCListen); err != nil {
 		return fmt.Errorf("%w: grpc_listen %q: %w", ErrInvalidConfig, c.GRPCListen, err)
@@ -286,6 +298,15 @@ func (c Config) ResolvedStorePath() string {
 	default:
 		return MemoryStorePath
 	}
+}
+
+// RunsPath returns the path of the run store, or an empty string when DataDir
+// is empty and runs live in memory.
+func (c Config) RunsPath() string {
+	if c.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(c.DataDir, RunsFile)
 }
 
 // RegistryDir returns the root of the module registry, or an empty string

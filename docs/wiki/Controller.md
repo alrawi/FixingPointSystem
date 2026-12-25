@@ -19,6 +19,7 @@ The module has two packages after CTL-01.
 | `internal/agents/` | The agent manager with Register and Session, the inventory, and /v1/agents (CTL-06) |
 | `internal/fakeagent/` | Fake agents for controller tests (CTL-06) |
 | `internal/runs/` | The run state machine, the orchestrator, and the run operations of /v1/runs (CTL-07) |
+| `internal/runstore/` | The runs, their metrics, and their realism reports on disk below `data_dir` (bug #945) |
 | `internal/metrics/` | Snapshot aggregation, the metrics views and stream, and Prometheus exposition (CTL-08) |
 | `internal/report/` | Criteria evaluation and the JSON and CSV run reports (CTL-09) |
 | `internal/report/html/` | The self contained HTML run report with inline SVG charts (CTL-13) |
@@ -42,6 +43,7 @@ go run ./controller/cmd/fps-controller -version
 |---|---|---|
 | `-config file` | none | YAML configuration file |
 | `-listen address` | `localhost:8443` | TCP address of the HTTP server, as host:port |
+| `-kept-runs number` | `100` | How many finished runs the controller keeps in `data_dir`, see [Stored runs](#stored-runs) |
 | `-log-level level` | `info` | `debug`, `info`, `warn`, or `error` |
 | `-version` | false | Print the version and exit. The version is the value that `-ldflags "-X main.version=..."` stamped in, or the module version of the Go build information when the build has no stamp, or `(devel)`. The startup log line `controller starting` carries the same `version` field. `GET /v1/capabilities` does not report it, because the contract has no field for the controller version (`api_version` is the REST contract version) |
 
@@ -574,7 +576,7 @@ A criterion is a `runs.Criterion`, the `compiler.CriterionConfig` and its `Where
 
 ### Reasons
 
-`GET /v1/runs` (`listRuns`, CTL-35) lists the runs newest first, with the optional filter `state`, `page_size` from 1 to 500 (default 50), and `page_token`, and answers `{items, next_page_token}`. `Orchestrator.List` orders the runs by a creation sequence that the orchestrator assigns under its lock, not by the clock, so the order is total even when two runs share a timestamp. The page token is the opaque sequence of the last run of the page, and the next page holds the runs below it. A run that starts between two requests gets a higher sequence, so it never shifts or repeats an item of a later page, and `next_page_token` is absent on the last page, also when the last page is full. An unknown `state`, a `page_size` outside the range, or a token that `listRuns` did not return is a 400 problem. The run store is in memory, so a token does not survive a restart of the controller.
+`GET /v1/runs` (`listRuns`, CTL-35) lists the runs newest first, with the optional filter `state`, `page_size` from 1 to 500 (default 50), and `page_token`, and answers `{items, next_page_token}`. `Orchestrator.List` orders the runs by a creation sequence that the orchestrator assigns under its lock, not by the clock, so the order is total even when two runs share a timestamp. The page token is the opaque sequence of the last run of the page, and the next page holds the runs below it. A run that starts between two requests gets a higher sequence, so it never shifts or repeats an item of a later page, and `next_page_token` is absent on the last page, also when the last page is full. An unknown `state`, a `page_size` outside the range, or a token that `listRuns` did not return is a 400 problem. With `data_dir` the sequence is stored with the run, so a token stays valid across a restart, and new runs sort after old ones. Without `data_dir` runs live in memory and end with the process.
 
 `Run.Reason` says in words why a run failed or was aborted, and `GET /v1/runs/{id}` serves it as `reason` in those two states and in no other. The orchestrator fills it at every end that is not a completion.
 
@@ -586,11 +588,30 @@ A criterion is a `runs.Criterion`, the `compiler.CriterionConfig` and its `Where
 | A prepare or start command failed | `prepare: ` or `start: ` and the error |
 | A stop request | `stopped by request`, `stopped before preparing`, `stopped while preparing`, or `stopped while starting` |
 | The shutdown of the controller | `controller shutdown` |
+| A crash of the controller, with `data_dir` | `the controller stopped before the run ended`, and the state is `failed` after the next start, see [Stored runs](#stored-runs) |
 | A rejected state change | The error of the state machine |
 
 A run that ends as failed or aborted without a reason gets `failed` or `aborted`, so no failed run lacks one.
 
 Every criterion of the verdict carries `observed`, `passed`, and `reason` through `GET /v1/runs/{id}` and the report. A criterion that compared a value has `observed` and `passed`. One whose metric has no value has neither, and an invalid one has `passed` false and no `observed`. `runs.CriterionResult.Invalid` marks the last case. The reason of a criterion with a filter ends with the filter, for example `observed 0.01 < 0.005 does not hold for application=dns,side=client`.
+
+### Stored runs
+
+With `data_dir`, the package `internal/runstore` keeps the runs in `data_dir/runs.db`, a SQLite file of its own, so `configs.db` keeps its layout and an earlier controller still opens the directory (bug #945). After a restart `GET /v1/runs`, the run, its report in every format, its realism report, and its metrics views answer byte for byte as before, so `fps`, the web UI, and the comparison of two runs work on old runs.
+
+| What | Written | Read |
+|---|---|---|
+| Run record | When the run is created, when every agent of it started, and when it ended | All records at start, and they stay in memory |
+| Metrics: the merged series and the views of every second | When the run ended, and again one second after a snapshot that arrived later | When a query asks for a run that the aggregator does not hold, into its cache of 64 runs |
+| Realism report | When it is attached | For each report |
+
+An orderly stop ends an open run as `aborted` with the reason `controller shutdown`, with or without `data_dir`, and the run is stored like any other. A run that was not final when the controller crashed or was killed is listed after the next start as `failed` with the reason `the controller stopped before the run ended`. Such a run has no `ended_at`, no totals, no verdict, and no metrics, because the time and the counters were not on disk. It holds no agent. An agent that still runs its plan shows as busy until it stops.
+
+A failed write is logged (`run not saved`, `run metrics not saved`, or `realism report not saved`) and fails neither the run nor the controller. A file that is not a database, or one of a newer controller, stops the start with `open run store` and the reason. Delete or move `runs.db` to start without the old runs.
+
+Not kept: captures lose their records at a restart while their files stay (see [Captures](#captures)), and `GET /metrics` lists only runs that the running process measured.
+
+**Size.** `kept_runs` bounds the number of runs, not the bytes, and the metrics of a run grow with its length and with the number of its series. We measured the stored metrics with random values on every metric of the catalog, which compresses worse than a steady run. A run with one application, scenario, and port (84 series) took 1.4 MB for 10 minutes and 8.5 MB for an hour. A run with two of each (230 series) took 3.1 MB for 10 minutes and 19 MB for an hour, so 100 such runs of an hour take about 1.9 GB. The record beside it takes a few kilobytes. Reading the hour long run of 230 series back took about 1 s. The file does not shrink when runs are deleted; SQLite reuses the space. Lower `kept_runs` for long runs on a small disk.
 
 ### Tests of the orchestrator
 
@@ -744,7 +765,8 @@ CTL-17 wired every package into `fps-controller`, so the binary serves the whole
 The configuration file gained six keys, and the binary gained two flags. Every earlier key and flag keeps its meaning. CTL-27 added the keys of mutual TLS, which [Mutual TLS in the controller](#mutual-tls-in-the-controller) describes.
 
 ```yaml
-data_dir: /var/lib/fps          # module registry in data_dir/modules, store in data_dir/configs.db
+data_dir: /var/lib/fps          # module registry in data_dir/modules, stores in data_dir/configs.db and runs.db
+kept_runs: 100                  # finished runs kept in data_dir/runs.db
 store_path: /var/lib/fps/db/configs.db   # optional, overrides the store file, or ":memory:"
 grpc_listen: localhost:8444     # host:port of the agent gRPC service, mutual TLS (CTL-27)
 agent_auto_enroll: false        # admit a certificate holder that the inventory does not list
@@ -755,7 +777,8 @@ tokens:
 
 | Key or flag | Default | Meaning |
 |---|---|---|
-| `data_dir`, `-data-dir dir` | none | Directory of the module registry and the configuration store. Without it the store lives in memory and the registry in a temporary directory, so every configuration and module ends with the process, and the controller logs a warning |
+| `data_dir`, `-data-dir dir` | none | Directory of the module registry, the configuration store, and the [stored runs](#stored-runs). Without it the store lives in memory and the registry in a temporary directory, so every configuration, module, and run ends with the process, and the controller logs a warning |
+| `kept_runs`, `-kept-runs number` | `100` | How many finished runs the controller keeps. The run that ended first is deleted first, with its metrics and realism report. It must be positive, and it has no effect without `data_dir` (bug #945) |
 | `store_path` | `data_dir/configs.db`, or `:memory:` without `data_dir` | SQLite file of the configuration store. The controller creates its directory |
 | `grpc_listen`, `-grpc-listen address` | `localhost:8444` | TCP address of `ControllerService`, which agents dial. It requires mutual TLS unless `insecure_plain_grpc` is set |
 | `agent_auto_enroll` | false | Admits an agent whose identity the inventory does not list. With mutual TLS the identity comes from the client certificate, see [agent_auto_enroll](#agent_auto_enroll-with-certificates) |
@@ -774,10 +797,11 @@ The gRPC service requires mutual TLS since CTL-27, and it reads the identity of 
 
 1. The token check, from `tokens`, as `api.StaticTokens`.
 2. The configuration store, with `store.Open` on the resolved store path.
-3. The module registry, with `registry.Open` on `data_dir/modules` or a temporary directory.
-4. The agent manager, with `agents.ClaimedIdentity`, `agent_auto_enroll`, and an observer that fans each event out to every function registered with `Controller.Observe`.
-5. The run orchestrator over the store, the agent manager, and the registry catalog. Its `Observe` method is the first observer, which `runs` needs to contain agent faults.
-6. The REST handlers and the combined server.
+3. With `data_dir`, the run store, with `runstore.Open` on `data_dir/runs.db`. The run orchestrator loads it, and `Controller.UseMetrics` connects it to the metrics aggregator of the binary.
+4. The module registry, with `registry.Open` on `data_dir/modules` or a temporary directory.
+5. The agent manager, with `agents.ClaimedIdentity`, `agent_auto_enroll`, and an observer that fans each event out to every function registered with `Controller.Observe`.
+6. The run orchestrator over the store, the agent manager, and the registry catalog. Its `Observe` method is the first observer, which `runs` needs to contain agent faults.
+7. The REST handlers and the combined server.
 
 `Controller.Run` serves `ControllerService` and calls `Manager.Run` for the heartbeat sweeps. When its context ends, it aborts the open runs, ends every agent session with `UNAVAILABLE`, and stops the gRPC server within `shutdown_timeout`. The binary cancels both servers when either fails, so a dead gRPC listener never leaves a REST server without agents. The new lifecycle records are `agent service listening` with `addr`, `agent service shutting down`, and `agent service stopped`, and tests read the gRPC port from the `addr` of the listening record.
 
@@ -920,7 +944,7 @@ The controller validates with a byte copy of the report schema in `controller/in
 
 A metric takes its row only inside the check kind that CON-23 gives it, and the mix rows only for the series with `source` `classifier`. The last row is generic: a metric that the table does not name, a series with `source` `metrics`, a check whose `metrics_basis` is null, and a metric that finds no entry to take its outcome from (a conformance, content, or mix label without a row, a KS metric without a comparison) get `check passed` and the outcome of their check, which a document that conforms to the schema never causes for the metrics of the table. When a document holds two checks of one kind, `realism.check_failures` passes only if both passed. Numbers in a `target` use the shortest decimal form that reads back to the same value. `property` is wording for an operator, and the wording depends on the metric and its labels only, so a metric gets it whichever row gives its target (CTL-48, after CTL-46 did it for the KS metrics). It follows the examples of CON-23: `conformance of http1 by ndpi`, `KS p value of inter_arrival of http1` (and `KS statistic of ...`, with the value of the label `property` unchanged), `failures of the temporal check`, `parser errors of http1 by tshark` (`parser errors of all applications by tshark` for the application `all`), `decrypted TLS sessions`, `JA4 matched TLS sessions`, `duplicate payloads of http1`, `structure failures of web_browse`, `ttl deviations of client SYN packets` (`server SYN-ACK packets` for the side `server`), `mix share of http1 by ndpi`, `mix error of http1 by ndpi`, and `largest mix error by ndpi`. A metric that the examples do not name, and a series that lacks a label its wording needs (a mix series without `classifier`, such as one with `source` `metrics`), get its name followed by its labels in key order. `TestMapRealismCON23Examples` compares `property` for every case of `check-metrics.yaml`. Every check kind now carries `realism.check_failures`, so a failing `parser_errors` check shows in `realism` through it (the open question of CON-22, which CON-23 settled).
 
-A second valid report replaces the first as a whole, and a refused report leaves the earlier one. The reports live in a `report.RealismStore`, by default a `MemoryRealism`, because the orchestrator keeps its runs in memory too. `API.UseRealism` replaces it, and `MemoryRealism.Document` returns the document as sent, for a later read operation. The wiring routes the operation to the handler of `Controller.SetReport`, which `ReportHandler` now requires to serve both operations, so the report that was attached is the report that is read. The operation left the pending list of `wiring_test.go`, whose entries are now `getRunMetrics` and `streamRunMetrics`.
+A second valid report replaces the first as a whole, and a refused report leaves the earlier one. The reports live in a `report.RealismStore`, which is the run store with `data_dir` (see [Stored runs](#stored-runs)) and a `MemoryRealism` without it. `API.UseRealism` replaces it, and `MemoryRealism.Document` returns the document as sent, for a later read operation. The wiring routes the operation to the handler of `Controller.SetReport`, which `ReportHandler` now requires to serve both operations, so the report that was attached is the report that is read. The operation left the pending list of `wiring_test.go`, whose entries are now `getRunMetrics` and `streamRunMetrics`.
 
 `realism_test.go` runs the operation through the generated router and checks every response against the contract. `TestMapRealismFixture` and `TestAttachRealismReportOfEndedRuns` hold the literal results of a conformance and a temporal check (`testdata/realism-report.json`, eight entries, two of them failing for each check). Other tests cover the replacement, the refusals that keep the earlier report, the four states of a run that has not ended, 404, 415, 400, the size limit at 4 MiB and one byte above, the findings of the schema with their JSON Pointers, the scope `run`, and the generic rule. `realism_con23_test.go` maps every case of `contracts/examples/realism/check-metrics.yaml` (17 cases, one passing and one failing for each of the eight check kinds, and a second failing case for `parser_errors`) to the literal `target` and `passed` of the example, and tests the cases where the generic rule stays.
 
