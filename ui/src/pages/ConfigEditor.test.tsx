@@ -18,7 +18,11 @@ import {
 } from "../../mock/server";
 import { loadMockData } from "../../mock/fixtures";
 import { App } from "../App";
-import { NEW_CONFIG_TEXT } from "../config/document";
+import { starterText } from "../config/starter";
+
+// The mock agent reports the ports of http_smoke. Its http1 module has no single_fetch, and the
+// port of dns is 53, so the rule takes the first scenario of http1.
+const NEW_CONFIG_TEXT = starterText({ agent: "agent-local", port: "client0" }, "http1/web_get");
 
 const running: RunningMockServer[] = [];
 

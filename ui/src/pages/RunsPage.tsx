@@ -54,7 +54,8 @@ function StartRunForm({
   const agents = useAgents();
   const start = useStartRun();
   const [chosen, setChosen] = useState<string | undefined>(undefined);
-  const [selected, setSelected] = useState<string[]>([]);
+  // A link can name agents too, as the one of a configuration that was just saved does.
+  const [selected, setSelected] = useState<string[]>(() => search.getAll("agent"));
   // A link such as /runs?config=cfg_x preselects a configuration that exists.
   const fromLink = search.get("config") ?? "";
   const config =
