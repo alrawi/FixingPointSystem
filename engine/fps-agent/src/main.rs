@@ -53,8 +53,8 @@ use std::time::Duration;
 use fps_agent::assemble::Sides;
 use fps_agent::capabilities::{AfXdpSupport, HostCapabilities};
 use fps_agent::check;
-use fps_agent::module_test;
 use fps_agent::identity::{parse_fingerprint, TlsConfig, TokenSource, DEFAULT_ENROLL_PORT};
+use fps_agent::module_test;
 use fps_agent::session::Config;
 use fps_agent::session::SessionError;
 use fps_agent::trust::{ModulePolicy, TrustStore};
@@ -217,7 +217,9 @@ fn module_test(args: &[String]) -> Result<(String, bool), String> {
             "--scenario" => scenario = Some(value("a name")?.clone()),
             "--seed" => {
                 let text = value("a number")?;
-                let number: u64 = text.parse().map_err(|_| format!("invalid --seed {text:?}"))?;
+                let number: u64 = text
+                    .parse()
+                    .map_err(|_| format!("invalid --seed {text:?}"))?;
                 seed = Some(number);
             }
             other if other.starts_with('-') => return Err(format!("unknown option {other}")),
@@ -249,6 +251,8 @@ fn module_test(args: &[String]) -> Result<(String, bool), String> {
         write_expected_bytes,
         // A new seed each time finds more, and the report names it.
         seed: seed.unwrap_or_else(|| clock_seed() % 1_000_000_000),
+        work: module_test::CASE_COST,
+        session_bytes: module_test::MAX_SESSION_BYTES,
     };
     let report = module_test::run(&options)?;
     let text = if json {

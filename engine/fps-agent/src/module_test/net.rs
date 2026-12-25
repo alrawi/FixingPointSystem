@@ -53,7 +53,7 @@ const EXACT_LIMIT: u64 = 8 << 20;
 const MAX_SENDS: u64 = 200_000;
 
 /// The most bytes that one session may move before the test gives it up.
-pub(super) const MAX_SESSION_BYTES: u64 = 256 << 20;
+pub const MAX_SESSION_BYTES: u64 = 256 << 20;
 
 /// What one side wrote on a connection and the other side did not read.
 #[derive(Debug, Default)]
@@ -128,6 +128,7 @@ pub(super) struct Net {
     pub(super) accepts: BTreeSet<u16>,
     pub(super) messages: u64,
     total: u64,
+    most: u64,
     /// True when the session passed a limit of the test.
     pub(super) over_limit: bool,
     record: bool,
@@ -142,16 +143,17 @@ fn lock(net: &Shared) -> MutexGuard<'_, Net> {
 }
 
 impl Net {
-    pub(super) fn shared(record: bool) -> Shared {
+    pub(super) fn shared(record: bool, most: u64) -> Shared {
         Arc::new(Mutex::new(Net {
             record,
+            most,
             ..Net::default()
         }))
     }
 
     fn wrote(&mut self, conn: usize, side: usize, data: &[u8]) -> io::Result<()> {
         self.total += data.len() as u64;
-        if self.total > MAX_SESSION_BYTES {
+        if self.total > self.most {
             return Err(self.limit());
         }
         if let Some(c) = self.conns.get_mut(conn) {

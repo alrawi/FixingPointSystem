@@ -19,10 +19,17 @@
 //! value. A value above [`VALUE_BOUND`], and a value whose session passes the
 //! limits of [`net`], is skipped and named.
 //!
+//! When the defaults pass and a session of another set fails because a module
+//! function refuses its argument, or because an `expect pattern` passes the
+//! buffer limit of a run, the set is a warning that names the bound. Any other
+//! failure is a failure.
+//!
 //! Each of these sets runs many sessions, 32 at a time, more when a session is
 //! small, so a fault that depends on the random data has a chance to show.
 
 mod net;
+
+pub use net::MAX_SESSION_BYTES;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -35,9 +42,9 @@ use std::time::Duration;
 
 use fps_flow::program::{Op, L4};
 use fps_flow::template::Filler;
-use fps_flow::{ModuleSet, Scenario, Value};
+use fps_flow::{FnErrorKind, ModuleSet, Scenario, TemplateError, Value};
 use fps_interp::{
-    Cause, DetailBudget, FailureDetail, InstanceConfig, InstanceError, Limits, Reason,
+    Cause, DetailBudget, FailureDetail, FailureKind, InstanceConfig, InstanceError, Limits, Reason,
     ScenarioInstance, Side, SideRecord, Sides, Waited,
 };
 use serde_json::{json, Value as Json};
@@ -65,7 +72,7 @@ const MAX_SESSIONS: u64 = 4096;
 
 /// The work of one parameter set, in bytes. A session counts its payload, 512
 /// bytes for each `send`, [`SESSION_COST`], and [`TLS_COST`] for a handshake.
-const CASE_COST: u64 = 6 << 20;
+pub const CASE_COST: u64 = 6 << 20;
 const SESSION_COST: u64 = 2 << 10;
 const TLS_COST: u64 = 96 << 10;
 
@@ -93,6 +100,12 @@ pub struct Options {
     pub write_expected_bytes: bool,
     /// The run seed.
     pub seed: u64,
+    /// The work of one parameter set, [`CASE_COST`] for the command. It sets
+    /// how many sessions a set runs.
+    pub work: u64,
+    /// The most bytes of one session of a parameter set other than the
+    /// defaults, [`MAX_SESSION_BYTES`] for the command.
+    pub session_bytes: u64,
 }
 
 /// What a test found.
@@ -132,6 +145,9 @@ struct Failed {
     head: Option<String>,
     message: String,
     hint: Option<String>,
+    /// True when a run refuses the session for the size of a value and not
+    /// for what the scenario does.
+    bound: bool,
     failed_sessions: u64,
     sessions: u64,
     also: Vec<String>,
@@ -194,12 +210,11 @@ fn load(options: &Options, notes: &mut Vec<String>) -> Result<Loaded, String> {
     let name = manifest.name.clone();
     let doc: Yaml = serde_norway::from_str(&source.manifest_text).unwrap_or(Yaml::Null);
     let mut extensions = None;
-    let extended = match load_extension(&name, &manifest, source.extension, &mut extensions)
-        .map_err(fail)?
-    {
-        true => vec![name.clone()],
-        false => Vec::new(),
-    };
+    let extended =
+        match load_extension(&name, &manifest, source.extension, &mut extensions).map_err(fail)? {
+            true => vec![name.clone()],
+            false => Vec::new(),
+        };
     let mut set = ModuleSet::default();
     for required in &manifest.requires {
         let path = options.modules.join(required).join("manifest.yaml");
@@ -213,14 +228,9 @@ fn load(options: &Options, notes: &mut Vec<String>) -> Result<Loaded, String> {
         name: name.clone(),
         ..ModuleRef::default()
     }];
-    let functions = NativeFunctions::for_modules(
-        &run_set,
-        &listed,
-        &options.modules,
-        &extended,
-        notes,
-    )
-    .map_err(fail)?;
+    let functions =
+        NativeFunctions::for_modules(&run_set, &listed, &options.modules, &extended, notes)
+            .map_err(fail)?;
     let mut scenarios = Vec::new();
     for file in &listed_scenarios {
         let path = options.dir.join(file);
@@ -230,9 +240,8 @@ fn load(options: &Options, notes: &mut Vec<String>) -> Result<Loaded, String> {
             .ok()
             .and_then(|y| y.get("scenario").and_then(Yaml::as_str).map(str::to_owned))
             .unwrap_or_default();
-        scenarios.push(
-            compile_source(&format!("{name}/{scenario}"), &name, &text, &set).map_err(fail)?,
-        );
+        scenarios
+            .push(compile_source(&format!("{name}/{scenario}"), &name, &text, &set).map_err(fail)?);
     }
     Ok(Loaded {
         name,
@@ -324,8 +333,13 @@ fn sets(doc: &Yaml, scenario: &Scenario) -> (Vec<Set>, Vec<(String, i64)>) {
             }
             let mut params = BTreeMap::from([(name.to_owned(), Json::from(value))]);
             if let Some((other, lower)) = partner(name) {
-                let crosses = var_int(scenario, &other)
-                    .is_some_and(|o| if lower { value > o } else { value < o });
+                let crosses = var_int(scenario, &other).is_some_and(|o| {
+                    if lower {
+                        value > o
+                    } else {
+                        value < o
+                    }
+                });
                 if crosses {
                     params.insert(other, Json::from(value));
                 }
@@ -358,8 +372,15 @@ struct Runner<'a> {
 }
 
 impl Runner<'_> {
-    async fn session(&self, scenario: &Arc<Scenario>, id: u64, exact: bool, record: bool) -> Ran {
-        let net = Net::shared(record);
+    async fn session(
+        &self,
+        scenario: &Arc<Scenario>,
+        id: u64,
+        exact: bool,
+        record: bool,
+        most: u64,
+    ) -> Ran {
+        let net = Net::shared(record, most);
         let mut env = Env::new(
             self.engine,
             Arc::clone(scenario),
@@ -383,7 +404,11 @@ impl Runner<'_> {
             .await;
         env.finish();
         let records = instance.records().to_vec();
-        let net = std::mem::take(&mut *net.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let net = std::mem::take(
+            &mut *net
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         Ran {
             result,
             records,
@@ -515,6 +540,13 @@ async fn hint(
     if peer_had_ended(ran, record) {
         return Some(ended_sentence(side));
     }
+    if reason == Reason::PeerClosed {
+        return Some(format!(
+            "The {} closed the connection first: it sends less than the {} expects.",
+            side_name(other(side)),
+            side_name(side)
+        ));
+    }
     if reason != Reason::ExpectTimeout {
         return None;
     }
@@ -532,7 +564,10 @@ async fn hint(
             }
         }
     }
-    let again = runner.session(&Arc::new(patient), id, exact, false).await;
+    let patient = Arc::new(patient);
+    let again = runner
+        .session(&patient, id, exact, false, MAX_SESSION_BYTES)
+        .await;
     let Err(error) = &again.result else {
         return Some(
             "The data came after the timeout: the other side sends it later than timeout_ms allows."
@@ -563,6 +598,21 @@ async fn hint(
     ))
 }
 
+/// True for a failure that a limit causes: a module function that refuses its
+/// argument, or an `expect pattern` that buffered more than a run keeps.
+fn is_bound(kind: &FailureKind) -> bool {
+    matches!(
+        kind,
+        FailureKind::PatternOverflow { .. }
+            | FailureKind::Render {
+                source: TemplateError::Function {
+                    kind: FnErrorKind::InvalidArgument,
+                    ..
+                },
+            }
+    )
+}
+
 /// Describes the failure of one session.
 async fn describe(
     runner: &Runner<'_>,
@@ -579,20 +629,25 @@ async fn describe(
         parameters: String::new(),
         flow: failure.flow.clone(),
         side: failure.side,
-        action: format!("action {}: {}", failure.action_index + 1, failure.action_type),
+        action: format!(
+            "action {}: {}",
+            failure.action_index + 1,
+            failure.action_type
+        ),
         reason: failure.reason,
         waited: None,
         received: None,
         head: None,
         message: chain(failure.kind.as_ref()),
         hint: None,
+        bound: is_bound(&failure.kind),
         failed_sessions: 1,
         sessions: 0,
         also: Vec::new(),
     };
     if failure.reason == Reason::Aborted {
-        out.message = "no side made progress: both sides block in a send, or a loop never ends"
-            .to_owned();
+        out.message =
+            "no side made progress: both sides block in a send, or a loop never ends".to_owned();
     }
     if let Some(record) = record {
         if let Some(detail) = record.detail.as_deref() {
@@ -625,14 +680,11 @@ struct SetResult {
 }
 
 /// How many sessions a set runs, and how many at a time, after its first one.
-fn plan_sessions(first: &Ran, tls: bool, defaults: bool) -> (u64, u64) {
+fn plan_sessions(first: &Ran, tls: bool, defaults: bool, work: u64) -> (u64, u64) {
     let payload = first.payload();
-    let cost = payload
-        + 512 * first.net.messages
-        + SESSION_COST
-        + if tls { TLS_COST } else { 0 };
+    let cost = payload + 512 * first.net.messages + SESSION_COST + if tls { TLS_COST } else { 0 };
     let least = if defaults { BATCH } else { 1 };
-    let count = (CASE_COST / cost).clamp(least, MAX_SESSIONS);
+    let count = (work / cost).clamp(least, MAX_SESSIONS);
     let batch = (BATCH_BYTES / payload.max(1)).clamp(1, BATCH);
     (count, batch)
 }
@@ -896,7 +948,9 @@ async fn one(
     for (parameter, value) in large {
         skip(
             Some(format!("{parameter}={value}")),
-            format!("the value is above {VALUE_BOUND}, and messages of that size would fill the memory"),
+            format!(
+                "the value is above {VALUE_BOUND}, and messages of that size would fill the memory"
+            ),
         );
     }
     let mut summary = ScenarioReport {
@@ -911,6 +965,7 @@ async fn one(
         failed: false,
     };
     let mut failures: Vec<Failed> = Vec::new();
+    let mut bounds = Vec::new();
     let mut unread_bytes = Vec::new();
     let mut notes = BTreeSet::new();
     for set in &sets {
@@ -933,18 +988,22 @@ async fn one(
                 continue;
             }
         };
-        let tls = folded
-            .flows
-            .iter()
-            .any(|f| f.l4 == L4::Tcp && f.client.ops.iter().any(|o| matches!(o, Op::UpgradeTls(_))));
+        let tls = folded.flows.iter().any(|f| {
+            f.l4 == L4::Tcp && f.client.ops.iter().any(|o| matches!(o, Op::UpgradeTls(_)))
+        });
         let base = first_id(&name, &set.label);
         let mut result = SetResult::default();
         let record = defaults && options.transcript.is_some();
-        let first = runner.session(&folded, base, true, record).await;
+        let most = if defaults {
+            MAX_SESSION_BYTES
+        } else {
+            options.session_bytes
+        };
+        let first = runner.session(&folded, base, true, record, most).await;
         if let (true, Some(dir)) = (record, &options.transcript) {
             write_transcript(dir, &name, &first.net)?;
         }
-        let (count, batch) = plan_sessions(&first, tls, defaults);
+        let (count, batch) = plan_sessions(&first, tls, defaults, options.work);
         let mut ran = vec![(base, true, first)];
         let mut next = 1;
         loop {
@@ -956,9 +1015,11 @@ async fn one(
                     result.payload.push(session.payload());
                     unread(&mut unread_bytes, &session, &set.label, &mut notes);
                 } else {
-                    let place = session.result.as_ref().err().map(|e| {
-                        (e.failure.flow.clone(), e.failure.side, e.failure.reason)
-                    });
+                    let place = session
+                        .result
+                        .as_ref()
+                        .err()
+                        .map(|e| (e.failure.flow.clone(), e.failure.side, e.failure.reason));
                     let known = result.failures.iter_mut().find(|f| {
                         place
                             .as_ref()
@@ -966,9 +1027,9 @@ async fn one(
                     });
                     match known {
                         Some(f) => f.failed_sessions += 1,
-                        None => result.failures.extend(
-                            describe(runner, &folded, &session, id, exact).await,
-                        ),
+                        None => result
+                            .failures
+                            .extend(describe(runner, &folded, &session, id, exact).await),
                     }
                 }
             }
@@ -976,14 +1037,13 @@ async fn one(
                 break;
             }
             let end = count.min(next + batch);
-            let ids: Vec<(u64, bool)> = (next..end)
-                .map(|i| (base + (i << 16), i < BATCH))
-                .collect();
+            let ids: Vec<(u64, bool)> =
+                (next..end).map(|i| (base + (i << 16), i < BATCH)).collect();
             let futures = ids
                 .iter()
                 .map(|&(id, exact)| {
                     let folded = &folded;
-                    Box::pin(async move { runner.session(folded, id, exact, false).await })
+                    Box::pin(async move { runner.session(folded, id, exact, false, most).await })
                         as Pin<Box<dyn Future<Output = Ran> + '_>>
                 })
                 .collect();
@@ -999,7 +1059,7 @@ async fn one(
                 Some(set.label.clone()),
                 format!(
                     "one session passed the limit of {} MiB or 200000 sends",
-                    net::MAX_SESSION_BYTES >> 20
+                    most >> 20
                 ),
             );
             if result.failures.is_empty() {
@@ -1009,11 +1069,28 @@ async fn one(
         summary.sets += 1;
         summary.sessions += result.sessions;
         if defaults && !result.payload.is_empty() {
-            summary.bytes = Some(
-                result.payload.iter().sum::<u64>() / result.payload.len() as u64,
-            );
+            summary.bytes = Some(result.payload.iter().sum::<u64>() / result.payload.len() as u64);
         }
         for mut failure in result.failures {
+            // The defaults pass, so only the value of this set meets a limit.
+            // That is a bound to narrow in the manifest, not a wrong scenario.
+            if failure.bound && !defaults {
+                bounds.push(Warning {
+                    kind: "parameter-bound",
+                    scenario: name.clone(),
+                    message: format!(
+                        "a run with {} fails, in {} of {} sessions, at flow '{}', {}, {}: {}. Narrow minimum or maximum of the manifest, or say in the description which parameters go together",
+                        set.label,
+                        failure.failed_sessions,
+                        result.sessions,
+                        failure.flow,
+                        side_name(failure.side),
+                        failure.action,
+                        failure.message
+                    ),
+                });
+                continue;
+            }
             summary.failed = true;
             let known = failures.iter_mut().find(|f| {
                 f.flow == failure.flow
@@ -1032,6 +1109,10 @@ async fn one(
         }
         // Every other set would fail in the same way.
         if defaults && summary.failed {
+            skip(
+                None,
+                "the other parameter sets did not run, because the defaults fail".to_owned(),
+            );
             break;
         }
     }
@@ -1052,7 +1133,12 @@ async fn one(
             ),
         });
     }
-    report.notes.extend(notes);
+    report.warnings.extend(bounds);
+    for note in notes {
+        if !report.notes.contains(&note) {
+            report.notes.push(note);
+        }
+    }
     report.failures.extend(failures);
     report.scenarios.push(summary);
     Ok(())
