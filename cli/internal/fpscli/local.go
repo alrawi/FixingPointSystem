@@ -241,14 +241,19 @@ func portOwner(port int) string {
 		for _, l := range ls {
 			if held[l.inode] {
 				comm, _ := os.ReadFile("/proc/" + p.Name() + "/comm")
-				return fmt.Sprintf("the program %q (process %s)", strings.TrimSpace(string(comm)), p.Name())
+				return fmt.Sprintf("the program %q (process %s, user %s)", strings.TrimSpace(string(comm)), p.Name(), userName(l.uid))
 			}
 		}
 	}
-	if u, err := user.LookupId(ls[0].uid); err == nil {
-		return "a program of the user " + u.Username
+	return "a program of the user " + userName(ls[0].uid)
+}
+
+// userName is the name of the user with this id, or the id.
+func userName(uid string) string {
+	if u, err := user.LookupId(uid); err == nil {
+		return u.Username
 	}
-	return "a program of the user with id " + ls[0].uid
+	return "with id " + uid
 }
 
 // portBusy reports whether nothing can listen on 127.0.0.1:port now.

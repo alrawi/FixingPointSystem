@@ -969,6 +969,16 @@ func (s *installer) start(ctx context.Context, versionDir string, ctlUID, ctlGID
 	a := s.a
 	s.onFail("the services, which still run", s.stopUnits)
 	err := s.do(ctx, "start "+controllerUnit+" and wait until it answers", func() error {
+		// Also for an upgrade: with the controller down, another program may
+		// have taken a port.
+		if err := s.systemctl(ctx, "stop", controllerUnit); err != nil {
+			return err
+		}
+		for _, p := range []int{s.rec.Port, s.rec.Port + 1, s.rec.Port + 2} {
+			if who := s.h.busy(p); who != "" {
+				return fmt.Errorf("port %d is in use by %s; stop that program and run sudo ./fps setup again", p, who)
+			}
+		}
 		if err := s.startUnit(ctx, controllerUnit); err != nil {
 			return err
 		}

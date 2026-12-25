@@ -1120,3 +1120,16 @@ func TestUninstallLeavesUnitsOfOthers(t *testing.T) {
 		t.Error("uninstall touched a unit that is not ours")
 	}
 }
+
+// A program that took a port while the controller was down is named, and the
+// version before comes back.
+func TestUpgradeWithABusyPort(t *testing.T) {
+	f, _, two := withUserData(t)
+	f.busyPort = defaultPort + 1
+	code, out := f.exec(two, "1.2.0", "setup")
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantAll(t, out, fmt.Sprintf("port %d is in use by", defaultPort+1), "version 1.1.0 is installed and runs again")
+	f.wantData()
+}

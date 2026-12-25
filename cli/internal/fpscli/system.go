@@ -212,6 +212,17 @@ func portHeldBy(port, uid int) bool {
 	return len(ls) > 0
 }
 
+// otherHolders names who else holds a port of the controller.
+func otherHolders(r *record) string {
+	var out string
+	for port := r.Port; port <= r.Port+2; port++ {
+		if portBusy(port) && !portHeldBy(port, r.ControllerUID) {
+			out += fmt.Sprintf("; port %d is held by %s", port, portOwner(port))
+		}
+	}
+	return out
+}
+
 // systemClient makes a client of the permanent install with its token.
 func (a *app) systemClient(r *record) (*Client, error) {
 	if !a.host().controllerHolds(r) {
@@ -230,7 +241,7 @@ func (a *app) waitSystemController(ctx context.Context, r *record) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the controller is not ready after %s; its log: journalctl -u %s", startWait, controllerUnit)
+			return fmt.Errorf("the controller is not ready after %s%s; its log: journalctl -u %s", startWait, otherHolders(r), controllerUnit)
 		}
 		select {
 		case <-ctx.Done():
