@@ -210,6 +210,8 @@ func (f *fakeHost) ops() *hostOps {
 			return added, nil
 		},
 		controllerHolds: func(*record) bool { return true },
+		sync:            func(f *os.File) error { return f.Sync() },
+		rename:          os.Rename,
 	}
 }
 
@@ -1332,5 +1334,128 @@ func TestKilledDuringRecovery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// durable follows what of the files is on the disk, from the syncs and the
+// renames of a setup.
+type durable struct {
+	t      *testing.T
+	synced map[string]bool
+	events []string
+}
+
+func (d *durable) watch(ops *hostOps, before func(oldpath, newpath string)) {
+	ops.sync = func(f *os.File) error {
+		d.synced[f.Name()] = true
+		d.events = append(d.events, "sync "+f.Name())
+		return f.Sync()
+	}
+	ops.rename = func(oldpath, newpath string) error {
+		before(oldpath, newpath)
+		if err := os.Rename(oldpath, newpath); err != nil {
+			return err
+		}
+		d.events = append(d.events, "rename "+newpath)
+		for p := range d.synced {
+			if rest, ok := strings.CutPrefix(p, oldpath); ok && (rest == "" || rest[0] == '/') {
+				d.synced[newpath+rest] = true
+			}
+		}
+		return nil
+	}
+}
+
+// wantSynced fails for each file and directory of a tree that is not on the
+// disk.
+func (d *durable) wantSynced(when, dir string, skip ...string) {
+	d.t.Helper()
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if slices.Contains(skip, e.Name()) {
+			return fs.SkipDir
+		}
+		if (e.IsDir() || e.Type().IsRegular()) && !d.synced[p] {
+			d.t.Errorf("%s: %s is not synced", when, p)
+		}
+		return nil
+	})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// wantParentsSynced fails when a rename is not followed by the sync of the
+// directory that got the name.
+func (d *durable) wantParentsSynced() {
+	d.t.Helper()
+	for i, e := range d.events {
+		path, ok := strings.CutPrefix(e, "rename ")
+		if ok && (i+1 == len(d.events) || d.events[i+1] != "sync "+filepath.Dir(path)) {
+			d.t.Errorf("no sync of the directory after the rename to %s", path)
+		}
+	}
+}
+
+// The copy of the data is on the disk before it gets its name, the restored
+// data before the copy goes, and every rename before what follows it.
+func TestCopiesAreSynced(t *testing.T) {
+	for _, part := range []string{"good", "failed"} {
+		t.Run(part, func(t *testing.T) {
+			f, _, two := withUserData(t)
+			if err := os.MkdirAll(filepath.Join(f.root, ctlData, "reports/a"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.root, ctlData, "reports/a/r.json"), []byte("{}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if part == "failed" {
+				f.failController = "1.2.0"
+			}
+			d := &durable{t: t, synced: map[string]bool{}}
+			ops, seen := f.ops(), map[string]int{}
+			point, data := filepath.Join(f.root, backupDir), filepath.Join(f.root, ctlData)
+			d.watch(ops, func(oldpath, newpath string) {
+				switch {
+				case newpath == point:
+					seen["point"]++
+					d.wantSynced("the copy gets its name", oldpath)
+				case oldpath == point && part == "failed" && exists(point):
+					seen["drop"]++
+					d.wantSynced("the copy goes after a restore", data, "captures")
+				}
+			})
+			f.execWith(ops, two, "1.2.0", "setup")
+			if seen["point"] != 1 || part == "failed" && seen["drop"] != 1 {
+				t.Errorf("seen %v", seen)
+			}
+			d.wantParentsSynced()
+		})
+	}
+}
+
+// A copy that lacks its data stops the way back before the data is touched.
+func TestBrokenCopyLeavesTheData(t *testing.T) {
+	f, one, two := withUserData(t)
+	ops := f.ops()
+	ops.step = func(what string) {
+		if strings.HasPrefix(what, "start "+controllerUnit) {
+			panic(errKilled)
+		}
+	}
+	f.execWith(ops, two, "1.2.0", "setup")
+	if err := os.RemoveAll(filepath.Join(f.root, pointData)); err != nil {
+		t.Fatal(err)
+	}
+	f.damageData()
+	before := f.read(ctlData + "/runs.db")
+	code, out := f.exec(one, "1.1.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("exit 0:\n%s", out)
+	}
+	if got := f.read(ctlData + "/runs.db"); got != before {
+		t.Errorf("the live data changed to %q\n%s", got, out)
 	}
 }

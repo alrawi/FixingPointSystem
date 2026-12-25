@@ -108,7 +108,10 @@ func (s *installer) makePoint(whole bool) error {
 			}
 		}
 	}
-	return os.Rename(part, a.at(backupDir))
+	if err := a.syncDir(part); err != nil {
+		return err
+	}
+	return a.rename(part, a.at(backupDir))
 }
 
 // dropPoint removes the restore point. The name goes first and in one step, so
@@ -118,16 +121,38 @@ func (a *app) dropPoint() error {
 	if err := os.RemoveAll(done); err != nil {
 		return err
 	}
-	if err := os.Rename(a.at(backupDir), done); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := a.rename(a.at(backupDir), done); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return os.RemoveAll(done)
+}
+
+// checkPoint fails when the restore point lacks a part, before anything that
+// it is to replace is touched.
+func (a *app) checkPoint(whole bool) error {
+	parts := []string{pointData}
+	if whole {
+		parts = append(parts, pointFiles, pointModules)
+	}
+	for _, p := range parts {
+		f, err := openDir(a.at(p))
+		if err != nil {
+			return fmt.Errorf("the copy in %s is not whole, so nothing was restored from it: %w", a.at(backupDir), err)
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // restoreData puts the data of the restore point back. The point stays, so
 // that a restore that fails can be done again.
 func (s *installer) restoreData(ctx context.Context) error {
 	a := s.a
+	if err := a.checkPoint(false); err != nil {
+		return err
+	}
 	if err := s.stopUnits(ctx); err != nil {
 		return err
 	}
@@ -162,7 +187,7 @@ func (s *installer) restoreModules() error {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		if err := errors.Join(os.RemoveAll(to), os.Mkdir(to, 0o755), os.Chmod(to, 0o755), a.copyData(from, to)); err != nil {
+		if err := errors.Join(os.RemoveAll(to), os.Mkdir(to, 0o755), os.Chmod(to, 0o755), a.copyData(from, to), a.syncDir(a.at(modulesDir))); err != nil {
 			return err
 		}
 	}
@@ -181,10 +206,13 @@ func (s *installer) putBack(ctx context.Context, prev *record, prevData []byte) 
 	}
 	// Without the point, no file of the old version and no data was changed.
 	if exists(a.at(backupDir)) {
+		if err := a.checkPoint(true); err != nil {
+			return err
+		}
 		if err := errors.Join(s.stopUnits(ctx), s.disableUnits(ctx)); err != nil {
 			return err
 		}
-		if err := replaceLink(prev.Version, a.at(currentDir)); err != nil {
+		if err := a.replaceLink(prev.Version, a.at(currentDir)); err != nil {
 			return err
 		}
 		for _, f := range restored {
@@ -238,7 +266,7 @@ func (s *installer) putBack(ctx context.Context, prev *record, prevData []byte) 
 	if err := s.systemctl(ctx, "enable", controllerUnit, agentUnit); err != nil {
 		return err
 	}
-	if err := os.Remove(a.at(previousPath)); err != nil {
+	if err := a.removeIfThere(previousPath); err != nil {
 		return err
 	}
 	return a.dropPoint()

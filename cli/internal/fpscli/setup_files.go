@@ -228,7 +228,7 @@ func (a *app) checkBundle(ctx context.Context, set *installSet, uids []int) erro
 
 // copyChecked copies src to dst, which gets the mode, checks the checksum of
 // the copy, and only then renames it into place.
-func copyChecked(src, dst, sum string, mode os.FileMode) error {
+func (a *app) copyChecked(src, dst, sum string, mode os.FileMode) error {
 	in, err := openNoFollow(src)
 	if err != nil {
 		return err
@@ -243,7 +243,7 @@ func copyChecked(src, dst, sum string, mode os.FileMode) error {
 	}
 	defer func() { _ = os.Remove(out.Name()) }() // gone after the rename
 	_, err = io.Copy(out, in)
-	if err := errors.Join(err, out.Chmod(mode), out.Sync(), out.Close()); err != nil {
+	if err := errors.Join(err, out.Chmod(mode), a.host().sync(out), out.Close()); err != nil {
 		return err
 	}
 	got, err := fileSum(out.Name())
@@ -253,7 +253,31 @@ func copyChecked(src, dst, sum string, mode os.FileMode) error {
 	if got != sum {
 		return fmt.Errorf("the copy of %s does not have the checksum of %s: the file changed while setup read it", src, sumsName)
 	}
-	return os.Rename(out.Name(), dst)
+	return a.rename(out.Name(), dst)
+}
+
+// syncDir puts the names that a directory holds on the disk.
+func (a *app) syncDir(path string) error {
+	f, err := openDir(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(a.host().sync(f), f.Close())
+}
+
+// rename renames and puts the new name on the disk before anything that
+// relies on it, so that a loss of power keeps the order.
+func (a *app) rename(oldpath, newpath string) error {
+	if err := a.host().rename(oldpath, newpath); err != nil {
+		return err
+	}
+	if err := a.syncDir(filepath.Dir(newpath)); err != nil {
+		return err
+	}
+	if from := filepath.Dir(oldpath); from != filepath.Dir(newpath) {
+		return a.syncDir(from)
+	}
+	return nil
 }
 
 // writeFile replaces path with a new file of the given mode and owner.
@@ -266,18 +290,22 @@ func (a *app) writeFile(path string, data []byte, mode os.FileMode, uid, gid int
 	_, err = f.Write(data)
 	// Owner and mode are set on the open file: in a directory of a service
 	// user, the name can stand for something else a moment later.
-	if err := errors.Join(err, a.host().chown(f, uid, gid), f.Chmod(mode), f.Sync(), f.Close()); err != nil {
+	if err := errors.Join(err, a.host().chown(f, uid, gid), f.Chmod(mode), a.host().sync(f), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return a.rename(f.Name(), path)
 }
 
-// removeIfThere removes the file at the logical path p, if there is one.
+// removeIfThere removes the file at the logical path p, if there is one, and
+// puts that on the disk.
 func (a *app) removeIfThere(p string) error {
-	if err := os.Remove(a.at(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(a.at(p)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-	return nil
+	return a.syncDir(filepath.Dir(a.at(p)))
 }
 
 // leftovers are the temporary names that a setup that was killed leaves. A
@@ -308,7 +336,7 @@ func (a *app) leftovers() []string {
 }
 
 // replaceLink points the link at target in one step.
-func replaceLink(target, link string) error {
+func (a *app) replaceLink(target, link string) error {
 	tmp := link + ".new"
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -316,7 +344,7 @@ func replaceLink(target, link string) error {
 	if err := os.Symlink(target, tmp); err != nil {
 		return err
 	}
-	return os.Rename(tmp, link)
+	return a.rename(tmp, link)
 }
 
 // readSmall reads a regular file of at most 1 MB and does not follow a link.
@@ -368,7 +396,8 @@ func readBelow(dir, rel string) ([]byte, error) {
 }
 
 // copyData copies the regular files and directories of src into dst with their
-// modes and owners, without the top entries that skip names. One of the two
+// modes and owners, without the top entries that skip names. The copy is on the
+// disk when it returns. One of the two
 // belongs to a service user, so every entry is opened from the open handle of
 // its directory without following a link, and nothing is done by path.
 func (a *app) copyData(src, dst string, skip ...string) error {
@@ -382,7 +411,10 @@ func (a *app) copyData(src, dst string, skip ...string) error {
 		return err
 	}
 	defer func() { _ = to.Close() }()
-	return a.copyTree(from, to, skip)
+	if err := a.copyTree(from, to, skip); err != nil {
+		return err
+	}
+	return a.host().sync(to)
 }
 
 func (a *app) copyTree(from, to *os.File, skip []string) error {
@@ -448,7 +480,10 @@ func (a *app) copyEntry(from, to *os.File, name string) error {
 		return nil
 	}
 	uid, gid, _ := owner(fi)
-	return errors.Join(a.host().chown(out, uid, gid), out.Chmod(fi.Mode().Perm()))
+	if err := errors.Join(a.host().chown(out, uid, gid), out.Chmod(fi.Mode().Perm())); err != nil {
+		return err
+	}
+	return a.host().sync(out)
 }
 
 // clearDir removes what dir holds, without the entries that keep names. A link

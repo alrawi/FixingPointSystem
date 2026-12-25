@@ -719,7 +719,7 @@ func (s *installer) makeAccounts(ctx context.Context) (ctlUID, ctlGID, agentUID,
 	}
 	err = s.do(ctx, "note which accounts and data are made by setup, "+accountsPath, func() error {
 		if !exists(a.at(setupData)) {
-			if err := os.MkdirAll(a.at(setupData), 0o755); err != nil {
+			if err := errors.Join(os.MkdirAll(a.at(setupData), 0o755), a.syncDir(a.at("/var/lib"))); err != nil {
 				return err
 			}
 		}
@@ -824,7 +824,7 @@ func (s *installer) copyBundle(versionDir string) error {
 		if !strings.Contains(rel, "/") {
 			mode = 0o755 // the programs
 		}
-		err := copyChecked(filepath.Join(s.set.dir, filepath.FromSlash(rel)), filepath.Join(staging, filepath.FromSlash(rel)), s.set.sums[rel], mode)
+		err := a.copyChecked(filepath.Join(s.set.dir, filepath.FromSlash(rel)), filepath.Join(staging, filepath.FromSlash(rel)), s.set.sums[rel], mode)
 		if err != nil {
 			return err
 		}
@@ -839,12 +839,18 @@ func (s *installer) copyBundle(versionDir string) error {
 	if err := s.saveRecord(); err != nil {
 		return err
 	}
+	// The names in the copy are on the disk before the copy gets its name.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := a.syncDir(staging + strings.TrimPrefix(dirs[i], versionDir)); err != nil {
+			return err
+		}
+	}
 	// A directory of this name is left over from a setup that did not finish.
 	dst := a.at(versionDir)
 	if err := os.RemoveAll(dst); err != nil {
 		return err
 	}
-	if err := os.Rename(staging, dst); err != nil {
+	if err := a.rename(staging, dst); err != nil {
 		return err
 	}
 	s.onFail("the directory "+dst, func(context.Context) error { return os.RemoveAll(dst) })
@@ -1016,14 +1022,14 @@ func (s *installer) writeLinksAndUnits(ctx context.Context) error {
 			if err := s.saveRecord(); err != nil {
 				return err
 			}
-			if err := replaceLink(target, p); err != nil {
+			if err := a.replaceLink(target, p); err != nil {
 				return err
 			}
 			s.onFail("the link "+p, func(context.Context) error {
 				if before == "" {
 					return os.Remove(p)
 				}
-				return replaceLink(before, p)
+				return a.replaceLink(before, p)
 			})
 		}
 		return nil
@@ -1176,7 +1182,7 @@ func (s *installer) installModule(ctx context.Context, versionDir, name string) 
 	}
 	had := exists(dst)
 	if had {
-		if err := os.Rename(dst, old); err != nil {
+		if err := a.rename(dst, old); err != nil {
 			return err
 		}
 	}
@@ -1184,9 +1190,9 @@ func (s *installer) installModule(ctx context.Context, versionDir, name string) 
 		if err := os.RemoveAll(dst); err != nil || !had {
 			return err
 		}
-		return os.Rename(old, dst)
+		return a.rename(old, dst)
 	})
-	return os.Rename(tmp, dst)
+	return a.rename(tmp, dst)
 }
 
 func (s *installer) addOperators(ctx context.Context, operators []string) error {

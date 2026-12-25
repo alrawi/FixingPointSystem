@@ -136,6 +136,10 @@ type hostOps struct {
 	waitAgent       func(ctx context.Context, r *record) error
 	upload          func(ctx context.Context, r *record, archive []byte) (added bool, err error)
 	controllerHolds func(r *record) bool
+	// sync puts an open file or directory on the disk, and rename renames: a
+	// test reads the order of the two.
+	sync   func(f *os.File) error
+	rename func(oldpath, newpath string) error
 	// step is for tests: it is called after each step of a setup.
 	step func(what string)
 }
@@ -164,6 +168,8 @@ func (a *app) host() *hostOps {
 		waitAgent:       a.waitSystemAgent,
 		upload:          a.uploadSystemModule,
 		controllerHolds: controllerHolds,
+		sync:            func(f *os.File) error { return f.Sync() },
+		rename:          os.Rename,
 	}
 }
 
