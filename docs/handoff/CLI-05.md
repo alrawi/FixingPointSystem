@@ -12,7 +12,7 @@ Issue #956, branch `wp/CLI-05`.
 - [x] 2. End to end test as root with systemd, and the workflow job
 - [x] 3. CLI wiki page, log entry, pull request, CI
 - [x] 4. Review of #966: links of the service users
-- [ ] 5. Second review of #966: B1, S1 to S5, notes
+- [x] 5. Second review of #966: B1, S1 to S5, notes
 
 ## Done and verified
 
@@ -20,11 +20,11 @@ Issue #956, branch `wp/CLI-05`.
 
 ## Remaining
 
-In progress. The second review of #966: B1 (the copy of the data is the truth while the record is absent or incomplete), S1 to S5, and the small notes. The pull request is not to be merged without them.
+B1, S1 to S5, and the small notes of the second review are done and pushed, each with its test. What is left is to see CI green on the head, the job `permanent-install` with its two killed upgrades included.
 
 ## Next action
 
-Fix B1 first, one commit for each finding.
+Read the CI of #966.
 
 ## Blockers and open questions
 
@@ -53,3 +53,4 @@ cd cli && GOWORK=off go test ./internal/...
 | 2026-12-25 | CLI-05 worker | review fix | | root no longer follows links of the service users (coordinator review of #966) |
 | 2026-12-25 | CLI-05 worker | ready for review | | 100% |
 | 2026-12-25 | CLI-05 worker | in progress | | second review of #966 |
+| 2026-12-25 | CLI-05 worker | checkpoint | 21e16e95 | B1, S1 to S5, and notes fixed; waiting for CI |
