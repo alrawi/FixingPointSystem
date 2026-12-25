@@ -12,7 +12,12 @@ import { agentsKey } from "./runsQuery";
  * The text of a new configuration, or what is missing to make it. It reads the agents and the
  * modules afresh, never from the cache, and again every few seconds while something is missing.
  */
-export function useStarter(): { text?: string; missing: Missing[]; error: Error | null } {
+export function useStarter(): {
+  text?: string;
+  scenario?: string;
+  missing: Missing[];
+  error: Error | null;
+} {
   const client = useApiClient();
   const { pollMs } = useRunSettings();
   const fresh = { staleTime: 0, refetchInterval: pollMs * 5 } as const;
@@ -45,5 +50,10 @@ export function useStarter(): { text?: string; missing: Missing[]; error: Error 
     );
     return { missing, error };
   }
-  return { text: starterText(target, scenario.data), missing: [], error };
+  return {
+    text: starterText(target, scenario.data),
+    scenario: scenario.data,
+    missing: [],
+    error,
+  };
 }
