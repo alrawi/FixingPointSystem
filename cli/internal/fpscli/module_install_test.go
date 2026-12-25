@@ -455,3 +455,72 @@ func TestModuleInstallSaysWhatTheControllerRefused(t *testing.T) {
 		t.Errorf("exit %d, %s", res.code, res.stderr)
 	}
 }
+
+// Root reads the registry where the configuration of the controller puts it.
+func TestModuleInstallPermanentDataDir(t *testing.T) {
+	for name, tc := range map[string]struct{ config, data string }{
+		"moved":  {"listen: x\ndata_dir: \"/srv/fps data\" # moved\n", "/srv/fps data"},
+		"no key": {"# data_dir: /srv/old\nlisten: x\n", ctlData},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newInstallEnv(t, false)
+			root := e.permanent(t)
+			put(t, filepath.Join(root, configPath), tc.config)
+			if err := os.MkdirAll(filepath.Join(root, tc.data), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			e.srv.index = filepath.Join(root, tc.data, "modules", "index.json")
+			if res := e.runAs(t, 1000, "module", "install", e.mod); res.code != ExitOK {
+				t.Fatalf("exit %d, %s", res.code, res.stderr)
+			}
+			e.env["HOME"] = t.TempDir() // root has no note of the upload
+			if res := e.runAs(t, 0, "module", "install", e.mod); res.code != ExitOK {
+				t.Fatalf("exit %d, %s", res.code, res.stderr)
+			}
+			if digestOf(t, filepath.Join(root, modulesDir, "acme")) != e.srv.modules["acme 0.1.0"] {
+				t.Error("not placed")
+			}
+		})
+	}
+}
+
+// When nothing tells which files a version holds, fps does not claim that they
+// are other files, and says what root can do.
+func TestModuleInstallWithoutTheIndex(t *testing.T) {
+	e := newInstallEnv(t, false)
+	root := e.permanent(t)
+	e.srv.index = "" // the controller keeps it where fps does not look
+	if res := e.runAs(t, 1000, "module", "install", e.mod); res.code != ExitOK {
+		t.Fatalf("exit %d, %s", res.code, res.stderr)
+	}
+	placed := filepath.Join(root, modulesDir, "acme")
+
+	e.env["HOME"] = t.TempDir()
+	res := e.runAs(t, 0, "module", "install", e.mod)
+	if res.code != ExitFailed {
+		t.Fatalf("root: exit %d, %s", res.code, res.stderr)
+	}
+	for _, want := range []string{"cannot read which files", filepath.Join(root, ctlData, "modules", "index.json"), "data_dir", configPath, "module install --bump " + e.mod} {
+		if !strings.Contains(res.stderr, want) {
+			t.Errorf("root: the message lacks %q: %s", want, res.stderr)
+		}
+	}
+	// A user of the group who did not send these files.
+	other := e.runAs(t, 1000, "module", "install", e.mod)
+	if other.code != ExitFailed || !strings.Contains(other.stderr, "only root can read which files") || !strings.Contains(other.stderr, "sudo ") {
+		t.Errorf("another user: exit %d, %s", other.code, other.stderr)
+	}
+	for _, r := range []result{res, other} {
+		if strings.Contains(r.stderr, "other files") {
+			t.Errorf("claims other files: %s", r.stderr)
+		}
+	}
+	if _, err := os.Stat(placed); !os.IsNotExist(err) {
+		t.Error("placed without knowing that the files are those of the version")
+	}
+
+	// What the message tells root to do works.
+	if res = e.runAs(t, 0, "module", "install", "--bump", e.mod); res.code != ExitOK || digestOf(t, placed) != e.srv.modules["acme 0.1.1"] {
+		t.Errorf("--bump: exit %d, %s", res.code, res.stderr)
+	}
+}

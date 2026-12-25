@@ -29,11 +29,11 @@
 
 ## Remaining
 
-CI of the pull request. In CI `TestModuleLoop` skips until a job builds an agent with `module test` (log entry, shared page notes).
+The coordinator merges after AGT-36 and adds the workflow job for `TestModuleLoop`; do not push before it says so once this round is reported. CI of the pull request. In CI `TestModuleLoop` skips until a job builds an agent with `module test` (log entry, shared page notes).
 
 ## Next action
 
-Wait for CI; claim #957 once #954 is closed, then `fps_swarm.py review`.
+Claim #957 once #954 is closed, then `fps_swarm.py review 957 --pr 985`.
 
 ## Blockers and open questions
 
@@ -43,10 +43,13 @@ Wait for CI; claim #957 once #954 is closed, then `fps_swarm.py review`.
 
 - `install` writes `NAME-test.yaml` beside the module (not `new`), so a module made by hand gets one too.
 - The API does not give the digest of a version: the registry index on this computer, or the note of own uploads, tells it.
+- When the digest of a version is unknown, the message never claims other files; on a permanent install it says what root can do.
 - The tree is swapped with `renameat2(RENAME_EXCHANGE)`, so there is no moment without it.
 
 ## Pitfalls
 
+- The settings file of the permanent install is `/etc/fps/controller.yaml`.
+- `TestPermanentInstall` cannot run without systemd; the module part of it (`moduleOfOperator`) runs in the job `permanent-install` only.
 - Full `go test ./internal/fpscli/` takes about 4 minutes on a loaded machine; `-run 'Module|Template'` takes seconds.
 
 ## Verify the current state

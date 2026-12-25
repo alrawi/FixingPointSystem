@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,6 +172,65 @@ func demo(t *testing.T, fps string) {
 	out := okay(t, t.TempDir(), fps, "demo")
 	if !strings.Contains(out, "Verdict:  passed") {
 		t.Fatalf("demo: %s", out)
+	}
+}
+
+// moduleOfOperator is the loop of a module author on a permanent install: the
+// operator writes and uploads a module, runs the printed sudo command as it is
+// printed, and then the printed test. It removes the placed tree at its end,
+// which uninstall would keep as a module that somebody added.
+func moduleOfOperator(t *testing.T, work string, checks bool) {
+	t.Helper()
+	// The operator may run the installed fps with sudo and nothing else.
+	const sudoers = "/etc/sudoers.d/" + testOperator
+	if err := os.WriteFile(sudoers, []byte(testOperator+" ALL=(root) NOPASSWD: /usr/local/bin/fps\n"), 0o440); err != nil {
+		t.Fatal(err)
+	}
+	const placed = "/opt/fixingpoint/modules/" + moduleName
+	t.Cleanup(func() {
+		_ = os.Remove(sudoers)
+		_ = os.RemoveAll(placed)
+	})
+	as := func(user, line string) string {
+		t.Helper()
+		return okay(t, work, "runuser", "-u", user, "--", "env", "HOME="+work, "sh", "-c", line)
+	}
+	next := func(out string) string {
+		t.Helper()
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		line, ok := strings.CutPrefix(lines[len(lines)-1], "Next: ")
+		if !ok {
+			t.Fatalf("no next step:\n%s", out)
+		}
+		return line
+	}
+
+	as(testOperator, "fps module new "+moduleName)
+	install := "fps module install ./" + moduleName
+	if !checks {
+		install += " --force" // the agent has no module check
+	}
+	sudo := next(as(testOperator, install))
+	if !strings.HasPrefix(sudo, "sudo /usr/local/bin/fps module install ") {
+		t.Fatalf("the printed command is %q", sudo)
+	}
+	if _, err := os.Lstat(placed); err == nil {
+		t.Fatal("placed without root")
+	}
+	run := next(as(testOperator, sudo))
+
+	wantOwners(t, map[string]string{
+		placed:                                 "root:root 0755",
+		placed + "/scenarios":                  "root:root 0755",
+		placed + "/manifest.yaml":              "root:root 0644",
+		work + "/" + moduleName + "-test.yaml": testOperator + ":" + testOperator + " 0644",
+	})
+	okay(t, "/", "runuser", "-u", "fps-agent", "--", "cat", placed+"/manifest.yaml", placed+"/scenarios/request_response.yaml")
+
+	said := as(testOperator, run)
+	if !strings.Contains(said, "State:    completed") || !strings.Contains(said, "Verdict:  passed") ||
+		regexp.MustCompile(`sessions_succeeded +0\n`).MatchString(said) {
+		t.Errorf("the run of the module: %s", said)
 	}
 }
 
@@ -329,6 +389,7 @@ func TestPermanentInstall(t *testing.T) {
 	if !strings.Contains(mine, "Verdict:  passed") {
 		t.Errorf("demo of the operator: %s", mine)
 	}
+	moduleOfOperator(t, work, hasModuleTest(agent))
 	other, code := sh(t, "/tmp", "runuser", "-u", "nobody", "--", fps, "run", "list")
 	t.Logf("fps run list as nobody: exit %d\n%s", code, other)
 	if code == 0 || !strings.Contains(other, "--operator") || strings.Contains(other, token) {

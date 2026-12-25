@@ -134,12 +134,18 @@ func TestLocalInstallModule(t *testing.T) {
 	in.runNext(t, o)
 }
 
+// hasModuleTest reports whether the agent has `module test`, and so also
+// `module check`. The release v1.0.0 has neither.
+func hasModuleTest(agent string) bool {
+	said, _ := exec.Command(agent, "module", "test").CombinedOutput()
+	return strings.Contains(string(said), "module test needs the directory")
+}
+
 // withModuleTest skips without an agent that has `module test`.
 func withModuleTest(t *testing.T) string {
 	t.Helper()
 	agent := agentBinary(t)
-	said, _ := exec.Command(agent, "module", "test").CombinedOutput()
-	if strings.Contains(string(said), "module test needs the directory") {
+	if hasModuleTest(agent) {
 		return agent
 	}
 	why := "the agent of FPS_E2E_AGENT has no `fps-agent module test` (AGT-36, #954), and the release v1.0.0 has none"
