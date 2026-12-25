@@ -20,6 +20,7 @@ cd fixingpoint
 
 | You want to | Read |
 |---|---|
+| Go through the installation step by step, with pictures | [Install guide](https://github.com/alrawi/FixingPointSystem/wiki/Install-Guide) |
 | Test a firewall between two computers | [Test a firewall with two computers](https://github.com/alrawi/FixingPointSystem/wiki/Two-Machines) |
 | Keep it on a computer, so that it starts after a restart | `sudo ./fps setup --operator "$USER"`, and [the permanent install](https://github.com/alrawi/FixingPointSystem/wiki/CLI#the-permanent-install) |
 | Write a module for a protocol of your own | `./fps module guide`, or [`modules/AGENTS.md`](modules/AGENTS.md) |

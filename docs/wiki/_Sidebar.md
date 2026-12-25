@@ -1,5 +1,9 @@
 **[Home](Home.md)**
 
+**Use it**
+- [Install guide with pictures](Install-Guide.md)
+- [Test a firewall with two computers](Two-Machines.md)
+
 **Coordination**
 - [Swarm Protocol](Swarm-Protocol.md)
 - [Project Board Setup](Project-Board-Setup.md)
