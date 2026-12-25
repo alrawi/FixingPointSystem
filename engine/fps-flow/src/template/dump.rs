@@ -59,6 +59,8 @@ fn line(out: &mut String, indent: usize, args: std::fmt::Arguments<'_>) {
 fn write_expr(out: &mut String, indent: usize, prefix: &str, e: &Expr) {
     let child = indent + STEP;
     match e {
+        // The mark changes no bytes, so the dump shows the variable.
+        Expr::Number(e, _) => write_expr(out, indent, prefix, e),
         Expr::Const(c) => line(out, indent, format_args!("{prefix}{}", constant(c))),
         Expr::Var(n) => line(out, indent, format_args!("{prefix}vars.{n}")),
         Expr::SessionId => line(out, indent, format_args!("{prefix}session.id")),

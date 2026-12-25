@@ -27,6 +27,7 @@ use serde_yaml::Value as Yaml;
 
 use crate::clock::{self, Clock};
 use crate::function::{ArgValue, CallArgs, FnCall, FnErrorKind, NamedArg, TemplateFn, ValueType};
+use crate::manifest::{ModuleContext, Param};
 
 use dist::Dist;
 
@@ -203,6 +204,8 @@ pub enum Value {
     Bool(bool),
     /// A string.
     Str(String),
+    /// Bytes that are not UTF-8, which only a `set` action binds.
+    Bytes(Vec<u8>),
 }
 
 impl Value {
@@ -220,7 +223,7 @@ impl Value {
         })
     }
 
-    /// Parses a command line override or a `set` result. Integers stay
+    /// Parses a command line override or a test parameter. Integers stay
     /// integers, then floats, then booleans, and anything else is a string.
     pub fn parse_override(text: &str) -> Self {
         if let Ok(i) = text.parse::<i64>() {
@@ -234,15 +237,60 @@ impl Value {
         }
     }
 
+    /// Converts the bytes that a `set` action rendered.
+    ///
+    /// The result is an integer, float, or boolean only when that value
+    /// renders back to exactly `bytes`, so a later `send` of the variable
+    /// gives the same bytes. Other UTF-8 text stays a string, and other bytes
+    /// stay bytes. A number or boolean costs no allocation.
+    pub fn from_rendered(bytes: &[u8]) -> Self {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Value::Bytes(bytes.to_vec());
+        };
+        let typed = if let Ok(i) = text.parse::<i64>() {
+            Some(Value::Int(i))
+        } else if let Ok(f) = text.parse::<f64>() {
+            Some(Value::Float(f))
+        } else {
+            text.parse::<bool>().ok().map(Value::Bool)
+        };
+        match typed {
+            Some(value) if value.renders_as(text) => value,
+            _ => Value::Str(text.to_string()),
+        }
+    }
+
+    /// Returns true when the value renders to `text`, without an allocation.
+    fn renders_as(&self, text: &str) -> bool {
+        /// Matches what is written against the rest of the expected text.
+        struct Rest<'a>(&'a str);
+        impl fmt::Write for Rest<'_> {
+            fn write_str(&mut self, part: &str) -> fmt::Result {
+                self.0 = self.0.strip_prefix(part).ok_or(fmt::Error)?;
+                Ok(())
+            }
+        }
+        let mut rest = Rest(text);
+        fmt::Write::write_fmt(&mut rest, format_args!("{self}")).is_ok() && rest.0.is_empty()
+    }
+
     /// Returns the value as an integer when it has an exact integer form.
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Int(i) => Some(*i),
-            Value::Str(s) => s.trim().parse().ok(),
+            Value::Str(s) => text_as_i64(s),
             Value::Float(f) => float_as_i64(*f),
-            Value::Bool(_) => None,
+            Value::Bool(_) | Value::Bytes(_) => None,
         }
     }
+}
+
+/// Reads text where an integer is asked for, such as `03`, `+5`, ` 7`, or
+/// `1e3`.
+fn text_as_i64(text: &str) -> Option<i64> {
+    let exact = text.trim().parse().ok();
+    // Float forms take no white space, as a command line override takes none.
+    exact.or_else(|| text.parse().ok().and_then(float_as_i64))
 }
 
 /// Converts a float with an exact integer form.
@@ -258,6 +306,8 @@ impl fmt::Display for Value {
             Value::Float(x) => write!(f, "{x}"),
             Value::Bool(b) => write!(f, "{b}"),
             Value::Str(s) => f.write_str(s),
+            // A template renders the bytes themselves, not this text.
+            Value::Bytes(b) => write!(f, "{}", String::from_utf8_lossy(b)),
         }
     }
 }
@@ -387,6 +437,7 @@ impl Const {
             Value::Float(f) => Const::Float(*f),
             Value::Bool(b) => Const::Bool(*b),
             Value::Str(s) => Const::Text(s.clone()),
+            Value::Bytes(b) => Const::Bytes(b.clone()),
         }
     }
 
@@ -442,6 +493,9 @@ enum Expr {
     /// `cap` included.
     Dist(Dist, Vec<Expr>),
     Call(Box<ModuleCall>),
+    /// A variable that binds an `int` or `float` parameter of a module
+    /// function, so text that spells a number reaches it as a number.
+    Number(Box<Expr>, ValueType),
 }
 
 /// What [`Expr::fold`] may substitute.
@@ -461,6 +515,7 @@ impl Expr {
             Expr::SessionFlow | Expr::Fill(_) | Expr::Profile(_) => ValueType::Text,
             Expr::Last | Expr::Hex(_) | Expr::IntBytes(..) | Expr::Call(_) => ValueType::Bytes,
             Expr::Now(format) => now_type(format),
+            Expr::Number(e, _) => e.value_type(),
         }
     }
 
@@ -526,6 +581,11 @@ impl Expr {
                         .collect::<Result<_, _>>()?,
                 }))
             }
+            // A constant has the type that the check of the scenario saw.
+            Expr::Number(e, ty) => match e.fold(with)? {
+                folded @ Expr::Const(_) => folded,
+                other => Expr::Number(Box::new(other), ty),
+            },
             other @ (Expr::Const(_) | Expr::SessionId | Expr::SessionFlow | Expr::Last) => other,
         })
     }
@@ -533,7 +593,7 @@ impl Expr {
     fn visit<'e>(&'e self, f: &mut dyn FnMut(&'e Expr)) {
         f(self);
         match self {
-            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) => e.visit(f),
+            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) | Expr::Number(e, _) => e.visit(f),
             Expr::IntBytes(a, b, c) => {
                 a.visit(f);
                 b.visit(f);
@@ -562,6 +622,62 @@ impl Expr {
         }
     }
 
+    fn mark_numbers(&mut self, ctx: &ModuleContext) {
+        match self {
+            Expr::Call(call) => {
+                let ModuleCall {
+                    module,
+                    function,
+                    positional,
+                    named,
+                } = &mut **call;
+                let params = ctx
+                    .callable
+                    .get(module.as_str())
+                    .and_then(Option::as_ref)
+                    .and_then(|catalog| catalog.get(function.as_str()))
+                    .map_or(&[][..], |sig| &sig.params);
+                for (i, arg) in positional.iter_mut().enumerate() {
+                    arg.mark_argument(params.get(i), ctx);
+                }
+                for (name, arg) in named {
+                    arg.mark_argument(params.iter().find(|p| p.name == *name), ctx);
+                }
+            }
+            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) | Expr::Number(e, _) => e.mark_numbers(ctx),
+            Expr::IntBytes(a, b, c) => {
+                for e in [a, b, c] {
+                    e.mark_numbers(ctx);
+                }
+            }
+            Expr::RandInt(a, b) => {
+                a.mark_numbers(ctx);
+                b.mark_numbers(ctx);
+            }
+            Expr::Dist(_, args) => {
+                for e in args {
+                    e.mark_numbers(ctx);
+                }
+            }
+            Expr::Const(_)
+            | Expr::Var(_)
+            | Expr::Profile(_)
+            | Expr::SessionId
+            | Expr::SessionFlow
+            | Expr::Last => {}
+        }
+    }
+
+    fn mark_argument(&mut self, param: Option<&Param>, ctx: &ModuleContext) {
+        match param.map(|p| p.ty) {
+            Some(ty @ (ValueType::Int | ValueType::Float)) if matches!(self, Expr::Var(_)) => {
+                let var = std::mem::replace(self, Expr::Last);
+                *self = Expr::Number(Box::new(var), ty);
+            }
+            _ => self.mark_numbers(ctx),
+        }
+    }
+
     /// Names the expression in error messages.
     fn label(&self) -> String {
         match self {
@@ -577,6 +693,7 @@ impl Expr {
             Expr::Profile(n) => format!("profiles.{n}"),
             Expr::Dist(d, _) => format!("{}()", d.qualified()),
             Expr::Call(c) => format!("{}.{}()", c.module, c.function),
+            Expr::Number(e, _) => e.label(),
             Expr::Const(c) => {
                 let mut out = Vec::new();
                 c.val().write_to(&mut out);
@@ -603,6 +720,7 @@ impl Val<'_> {
             Value::Float(f) => Val::Float(*f),
             Value::Bool(b) => Val::Bool(*b),
             Value::Str(s) => Val::Text(Cow::Borrowed(s)),
+            Value::Bytes(b) => Val::Bytes(Cow::Borrowed(b)),
         }
     }
 
@@ -780,6 +898,19 @@ impl Template {
         found
     }
 
+    /// Marks every variable that binds an `int` or `float` parameter of a
+    /// module function, by the catalogs of `ctx`.
+    ///
+    /// A `set` keeps text such as `03` as text. The mark reads it as a number
+    /// for such a parameter, so it binds as it does for `fill()`.
+    pub(crate) fn mark_numbers(&mut self, ctx: &ModuleContext) {
+        for seg in &mut self.segs {
+            if let Seg::Expr(e) = seg {
+                e.mark_numbers(ctx);
+            }
+        }
+    }
+
     fn visit<'e>(&'e self, f: &mut dyn FnMut(&'e Expr)) {
         for seg in &self.segs {
             if let Seg::Expr(e) = seg {
@@ -898,13 +1029,32 @@ impl Template {
         Ok(out)
     }
 
+    /// Returns the variable of a template that holds one variable and white
+    /// space only.
+    fn sole_variable(&self) -> Option<&Expr> {
+        let mut found = None;
+        for seg in &self.segs {
+            match seg {
+                Seg::Lit(b) if b.iter().all(u8::is_ascii_whitespace) => {}
+                Seg::Expr(e @ Expr::Var(_)) if found.is_none() => found = Some(e),
+                _ => return None,
+            }
+        }
+        found
+    }
+
     /// Renders the template and parses the result as an integer.
     pub fn render_int<R: RngCore>(&self, ctx: &mut RenderCtx<'_, R>) -> Result<i64, TemplateError> {
         let bytes = self.render_to_vec(ctx)?;
         let text = String::from_utf8_lossy(&bytes);
         let text = text.trim();
-        text.parse::<i64>()
-            .map_err(|_| TemplateError::NotInteger(text.to_string()))
+        if let Ok(n) = text.parse::<i64>() {
+            return Ok(n);
+        }
+        // A variable alone may hold a float form of an integer, such as `2.`.
+        self.sole_variable()
+            .and_then(|var| eval_int(var, ctx).ok())
+            .ok_or_else(|| TemplateError::NotInteger(text.to_string()))
     }
 }
 
@@ -987,6 +1137,7 @@ fn eval<'v, 'a: 'v, R: RngCore>(
             now(&format, ctx.clock)?
         }
         Expr::Profile(name) => return Err(TemplateError::UndefinedProfile(name.clone())),
+        Expr::Number(e, ty) => number(eval(e, ctx)?, *ty),
         Expr::Dist(d, args) => Val::Int(draw_dist(*d, args, ctx)?),
         Expr::Call(c) => {
             let mut buf = Vec::new();
@@ -994,6 +1145,21 @@ fn eval<'v, 'a: 'v, R: RngCore>(
             Val::Bytes(Cow::Owned(buf))
         }
     })
+}
+
+/// Reads text as the number that an `int` or `float` parameter asks for, and
+/// leaves any other value for the module to judge.
+fn number(value: Val<'_>, ty: ValueType) -> Val<'_> {
+    let Val::Text(text) = &value else {
+        return value;
+    };
+    if let Ok(i) = text.parse::<i64>() {
+        return Val::Int(i);
+    }
+    match text.parse::<f64>() {
+        Ok(f) if ty == ValueType::Float => Val::Float(f),
+        _ => value,
+    }
 }
 
 /// Evaluates a text argument of a core function.
@@ -1113,7 +1279,7 @@ fn eval_int<R: RngCore>(e: &Expr, ctx: &mut RenderCtx<'_, R>) -> Result<i64, Tem
     let v = eval(e, ctx)?;
     match v {
         Val::Int(i) => Some(i),
-        Val::Text(s) => s.trim().parse().ok(),
+        Val::Text(s) => text_as_i64(&s),
         Val::Float(f) => float_as_i64(f),
         Val::Bool(_) | Val::Bytes(_) => None,
     }

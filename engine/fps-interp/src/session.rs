@@ -470,8 +470,7 @@ impl<'a> Session<'a> {
                         let (mut ctx, out) = self.split();
                         t.render_into(&mut ctx, out)
                             .map_err(|source| FailureKind::Render { source })?;
-                        let text = String::from_utf8_lossy(&self.wbuf);
-                        let value = Value::parse_override(&text);
+                        let value = Value::from_rendered(&self.wbuf);
                         self.overlay.insert(name.clone(), value);
                     }
                 }

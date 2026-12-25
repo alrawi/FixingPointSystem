@@ -152,7 +152,7 @@ The grammar has five further rules.
 2. Positional arguments come before keyword arguments, and a keyword names each parameter at most once. A trailing comma is a syntax error.
 3. Arguments may be calls, so `http1.response(200, body=fill(vars.size))` is valid. Calls nest at most 8 levels deep.
 4. A function name with a module prefix calls a template function of that module. The module must be the module that ships the scenario or a module in its `requires` list. Core functions have no prefix.
-5. The module names `vars`, `session`, `last`, `profiles`, `dist`, `true`, and `false` are reserved, because a template could not tell them apart from references and literals. The name `all` is reserved too (see the metric catalog). The validator rejects all eight. The controller registry rejects `vars`, `session`, `last`, `true`, and `false` today, so a module named `profiles`, `dist`, or `all` fails the validator and would still install; do not rely on that.
+5. The module names `vars`, `session`, `last`, `profiles`, `dist`, `true`, and `false` are reserved, because a template could not tell them apart from references and literals. The name `all` is reserved too (see the metric catalog). The validator and the controller registry reject all eight.
 
 | Name | Type | Value |
 |---|---|---|
@@ -171,7 +171,7 @@ The grammar has five further rules.
 
 ### Module calls
 
-A call such as `dns.query(name=vars.host, qtype='A')` renders through the `render` hook of the module extension, which `extension/fps-extension.wit` defines. The engine passes the function name without the module prefix, the positional arguments in call order, and the keyword arguments in call order. The rendered bytes replace the placeholder in a `send` template. A `set` action parses them as text with the rules of a command line override.
+A call such as `dns.query(name=vars.host, qtype='A')` renders through the `render` hook of the module extension, which `extension/fps-extension.wit` defines. The engine passes the function name without the module prefix, the positional arguments in call order, and the keyword arguments in call order. The rendered bytes replace the placeholder in a `send` template. A `set` action stores them by the rule of Variables across `after`.
 
 Core functions accept keyword arguments with the parameter names in the table above, so `fill(n=16)` equals `fill(16)`.
 
@@ -220,7 +220,7 @@ A variable that a `set` action binds lives in the scenario instance, which is th
 4. The two roles of a flow run on different agents and share no variables during the run. A variable that the client side binds is visible to the client sides of later flows, and a variable of the server side to the server sides. A value that both roles need is bound by each role from its own `last`, as the generators of CAP-02 do for tokens that a request carries and the response echoes. An engine that runs both roles in one process may show a role the bindings of the other, and a scenario must not depend on that.
 5. Each scenario instance starts with the values of `vars`, after the overrides of the test parameters, and the bindings of one instance never reach another. A `set` replaces the value of the name in its instance only.
 
-A `set` parses the rendered value with the rules of a command line override, so the validator types a variable that only a `set` binds as `any`. The validator checks that a variable is bound somewhere in the scenario, and it does not check the order of the flows.
+A `set` keeps the bytes that it rendered, so a later `send` of the variable sends the same bytes. The value is an `int`, a `float`, or a `boolean` only when that number or boolean renders back to exactly those bytes, so `42` binds an integer. Any other text stays `text`, such as `03`, `.4`, `2.`, or `+5`, and bytes that are not UTF-8 stay `bytes`. Text that spells a number, such as `03`, still reads as that number where one is asked for: a count of `loop`, `bytes`, or `min_bytes`, an argument of a core function, and an `int` or `float` parameter of a module function that takes the variable itself. A command line override and a test parameter keep their own rule, which reads `03` as the integer 3. The type of the value depends on the rendered bytes, so the validator types a variable that only a `set` binds as `any`. The validator checks that a variable is bound somewhere in the scenario, and it does not check the order of the flows.
 
 ### Types
 

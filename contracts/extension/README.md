@@ -41,7 +41,7 @@ A hook error or a trap fails only the calling session. The engine records the fa
 
 A template calls an extension function as `<module>.<name>(...)`, for example `ssh.kexinit()`. The engine calls `functions` once when it loads the module and checks every call in every scenario against the catalog before the run starts. The check covers the function name, the argument count, keyword names, and the declared `value-type` of each parameter. A parameter without a `default` is required. Keyword argument syntax in templates arrives with contract CON-04, and v0.1 already carries keyword arguments in `call-args.named`.
 
-The engine passes the function name without the module prefix. The bytes that `render` returns replace the placeholder. A `set` action parses those bytes as text with the same rules as a command line override, so `42` binds an integer.
+The engine passes the function name without the module prefix. The bytes that `render` returns replace the placeholder. A `set` action keeps those bytes: they bind an integer, a float, or a boolean only when that value renders back to exactly the same bytes, so `42` binds an integer and `03` stays text, and bytes that are not UTF-8 stay bytes. An `int` or `float` parameter that takes such a variable still reads text such as `03` as a number, so `render` receives an integer. `contracts/README.md`, section Variables across `after`, states the rule.
 
 ## Mapping to the Rust trait
 
