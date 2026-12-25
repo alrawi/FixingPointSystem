@@ -52,6 +52,9 @@ type APIError struct {
 	// Scope is the scope that a 403 names in WWW-Authenticate.
 	Scope     string
 	sentToken bool
+	// foreign is the URL of a server whose answer is not that of a
+	// controller.
+	foreign string
 }
 
 func (e *APIError) Error() string {
@@ -86,6 +89,9 @@ func (e *APIError) exitCode() int {
 
 // hint returns advice for the errors that have a usual cause.
 func (e *APIError) hint() string {
+	if e.foreign != "" {
+		return notAController(e.foreign)
+	}
 	switch e.Status {
 	case http.StatusUnauthorized:
 		if !e.sentToken {
@@ -108,6 +114,11 @@ func (e *APIError) printFindings(w io.Writer) {
 		return
 	}
 	printFindings(w, e.Findings)
+}
+
+// notAController says that the server at base is some other program.
+func notAController(base string) string {
+	return "the server at " + base + " does not answer like a FixingPointSystem controller; check --url, or which program listens on that port"
 }
 
 // NetError is a failure to talk to the controller at all.
@@ -138,6 +149,9 @@ type Client struct {
 // newClient builds a client from the global settings. It reads the token from
 // the token file or the environment.
 func (a *app) newClient() (*Client, error) {
+	if err := a.resolveURL(); err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(strings.TrimRight(a.g.URL, "/"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, usagef("--url %q is not an http or https URL", a.g.URL)
@@ -185,7 +199,7 @@ func (a *app) newClient() (*Client, error) {
 // readToken returns the token of the token file flag, of FPS_TOKEN_FILE, or of
 // FPS_TOKEN, in that order, or "" when none is set.
 func (a *app) readToken() (string, error) {
-	file := firstNonEmpty(a.g.TokenFile, a.env.Getenv("FPS_TOKEN_FILE"))
+	file := firstNonEmpty(a.g.TokenFile, a.env.Getenv("FPS_TOKEN_FILE"), a.localToken)
 	token := ""
 	if file != "" {
 		data, err := os.ReadFile(file) //nolint:gosec // G304: the user names the token file
@@ -267,6 +281,15 @@ func (c *Client) do(ctx context.Context, r request) (*http.Response, error) {
 	if err != nil {
 		return nil, c.netError(err)
 	}
+	// A TLS server answers a plain request with 400.
+	if resp.StatusCode == http.StatusBadRequest && c.base.Scheme == "http" {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+		if bytes.Contains(data, []byte("HTTPS")) {
+			return nil, &NetError{Err: fmt.Errorf("the server at %s expects https", c.base), Hint: "use --url " + c.withScheme("https")}
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(data))
+	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
 	}
@@ -277,6 +300,10 @@ func (c *Client) do(ctx context.Context, r request) (*http.Response, error) {
 func (c *Client) netError(err error) error {
 	err = c.scrub(err)
 	ne := &NetError{Err: err}
+	// The client never changes the scheme by itself, it names the address.
+	if c.base.Scheme == "https" && strings.Contains(err.Error(), "server gave HTTP response to HTTPS client") {
+		ne.Hint = "the server speaks plain http, use --url " + c.withScheme("http")
+	}
 	var unknown x509.UnknownAuthorityError
 	var invalid x509.CertificateInvalidError
 	var host x509.HostnameError
@@ -288,6 +315,12 @@ func (c *Client) netError(err error) error {
 		ne.Hint = "timed out, see --timeout"
 	}
 	return ne
+}
+
+func (c *Client) withScheme(scheme string) string {
+	u := *c.base
+	u.Scheme = scheme
+	return u.String()
 }
 
 // scrub removes the token from an error text, so no path can echo it.
@@ -314,6 +347,12 @@ func (c *Client) problem(r request, resp *http.Response) error {
 	if json.Unmarshal(data, &p) == nil && (p.Title != "" || p.Detail != "" || len(p.Errors) > 0) {
 		e.Title, e.Detail, e.Findings = p.Title, p.Detail, p.Errors
 	} else if s := strings.TrimSpace(string(data)); s != "" {
+		if !strings.Contains(resp.Header.Get("Content-Type"), "application/problem+json") {
+			e.foreign = c.base.String()
+			if strings.HasPrefix(s, "<") {
+				s = "" // a web page says nothing about the request
+			}
+		}
 		if len(s) > 200 {
 			s = s[:200] + "..."
 		}
@@ -368,7 +407,7 @@ func (c *Client) fetchJSON(ctx context.Context, r request, out any) ([]byte, err
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
-			return nil, fmt.Errorf("%s %s: decode the answer: %w", r.method, r.path, err)
+			return nil, fmt.Errorf("%s %s: decode the answer: %w; %s", r.method, r.path, err, notAController(c.base.String()))
 		}
 	}
 	return data, nil

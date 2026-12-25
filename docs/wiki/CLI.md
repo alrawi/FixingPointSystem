@@ -10,13 +10,47 @@ fps run start cfg_1 --agent a1 --watch
 fps report run_1 --format html -o report.html
 ```
 
+## The local install
+
+A user unpacks one directory, the bundle, and needs three commands, as a user that is not root, with no setting and no file to write:
+
+```bash
+./fps up      # start a controller and one agent, which keep running
+./fps demo    # run a sample test over loopback and write report.html here
+./fps down    # stop both and keep the data
+```
+
+The bundle holds `fps`, `fps-controller`, `fps-agent`, one plain tree per module below `modules/<name>/`, and `SHA256SUMS`. Plain trees serve both programs: the agent reads them as they are, and `fps up` packs each one, without `target/` and `__pycache__/`, into the archive that `POST /v1/modules` takes. The sample test is inside `fps`, so the bundle needs no file for it.
+
+| Command | What it does |
+|---|---|
+| `fps up [--port N]` | Checks x86_64 Linux, kernel 6.3 or newer, the files beside `fps` and their checksums, 500 MB of free space, and the ports 8443 to 8445. Starts the controller on `127.0.0.1` and the agent `local`, installs the modules that the controller lacks, waits until the agent is online, and prints the address of the web UI. A second `up` says that everything runs and exits 0, and it starts again what stopped. It refuses to run as root |
+| `fps demo` | 100 HTTP fetches a second for 10 seconds between two loopback addresses. Writes `report.html` in the current directory, replacing an earlier one, and prints the verdict. Ctrl-C stops the run. The exit codes are those below. It needs `127.92.0.1:8080` free |
+| `fps status` | What runs and since when, the agents that are online, the address, the version, and the logs. Exits 1 when a part does not run |
+| `fps token` | Prints the API token, which is the password of the web UI |
+| `fps down` | Stops the agent and then the controller, waits for their end, and keeps the data |
+
+**State.** Everything is below `$XDG_STATE_HOME/fixingpoint`, by default `~/.local/state/fixingpoint`, mode 0700: `token`, `controller.yaml`, `state.json`, `data/`, `modules/`, `agent-pki/`, `controller.log`, `agent.log`, and the sample test `demo.yaml`. A log above 10 MB moves to `.1` at the next start. A state directory too deep for the path of a unix socket puts the admin socket below `/tmp/fps-<uid>-<hash>`.
+
+**Settings.** After `up`, a command with no `--url` and no `FPS_URL` talks to the local controller and reads its token. Flags and variables win over that, so a `FPS_TOKEN` left in the shell overrides the local token, and the error of the controller says so. Without a local install the default stays `https://localhost:8443`.
+
+**The token.** `up` makes 32 random bytes, writes them to `token` with mode 0600, and hands the controller the path with `token_file`. The token is on no command line, in no log, and in no environment, and only `fps token` shows it. The client reads it only while the controller that `up` started is the program that listens on the port, so another user of the host who takes the port after `down` does not receive it.
+
+**Processes.** Each program runs in a session of its own, so it outlives the terminal. `down` signals a recorded process id only after it checked the start time and the command line of that process. A host that ends all processes of a user at logout (`KillUserProcesses=yes` of systemd-logind) ends these too, and neither program starts again after a reboot: run `./fps up` again.
+
+**Two installs** of one user or of two users need different ports and state directories: `XDG_STATE_HOME=$HOME/second ./fps up --port 18443`, and the same variable for the other commands. Both use `127.92.0.1:8080` for `demo`, so run one demo at a time.
+
+**Behind SSH.** The web UI listens on loopback only. From another computer, use `ssh -L 8443:127.0.0.1:8443 <host>` and open `http://127.0.0.1:8443/` there.
+
+**Errors.** A busy port names the program that holds it, or its user when the program is not yours. A server that answers without the problem documents of the API is named as not being a controller. `http` to a TLS server and `https` to a plain one give the `--url` to use, and the client never changes the scheme itself. A run that fails for `agent offline` or `no agents for the run` names the log of the local agent and its last error.
+
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `cmd/fps/` | The binary, which handles SIGINT and SIGTERM and calls `fpscli.Execute` |
-| `internal/fpscli/` | The commands, the HTTP client, the output, and their tests against a stub server |
-| `e2e/` | End to end tests against a real controller with fake agents |
+| `internal/fpscli/` | The commands, the HTTP client, the output, and their tests against a stub server. `local.go`, `bundle.go`, and `cmd_up.go`, `cmd_local.go`, `cmd_demo.go` are the local install, and `sys_linux.go` holds its system calls, so the client also builds for other systems |
+| `e2e/` | End to end tests against a real controller, with fake agents, and with a real agent for the local install |
 | `.golangci.yml` | The linter configuration of the controller, unchanged |
 
 ## Commands
@@ -34,6 +68,7 @@ fps report run_1 --format html -o report.html
 | `fps run stop ID [--force]` | `stopRun` | The new state |
 | `fps watch RUN_ID` | `getRun`, `streamRunMetrics` or `getRunMetrics` | Live metrics, then the final state and verdict |
 | `fps report RUN_ID [--format text\|json\|csv\|html] [-o FILE]` | `getRunReport` | `text` is a summary that the client renders from the JSON report |
+| `fps up`, `down`, `status`, `demo`, `token` | several | See The local install |
 
 Flags and arguments mix freely, so `fps run stop r1 --force` and `fps run stop --force r1` both work. `fps help` prints the usage, and `fps <command> -h` prints the flags of one command.
 
@@ -47,7 +82,7 @@ Each global flag works before and after the command name.
 
 | Flag | Environment | Meaning |
 |---|---|---|
-| `--url URL` | `FPS_URL` | Controller base URL, default `https://localhost:8443`. The client adds `/v1` |
+| `--url URL` | `FPS_URL` | Controller base URL. The default is the controller of `fps up` when it ran for this user, and `https://localhost:8443` otherwise. The client adds `/v1` |
 | `--token-file FILE` | `FPS_TOKEN_FILE` | File that holds the API token. The client warns when other users can read it |
 | none | `FPS_TOKEN` | The token itself, for a CI secret |
 | `--ca-file FILE` | `FPS_CA_FILE` | PEM CA certificates that the client trusts for HTTPS, added to the system roots |
@@ -56,7 +91,7 @@ Each global flag works before and after the command name.
 | `--insecure-http` | `FPS_INSECURE_HTTP` | Allow the token over plain `http` to a host that is not loopback |
 | `--history-file FILE` | `FPS_HISTORY_FILE` | The list of uploaded configurations, the fallback of `fps config list` for a controller without `listConfigs` |
 
-The token comes from `--token-file`, then `FPS_TOKEN_FILE`, then `FPS_TOKEN`. There is deliberately no `--token` flag, because a command line shows in the process list. The client sends it as `Authorization: Bearer <token>`, as the contract's `bearerToken` scheme says. No output, error, or log line shows it, and the client replaces it with `[redacted]` in any text that a server sends back. The client never follows a redirect, so the token reaches the configured host only. It refuses to send the token over `http` to a host other than loopback unless `--insecure-http` is set.
+The token comes from `--token-file`, then `FPS_TOKEN_FILE`, then `FPS_TOKEN`, and for the local install from its token file. There is deliberately no `--token` flag, because a command line shows in the process list. The client sends it as `Authorization: Bearer <token>`, as the contract's `bearerToken` scheme says. No output, error, or log line shows it, and the client replaces it with `[redacted]` in any text that a server sends back. The client never follows a redirect, so the token reaches the configured host only. It refuses to send the token over `http` to a host other than loopback unless `--insecure-http` is set.
 
 ## Output
 
@@ -96,6 +131,8 @@ A watch ends with the final run state, the totals, and the criteria of the verdi
 |---|---|
 | Unit tests in `internal/fpscli/` | Each command against a stub server that records its requests: the token sources and their precedence, that no output shows a token, TLS with a CA file, every exit code, the upload content types, the pages of `run list`, the event stream with reconnection and the polling fallback, the JSON lines, the report formats, and an interrupt |
 | End to end test `TestEndToEnd` in `e2e/` | The real `fps-controller` in plain mode on loopback with a temporary data directory and three tokens, and fake agents. It validates, uploads, lists, and shows a configuration, starts a run, watches it to completion, reads the run and its report in text, JSON, CSV, and HTML, starts a run whose criterion fails and expects exit 1, stops a run, and checks the 401, 403, 404, and unreachable codes |
+
+| End to end tests in `e2e/local_test.go` | A bundle directory with `fps`, the controller of the checkout, an agent, and three modules, run as a user that is not root: `up` in a shell that is then hung up, modes, loopback listeners, no token on a command line or in a log, `demo`, `status`, each error, the repair after a killed program, and `down`. `FPS_E2E_AGENT` names the agent binary, for example that of a release. Without it the tests that need it skip, and with `FPS_REQUIRE_AGENT=1` they fail |
 
 `TestMain` builds `fps`, `fps-controller`, and `fps-fakeagent` into a temporary directory. When `../controller` cannot build, for example without access to the Go module proxy, the end to end test skips with the build error, and `-short` skips it on purpose.
 

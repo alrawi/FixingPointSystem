@@ -6,7 +6,7 @@
 | Branch | `wp/CLI-04` |
 | Pull request | none yet |
 | Status | in progress |
-| Progress | 0% (0 of 3 plan steps) |
+| Progress | 90% (3 of 3 plan steps, CI open) |
 | Current holder | claude-5437c9, lease until 2026-12-25T06:46:28Z |
 | Last verified commit | none |
 
@@ -16,10 +16,18 @@ A user unpacks one bundle directory and runs `./fps up`, `./fps demo`, `./fps do
 
 ## Plan
 
-- [ ] 1. End to end tests that build the bundle directory
-- [ ] 2. The commands and the errors
-- [ ] 3. Wiki page, run as a user that is not root, pull request
+- [x] 1. End to end tests that build the bundle directory
+- [x] 2. The commands and the errors
+- [x] 3. Wiki page, run as a user that is not root, pull request
+
+## Done and verified
+
+`FPS_REQUIRE_AGENT=1 FPS_E2E_AGENT=<agent of v1.0.0> go test -race ./...` in `cli/` passes, and `golangci-lint run` reports nothing. `fps up`, `demo`, and `down` ran as the user nobody from a directory with the 14 modules of the release.
 
 ## Next action
 
-Write `cli/e2e/local_test.go`.
+Open the pull request and wait for CI.
+
+## Pitfalls
+
+The controller of the checkout has no web UI unless `ui/` was built. `cli-go.yml` gives no agent, so the tests that need one skip there until the workflow sets `FPS_E2E_AGENT`.

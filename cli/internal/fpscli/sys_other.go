@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//go:build !linux
+
+package fpscli
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+)
+
+// The local install needs Linux, as the agent does. The client of a remote
+// controller builds for other systems.
+
+var errNotLinux = errors.New("the local install needs Linux")
+
+func detach(*exec.Cmd) {}
+
+func lockFile(*os.File) error { return errNotLinux }
+
+func freeBytes(string) (uint64, error) { return 0, errNotLinux }
+
+func checkPrivateDir(string) error { return errNotLinux }
