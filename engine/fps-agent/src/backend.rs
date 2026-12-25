@@ -40,7 +40,8 @@
 //! The datapath is one own stack per lane, and the stack wants two links, so
 //! the plan needs both arms:
 //!
-//! * the topology is `TOPOLOGY_APP_SIM`, and the process runs both sides,
+//! * the topology is `TOPOLOGY_APP_SIM`, and the process runs both sides, so
+//!   the plan of one side of a test on two agents (CON-41) is refused,
 //! * the mix uses one client pool and one server pool (several entries may
 //!   share them),
 //! * the two pools sit on two different ports, and each port names an
@@ -654,6 +655,7 @@ fn layout(plan: &Plan, sides: Sides) -> Result<Layout<'_>, BackendError> {
             "sides {sides:?}; one process runs both arms of the datapath"
         )));
     }
+    check_split(plan)?;
     let client = mix_pool(plan, HostRole::Client)?;
     let server = mix_pool(plan, HostRole::Server)?;
     let client_interface = interface_of(plan, client)?;
@@ -699,6 +701,34 @@ fn layout(plan: &Plan, sides: Sides) -> Result<Layout<'_>, BackendError> {
         server_interface,
         vlan,
     })
+}
+
+/// Refuses the plan of one side of a test whose clients and servers run on
+/// different agents (CON-41, AGT-39). A plan with servers only that still has
+/// a client host pool goes on to the checks of its shape.
+fn check_split(plan: &Plan) -> Result<(), BackendError> {
+    let remote = plan
+        .host_pools
+        .iter()
+        .find(|p| p.role == HostRole::Server && p.count == 0);
+    let why = if let Some(pool) = remote {
+        format!(
+            "host pool {} has no host on this agent (a slice of count 0), because its servers \
+             run on another agent",
+            pool.name
+        )
+    } else if plan.serves_only() && !plan.host_pools.iter().any(|p| p.role == HostRole::Client) {
+        "no worker of the plan has a rate and it has no client host pool, because the clients \
+         run on another agent"
+            .to_owned()
+    } else {
+        return Ok(());
+    };
+    Err(unsupported(format!(
+        "{why}. AF_XDP holds both sides of a session in one process, so run this test on the \
+         kernel backend (start the agent without --backend af_xdp, or name BACKEND_KERNEL in a \
+         plan file), or put the client port and the server port on one agent"
+    )))
 }
 
 fn slice_of(slice: &HostPoolSlice) -> Result<HostSlice, BackendError> {

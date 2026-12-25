@@ -62,7 +62,8 @@ pub fn needed(plan: &Plan, sides: Sides, backend: BackendKind) -> u64 {
     if sessions == 0 {
         return 0;
     }
-    let per_session = if sides == Sides::Both && plan.topology != Topology::ClientSim {
+    let both = sides == Sides::Both && !plan.dials_only();
+    let per_session = if both && plan.topology != Topology::ClientSim {
         2
     } else {
         1
@@ -146,6 +147,18 @@ fn read_nr_open() -> Option<u64> {
 /// Returns a plan rule error when the process may not hold the descriptors that
 /// the plan needs.
 pub fn ensure(plan: &Plan, sides: Sides, backend: BackendKind) -> Result<(), RunError> {
+    // The plan of an agent with servers only does not say how many sessions
+    // the clients of other agents hold, so it takes every descriptor that the
+    // process may have, and no plan is refused.
+    if backend == BackendKind::Kernel && plan.serves_only() {
+        raise_to_hard();
+        return Ok(());
+    }
+    // A plan of both directions also serves sessions that its rates do not
+    // count, so it starts from every descriptor that the process may have.
+    if backend == BackendKind::Kernel && plan.serves_remote() {
+        raise_to_hard();
+    }
     let need = needed(plan, sides, backend);
     if need == 0 {
         return Ok(());
@@ -184,6 +197,20 @@ pub fn ensure(plan: &Plan, sides: Sides, backend: BackendKind) -> Result<(), Run
             now,
             reachable,
         ))),
+    }
+}
+
+/// Raises the soft open file limit to the hard limit, as far as the host
+/// allows.
+fn raise_to_hard() {
+    if let Ok(now) = nofile_limit() {
+        if now.soft < now.hard {
+            // A refusal leaves the limit as it was.
+            let _ = set_nofile_limit(NofileLimit {
+                soft: now.hard,
+                hard: now.hard,
+            });
+        }
     }
 }
 

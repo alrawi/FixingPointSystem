@@ -20,7 +20,9 @@ use fps_agent::modules::sha256_digest;
 use fps_agent::pb::controller_service_server::{ControllerService, ControllerServiceServer};
 use fps_agent::pb::{self, session_request, session_response, AgentState, ErrorCode};
 use fps_agent::plan::Plan;
+use fps_agent::run::{run, RunOptions, RunSummary};
 use fps_agent::session::{serve, Backoff, Config};
+use fps_stats::metric;
 use serde_json::Value as Json;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -1225,4 +1227,219 @@ async fn a_capture_with_a_port_skips_the_sessions_of_other_ports() {
     h.wait_state(AgentState::Stopped).await;
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The example plan of the server agent of a split test (AGT-39) on loopback,
+/// with one second of load.
+fn servers_only_plan() -> pb::Plan {
+    let text = std::fs::read_to_string(contracts().join("examples/plans/split_server.json"))
+        .expect("example plan");
+    let mut plan: Json = serde_json::from_str(&text).expect("example plan JSON");
+    for sc in plan["scenarios"].as_array_mut().expect("scenarios") {
+        let src = sc["source"]
+            .as_str()
+            .expect("source")
+            .replace("server_port: 8080", "server_port: 18911")
+            .replace("server_port: 53", "server_port: 18912");
+        sc["digest"] = sha256_digest(src.as_bytes()).into();
+        sc["source"] = src.into();
+    }
+    plan["hostPools"][0]["ipv4Prefix"] = "127.105.0.0/24".into();
+    plan["load"]["phases"] = serde_json::json!([{ "name": "steady", "duration": "1s",
+        "shape": "PHASE_SHAPE_HOLD", "startFraction": 1, "endFraction": 1 }]);
+    plan["warmup"] = "0s".into();
+    plan_to_pb(&Plan::parse(&plan.to_string()).expect("server plan"))
+}
+
+/// An agent with servers only outlives the linger of the other runs, which
+/// stands for the slow sessions of clients elsewhere, ends on a stop command,
+/// and ends by itself, as stopped and not as failed, at its own bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_with_servers_only_waits_for_the_stop_command() {
+    assert_eq!(
+        Config::new(String::new(), String::new(), PathBuf::new()).servers_only_linger,
+        Duration::from_secs(35)
+    );
+    let dir = scratch("servers-only");
+    let plan = servers_only_plan();
+    let mut h = Harness::start_with("agent-b", &dir, |cfg| {
+        cfg.linger = Duration::from_millis(100);
+        cfg.servers_only_linger = Duration::from_secs(3);
+    })
+    .await;
+
+    h.wait_state(AgentState::Idle).await;
+    // A stop command ends it at once.
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    let began = Instant::now();
+    h.wait_state(AgentState::Running).await;
+    let r = h
+        .command(stop(&plan.plan_id, pb::StopMode::RampDown, 1))
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "the stop ended it"
+    );
+
+    // Without one it runs to the load end plus its bound.
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    let began = Instant::now();
+    h.heartbeats.clear();
+    let ended = loop {
+        assert!(began.elapsed() < WAIT, "the agent did not end by itself");
+        let (_, body) = h.recv().await;
+        if let session_request::Body::Heartbeat(hb) = body {
+            if hb.state != AgentState::Running as i32 && began.elapsed() > Duration::from_secs(1) {
+                break hb;
+            }
+        }
+    };
+    assert_eq!(ended.state, AgentState::Stopped as i32, "{}", ended.message);
+    assert!(
+        began.elapsed() >= Duration::from_millis(3900),
+        "it ended after {:?}",
+        began.elapsed()
+    );
+    h.shutdown().await;
+}
+
+/// An example split plan on loopback for a test with opposite directions:
+/// the HTTP server answers after `delay_ms`, on `port`, with one request a
+/// session, and the load holds for two seconds.
+fn slow_split(file: &str, port: u16, delay_ms: u32) -> Json {
+    let text = std::fs::read_to_string(contracts().join("examples/plans").join(file))
+        .expect("example plan");
+    let mut plan: Json = serde_json::from_str(&text).expect("example plan JSON");
+    let scenarios = plan["scenarios"].as_array_mut().expect("scenarios");
+    let http = &mut scenarios[1];
+    assert_eq!(http["ref"], "http1/web_get");
+    let source = http["source"].as_str().expect("source");
+    let (client, server) = source.split_once("    server:\n").expect("a server side");
+    let send = "            - send: \"HTTP/1.1 200 OK";
+    let source = format!(
+        "{}    server:\n{}",
+        client.replace("timeout_ms: 5000", "timeout_ms: 30000"),
+        server.replace(
+            send,
+            &format!("            - delay: {{ ms: {delay_ms} }}\n{send}")
+        ),
+    )
+    .replace("server_port: 8080", &format!("server_port: {port}"));
+    http["digest"] = sha256_digest(source.as_bytes()).into();
+    http["source"] = source.into();
+    plan["mix"][0]["params"]["requests"] = 1.into();
+    plan["load"]["phases"] = serde_json::json!([{ "name": "steady", "duration": "2s",
+        "shape": "PHASE_SHAPE_HOLD", "startFraction": 1, "endFraction": 1 }]);
+    plan["warmup"] = "0s".into();
+    plan
+}
+
+/// The plan of an agent that serves the HTTP entry of clients on another agent
+/// and runs both sides of a DNS entry of its own.
+fn mixed_plan(net: u8, port: u16, delay_ms: u32) -> pb::Plan {
+    let mut plan = slow_split("split_server.json", port, delay_ms);
+    let text = plan["scenarios"][0]["source"]
+        .as_str()
+        .expect("source")
+        .replace("server_port: 53", &format!("server_port: {}", port + 1));
+    plan["scenarios"][0]["digest"] = sha256_digest(text.as_bytes()).into();
+    plan["scenarios"][0]["source"] = text.into();
+    plan["hostPools"][0]["ipv4Prefix"] = format!("127.{net}.0.0/24").into();
+    let pool = |name: &str, role: &str, host: u8| {
+        serde_json::json!({ "name": name, "port": "server0", "role": role,
+            "ipv4Prefix": format!("127.{host}.0.0/24"), "poolCount": 1, "count": 1,
+            "macBase": format!("02:00:{host:02x}:00:00:01") })
+    };
+    let pools = plan["hostPools"].as_array_mut().expect("pools");
+    pools.push(pool("own_clients", "HOST_ROLE_CLIENT", net + 1));
+    pools.push(pool("own_servers", "HOST_ROLE_SERVER", net + 2));
+    plan["mix"][1]["clientPool"] = "own_clients".into();
+    plan["mix"][1]["serverPool"] = "own_servers".into();
+    let worker = &mut plan["workers"][0];
+    let hosts = worker["hosts"].as_array_mut().expect("hosts");
+    hosts.push(serde_json::json!({ "pool": "own_clients", "count": 1 }));
+    hosts.push(serde_json::json!({ "pool": "own_servers", "count": 1 }));
+    worker["rates"] = serde_json::json!([{ "mixEntry": "dns_lookup", "sessionsPerSecond": 10 }]);
+    plan_to_pb(&Plan::parse(&plan.to_string()).expect("mixed plan"))
+}
+
+/// The clients of the other agent, as `fps-agent run`.
+fn remote_clients(net: u8, port: u16, delay_ms: u32) -> std::thread::JoinHandle<RunSummary> {
+    let mut plan = slow_split("split_client.json", port, delay_ms);
+    plan["mix"].as_array_mut().expect("mix").truncate(1);
+    plan["hostPools"][0]["ipv4Prefix"] = format!("127.{}.0.0/24", net + 3).into();
+    plan["hostPools"][1]["ipv4Prefix"] = format!("127.{net}.0.0/24").into();
+    for w in plan["workers"].as_array_mut().expect("workers") {
+        w["rates"] = serde_json::json!([{ "mixEntry": "web_get", "sessionsPerSecond": 3 }]);
+    }
+    let file = scratch(&format!("remote-{net}")).join("plan.json");
+    std::fs::write(&file, plan.to_string()).expect("write the plan");
+    std::thread::spawn(move || {
+        let opts = RunOptions::new(file, contracts().join("examples/modules"));
+        let (mut out, mut log) = (Vec::new(), Vec::new());
+        run(&opts, &mut out, &mut log).expect("the remote clients run")
+    })
+}
+
+/// Runs the mixed plan against the remote clients and returns how long after
+/// the start the agent ended by itself, and the sessions that the remote
+/// clients started and that succeeded.
+async fn run_mixed(net: u8, port: u16, delay_ms: u32, bound: u64) -> (Duration, u64, u64) {
+    let dir = scratch(&format!("mixed-{net}"));
+    let plan = mixed_plan(net, port, delay_ms);
+    let mut h = Harness::start_with("agent-b", &dir, |cfg| {
+        cfg.linger = Duration::from_secs(1);
+        cfg.servers_only_linger = Duration::from_secs(bound);
+    })
+    .await;
+    h.wait_state(AgentState::Idle).await;
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    h.wait_state(AgentState::Running).await;
+    let began = Instant::now();
+    let remote = remote_clients(net, port, delay_ms);
+    let ended = h.wait_state(AgentState::Stopped).await;
+    let after = began.elapsed();
+    assert_eq!(ended.state, AgentState::Stopped as i32);
+    h.shutdown().await;
+    let summary = tokio::task::spawn_blocking(move || remote.join().expect("the remote run"))
+        .await
+        .expect("join");
+    let client = summary.client.expect("client totals");
+    (
+        after,
+        client.counter_total(metric::SESSIONS_ATTEMPTED),
+        client.counter_total(metric::SESSIONS_SUCCEEDED),
+    )
+}
+
+/// An agent with clients of its own that also serves the clients of another
+/// agent outlives its own clients, until its servers are idle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_of_both_directions_waits_for_the_remote_sessions() {
+    // Its own load ends at 2 s, and the last remote session at about 5 s.
+    let (after, started, succeeded) = run_mixed(108, 18921, 3000, 30).await;
+    assert!(started > 0);
+    assert_eq!(
+        succeeded, started,
+        "the agent cut sessions, ending after {after:?}"
+    );
+    assert!(
+        after < Duration::from_secs(12),
+        "it waited {after:?} although its servers were idle"
+    );
+}
+
+/// Sessions that stay open do not hold it past the bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_of_both_directions_ends_at_its_bound() {
+    let (after, started, succeeded) = run_mixed(116, 18931, 9000, 3).await;
+    assert!(
+        after >= Duration::from_millis(4500) && after < Duration::from_secs(8),
+        "it ended after {after:?}"
+    );
+    assert!(succeeded < started);
 }

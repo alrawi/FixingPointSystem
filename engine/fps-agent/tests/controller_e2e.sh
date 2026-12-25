@@ -360,6 +360,57 @@ done
 [[ $state == online ]] || fail "after the run the agent is $state, want online"
 echo "controller_e2e: run $run completed with $succeeded succeeded sessions, verdict passed"
 
+# The split test of AGT-39: the clients on the agent `local` and the servers on
+# a second agent `second`, one controller, and one run over both. The pools are
+# loopback addresses, so the clients of one agent reach the servers of the
+# other. The server agent gets no --side: the side follows from its plan, and
+# the controller starts it before the clients and stops it after them.
+(umask 077 && "$controller" token -agent-id second -ttl 5m -config "$work/controller.yaml" >"$work/token2" 2>>"$work/token.log") ||
+  fail "fps-controller token for the second agent failed: $(cat "$work/token.log")"
+"$agent" connect --controller "https://$grpc" --agent-id second --modules "$modules" --backend kernel \
+  --cert-dir "$work/agent2-pki" --tls-ca "$ca" --enroll-address "$enroll" \
+  --enroll-token-file "$work/token2" 2>>"$work/agent2.log" &
+second_pid=$!
+pids+=("$second_pid")
+
+# online_agents prints the number of agents that are online.
+online_agents() {
+  call GET /v1/agents "$runner" |
+    python3 -I -c 'import json, sys; print(sum(a["state"] == "online" for a in json.load(sys.stdin)))'
+}
+for _ in $(seq 100); do
+  [[ $(online_agents) == 2 ]] && break
+  sleep 0.1
+done
+[[ $(online_agents) == 2 ]] || fail "the second agent is not online: $(tail -n 20 "$work/agent2.log")"
+
+sed -e 's/name: agent_e2e/name: agent_split/' \
+  -e "s#name: server0, location: local/#name: server0, location: second/#" \
+  -e 's#127\.91\.0\.0/24#127.95.0.0/24#' -e 's#127\.92\.0\.0/24, count: 1#127.96.0.0/24, count: 2#' \
+  -e 's/server_port: 18680/server_port: 18695/' "$work/test.yaml" >"$work/split.yaml"
+config=$(call POST /v1/configs "$runner" -H 'Content-Type: application/yaml' --data-binary "@$work/split.yaml" | json_field id)
+report=$(call POST "/v1/configs/$config:validate" "$runner")
+[[ $(json_field valid <<<"$report") == True ]] || fail "the split configuration is not valid: $report"
+run=$(call POST /v1/runs "$runner" -H 'Content-Type: application/json' -d "{\"config_id\":\"$config\",\"agents\":[\"local\",\"second\"]}" | json_field id)
+wait_run running
+sleep 3
+call POST "/v1/runs/$run:stop" "$runner" -H 'Content-Type: application/json' -d '{}' >/dev/null
+wait_run completed
+summary=$(call GET "/v1/runs/$run" "$runner")
+[[ $(json_field verdict.passed <<<"$summary") == True ]] || fail "the split run $run did not pass: $summary"
+python3 -I -c 'import json, sys
+s = json.load(sys.stdin)["summary"]
+started, arrived, finished = (s.get(k, 0) for k in ("sessions_attempted", "server_sessions_arrived", "server_sessions_finished"))
+print(f"controller_e2e: split run: {started} started, {arrived} arrived, {finished} finished at the servers")
+sys.exit(0 if started > 0 and arrived == started and finished == started else 1)' <<<"$summary" ||
+  fail "the sessions of the split run $run do not add up: $summary"
+roles=$(python3 -I -c 'import json, sys
+print(" ".join(sorted(a["agent"] + "=" + a.get("role", "") for a in json.load(sys.stdin).get("agents", []))))' <<<"$summary")
+[[ $roles == "local=clients second=servers" ]] || fail "the roles of the split run are $roles: $summary"
+kill "$second_pid"
+wait "$second_pid" 2>/dev/null || true
+echo "controller_e2e: run $run passed with the clients on one agent and the servers on another"
+
 # The dns zone test of AGT-07, in the shape of contracts/examples/tests/
 # dns_zone.yaml, with loopback pools and the lookup_a scenario of the first
 # party dns module. The lookups ask for www.e2e.test, a name that only the

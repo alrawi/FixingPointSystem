@@ -58,7 +58,7 @@ use crate::memory::MemorySetting;
 use crate::modules::ModuleError;
 use crate::pb::{self, AgentState, ErrorCode};
 use crate::portfilter::{self, PortNets};
-use crate::run::{self, Prepared, RunError, SERVER_RAMP_DOWN};
+use crate::run::{self, Prepared, RunError, SERVERS_ONLY_LINGER, SERVER_RAMP_DOWN};
 use crate::select;
 use crate::sysroot::SystemRoot;
 use crate::trust::ModulePolicy;
@@ -225,6 +225,12 @@ pub struct Config {
     /// How long a run with server workers only keeps them after the load
     /// phases end.
     pub linger: Duration,
+    /// How long after the load phases an agent whose plan has servers only
+    /// ([`Plan::serves_only`](crate::plan::Plan::serves_only)) waits for the
+    /// stop command before it ends the run by itself (AGT-39). It also bounds
+    /// the wait of an agent of both directions
+    /// ([`Plan::serves_remote`](crate::plan::Plan::serves_remote)).
+    pub servers_only_linger: Duration,
     /// Where `StartCapture` writes its files and how large a capture ring
     /// grows.
     pub captures: CaptureSettings,
@@ -267,6 +273,7 @@ impl Config {
             redial_limit: Some(DEFAULT_REDIAL_LIMIT),
             jitter_seed: 0,
             linger: Duration::from_secs(5),
+            servers_only_linger: SERVERS_ONLY_LINGER,
             captures: CaptureSettings::default(),
             memory: MemorySetting::Auto,
             tls: None,
@@ -1399,7 +1406,14 @@ impl Shared {
         }
         self.emit(Event::StateChanged);
         let mut active = match prepared.start_on(started, params.interval, self.captures.cell()) {
-            Ok(a) => a,
+            Ok(mut a) => {
+                // The same bound for the servers of an agent of both directions.
+                a.set_remote_bound(self.cfg.servers_only_linger);
+                if a.plan().serves_remote() {
+                    tracing::info!(plan_id = %plan_id, "the run also serves clients of another agent and waits for their sessions");
+                }
+                a
+            }
             Err(e) => {
                 self.failed(generation, format!("start the workers: {}", chain(&e)));
                 return;
@@ -1430,6 +1444,12 @@ impl Shared {
                 ),
             ));
         }
+        // A plan with servers only waits for the clients of other agents.
+        let linger = if active.plan().serves_only() {
+            self.cfg.servers_only_linger
+        } else {
+            self.cfg.linger
+        };
         let mut sequence = 0u64;
         let mut next = Instant::now() + params.interval;
         loop {
@@ -1442,7 +1462,7 @@ impl Shared {
                 if active.clients_finished() {
                     break;
                 }
-            } else if active.is_done(self.cfg.linger) {
+            } else if active.is_done(linger) {
                 break;
             }
             if let Some(message) = active.enforce_grace() {

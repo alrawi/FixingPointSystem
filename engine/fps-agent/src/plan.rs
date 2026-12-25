@@ -608,6 +608,43 @@ impl Plan {
         Ok(())
     }
 
+    /// Returns true for the plan of an agent that only serves: an application
+    /// simulation in which no worker has a rate, so the clients run on other
+    /// agents (CON-41). A `TOPOLOGY_SERVER_SIM` plan is not one, its clients
+    /// are real hosts that no stop command waits for.
+    pub fn serves_only(&self) -> bool {
+        self.topology == Topology::AppSim && self.workers.iter().all(|w| w.rates.is_empty())
+    }
+
+    /// Returns true for the plan of an agent that starts sessions of its own
+    /// and also keeps a mix entry only for its servers, whose clients run on
+    /// another agent: an application simulation with a rate, and an entry that
+    /// names no client pool and that no worker has a rate for. Roles are per
+    /// entry, so a test in both directions gives each agent such a plan.
+    pub fn serves_remote(&self) -> bool {
+        let rates = || self.workers.iter().flat_map(|w| &w.rates);
+        self.topology == Topology::AppSim
+            && rates().next().is_some()
+            && self
+                .mix
+                .iter()
+                .any(|e| e.client_pool.is_empty() && rates().all(|r| r.mix_entry != e.id))
+    }
+
+    /// Returns true for the plan of an agent that only dials: an application
+    /// simulation in which every server slice has a `count` of 0, so all the
+    /// servers run on other agents (plan rule 5).
+    pub fn dials_only(&self) -> bool {
+        let mut servers = self
+            .host_pools
+            .iter()
+            .filter(|p| p.role == HostRole::Server)
+            .peekable();
+        self.topology == Topology::AppSim
+            && servers.peek().is_some()
+            && servers.all(|p| p.count == 0)
+    }
+
     /// Returns the total length of the load phases.
     pub fn load_duration(&self) -> Duration {
         self.load.phases.iter().map(|p| p.duration).sum()

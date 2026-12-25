@@ -12,10 +12,13 @@
 //!
 //! The client workers end when their schedules end and their sessions
 //! close. A process with server workers only stops them when the load
-//! phases end plus the linger time. Server workers then drain for
+//! phases end plus the linger time, which also holds for the plan of an agent
+//! that only serves a test (CON-41): no stop command reaches this mode, so
+//! `--linger` has to cover the slow sessions of the clients. Server workers then drain for
 //! [`SERVER_RAMP_DOWN`]. The criteria of the plan decide the [`Outcome`], and
 //! they count the client side, or the server side in a process that runs no
-//! client workers, see [`crate::criteria`]. Every error before or during the
+//! client workers, see [`crate::criteria`]. A plan with servers only judges no
+//! criterion that counts the client side. Every error before or during the
 //! run is a [`RunError`].
 
 use std::io::Write;
@@ -28,7 +31,7 @@ use fps_runtime::{
     Collector, RunReport, Runtime, RuntimeConfig, RuntimeError, RuntimeHandle, TlsProfiles,
 };
 use fps_sched::LoadProfile;
-use fps_stats::{metric, Snapshot, SnapshotMeta, StatsError, Timestamp};
+use fps_stats::{metric, SeriesValue, Snapshot, SnapshotMeta, StatsError, Timestamp};
 
 use fps_backend_afxdp::BackendKind;
 
@@ -46,6 +49,12 @@ use crate::udp::{UdpError, UdpHooks, UdpRuntime};
 
 /// How long server workers let open sessions finish after the stop.
 pub const SERVER_RAMP_DOWN: Duration = Duration::from_secs(2);
+
+/// How long after the load phases an agent with servers only waits for the
+/// stop command of the controller. The clients of other agents start up to
+/// half a start lead later than it, and reset their sessions [`CLIENT_GRACE`]
+/// after their own load end, so this covers both.
+pub const SERVERS_ONLY_LINGER: Duration = Duration::from_secs(35);
 
 /// How long client sessions may stay open after the load phases end before
 /// the agent aborts them.
@@ -650,10 +659,48 @@ impl Prepared {
             servers,
             clients,
             start: Instant::now(),
+            interval,
+            remote: RemoteClients::new(Instant::now()),
             baseline: None,
             reset: false,
             guard,
         })
+    }
+}
+
+/// How often an agent of both directions reads the sessions of its servers.
+const REMOTE_CHECK: Duration = Duration::from_millis(200);
+
+/// What an agent knows about the clients of other agents on its servers, when
+/// it also runs clients of its own ([`Plan::serves_remote`]).
+struct RemoteClients {
+    /// The longest wait after the load phases.
+    bound: Duration,
+    /// The server sessions that had arrived at the last read.
+    arrived: u64,
+    /// The last read that found an open or a new server session.
+    busy: Instant,
+    /// The last read.
+    read: Option<Instant>,
+}
+
+impl RemoteClients {
+    fn new(start: Instant) -> Self {
+        Self {
+            bound: SERVERS_ONLY_LINGER,
+            arrived: 0,
+            busy: start,
+            read: None,
+        }
+    }
+
+    /// Records one read of the server sessions.
+    fn record(&mut self, now: Instant, open: f64, arrived: u64) {
+        if open > 0.0 || arrived != self.arrived {
+            self.busy = now;
+        }
+        self.arrived = arrived;
+        self.read = Some(now);
     }
 }
 
@@ -672,6 +719,8 @@ pub struct Active {
     servers: SideRun,
     clients: SideRun,
     start: Instant,
+    interval: Duration,
+    remote: RemoteClients,
     baseline: Option<Snapshot>,
     reset: bool,
     guard: Option<Arc<crate::memory::Guard>>,
@@ -776,12 +825,64 @@ impl Active {
     /// Returns true when the run ended on its own. Client workers end when
     /// their schedules end and their sessions close. A process with server
     /// workers only ends `linger` after the load phases.
-    pub fn is_done(&self, linger: Duration) -> bool {
+    ///
+    /// A plan of both directions ([`Plan::serves_remote`]) also serves clients
+    /// that may still hold sessions when its own have ended. It ends when its
+    /// clients ended, the load phases ended, and its servers have had no open
+    /// session for `linger`, and at the latest [`SERVERS_ONLY_LINGER`] after
+    /// the load phases, see [`Active::set_remote_bound`].
+    pub fn is_done(&mut self, linger: Duration) -> bool {
         if self.clients.is_empty() {
-            self.start.elapsed() >= self.plan.load_duration() + linger
-        } else {
-            self.clients.is_finished()
+            return self.start.elapsed() >= self.plan.load_duration() + linger;
         }
+        if !self.plan.serves_remote() {
+            return self.clients.is_finished();
+        }
+        // Read while the own clients run too, so that the quiet time is known
+        // when they end.
+        self.read_servers();
+        let elapsed = self.start.elapsed();
+        let load = self.plan.load_duration();
+        if !self.clients.is_finished() || elapsed < load {
+            return false;
+        }
+        // The workers publish their counters once an interval, so a shorter
+        // quiet time says nothing.
+        let quiet = linger.max(self.interval.saturating_mul(2));
+        elapsed >= load + self.remote.bound || self.remote.busy.elapsed() >= quiet
+    }
+
+    /// Sets the longest wait after the load phases of a plan of both
+    /// directions, [`SERVERS_ONLY_LINGER`] by default.
+    pub fn set_remote_bound(&mut self, bound: Duration) {
+        self.remote.bound = bound;
+    }
+
+    /// Reads the open and the arrived sessions of the servers.
+    fn read_servers(&mut self) {
+        let now = Instant::now();
+        if self
+            .remote
+            .read
+            .is_some_and(|t| now.duration_since(t) < REMOTE_CHECK)
+        {
+            return;
+        }
+        // A read that fails counts as busy, and the bound still ends the run.
+        let (open, arrived) = match self.servers.total(Side::Server) {
+            Ok(s) => (
+                s.iter()
+                    .filter(|(k, _)| k.metric() == metric::SESSIONS_CONCURRENT)
+                    .map(|(_, v)| match v {
+                        SeriesValue::Gauge(g) => *g,
+                        _ => 0.0,
+                    })
+                    .sum(),
+                s.counter_total(metric::SESSIONS_ATTEMPTED),
+            ),
+            Err(_) => (1.0, self.remote.arrived),
+        };
+        self.remote.record(now, open, arrived);
     }
 
     /// Returns true when every client worker ended, which is at once for a
@@ -954,7 +1055,17 @@ pub fn run_with_backend(
         writeln!(log, "fps-agent: {note}")?;
     }
     writeln!(log, "fps-agent: {}", prepared.summary())?;
-    let criteria_plan = prepared.plan().criteria.clone();
+    // An agent with servers only has no number of the client side, so it
+    // judges no criterion that counts that side (AGT-39). The agent of the
+    // clients does.
+    let mut criteria_plan = prepared.plan().criteria.clone();
+    let mut skipped = Vec::new();
+    if prepared.plan().serves_only() {
+        let (other, own) = criteria_plan
+            .into_iter()
+            .partition(crate::criteria::counts_client);
+        (skipped, criteria_plan) = (other, own);
+    }
     if prepared.backend() == BackendKind::AfXdp {
         // The values in force, as `k v` pairs.
         writeln!(log, "fps-agent: {}", prepared.tuning().line())?;
@@ -1044,6 +1155,16 @@ pub fn run_with_backend(
                 total.counter_total(metric::SESSIONS_FAILED)
             )?;
         }
+    }
+    for c in &skipped {
+        writeln!(
+            log,
+            "fps-agent: criterion {} {} {} not evaluated: it counts the client side, and this \
+             agent runs servers only",
+            c.metric,
+            c.op.symbol(),
+            c.value
+        )?;
     }
     for c in &criteria {
         writeln!(
