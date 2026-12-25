@@ -33,3 +33,7 @@ export const PREVIEW_PORT = Number(process.env["FPS_E2E_PORT"] ?? "4174");
 
 /** Environment variable that carries the base URL of the controller to the specs. */
 export const CONTROLLER_URL_VAR = "FPS_E2E_CONTROLLER_URL";
+
+/** Environment variables that let a spec start a fake agent of its own. */
+export const FAKEAGENT_BIN_VAR = "FPS_E2E_FAKEAGENT";
+export const GRPC_ADDR_VAR = "FPS_E2E_GRPC_ADDR";
