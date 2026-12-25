@@ -179,14 +179,14 @@ func demo(t *testing.T, fps string) {
 // operator writes and uploads a module, runs the printed sudo command as it is
 // printed, and then the printed test. It removes the placed tree at its end,
 // which uninstall would keep as a module that somebody added.
-func moduleOfOperator(t *testing.T, work string, checks bool) {
+func moduleOfOperator(t *testing.T, work string, checks bool) (placed string) {
 	t.Helper()
 	// The operator may run the installed fps with sudo and nothing else.
 	const sudoers = "/etc/sudoers.d/" + testOperator
 	if err := os.WriteFile(sudoers, []byte(testOperator+" ALL=(root) NOPASSWD: /usr/local/bin/fps\n"), 0o440); err != nil {
 		t.Fatal(err)
 	}
-	const placed = "/opt/fixingpoint/modules/" + moduleName
+	placed = "/opt/fixingpoint/modules/" + moduleName
 	t.Cleanup(func() {
 		_ = os.Remove(sudoers)
 		_ = os.RemoveAll(placed)
@@ -232,6 +232,7 @@ func moduleOfOperator(t *testing.T, work string, checks bool) {
 		regexp.MustCompile(`sessions_succeeded +0\n`).MatchString(said) {
 		t.Errorf("the run of the module: %s", said)
 	}
+	return placed
 }
 
 // killSetup runs the setup of a bundle and kills it with SIGKILL when it names
@@ -389,7 +390,7 @@ func TestPermanentInstall(t *testing.T) {
 	if !strings.Contains(mine, "Verdict:  passed") {
 		t.Errorf("demo of the operator: %s", mine)
 	}
-	moduleOfOperator(t, work, hasModuleTest(agent))
+	placed := moduleOfOperator(t, work, hasModuleTest(agent))
 	other, code := sh(t, "/tmp", "runuser", "-u", "nobody", "--", fps, "run", "list")
 	t.Logf("fps run list as nobody: exit %d\n%s", code, other)
 	if code == 0 || !strings.Contains(other, "--operator") || strings.Contains(other, token) {
@@ -496,7 +497,25 @@ func TestPermanentInstall(t *testing.T) {
 		}
 		t.Logf("%d files and %d directories of the record are gone", len(record.Files), len(record.Dirs))
 	}
-	okay(t, one, filepath.Join(one, "fps"), "uninstall")
+	// The module of the operator is not of setup: uninstall keeps it and says
+	// so. Then the test takes it away, with the directories that were kept for
+	// it, which must hold nothing else.
+	said := okay(t, one, filepath.Join(one, "fps"), "uninstall")
+	modules := filepath.Dir(placed)
+	if want := "keep " + modules + ", which holds files that setup did not write: " + moduleName; !strings.Contains(said, want) {
+		t.Errorf("uninstall does not say %q:\n%s", want, said)
+	}
+	if _, err := os.Stat(placed + "/manifest.yaml"); err != nil {
+		t.Errorf("uninstall removed the module of the operator: %v", err)
+	}
+	if err := os.RemoveAll(placed); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{modules, filepath.Dir(modules)} {
+		if err := os.Remove(dir); err != nil {
+			t.Error(err)
+		}
+	}
 	gone()
 	if _, err := os.Stat("/var/lib/fps/configs.db"); err != nil {
 		t.Errorf("uninstall removed the data: %v", err)
