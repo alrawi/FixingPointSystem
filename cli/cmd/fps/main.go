@@ -16,8 +16,19 @@ import (
 var version = "dev"
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	code := fpscli.Execute(ctx, os.Args[1:], fpscli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Version: version})
 	stop()
 	os.Exit(code)
+}
+
+// signalContext ends at Ctrl-C, at a termination, and when the terminal or the
+// ssh session goes away, so that a command takes back what it did half. A
+// hang-up that is ignored, as under nohup, stays ignored.
+func signalContext() (context.Context, context.CancelFunc) {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(context.Background(), signals...)
 }

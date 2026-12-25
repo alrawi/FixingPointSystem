@@ -206,7 +206,8 @@ func (a *app) readToken() (string, error) {
 		if err != nil {
 			return "", usagef("read the token file: %v", err)
 		}
-		if st, err := os.Stat(file); err == nil && st.Mode().Perm()&0o077 != 0 {
+		// The token of the permanent install is readable by its group on purpose.
+		if st, err := os.Stat(file); err == nil && st.Mode().Perm()&0o077 != 0 && (a.system == nil || file != a.localToken) {
 			a.eprintf("fps: warning: token file %s is readable by other users, run chmod 600 on it\n", file)
 		}
 		token = strings.TrimSpace(string(data))
