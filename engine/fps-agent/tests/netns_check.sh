@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # The check of the host before a run (AGT-40): the agent of each side of the
 # split examples runs on a machine that lacks an address, lacks a route, or
-# routes the test through its management interface. Each message is compared
+# routes the test or its answers through its management interface. Each message is compared
 # with the expected text, and then the commands of its `run:` line are run as
 # they are printed, after which the next check has to see the fault gone.
 #
@@ -99,7 +99,11 @@ run() {
   RC=0
   "${HARNESS}" exec "${side}" timeout 60 "${AGENT}" run --plan "${plan}" --modules "${MODULES}" "$@" \
     >"${OUT}/run.jsonl" 2>"${OUT}/run.log" || RC=$?
-  MESSAGE="$(grep -A1 -E 'host pool|no interface' "${OUT}/run.log" | sed -E 's/^(fps-agent: )?(error: )?//' || true)"
+  # The sentence about address translation follows the `run:` line.
+  MESSAGE="$({
+    grep -A1 -E 'host pool|no interface' "${OUT}/run.log" || true
+    grep -E '^If the device under test' "${OUT}/run.log" || true
+  } | sed -E 's/^(fps-agent: )?(error: )?//')"
 }
 
 # expect CASE SIDE PLAN TEXT fails when the run does not end with code 2 and
@@ -171,6 +175,19 @@ expect "servers without the local route" server "${OUT}/server.json" \
   "host pool servers (198.19.1.0/24) of port server0 on veth-s0 is not on this host
 run: sudo ip route add local 198.19.1.0/24 dev lo"
 repair server
+
+# The servers machine has a management interface too, which holds its default
+# route, so its answers would not cross the device under test (bug #1006).
+server ip link add mgmt0 type veth peer name mgmt1
+server ip link set mgmt1 up
+server ip link set mgmt0 up
+server ip addr add 10.97.0.2/24 dev mgmt0
+server ip route replace default via 10.97.0.1 dev mgmt0
+expect "answers through the management interface" server "${OUT}/server.json" \
+  "the route to host pool clients (198.18.1.0/24) goes through mgmt0 and not through veth-s0 of port server0, so the answers would pass by the device under test
+run: sudo ip route replace 198.18.1.0/24 via <address of the device under test> dev veth-s0
+If the device under test translates the addresses of the clients, the route to 198.18.1.0/24 is not used, and adding it does no harm."
+repair server "${SERVER_GW}"
 
 # All right: both agents run and every session succeeds.
 server "${AGENT}" run --plan "${OUT}/server.json" --modules "${MODULES}" --linger 3 \

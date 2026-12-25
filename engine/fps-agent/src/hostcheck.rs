@@ -15,6 +15,10 @@
 //!   the route has to leave through the interface of the plan port, or through
 //!   a VLAN or a bond on top of it. Otherwise the traffic passes by the device
 //!   under test.
+//! - The same holds for the way back, when the clients of this plan's servers
+//!   run on other agents (a client slice of `count` 0, bug #1006). A missing
+//!   route is no fault there: it cannot let the answers pass by the device, and
+//!   with address translation on the device nothing needs it.
 //!
 //! A pool in the loopback range is not looked up, because agents that share one
 //! host reach each other through `lo`. A look up that the host does not answer
@@ -74,6 +78,8 @@ pub fn check(plan: &Plan, sides: Sides) -> Result<(), RunError> {
 struct Faults {
     causes: Vec<String>,
     commands: Vec<String>,
+    /// Sentences that follow the `run:` line.
+    notes: Vec<String>,
 }
 
 impl Faults {
@@ -94,6 +100,10 @@ impl Faults {
         if !self.commands.is_empty() {
             text.push_str("\nrun: ");
             text.push_str(&self.commands.join(" && "));
+        }
+        for note in &self.notes {
+            text.push('\n');
+            text.push_str(note);
         }
         Err(RunError::Host(text))
     }
@@ -191,8 +201,8 @@ fn check_on(host: &dyn Host, plan: &Plan, sides: Sides) -> Result<(), RunError> 
         }
     }
 
-    // The pools on other agents: the servers that the clients here dial, and a
-    // client pool that the servers here answer, when the plan names one.
+    // The pools on other agents: the servers that the clients here dial, and the
+    // clients that the servers here answer, when the plan holds their pool.
     let mut remote: Vec<(&HostPoolSlice, Vec<IpAddr>)> = Vec::new();
     for slice in &plan.host_pools {
         if slice.count != 0 || slice.dhcp4.is_some() {
@@ -204,10 +214,12 @@ fn check_on(host: &dyn Host, plan: &Plan, sides: Sides) -> Result<(), RunError> 
                 .filter(|(_, s)| s.name == slice.name)
                 .map(|(c, _)| *c)
                 .collect(),
+            // The answers leave from the servers of the port that the slice
+            // names.
             HostRole::Client if servers => plan
                 .host_pools
                 .iter()
-                .filter(|p| p.role == HostRole::Server)
+                .filter(|p| p.role == HostRole::Server && p.port == slice.port)
                 .map(|p| p.name.as_str())
                 .collect(),
             _ => continue,
@@ -249,11 +261,24 @@ fn check_on(host: &dyn Host, plan: &Plan, sides: Sides) -> Result<(), RunError> 
             };
             if let Some((cause, command)) = judge(plan, slice, route, links) {
                 faults.add(cause, command);
+                if slice.role == HostRole::Client && matches!(route, Route::Through(_)) {
+                    faults.notes.push(translation_note(slice));
+                }
                 break;
             }
         }
     }
     faults.into_result()
+}
+
+/// What a user with address translation on the device needs to know about the
+/// route back to the clients.
+fn translation_note(slice: &HostPoolSlice) -> String {
+    format!(
+        "If the device under test translates the addresses of the clients, the route to {} is \
+         not used, and adding it does no harm.",
+        prefix(slice)
+    )
 }
 
 /// The fault of the route `route` to the remote pool `slice`, if it has one.
@@ -266,6 +291,7 @@ fn judge(
     let name = named(slice);
     let prefix = prefix(slice);
     let interface = port_of(plan, slice);
+    let clients = slice.role == HostRole::Client;
     let via = |verb: &str| {
         let device = interface.map(|i| format!(" dev {i}")).unwrap_or_default();
         Some(format!(
@@ -275,11 +301,17 @@ fn judge(
     match route {
         Route::Local => Some((
             format!(
-                "{name} runs on another agent, but its addresses are local on this host, so the \
-                 test would not leave this machine"
+                "{name} runs on another agent, but its addresses are local on this host, so {}",
+                if clients {
+                    "the answers would not reach the device under test"
+                } else {
+                    "the test would not leave this machine"
+                }
             ),
             Some(format!("sudo ip route del local {prefix} dev lo")),
         )),
+        // No answer can leave, so the run fails by itself.
+        Route::Missing if clients => None,
         Route::Missing => {
             let port = interface
                 .map(|i| format!(", which port {} on {i} has to reach", slice.port))
@@ -311,10 +343,11 @@ fn judge(
                 .iter()
                 .find(|l| l.index == out)
                 .map_or("another interface", |l| l.name.as_str());
+            let what = if clients { "answers" } else { "test" };
             Some((
                 format!(
                     "the route to {name} goes through {other} and not through {interface} of port \
-                     {}, so the test would pass by the device under test",
+                     {}, so the {what} would pass by the device under test",
                     slice.port
                 ),
                 via("replace"),
@@ -600,7 +633,7 @@ fn read_link(body: &[u8]) -> Option<Link> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
     use serde_json::Value;
@@ -615,6 +648,7 @@ mod tests {
     const PORT: u32 = 3;
     const VLAN_ON_PORT: u32 = 4;
     const BOND: u32 = 5;
+    const SERVER_PORT: u32 = 6;
 
     /// A host with the local prefixes `local` and the routes `routes`, both
     /// matched by the start of the address text.
@@ -625,11 +659,14 @@ mod tests {
         nonlocal_bind: bool,
         ipv6_needs_sysctl: bool,
         lookups: Cell<u32>,
+        /// The destination and the source of each route lookup with a source.
+        asked: RefCell<Vec<(IpAddr, IpAddr)>>,
     }
 
     impl Host for Fake {
-        fn route(&self, dst: IpAddr, _src: Option<IpAddr>) -> io::Result<Route> {
+        fn route(&self, dst: IpAddr, src: Option<IpAddr>) -> io::Result<Route> {
             self.lookups.set(self.lookups.get() + 1);
+            self.asked.borrow_mut().extend(src.map(|s| (dst, s)));
             let text = dst.to_string();
             if dst.is_loopback() || self.local.iter().any(|p| text.starts_with(p)) {
                 return Ok(Route::Local);
@@ -663,7 +700,7 @@ mod tests {
                 link(BOND, "bond0"),
             ];
             links[3].under = Some(PORT);
-            links.push(link(6, "veth-s0"));
+            links.push(link(SERVER_PORT, "veth-s0"));
             Ok(links)
         }
     }
@@ -682,6 +719,22 @@ mod tests {
         Fake {
             local: vec!["198.18.1."],
             routes: HashMap::from([("198.19.1.", PORT)]),
+            ..Fake::default()
+        }
+    }
+
+    fn server_with(change: impl FnOnce(&mut Value)) -> Plan {
+        let mut v: Value = serde_json::from_str(SERVER).expect("JSON");
+        change(&mut v);
+        plan(&v.to_string())
+    }
+
+    /// The machine of the servers, whose route to the clients leaves through
+    /// `out`.
+    fn serving(out: u32) -> Fake {
+        Fake {
+            local: vec!["198.19.1."],
+            routes: HashMap::from([("198.18.1.", out)]),
             ..Fake::default()
         }
     }
@@ -766,6 +819,84 @@ mod tests {
             "host pool servers (198.19.1.0/24) runs on another agent, but its addresses are local on this host, so the test would not leave this machine\n\
              run: sudo ip route del local 198.19.1.0/24 dev lo"
         );
+    }
+
+    #[test]
+    fn answers_through_another_interface_are_refused_with_the_command() {
+        for sides in [Sides::Both, Sides::Server] {
+            let text = check_on(&serving(MGMT), &plan(SERVER), sides)
+                .expect_err("the answers pass by the device")
+                .to_string();
+            assert_eq!(
+                text,
+                "the route to host pool clients (198.18.1.0/24) goes through eth0 and not through veth-s0 of port server0, so the answers would pass by the device under test\n\
+                 run: sudo ip route replace 198.18.1.0/24 via <address of the device under test> dev veth-s0\n\
+                 If the device under test translates the addresses of the clients, the route to 198.18.1.0/24 is not used, and adding it does no harm."
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_route_to_the_clients_passes() {
+        // It cannot give a false pass, and with address translation on the
+        // device it is right.
+        let host = Fake {
+            routes: HashMap::new(),
+            ..serving(MGMT)
+        };
+        check_on(&host, &plan(SERVER), Sides::Both).expect("passes");
+    }
+
+    #[test]
+    fn answers_through_the_port_or_a_vlan_on_it_pass() {
+        check_on(&serving(SERVER_PORT), &plan(SERVER), Sides::Both).expect("on the link");
+        let vlan = server_with(|p| p["ports"][0]["interfaceName"] = "veth-c0".into());
+        check_on(&serving(VLAN_ON_PORT), &vlan, Sides::Both).expect("a VLAN on the port");
+    }
+
+    #[test]
+    fn client_addresses_on_the_machine_of_the_servers_are_refused() {
+        let host = Fake {
+            local: vec!["198.18.1.", "198.19.1."],
+            ..Fake::default()
+        };
+        assert_eq!(
+            text(&host, &plan(SERVER)),
+            "host pool clients (198.18.1.0/24) runs on another agent, but its addresses are local on this host, so the answers would not reach the device under test\n\
+             run: sudo ip route del local 198.18.1.0/24 dev lo"
+        );
+    }
+
+    #[test]
+    fn the_way_back_is_asked_from_the_servers_of_the_named_port_only() {
+        let two = server_with(|p| {
+            let port = serde_json::json!({ "name": "server1", "interfaceName": "eth9" });
+            p["ports"].as_array_mut().expect("ports").push(port);
+            let mut other = p["hostPools"][0].clone();
+            other["name"] = "others".into();
+            other["port"] = "server1".into();
+            other["ipv4Prefix"] = "198.19.2.0/24".into();
+            p["hostPools"].as_array_mut().expect("pools").push(other);
+            let mut entry = p["mix"][0].clone();
+            entry["id"] = "other".into();
+            entry["serverPool"] = "others".into();
+            p["mix"].as_array_mut().expect("mix").push(entry);
+            for w in p["workers"].as_array_mut().expect("workers") {
+                let mut range = w["hosts"][0].clone();
+                range["pool"] = "others".into();
+                w["hosts"].as_array_mut().expect("hosts").push(range);
+            }
+        });
+        let host = Fake {
+            local: vec!["198.19."],
+            ..serving(SERVER_PORT)
+        };
+        check_on(&host, &two, Sides::Both).expect("passes");
+        let asked = host.asked.borrow();
+        assert!(!asked.is_empty());
+        assert!(asked
+            .iter()
+            .all(|(_, from)| from.to_string().starts_with("198.19.1.")));
     }
 
     #[test]

@@ -717,8 +717,8 @@ fn check_split(plan: &Plan) -> Result<(), BackendError> {
              run on another agent",
             pool.name
         )
-    } else if plan.serves_only() && !plan.host_pools.iter().any(|p| p.role == HostRole::Client) {
-        "no worker of the plan has a rate and it has no client host pool, because the clients \
+    } else if plan.serves_only() && !plan.has_client_hosts() {
+        "no worker of the plan has a rate and it holds no client host, because the clients \
          run on another agent"
             .to_owned()
     } else {
