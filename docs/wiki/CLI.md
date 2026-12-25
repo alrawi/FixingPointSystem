@@ -119,7 +119,7 @@ LimitMEMLOCK=infinity
 
 **A damaged or missing record.** `uninstall` then stops both services and removes the fixed paths of what setup writes, and says so. Of the directories below `/opt/fixingpoint` it removes those that setup marked with `.made-by-fps-setup` and names the others. The data stays without `--purge`. setup names this command when it meets such an install.
 
-**An agent that stays offline** after the host was off for a long time may have an expired certificate. `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` enroll it again and keep the data.
+**An agent that stays offline** after the host was off for more than 8 hours may have an expired certificate: it lasts 24 hours, and the agent renews it when 8 hours are left ([#1015](https://github.com/alrawi/FixingPointSystem/issues/1015)). `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` enroll it again and keep the data.
 
 ## Modules
 
