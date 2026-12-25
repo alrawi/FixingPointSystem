@@ -51,6 +51,12 @@ pub fn manifest() -> Manifest {
 /// against the manifest catalog, and folds constants as the engine does once
 /// per run. Each entry carries the scenario file stem.
 pub fn scenarios() -> Vec<(String, Scenario)> {
+    scenarios_with(&[])
+}
+
+/// Like [`scenarios`], and first replaces each listed variable in every
+/// scenario that declares it.
+pub fn scenarios_with(overrides: &[(&str, i64)]) -> Vec<(String, Scenario)> {
     let m = manifest();
     let mut set = ModuleSet::default();
     set.insert(m.clone());
@@ -61,6 +67,12 @@ pub fn scenarios() -> Vec<(String, Scenario)> {
             let path = module_dir().join(rel);
             let mut s = Scenario::load_with(&path, Some(&ctx))
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let own: Vec<(String, Value)> = overrides
+                .iter()
+                .filter(|(k, _)| s.vars.contains_key(*k))
+                .map(|(k, v)| ((*k).to_string(), Value::Int(*v)))
+                .collect();
+            s.override_vars(&own).unwrap();
             s.fold_constants().unwrap();
             let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
             (stem, s)

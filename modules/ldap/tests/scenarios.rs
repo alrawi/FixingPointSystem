@@ -323,14 +323,38 @@ async fn a_size_limit_cuts_the_listing_and_ends_with_size_limit_exceeded() {
     // 5 listed, 1 detail.
     assert_eq!(entries, 6);
     assert_eq!(result_codes(&srv), [0, 4, 0]);
-    // Without the matching expectation the client fails the session.
-    let wrong = scenarios_with(&[("size_limit", Value::Int(5))]);
-    let (_, s) = wrong.iter().find(|(n, _)| n == "directory_browse").unwrap();
-    let r = run(s, SEED, 1).await;
-    assert!(
-        r.result.is_err() || r.records.iter().any(|x| x.failed.is_some()),
-        "a client that expects success must reject sizeLimitExceeded"
-    );
+}
+
+/// `done_code` 0, the default, expects what the directory gives, so a size
+/// limit works without it (bug #992). Another value is the code that the server
+/// of the module ends the listing with, and that the client expects.
+#[tokio::test(start_paused = true)]
+async fn the_listing_ends_with_the_code_that_the_parameters_give() {
+    for (size_limit, done_code, listed, code) in [
+        (1, 0, 1, 4),
+        (5, 0, 5, 4),
+        // The directory holds 16 people.
+        (16, 0, 16, 0),
+        (0, 1, 16, 1),
+        (0, 1000, 16, 1000),
+        (5, 3, 5, 3),
+        (2147483647, 0, 16, 0),
+    ] {
+        let all = scenarios_with(&[
+            ("size_limit", Value::Int(size_limit)),
+            ("done_code", Value::Int(done_code)),
+        ]);
+        let (name, s) = all.iter().find(|(n, _)| n == "directory_browse").unwrap();
+        let r = run(s, SEED, 1).await;
+        let (_, srv) = check(name, &r);
+        let entries = srv
+            .iter()
+            .filter(|m| matches!(m.op, Op::SearchEntry(_)))
+            .count();
+        // The listed people and the one that the user opens.
+        assert_eq!(entries, listed + 1, "{size_limit} {done_code}");
+        assert_eq!(result_codes(&srv), [0, code, 0], "{size_limit} {done_code}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

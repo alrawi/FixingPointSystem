@@ -25,7 +25,7 @@ flows:
       - send: "STAT\r\n"
       - expect: { pattern: "\r\n", timeout_ms: 5000 }
       - loop:
-          count: "{{ vars.fetches }}"
+          count: "{{ pop3.fetch_count(vars.fetches, vars.messages) }}"
           do:
             - set: { n: "{{ pop3.next(vars.n) }}" }
             - send: "RETR {{ vars.n }}\r\n"
@@ -51,7 +51,7 @@ flows:
       - set: { box: "{{ rand_int(1, 2000000000) }}" }
       - send: "{{ pop3.stat_reply(vars.messages, vars.box) }}"
       - loop:
-          count: "{{ vars.fetches }}"
+          count: "{{ pop3.fetch_count(vars.fetches, vars.messages) }}"
           do:
             - expect: { pattern: "\r\n", timeout_ms: 30000 }
             - set: { sid: "{{ rand_int(1, 2000000000) }}" }

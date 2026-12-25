@@ -1,6 +1,6 @@
 # pop3 module
 
-The `pop3` module generates POP3 dialogues between a mail client and a mail server on port 110. Its native crate `fps-module-pop3` implements thirteen template functions in Rust under decision D10, so scenarios render every greeting banner, digest, multi line response, and dot stuffed message without a WebAssembly runtime. The server side reads each command line from `last` and answers it, so the answer fits the command that the client sent, and the message payloads come from the `content` module, which the manifest requires. Every user name, password, address, and host name is synthetic, and every address lies under the reserved `.test` domain.
+The `pop3` module generates POP3 dialogues between a mail client and a mail server on port 110. Its native crate `fps-module-pop3` implements fourteen template functions in Rust under decision D10, so scenarios render every greeting banner, digest, multi line response, and dot stuffed message without a WebAssembly runtime. The server side reads each command line from `last` and answers it, so the answer fits the command that the client sent, and the message payloads come from the `content` module, which the manifest requires. Every user name, password, address, and host name is synthetic, and every address lies under the reserved `.test` domain.
 
 ## Layout
 
@@ -36,6 +36,7 @@ Text arguments are checked before any byte is written. A header value with a lin
 | `address` | `seed`, `index=1`, `domain='example.test'` | The address that the pair `seed` and `index` names |
 | `message` | `sender`, `to`, `subject`, `body`, `cc=''`, `attachment=''`, `filename`, `content_type`, `mailer` | An RFC 5322 message with CRLF line breaks and a text part. With an attachment it is `multipart/mixed` and the attachment is base64 in lines of 76 characters. The boundary, the date in 2026, and the message id come from the session generator. |
 | `next` | `value`, `step=1` | The number after `value`, as text |
+| `fetch_count` | `fetches`, `messages` | The smaller of the two, the number of messages that a client downloads |
 | `banner` | `host`, `seed=-1` | `<pid.clock@host>`. A seed of zero or more fixes it, and -1 draws from the session generator. |
 | `apop_digest` | `greeting`, `secret` | The MD5 of the banner of the greeting line and the secret, as 32 lower case hex digits |
 | `dot_stuff` | `data` | `data` with CRLF line breaks, stuffed dots, and the closing `.` line |

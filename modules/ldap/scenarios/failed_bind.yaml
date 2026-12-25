@@ -60,7 +60,8 @@ flows:
       - expect: { bytes: "{{ ldap.size(last) }}", timeout_ms: 10000 }
       - set: { got: "{{ ldap.recv(last, 'bind_request') }}" }
       - send: "{{ ldap.bind_answer(vars.directory) }}"
-      - expect: { bytes: 4, timeout_ms: 10000 }
+      # The user types the password again, and a rare one takes more than 10 seconds.
+      - expect: { bytes: 4, timeout_ms: 30000 }
       - expect: { bytes: "{{ ldap.size(last) }}", timeout_ms: 10000 }
       - set: { got: "{{ ldap.recv(last, 'bind_request') }}" }
       - send: "{{ ldap.bind_answer(vars.directory) }}"

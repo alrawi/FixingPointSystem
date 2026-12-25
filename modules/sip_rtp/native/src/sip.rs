@@ -392,13 +392,19 @@ pub(crate) fn in_dialog(
         return Err(format!("no request URI in the response: '{target}'"));
     }
     let name = if bye { "BYE" } else { "ACK" };
+    let n = if bye {
+        n.checked_add(1)
+            .ok_or_else(|| format!("CSeq {n} has no successor for a BYE"))?
+    } else {
+        n
+    };
     let headers = [
         ("Via", via),
         ("Max-Forwards", "70".to_string()),
         ("From", res.need("From")?.to_string()),
         ("To", res.need("To")?.to_string()),
         ("Call-ID", res.need("Call-ID")?.to_string()),
-        ("CSeq", format!("{} {name}", if bye { n + 1 } else { n })),
+        ("CSeq", format!("{n} {name}")),
         ("User-Agent", AGENT.to_string()),
     ];
     Ok(assemble(

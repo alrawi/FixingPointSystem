@@ -21,9 +21,13 @@ flows:
       - close: fin
     server:
       - accept: { port: "{{ vars.server_port }}" }
+      - expect: { min_bytes: 48, max_datagram: 1024, timeout_ms: 20000 }
+      - send: "{{ ntp.reply(last, now_ms=now('epoch_ms')) }}"
       - loop:
-          count: 4
+          count: 3
           do:
+            # A pause longer than the timeout is waited out here, so that any interval works.
+            - delay: { ms: "{{ ntp.idle_ms(vars.burst_gap_ms, 10000) }}" }
             - expect: { min_bytes: 48, max_datagram: 1024, timeout_ms: 20000 }
             - send: "{{ ntp.reply(last, now_ms=now('epoch_ms')) }}"
       - close: fin

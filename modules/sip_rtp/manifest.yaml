@@ -16,8 +16,8 @@ parameters:
     server_ip: { type: string, minLength: 7, default: 192.0.2.20, description: Address of the server that the SIP messages and the SDP answer name. Set it to the address of the server pool, so the c line of the SDP matches the host that receives the media. }
     client_ip: { type: string, minLength: 7, default: 192.0.2.10, description: Address of the client that the Via, Contact, and SDP offer name. Set it to the address of the client pool. }
     sip_port: { type: integer, minimum: 1, maximum: 65535, default: 5060, description: UDP port of the SIP server. The Via and Contact headers name the same port. }
-    rtp_port_min: { type: integer, minimum: 1024, maximum: 65535, default: 16384, description: Lowest port that either side offers for RTP. Each call draws an even port between rtp_port_min and rtp_port_max. }
-    rtp_port_max: { type: integer, minimum: 1024, maximum: 65535, default: 32766, description: Highest port that either side offers for RTP. }
+    rtp_port_min: { type: integer, minimum: 1024, maximum: 65534, default: 16384, description: "Lowest port that either side offers for RTP. Each call draws an even port between rtp_port_min and rtp_port_max, so the range must hold one. The highest even port is 65534." }
+    rtp_port_max: { type: integer, minimum: 1024, maximum: 65535, default: 32766, description: "Highest port that either side offers for RTP. It is at least the first even port at or above rtp_port_min, or a call fails." }
     codecs: { type: string, minLength: 1, description: "Codecs of the SDP offer in order of preference, separated by commas, from PCMU, PCMA, G722, G729, and opus. Each scenario sets its own default." }
     accept: { type: string, minLength: 1, default: "PCMU,PCMA,G722,G729,opus", description: Codecs that the server accepts. The answer picks the first codec of the offer that appears in this list. }
     ptime_ms: { type: integer, minimum: 10, maximum: 120, multipleOf: 10, description: "Packet time in milliseconds, which is also the interval of the RTP packets. Each scenario sets its own default." }

@@ -122,16 +122,17 @@ impl TemplateFn for SipRtp {
                 let lo = port_arg("port", "min", a.int("min")?)?;
                 let hi = port_arg("port", "max", a.int("max")?)?;
                 // The first even port at or above `min` and the last even port at or below `max`.
-                let first = lo + lo % 2;
-                let last = hi - hi % 2;
+                // In u32, because the first even port at or above 65535 is no u16.
+                let first = u32::from(lo) + u32::from(lo % 2);
+                let last = u32::from(hi - hi % 2);
                 if first > last {
                     return Err(invalid(format!(
-                        "'port' has no even port between {lo} and {hi}"
+                        "'port' has no even port between {lo} and {hi}; rtp_port_min to rtp_port_max must hold one"
                     )));
                 }
-                let slots = u32::from((last - first) / 2) + 1;
+                let slots = (last - first) / 2 + 1;
                 let n = rng.next_u32() % slots;
-                push(out, &(u32::from(first) + 2 * n).to_string());
+                push(out, &(first + 2 * n).to_string());
             }
             "invite" => {
                 let a = args::bind(&catalog::INVITE, &call.args)?;
@@ -311,6 +312,45 @@ mod tests {
         assert_eq!(err.kind, FnErrorKind::Unsupported);
         let err = call(&mut SipRtp::default(), "teapot", &[], &[]).unwrap_err();
         assert_eq!(err.kind, FnErrorKind::Unsupported);
+    }
+
+    /// A port range with no even port is an error, never a panic or a port
+    /// outside the range (bug #992).
+    #[test]
+    fn port_at_the_top_of_the_range_is_refused_and_does_not_wrap() {
+        let port = |lo, hi| {
+            call(
+                &mut SipRtp::default(),
+                "port",
+                &[ArgValue::Int(lo), ArgValue::Int(hi)],
+                &[],
+            )
+        };
+        for (lo, hi) in [(65535, 65535), (65535, 32766), (65535, 65534), (1025, 1025)] {
+            let err = port(lo, hi).unwrap_err();
+            assert_eq!(err.kind, FnErrorKind::InvalidArgument, "{lo} {hi}");
+            assert!(err.to_string().contains("no even port between"), "{err}");
+        }
+        assert_eq!(text(port(65533, 65535).unwrap()), "65534");
+        assert_eq!(text(port(65534, 65535).unwrap()), "65534");
+    }
+
+    /// The `CSeq` of a response comes from the peer, and the largest one has
+    /// no successor for a BYE.
+    #[test]
+    fn a_bye_to_the_largest_cseq_is_refused() {
+        let response = b"SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bKa\r\n\
+            From: <sip:1000@192.0.2.10>;tag=a\r\nTo: <sip:2000@192.0.2.20>;tag=b\r\n\
+            Call-ID: c@192.0.2.10\r\nCSeq: 4294967295 INVITE\r\n\
+            Contact: <sip:2000@192.0.2.20:5060>\r\nContent-Length: 0\r\n\r\n";
+        let err = call(
+            &mut SipRtp::default(),
+            "bye",
+            &[ArgValue::Bytes(response)],
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("CSeq"), "{err}");
     }
 
     #[test]

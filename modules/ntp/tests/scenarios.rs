@@ -207,6 +207,32 @@ async fn the_pause_between_requests_follows_the_poll_interval() {
     }
 }
 
+/// The manifest sets no maximum on a pause, and a server side waits each one
+/// out (bug #992). Each value here passes the timeout with which the server
+/// reads the next request.
+#[tokio::test(start_paused = true)]
+async fn a_pause_longer_than_the_server_timeout_completes() {
+    let all = common::scenarios_with(&[
+        ("burst_gap_ms", 700_000),
+        ("poll_interval_ms", 640_000),
+        ("poll_interval_long_ms", 200_000_000),
+    ]);
+    // A delay of a scenario is at most one hour, on both sides.
+    for (name, pauses_ms) in [
+        ("iburst", 3 * 700_000u64),
+        ("poll_cycle", 640_000 + 3_600_000),
+        ("kod_rate", 640_000),
+        ("symmetric_peer", 640_000),
+    ] {
+        let (_, s) = all.iter().find(|(n, _)| n == name).unwrap();
+        let start = tokio::time::Instant::now();
+        let r = &run(s, 42, 1).await[0];
+        assert!(r.client.is_ok(), "{name} client: {:?}", r.client);
+        assert!(r.server.is_ok(), "{name} server: {:?}", r.server);
+        assert_eq!(start.elapsed().as_millis() as u64, pauses_ms, "{name}");
+    }
+}
+
 /// The sessions that the estimate averages over. Sizes that the session
 /// generator draws vary from session to session, so one session says little
 /// about the mean that the controller needs.

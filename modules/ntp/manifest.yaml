@@ -13,9 +13,9 @@ parameters:
   additionalProperties: false
   properties:
     server_port: { type: integer, minimum: 1, maximum: 65535, default: 123, description: "UDP port of the server side. nDPI classifies NTP only when one side of the flow uses port 123, so a run that realism must classify keeps the default." }
-    burst_gap_ms: { type: integer, minimum: 0, default: 2000, description: "Pause between the packets of the initial burst in milliseconds. Real clients send the burst at 2 second intervals (the iburst option of chronyd and ntpd)." }
-    poll_interval_ms: { type: integer, minimum: 0, default: 64000, description: "Pause before the next request of a client that polls at the exponent 6, 2^6 seconds, in milliseconds. The back off after a Kiss o' Death reply and the interval of a symmetric peer use it too." }
-    poll_interval_long_ms: { type: integer, minimum: 0, default: 128000, description: "Pause before the request that carries the exponent 7, 2^7 seconds, in milliseconds. The poll_cycle scenario waits this long after its second request." }
+    burst_gap_ms: { type: integer, minimum: 0, default: 2000, description: "Pause between the packets of the initial burst in milliseconds. Real clients send the burst at 2 second intervals (the iburst option of chronyd and ntpd). Every value works, and a delay of a scenario is at most one hour." }
+    poll_interval_ms: { type: integer, minimum: 0, default: 64000, description: "Pause before the next request of a client that polls at the exponent 6, 2^6 seconds, in milliseconds. The back off after a Kiss o' Death reply and the interval of a symmetric peer use it too. Every value works, and a delay of a scenario is at most one hour." }
+    poll_interval_long_ms: { type: integer, minimum: 0, default: 128000, description: "Pause before the request that carries the exponent 7, 2^7 seconds, in milliseconds. The poll_cycle scenario waits this long after its second request. Every value works, and a delay of a scenario is at most one hour." }
 functions:
   - name: query
     summary: "A 48 byte request, mode 3 (client) or 1 (symmetric peer), with its transmit timestamp from now_ms, which a scenario sets to now('epoch_ms')."
@@ -39,6 +39,11 @@ functions:
     params:
       - { name: message, type: bytes }
       - { name: name, type: text }
+  - name: idle_ms
+    summary: "The part of a client pause that a server sits out before it waits for the next request, which is pause_ms less margin_ms, and 0 for a shorter pause."
+    params:
+      - { name: pause_ms, type: int }
+      - { name: margin_ms, type: int }
 scenarios:
   - scenarios/sntp_query.yaml
   - scenarios/iburst.yaml
