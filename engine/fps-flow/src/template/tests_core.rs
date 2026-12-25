@@ -660,41 +660,67 @@ mod properties {
 
 // ---- numbers with white space ---------------------------------------------
 
+/// Reads `src` as a count, with `text` stored in `vars.size` as a `set` does.
+fn count(src: &str, text: &str) -> Result<i64, TemplateError> {
+    let vars = vars_of(&[("size", Value::from_rendered(text.as_bytes()))]);
+    let filler = Filler::new(1);
+    let mut rng = Pcg64Mcg::new(7);
+    let mut none = NoFunctions;
+    Template::compile(src)?.render_int(&mut RenderCtx {
+        vars: &vars,
+        overlay: &Vars::new(),
+        session_id: 1,
+        flow: "f",
+        last: &[],
+        rng: &mut rng,
+        filler: &filler,
+        functions: &mut none,
+        clock: &PinnedClock::new(T0_MS),
+    })
+}
+
+/// Renders `src` with `text` stored in `vars.size` as a `set` does.
+fn stored(src: &str, text: &str) -> Result<Vec<u8>, TemplateError> {
+    bytes(
+        src,
+        &vars_of(&[("size", Value::from_rendered(text.as_bytes()))]),
+    )
+}
+
 /// The rule of `contracts/README.md`, Variables across `after`: a length that
 /// was read up to its line end is a count, and it is sent as it came.
 #[test]
 fn a_length_with_its_line_end_is_a_number_and_keeps_its_bytes() {
-    for text in ["64\r\n", "64\n", "64 ", " 64", "064\r\n"] {
-        let stored = Value::from_rendered(text.as_bytes());
-        let vars = vars_of(&[("size", stored)]);
-        let t = Template::compile("{{ vars.size }}").unwrap();
+    for text in ["64\r\n", "64\n", "64 ", " 64", "064\r\n", "+64\r\n"] {
+        assert_eq!(stored("{{ vars.size }}", text).unwrap(), text.as_bytes());
+        assert_eq!(count("{{ vars.size }}", text).unwrap(), 64, "{text:?}");
         assert_eq!(
-            render_at(&t, &vars, &PinnedClock::new(T0_MS)).unwrap(),
-            text.as_bytes()
-        );
-
-        let filler = Filler::new(1);
-        let mut rng = Pcg64Mcg::new(7);
-        let mut none = NoFunctions;
-        let mut ctx = RenderCtx {
-            vars: &vars,
-            overlay: &Vars::new(),
-            session_id: 1,
-            flow: "f",
-            last: &[],
-            rng: &mut rng,
-            filler: &filler,
-            functions: &mut none,
-            clock: &PinnedClock::new(T0_MS),
-        };
-        assert_eq!(t.render_int(&mut ctx).unwrap(), 64, "{text:?} as a count");
-        assert_eq!(
-            bytes("{{ int_bytes(vars.size, 2) }}", &vars).unwrap(),
+            stored("{{ int_bytes(vars.size, 2) }}", text).unwrap(),
             [0, 64],
             "{text:?}"
         );
     }
-    // Any other text around the number is no number.
-    let vars = vars_of(&[("size", Value::from_rendered(b"64:"))]);
-    assert!(bytes("{{ int_bytes(vars.size, 2) }}", &vars).is_err());
+    // The count is what the whole template renders, not only a variable.
+    assert_eq!(count("1{{ vars.size }}", "6\r\n").unwrap(), 16);
+}
+
+/// The limit of the same rule: a float form of an integer takes no white
+/// space, and any other text around a number makes it no number.
+#[test]
+fn a_float_form_with_white_space_is_no_integer() {
+    for (text, want) in [("2.", 2), ("1e3", 1000)] {
+        assert_eq!(count("{{ vars.size }}", text).unwrap(), want, "{text}");
+        assert_eq!(
+            stored("{{ int_bytes(vars.size, 8) }}", text).unwrap(),
+            want.to_be_bytes(),
+            "{text}"
+        );
+    }
+    for text in ["2.\r\n", "1e3 ", "64:"] {
+        assert!(count("{{ vars.size }}", text).is_err(), "{text:?}");
+        assert!(
+            stored("{{ int_bytes(vars.size, 8) }}", text).is_err(),
+            "{text:?}"
+        );
+    }
 }
