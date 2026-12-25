@@ -14,3 +14,4 @@
 - A run of two agents that fails at its start reads `degraded`, although no agent ran.
 - The metric view `scenario` cannot tell two mix entries of one scenario apart.
 - On a TCP scenario, a device that drops everything from the servers looks like one that drops everything: the server accepts no connection.
+- The metric view and the report sum `sessions.failed` over `reason`. Preflight reads the reasons through labeled criteria that cannot fail; a `reason` breakdown in the API would replace that.

@@ -44,13 +44,14 @@ func (n sessionCounts) arrival() string {
 	return arrivalAll
 }
 
-// sentence words the counts of an ended run, or returns "".
+// sentence words the counts of an ended run, or returns "". It names a number
+// of sessions before what happened to them.
 func (n sessionCounts) sentence() string {
 	switch n.arrival() {
 	case arrivalNothing:
-		return "Nothing arrived at the servers: the traffic is dropped on the way, or there is no route."
+		return fmt.Sprintf("None of %d sessions arrived at the servers: the traffic is dropped on the way, or there is no route.", n.Started)
 	case arrivalNoData:
-		return "Sessions arrived at the servers and none finished there: the handshake passed and the data was dropped."
+		return fmt.Sprintf("%d of %d sessions arrived at the servers and none finished there: the handshake passed and the data was dropped.", n.Arrived, n.Started)
 	case arrivalNoAnswers:
 		return fmt.Sprintf("%d sessions finished on the servers and failed on the clients: the answers did not come back.", n.Finished-n.Succeeded)
 	case arrivalPartly:

@@ -53,6 +53,12 @@ tokens:
 	if err := os.CopyFS(filepath.Join(modules, "http1"), os.DirFS(source)); err != nil {
 		t.Fatal(err)
 	}
+	// A first party scenario that takes minutes at its defaults.
+	ntp := filepath.Join("..", "..", "modules", "ntp")
+	f.rest(t, http.MethodPost, "/v1/modules", "application/gzip", moduleArchive(t, ntp), http.StatusCreated)
+	if err := os.CopyFS(filepath.Join(modules, "ntp"), os.DirFS(ntp)); err != nil {
+		t.Fatal(err)
+	}
 	var agents []*process
 	for _, id := range []string{"a1", "b1"} {
 		f.rest(t, http.MethodPost, "/v1/agents", "application/json", []byte(`{"id":"`+id+`"}`), http.StatusCreated)
@@ -149,6 +155,20 @@ criteria:
 	full := f.fps(t, "", strings.Fields(strings.TrimPrefix(ans.Next, "fps "))...).expect(t, "the printed command", 0)
 	report := f.fps(t, "", "report", strings.Fields(full.stdout)[2]).expect(t, "report", 0)
 	contains(t, report, "a1  clients", "b1  servers", "sessions arrived")
+
+	// Sessions that are still open when preflight stops the run are not a
+	// blocked path.
+	long := write("long", "a1", "b1")
+	test, err := os.ReadFile(long) //nolint:gosec // G304: the test wrote it
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(test), "http1/web_get", "ntp/poll_cycle", 1)
+	if err := os.WriteFile(long, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o = f.fps(t, "", "preflight", long).expect(t, "preflight of a long scenario", 0)
+	contains(t, o, "Traffic passes in both directions.", "had not ended", "Nothing was blocked, but the end of the sessions of ntp/poll_cycle was not seen.")
 
 	// One computer.
 	o = f.fps(t, "", "preflight", write("one", "a1", "a1")).expect(t, "preflight on one agent", 0)

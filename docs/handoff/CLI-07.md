@@ -4,9 +4,9 @@
 |---|---|
 | Issue | #974 |
 | Branch | `wp/CLI-07` |
-| Pull request | not opened |
-| Status | in progress |
-| Progress | 66% (2 of 3 plan steps) |
+| Pull request | #1004 |
+| Status | ready for review |
+| Progress | 100% (3 of 3 plan steps) |
 | Current holder | claude-53bdd5, lease until 2026-12-25T15:14:43Z |
 | Last verified commit | none |
 
@@ -18,7 +18,7 @@
 
 - [x] 1. Command, shared sentences, text report, CLI.md table
 - [x] 2. Stub tests for each finding, end to end test, netns runs
-- [ ] 3. PR and CI
+- [x] 3. PR and CI
 
 ## Done and verified
 
@@ -28,11 +28,11 @@
 
 ## Remaining
 
-Step 3.
+none
 
 ## Next action
 
-Open the pull request and wait for CI.
+Review of pull request #1004.
 
 ## Blockers and open questions
 
@@ -41,6 +41,8 @@ none. Exit 2 is both usage error and missing setup (agreed with the coordinator)
 ## Decisions taken in this package
 
 The agents start sessions as a Poisson process, so each entry gets 4 sessions a second (not 1) for 5 s, to get at least 5.
+
+The metric view sums over `reason`, so the copy carries criteria that cannot fail, one per scenario and reason, to read the counts. A run still going after 15 s is stopped; sessions cut by that stop do not make a scenario blocked when both sides received bytes.
 
 ## Pitfalls
 
@@ -58,3 +60,4 @@ cd cli && GOWORK=off go test ./...
 |---|---|---|---|---|
 | 2026-12-25 | claude-53bdd5 | claim | - | started |
 | 2026-12-25 | claude-53bdd5 | checkpoint | - | tests and namespace runs done |
+| 2026-12-25 | claude-53bdd5 | checkpoint | - | review: long sessions, one computer, counts in the sentences |

@@ -5,10 +5,12 @@ package fpscli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -28,6 +30,12 @@ type pfStub struct {
 	// refuse answers POST /v1/runs, and refuseUpload POST /v1/configs.
 	refuse, refuseUpload int
 	detail               string
+	// reasons are the failures by reason, and received and serverReceived the
+	// bytes of each side, which otherwise follow the succeeded sessions.
+	reasons                  map[string]uint64
+	received, serverReceived uint64
+	// udp makes the module of the scenarios one with UDP.
+	udp bool
 }
 
 func (s *pfStub) test() string {
@@ -60,18 +68,33 @@ func (s *pfStub) handle(w http.ResponseWriter, r *http.Request) {
 		app, sc, _ := strings.Cut(name, "/")
 		total.Arrived += n.Arrived
 		total.Finished += n.Finished
-		rows = append(rows, fmt.Sprintf(`{"application":%q,"scenario":%q,"sessions_attempted":%d,"sessions_succeeded":%d}`, app, sc, n.Started, n.Succeeded))
+		rows = append(rows, fmt.Sprintf(`{"application":%q,"scenario":%q,"sessions_attempted":%d,"sessions_succeeded":%d,"sessions_failed":%d,"bytes_rx":%d}`,
+			app, sc, n.Started, n.Succeeded, n.Started-n.Succeeded, max(s.received, n.Succeeded)))
 		// An earlier sample of the same key, which the last one replaces.
 		samples = append(samples,
 			fmt.Sprintf(`{"key":%q,"values":{"sessions.attempted":0}}`, name),
-			fmt.Sprintf(`{"key":%q,"values":{"sessions.attempted":%d,"sessions.succeeded":%d}}`, name, n.Arrived, n.Finished))
+			fmt.Sprintf(`{"key":%q,"values":{"sessions.attempted":%d,"sessions.succeeded":%d,"bytes.rx":%d}}`, name, n.Arrived, n.Finished, max(s.serverReceived, n.Finished)))
 	}
 	summary := "{}"
 	if served {
 		summary = fmt.Sprintf(`{"server_sessions_arrived":%d,"server_sessions_finished":%d}`, total.Arrived, total.Finished)
 	}
-	run := fmt.Sprintf(`{"id":"run_1","config_id":"cfg_copy","state":%q,"reason":%q,"degraded":%t,"summary":%s,"agents":%s}`, state, s.reason, s.degraded, summary, agents)
+	var criteria []string
+	for name := range s.counts {
+		app, sc, _ := strings.Cut(name, "/")
+		for reason, n := range s.reasons {
+			criteria = append(criteria, fmt.Sprintf(`{"observed":%d,"where":{"application":%q,"scenario":%q,"side":"client","reason":%q}}`, n, app, sc, reason))
+		}
+	}
+	run := fmt.Sprintf(`{"id":"run_1","config_id":"cfg_copy","state":%q,"reason":%q,"degraded":%t,"summary":%s,"agents":%s,"module_versions":{"http1":"0.1.0"},"verdict":{"criteria":[%s]}}`,
+		state, s.reason, s.degraded, summary, agents, strings.Join(criteria, ","))
 	switch {
+	case r.URL.Path == "/v1/modules/http1/0.1.0":
+		transport := "tcp"
+		if s.udp {
+			transport = "udp"
+		}
+		writeJSON(w, 200, `{"provides":[{"transport":"`+transport+`"}]}`)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/configs":
 		if s.refuseUpload != 0 {
 			problem(w, s.refuseUpload, s.detail, Finding{Severity: "error", Path: "load", Message: "is required"})
@@ -101,9 +124,9 @@ func (s *pfStub) handle(w http.ResponseWriter, r *http.Request) {
 
 func fastPreflight(t *testing.T) {
 	t.Helper()
-	wait, poll := preflightWait, preflightPoll
+	wait, poll, settle := preflightWait, preflightPoll, preflightSettle
 	preflightPoll = time.Millisecond
-	t.Cleanup(func() { preflightWait, preflightPoll = wait, poll })
+	t.Cleanup(func() { preflightWait, preflightPoll, preflightSettle = wait, poll, settle })
 }
 
 func one(started, succeeded, arrived, finished uint64) map[string]sessionCounts {
@@ -130,9 +153,26 @@ func TestPreflightFindings(t *testing.T) {
 		{"all right", pfStub{counts: one(20, 20, 20, 20)}, 0, "ok",
 			[]string{"http1/web_get: All 20 sessions arrived and came back.", lastOK}},
 		{"nothing arrives", pfStub{counts: one(20, 0, 0, 0)}, 1, "nothing_arrives",
-			[]string{"Blocked. Nothing arrived at the servers: the traffic is dropped on the way, or there is no route. (0 of 20)", "this is the wanted result", check, lastBlocked}},
-		{"data dropped", pfStub{counts: one(20, 0, 20, 0)}, 1, "data_dropped",
-			[]string{"Sessions arrived at the servers and none finished there: the handshake passed and the data was dropped. (20 of 20 arrived)", check, lastBlocked}},
+			[]string{"Blocked. None of 20 sessions arrived at the servers: the traffic is dropped on the way, or there is no route. If a rule of the device under test blocks this traffic, this is the wanted result.", check, lastBlocked}},
+		{"data dropped, TCP", pfStub{counts: one(20, 0, 20, 0)}, 1, "data_dropped",
+			[]string{"Blocked. 20 of 20 sessions arrived at the servers and none finished there: the handshake passed and the data was dropped.\nThe device under test drops or changes the data after the handshake, on the way there or back.\n\n", lastBlocked}},
+		{"data dropped, UDP", pfStub{udp: true, counts: one(20, 0, 20, 0)}, 1, "data_dropped",
+			[]string{"20 of 20 sessions arrived", "For UDP, the servers' computer can also have no route back to the clients.\n" + check, lastBlocked}},
+		{"still running", pfStub{counts: one(20, 3, 20, 3), reasons: map[string]uint64{"aborted": 17}, received: 900, serverReceived: 900}, 0, "still_running",
+			[]string{"Traffic passes in both directions. 17 of 20 sessions had not ended when preflight stopped",
+				"Nothing was blocked, but the end of the sessions of http1/web_get was not seen. Start the full run: fps run start cfg_1"}},
+		{"cut without a byte at the clients", pfStub{counts: one(20, 0, 20, 0), reasons: map[string]uint64{"aborted": 20}, serverReceived: 900}, 1, "data_dropped",
+			[]string{"Blocked.", lastBlocked}},
+		{"cut without a byte at the servers", pfStub{counts: one(20, 0, 20, 0), reasons: map[string]uint64{"aborted": 20}, received: 900}, 1, "data_dropped",
+			[]string{"Blocked.", lastBlocked}},
+		{"timed out and cut", pfStub{counts: one(20, 3, 20, 3), reasons: map[string]uint64{"aborted": 16, "expect_timeout": 1}, received: 900, serverReceived: 900}, 1, "some_fail",
+			[]string{"Blocked in part.", lastBlocked}},
+		{"one computer", pfStub{agents: `[{"agent":"a1","role":"both","backend":"kernel"}]`, counts: one(20, 15, 20, 15), reasons: map[string]uint64{"expect_timeout": 4, "aborted": 1}}, 2, "local_failure",
+			[]string{"5 of 20 sessions failed on this computer, without a device in the path. Most frequent reason: expect_timeout.", "(agent a1): the traffic stays on one computer.", lastSetup}},
+		{"one computer, nothing", pfStub{agents: `[{"agent":"a1","role":"both","backend":"kernel"}]`, counts: one(20, 0, 0, 0)}, 2, "local_failure",
+			[]string{"20 of 20 sessions failed on this computer", "Most frequent reason: none reported.", lastSetup}},
+		{"one agent with a device between its interfaces", pfStub{agents: `[{"agent":"a1","role":"both","backend":"af_xdp"}]`, counts: one(20, 0, 0, 0)}, 1, "nothing_arrives",
+			[]string{"Blocked.", lastBlocked}},
 		{"no answers", pfStub{counts: one(20, 0, 20, 20)}, 1, "no_answers",
 			[]string{"Blocked. Requests arrive and answers do not come back. 20 sessions finished on the servers and failed on the clients", "drops the answers, or the servers' computer has no route back", check, lastBlocked}},
 		{"part arrives", pfStub{counts: one(20, 15, 15, 15)}, 1, "partly_arrives",
@@ -181,6 +221,9 @@ func TestPreflightFindings(t *testing.T) {
 				if !strings.Contains(res.stdout, w) {
 					t.Errorf("no %q in\n%s", w, res.stdout)
 				}
+			}
+			if strings.HasPrefix(tc.name, "one computer") && strings.Contains(res.stdout, "Blocked") {
+				t.Errorf("nothing blocks a run on one computer:\n%s", res.stdout)
 			}
 			if tc.code == 1 && strings.Contains(strings.ToLower(res.stdout), "error") {
 				t.Errorf("a blocked path is not an error:\n%s", res.stdout)
@@ -240,23 +283,21 @@ func TestPreflightCopyAndCalls(t *testing.T) {
 			t.Errorf("the copy has no %s:\n%s", w, posted[1])
 		}
 	}
-	if strings.Contains(posted[1], "criteria") || strings.Contains(posted[1], `"weight":7`) {
+	if strings.Contains(posted[1], "failed_ratio") || strings.Contains(posted[1], `"weight":7`) {
 		t.Errorf("the copy keeps criteria or weights:\n%s", posted[1])
+	}
+	if want := `{"metric":"sessions.failed","op":"\u003e=","value":0,"where":{"application":"dns","reason":"aborted","scenario":"lookup_a","side":"client"}}`; !strings.Contains(posted[1], want) {
+		t.Errorf("the copy has no %s", want)
 	}
 	if !strings.Contains(start, `"agents":["a1","b1"]`) {
 		t.Errorf("start %s", start)
 	}
 }
 
-func TestPreflightOneComputerAndUploadRefusal(t *testing.T) {
+func TestPreflightUploadRefusal(t *testing.T) {
 	fastPreflight(t)
-	s := &pfStub{agents: `[{"agent":"a1","role":"both"}]`, counts: one(20, 0, 0, 0)}
-	res := cli(t, newStub(t, s.handle).URL, "", "preflight", "cfg_1", "--agent", "a1")
-	if !strings.Contains(res.stdout, "(agent a1): the traffic stays on one computer.") || !strings.Contains(res.stdout, "(agent a1): ip route get") {
-		t.Errorf("%s", res.stdout)
-	}
 	bad := &pfStub{refuseUpload: 422, detail: "invalid test configuration"}
-	res = cli(t, newStub(t, bad.handle).URL, "kind: Test\n", "preflight", "-")
+	res := cli(t, newStub(t, bad.handle).URL, "kind: Test\n", "preflight", "-")
 	if res.code != 2 || !strings.Contains(res.stdout, "The controller refuses the test: invalid test configuration\nload: is required") {
 		t.Errorf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
@@ -299,6 +340,32 @@ func TestPreflightStopsARunThatDoesNotEnd(t *testing.T) {
 	}
 	if !stopped {
 		t.Error("the run was not stopped")
+	}
+}
+
+func TestPreflightStopsLongSessions(t *testing.T) {
+	fastPreflight(t)
+	preflightSettle = 10 * time.Millisecond
+	s := &pfStub{state: "running", counts: one(20, 0, 20, 0), reasons: map[string]uint64{"aborted": 20}, received: 9, serverReceived: 9}
+	var mu sync.Mutex
+	stopped := ""
+	srv := newStub(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/v1/runs/run_1:stop" {
+			body, _ := io.ReadAll(r.Body)
+			stopped, s.state = "stop "+string(body), "completed"
+		}
+		s.handle(w, r)
+	})
+	res := cli(t, srv.URL, "", "preflight", "cfg_1")
+	if res.code != 0 || !strings.Contains(res.stdout, "20 of 20 sessions had not ended") || stopped == "" {
+		t.Fatalf("exit %d, %q\n%s%s", res.code, stopped, res.stdout, res.stderr)
+	}
+	for _, r := range srv.reqs {
+		if r.path == "/v1/runs/run_1:stop" && r.body != "{}" {
+			t.Errorf("the run was aborted, not stopped: %q", r.body)
+		}
 	}
 }
 

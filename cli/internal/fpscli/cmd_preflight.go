@@ -27,11 +27,26 @@ const (
 	preflightSeconds = 5
 )
 
+// failureReasons are the values of the label reason of sessions.failed. The
+// metric view sums over them, so the copy of the test carries a criterion that
+// always holds for each reason and scenario, and its observed value is the
+// count. abortedReason is what the end of a run cuts.
+var failureReasons = []string{
+	"connect_timeout", "connect_refused", "expect_timeout", "pattern_mismatch", "unexpected_reset", "peer_closed",
+	"tls_failure", abortedReason, "internal", "datagram_rejected", "template_error", "extension_error",
+}
+
+const abortedReason = "aborted"
+
 // preflightWait bounds the wait for the end of the preflight run. A test
 // replaces it.
 var (
 	preflightWait = 90 * time.Second
 	preflightPoll = 500 * time.Millisecond
+	// preflightSettle is how long the run may stay in the state running
+	// before preflight stops it: the load and ten seconds. A session that is
+	// open then ends in the ramp down or is cut.
+	preflightSettle = (preflightSeconds + 10) * time.Second
 )
 
 // Results of a preflight, which are also its exit codes. A command line that
@@ -51,6 +66,7 @@ type preflightFinding struct {
 	Finding   string  `json:"finding"`
 	ExitCode  int     `json:"exit_code"`
 	Text      string  `json:"text"`
+	Reason    string  `json:"failure_reason,omitempty"`
 	Agent     string  `json:"agent,omitempty"`
 	Check     string  `json:"check,omitempty"`
 	Started   *uint64 `json:"sessions_started,omitempty"`
@@ -69,6 +85,39 @@ type preflightAnswer struct {
 	Findings    []preflightFinding `json:"findings"`
 	Summary     string             `json:"summary"`
 	Next        string             `json:"next_command"`
+}
+
+// entryCounts is what an ended run says about one scenario of the mix.
+type entryCounts struct {
+	sessionCounts
+	// failed counts the client side failures, and reasons splits them.
+	failed  uint64
+	reasons map[string]uint64
+	// received and serverReceived are bytes.rx of each side, and
+	// noServerBytes says that the controller gives none for the servers.
+	received, serverReceived uint64
+	noServerBytes            bool
+}
+
+// stillRunning reports sessions that did not end before the run stopped,
+// although traffic passed: every session arrived, none failed for another
+// reason than the stop, and both sides received data.
+func (n entryCounts) stillRunning(served bool) bool {
+	if n.Succeeded >= n.Started || n.failed > n.reasons[abortedReason] || n.received == 0 {
+		return false
+	}
+	return !served || (n.Arrived >= n.Started && (n.serverReceived > 0 || n.noServerBytes))
+}
+
+// topReason is the most frequent failure reason, or "".
+func (n entryCounts) topReason() string {
+	top := ""
+	for _, r := range failureReasons {
+		if n.reasons[r] > n.reasons[top] {
+			top = r
+		}
+	}
+	return top
 }
 
 // preflight is one invocation of fps preflight.
@@ -111,8 +160,10 @@ const preflightHelp = `Usage: fps preflight TEST.yaml|CONFIG_ID [--agent ID]...
 Tells in a few seconds whether a test can run and whether its traffic gets
 through, before the full run. It runs a copy of the test with the same ports,
 pools, modules, and parameters: every entry of the mix starts 4 sessions a
-second for 5 seconds, with no ramp and no criteria. It waits at most 90 seconds
-for the end of that run.
+second for 5 seconds, with no ramp and no criteria of its own. Sessions that
+are still open 10 seconds after that are stopped, and a scenario that takes so
+long is reported as still running. It waits at most 90 seconds for the end of
+the run.
 
 Exit codes:
   0    everything arrives and comes back
@@ -259,22 +310,44 @@ func preflightCopy(stored []byte) ([]byte, error) {
 	name, _ := meta["name"].(string)
 	name = "preflight-" + name
 	meta["name"] = name[:min(len(name), 63)]
+	// The criteria of the test go, and those that count the failures come.
+	var criteria []any
+	var seen []string
 	// Equal weights on a session basis give every entry the same rate.
 	profile["basis"] = "sessions"
 	for _, m := range mix {
 		if entry, ok := m.(map[string]any); ok {
 			entry["weight"] = 1
+			ref, _ := entry["scenario"].(string)
+			if !slices.Contains(seen, ref) {
+				seen = append(seen, ref)
+				criteria = append(criteria, failureCriteria(ref)...)
+			}
 		}
 	}
 	doc["load"] = map[string]any{
 		"objective": map[string]any{"type": "sessions_per_second", "value": preflightRate * len(mix)},
 		"phases":    []any{map[string]any{"name": "preflight", "duration_s": preflightSeconds, "shape": "hold"}},
 	}
-	delete(doc, "criteria")
+	doc["criteria"] = criteria
 	if timeline, ok := doc["timeline"].(map[string]any); ok {
 		delete(timeline, "warmup_s")
 	}
 	return json.Marshal(doc)
+}
+
+// failureCriteria are the criteria that count the failures of one scenario by
+// reason. None can fail.
+func failureCriteria(ref string) []any {
+	var out []any
+	for _, reason := range failureReasons {
+		where := map[string]string{"scenario": ref, "side": "client", "reason": reason}
+		if app, name, ok := strings.Cut(ref, "/"); ok {
+			where["application"], where["scenario"] = app, name
+		}
+		out = append(out, map[string]any{"metric": "sessions.failed", "op": ">=", "value": 0, "where": where})
+	}
+	return out
 }
 
 // pinnedAgents returns the agents that the ports name, or nil when a port
@@ -292,14 +365,20 @@ func (t *testDoc) pinnedAgents() []string {
 	return slices.Compact(ids)
 }
 
-// wait follows the run to its end, within preflightWait. It stops a run that
-// does not end, and one that an interrupt ends.
+// wait follows the run to its end, within preflightWait. After
+// preflightSettle in the state running it stops the run, which ends the
+// sessions of a long scenario. It aborts a run that does not end, and one that
+// an interrupt ends.
 func (p *preflight) wait(ctx context.Context, run Run) (Run, bool, error) {
-	stop := func() {
+	// A failure to stop changes nothing: the run may just have ended.
+	stopRun := func(body string) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, _ = p.c.fetch(sctx, request{method: http.MethodPost, path: "/runs/" + run.ID + ":stop", body: []byte(`{"force":true}`), ctype: "application/json"})
+		_, _ = p.c.fetch(sctx, request{method: http.MethodPost, path: "/runs/" + run.ID + ":stop", body: []byte(body), ctype: "application/json"})
 	}
+	stop := func() { stopRun(`{"force":true}`) }
+	var running time.Time
+	settled := false
 	deadline := time.NewTimer(preflightWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(preflightPoll)
@@ -319,6 +398,16 @@ func (p *preflight) wait(ctx context.Context, run Run) (Run, bool, error) {
 			return run, false, err
 		}
 		run = next
+		if run.State != "running" || settled {
+			continue
+		}
+		if running.IsZero() {
+			running = time.Now()
+		}
+		if time.Since(running) >= preflightSettle {
+			settled = true
+			stopRun(`{}`)
+		}
 	}
 	return run, true, nil
 }
@@ -347,13 +436,22 @@ func (p *preflight) judge(ctx context.Context, run Run) error {
 	}
 	var rep struct {
 		Run struct {
-			Agents []reportAgent `json:"agents"`
+			Agents  []reportAgent     `json:"agents"`
+			Modules map[string]string `json:"module_versions"`
+			Verdict struct {
+				Criteria []struct {
+					Observed *float64          `json:"observed"`
+					Where    map[string]string `json:"where"`
+				} `json:"criteria"`
+			} `json:"verdict"`
 		} `json:"run"`
 		Scenarios []struct {
 			Application string `json:"application"`
 			Scenario    string `json:"scenario"`
 			Attempted   uint64 `json:"sessions_attempted"`
 			Succeeded   uint64 `json:"sessions_succeeded"`
+			Failed      uint64 `json:"sessions_failed"`
+			Received    uint64 `json:"bytes_rx"`
 		} `json:"scenarios"`
 	}
 	if _, err := p.c.fetchJSON(ctx, request{method: http.MethodGet, path: "/runs/" + run.ID + "/report", query: url.Values{"format": {"json"}}}, &rep); err != nil {
@@ -375,6 +473,7 @@ func (p *preflight) judge(ctx context.Context, run Run) error {
 			server[s.Key] = s // in time order, so the last one stays
 		}
 	}
+	local := p.onOneComputer(rep.Run.Agents)
 	var seen []string
 	for _, entry := range p.test.Profile.Mix {
 		// The counts are per scenario, so two entries with one scenario
@@ -383,37 +482,100 @@ func (p *preflight) judge(ctx context.Context, run Run) error {
 			continue
 		}
 		seen = append(seen, entry.Scenario)
-		is := func(key string) bool {
-			_, name, _ := strings.Cut(key, "/")
-			return key == entry.Scenario || name == entry.Scenario
+		is := func(application, scenario string) bool {
+			return entry.Scenario == application+"/"+scenario || entry.Scenario == scenario
 		}
-		var n sessionCounts
+		n := entryCounts{reasons: map[string]uint64{}}
+		application := ""
 		for _, s := range rep.Scenarios {
-			if is(s.Application + "/" + s.Scenario) {
+			if is(s.Application, s.Scenario) {
+				application = s.Application
 				n.Started += s.Attempted
 				n.Succeeded += s.Succeeded
+				n.failed += s.Failed
+				n.received += s.Received
 			}
 		}
 		for key, s := range server {
-			if is(key) {
+			if app, name, ok := strings.Cut(key, "/"); ok && is(app, name) {
 				n.Arrived += uint64(s.Values["sessions.attempted"])
 				n.Finished += uint64(s.Values["sessions.succeeded"])
+				bytes, known := s.Values["bytes.rx"]
+				n.serverReceived += uint64(bytes)
+				n.noServerBytes = n.noServerBytes || !known
 			}
 		}
-		p.entry(entry.Scenario, entry.ClientPool, n, served, rep.Run.Agents)
+		for _, c := range rep.Run.Verdict.Criteria {
+			if c.Observed != nil && is(firstNonEmpty(c.Where["application"], application), c.Where["scenario"]) {
+				n.reasons[c.Where["reason"]] += uint64(*c.Observed)
+			}
+		}
+		p.entry(ctx, entry.Scenario, entry.ClientPool, n, served, local, application, rep.Run.Modules, rep.Run.Agents)
 	}
-	p.oneComputer(rep.Run.Agents)
+	if local != "" {
+		p.ans.OneComputer = fmt.Sprintf("Clients and servers are on one computer (agent %s): the traffic stays on one computer.", local)
+	}
 	return nil
 }
 
 // reportAgent is one entry of run.agents.
 type reportAgent struct {
-	Agent string `json:"agent"`
-	Role  string `json:"role"`
+	Agent   string `json:"agent"`
+	Role    string `json:"role"`
+	Backend string `json:"backend"`
 }
 
-// entry adds the finding of one entry of the mix.
-func (p *preflight) entry(name, clientPool string, n sessionCounts, served bool, agents []reportAgent) {
+// onOneComputer returns the agent of a run that no device is in the path of,
+// or "": one agent runs both sides, and either on the kernel backend, where
+// its own addresses never leave the computer, or with every port on one
+// interface. One agent with AF_XDP on two interfaces can have a device between
+// them.
+func (p *preflight) onOneComputer(agents []reportAgent) string {
+	if len(agents) != 1 || agents[0].Role != "both" {
+		return ""
+	}
+	var interfaces []string
+	for _, port := range p.test.Network.Ports {
+		_, name, ok := strings.Cut(port.Location, "/")
+		if !ok {
+			name = port.Location
+		}
+		interfaces = append(interfaces, name)
+	}
+	slices.Sort(interfaces)
+	if agents[0].Backend != "kernel" && len(slices.Compact(interfaces)) > 1 {
+		return ""
+	}
+	return agents[0].Agent
+}
+
+// tcpOnly reports whether every protocol of the module runs on TCP. A module
+// that cannot be read, or that has UDP too, says nothing about a scenario.
+func (p *preflight) tcpOnly(ctx context.Context, application string, versions map[string]string) bool {
+	version := versions[application]
+	if !idPattern.MatchString(application) || version == "" {
+		return false
+	}
+	var manifest struct {
+		Provides []struct {
+			Transport string `json:"transport"`
+		} `json:"provides"`
+	}
+	path := "/modules/" + application + "/" + url.PathEscape(version)
+	if _, err := p.c.fetchJSON(ctx, request{method: http.MethodGet, path: path}, &manifest); err != nil {
+		return false
+	}
+	for _, protocol := range manifest.Provides {
+		if protocol.Transport != "tcp" {
+			return false
+		}
+	}
+	return len(manifest.Provides) > 0
+}
+
+// entry adds the finding of one scenario of the mix. local names the agent of
+// a run on one computer.
+func (p *preflight) entry(ctx context.Context, name, clientPool string, n entryCounts, served bool, local, application string, versions map[string]string, agents []reportAgent) {
 	f := preflightFinding{Entry: name, ExitCode: preflightBlocked, Started: &n.Started, Succeeded: &n.Succeeded}
 	if served {
 		f.Arrived, f.Finished = &n.Arrived, &n.Finished
@@ -429,30 +591,55 @@ func (p *preflight) entry(name, clientPool string, n sessionCounts, served bool,
 	case n.Succeeded >= n.Started && kind != arrivalNothing:
 		f.Finding, f.ExitCode = "ok", preflightOK
 		f.Text = fmt.Sprintf("All %d sessions arrived and came back.", n.Started)
+	case kind != arrivalNothing && n.stillRunning(served):
+		f.Finding, f.ExitCode = "still_running", preflightOK
+		f.Text = fmt.Sprintf("Traffic passes in both directions. %d of %d sessions had not ended when preflight stopped: "+
+			"this scenario takes longer than preflight waits, so their end was not checked.", n.Started-n.Succeeded, n.Started)
+		if n.noServerBytes {
+			f.Text += "\nThe controller gives no byte count of the servers, so only the bytes of the clients were checked."
+		}
+	case local != "":
+		f.Finding, f.ExitCode, f.Agent = "local_failure", preflightSetup, local
+		failed := n.Started - min(n.Succeeded, n.Started)
+		if failed == 0 {
+			failed = n.Started
+		}
+		f.Reason = n.topReason()
+		f.Text = fmt.Sprintf("%d of %d sessions failed on this computer, without a device in the path. Most frequent reason: %s."+
+			"\nLook at the module and its port, and at the log of agent %s.", failed, n.Started, firstNonEmpty(f.Reason, "none reported"), local)
 	case kind == arrivalNothing:
 		f.Finding = kind
-		f.Text = fmt.Sprintf("Blocked. %s (0 of %d) If a rule of the device under test blocks this traffic, this is the wanted result.\n"+
-			"A connection also counts only when the first answer gets back, so check the way back too.", n.sentence(), n.Started)
+		f.Text = "Blocked. " + n.sentence() + " If a rule of the device under test blocks this traffic, this is the wanted result.\n" +
+			"A connection also counts only when the first answer gets back, so check the way back too."
 		p.wayBack(&f, clientPool, agents)
 	case kind == arrivalNoData:
 		f.Finding = kind
-		f.Text = fmt.Sprintf("Blocked. %s (%d of %d arrived)\n"+
-			"The device under test drops or changes the data, on the way there or back, or the servers' computer has no route back to the clients.", n.sentence(), n.Arrived, n.Started)
+		f.Text = "Blocked. " + n.sentence() + "\n"
+		// A complete TCP handshake proves the way back.
+		if p.tcpOnly(ctx, application, versions) {
+			f.Text += "The device under test drops or changes the data after the handshake, on the way there or back."
+			break
+		}
+		f.Text += "The device under test drops or changes the data, on the way there or back.\n" +
+			"For UDP, the servers' computer can also have no route back to the clients."
 		p.wayBack(&f, clientPool, agents)
 	case kind == arrivalNoAnswers:
 		f.Finding = kind
-		f.Text = fmt.Sprintf("Blocked. Requests arrive and answers do not come back. %s\n"+
-			"The device under test drops the answers, or the servers' computer has no route back to the clients.", n.sentence())
+		f.Text = "Blocked. Requests arrive and answers do not come back. " + n.sentence() + "\n" +
+			"The device under test drops the answers, or the servers' computer has no route back to the clients."
 		p.wayBack(&f, clientPool, agents)
 	case kind == arrivalPartly:
 		f.Finding = kind
-		f.Text = fmt.Sprintf("Blocked in part. %s Look at the rules and the limits of the device under test.", n.sentence())
+		f.Text = "Blocked in part. " + n.sentence() + " Look at the rules and the limits of the device under test."
 	case !served && n.Succeeded == 0:
 		f.Finding = "no_answers"
 		f.Text = fmt.Sprintf("Blocked. None of %d sessions got its answer from the servers. The device under test drops the traffic, or a server or a route is missing.", n.Started)
 	default:
 		f.Finding = "some_fail"
 		f.Text = fmt.Sprintf("Blocked in part. %d of %d sessions did not succeed. Look at the rules of the device under test, and at the scenario.", n.Started-n.Succeeded, n.Started)
+	}
+	if f.Reason == "" && f.ExitCode == preflightBlocked {
+		f.Reason = n.topReason()
 	}
 	p.ans.Findings = append(p.ans.Findings, f)
 }
@@ -506,14 +693,6 @@ func firstAddress(prefix, gateway string) string {
 		a = a.Next()
 	}
 	return a.String()
-}
-
-// oneComputer says that the traffic stays on one computer, when one agent runs
-// both sides.
-func (p *preflight) oneComputer(agents []reportAgent) {
-	if len(agents) == 1 && agents[0].Role == "both" {
-		p.ans.OneComputer = fmt.Sprintf("Clients and servers are on one computer (agent %s): the traffic stays on one computer.", agents[0].Agent)
-	}
 }
 
 func (p *preflight) setup(finding, text string) {
@@ -622,6 +801,15 @@ func (p *preflight) finish() error {
 		}
 		p.ans.Next += " --watch"
 		p.ans.Summary = "All is well. Start the full run"
+		var unseen []string
+		for _, f := range p.ans.Findings {
+			if f.Finding == "still_running" {
+				unseen = append(unseen, f.Entry)
+			}
+		}
+		if len(unseen) > 0 {
+			p.ans.Summary = "Nothing was blocked, but the end of the sessions of " + strings.Join(unseen, ", ") + " was not seen. Start the full run"
+		}
 	case preflightBlocked:
 		p.ans.Next = again
 		p.ans.Summary = "Blocked. If that is not wanted, change the device or the route, then check again"
