@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# The loop of an outside module author with the programs of this commit (CLI-06):
+# fps module new, check, test and install, and a run of the new module, with no
+# file edited. The jobs of cli-go.yml use the agent of the release v1.0.0, which
+# has no `module check` and no `module test`, so this one builds the agent.
+name: module-loop
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - cli/**
+      - controller/**
+      - engine/**
+      - modules/_template/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/module-loop.yml
+  pull_request:
+    paths:
+      - cli/**
+      - controller/**
+      - engine/**
+      - modules/_template/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/module-loop.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: module-loop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  loop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the agent
+        run: cargo build --release --locked -p fps-agent
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: controller/go.sum
+      - name: new, check, test, install, run
+        working-directory: cli
+        env:
+          GOWORK: "off"
+          FPS_REQUIRE_AGENT: "1"
+          FPS_REQUIRE_MODULE_TEST: "1"
+        run: |
+          FPS_E2E_AGENT="$GITHUB_WORKSPACE/target/release/fps-agent" \
+            go test -count=1 -v -timeout 10m -run '^TestModuleLoop$' ./e2e/
