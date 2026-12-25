@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -130,7 +131,7 @@ func (a *app) statusCmd(ctx context.Context, args []string) error {
 		}
 	}
 	if s == nil {
-		return &outcomeError{msg: "nothing runs, FixingPointSystem was not started yet; start it with: ./fps up"}
+		return &outcomeError{msg: "nothing runs, FixingPointSystem was not started yet" + startWith(s)}
 	}
 	st := localStatus{
 		Controller: s.Controller.alive(d), Agent: s.Agent.alive(d), Address: s.url() + "/",
@@ -182,12 +183,13 @@ func (a *app) statusCmd(ctx context.Context, args []string) error {
 			a.printf("version     %s\n", firstNonEmpty(st.ControllerVersion, "unknown"))
 		}
 		a.printf("logs        %s\n            %s\n", st.ControllerLog, st.AgentLog)
+		a.printChanged(s, d)
 	}
 	switch {
 	case apiErr != nil:
 		return apiErr
 	case !st.Controller && !st.Agent:
-		return &outcomeError{msg: "nothing runs; start it with: ./fps up"}
+		return &outcomeError{msg: "nothing runs" + startWith(s)}
 	case !st.Controller || !st.Agent || len(st.AgentsOnline) == 0:
 		who, log := "the agent", d.agentLog()
 		if !st.Controller {
@@ -196,6 +198,34 @@ func (a *app) statusCmd(ctx context.Context, args []string) error {
 		return &outcomeError{msg: fmt.Sprintf("a part is not working, repair it with: ./fps up\n%s", logHint(who, log))}
 	}
 	return nil
+}
+
+// printChanged says that a program that runs is no longer the file that it was
+// started from, as after a new download was unpacked over the old one.
+func (a *app) printChanged(s *localState, d localDirs) {
+	for _, p := range []localProc{s.Controller, s.Agent} {
+		if !p.alive(d) {
+			continue
+		}
+		running := fmt.Sprintf("/proc/%d/exe", p.PID)
+		path, err := os.Readlink(running)
+		if err != nil {
+			continue
+		}
+		path = strings.TrimSuffix(path, " (deleted)")
+		was, errWas := os.Stat(running)
+		is, errIs := os.Stat(path)
+		if errWas != nil || errIs != nil || os.SameFile(was, is) {
+			continue
+		}
+		// The same download unpacked again is a new file with the old content.
+		old, errOld := fileSum(running)
+		now, errNow := fileSum(path)
+		if errOld == nil && errNow == nil && old != now {
+			a.printf("\nThe download in %s changed, and the programs that run are still the old ones. To change over: ./fps down, then ./fps up\n", filepath.Dir(path))
+			return
+		}
+	}
 }
 
 func (a *app) tokenCmd(args []string) error {

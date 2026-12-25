@@ -273,6 +273,26 @@ func isLocalURL(raw string, s *localState) bool {
 		(u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") && u.Port() == strconv.Itoa(s.Port)
 }
 
+// startWith ends the message that nothing runs with the command that starts it.
+// A plain fps up uses the port of the last one, so with that port taken the
+// command names a free one.
+func startWith(s *localState) string {
+	port := defaultPort
+	if s != nil && s.Port != 0 {
+		port = s.Port
+	}
+	for p := port; p <= port+2; p++ {
+		if portBusy(p) {
+			free := 9443
+			for free < 65533 && (portBusy(free) || portBusy(free+1) || portBusy(free+2)) {
+				free += 1000
+			}
+			return fmt.Sprintf(", and port %d is in use; start it with: ./fps up --port %d", p, free)
+		}
+	}
+	return "; start it with: ./fps up"
+}
+
 // runningInstall returns the install of fps up when a part of it runs.
 func (a *app) runningInstall() (*localState, localDirs) {
 	s, d := a.localInstall()

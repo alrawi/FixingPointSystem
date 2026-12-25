@@ -308,7 +308,7 @@ Exit codes:
   6    controller unreachable, TLS failure, or timeout
   130  interrupted
 
-The token never appears on the command line or in any output.
+No command takes the token on the command line, and only 'fps token' prints it.
 Use 'fps <command> -h' for the flags of one command.
 `
 

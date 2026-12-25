@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,6 +216,9 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 			return nil
 		})
 	}
+	if *purge && len(u.left) == 0 {
+		defer a.printPersonal(ctx)
+	}
 	switch {
 	case len(u.left) > 0:
 		return fmt.Errorf("this is left over:\n  %s\nRepair the cause and run the command again", strings.Join(u.left, "\n  "))
@@ -226,8 +230,48 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		a.printf("FixingPointSystem is removed. The data is kept in %s and %s, with the users %s and %s that own it.\nDelete them with: sudo ./fps uninstall --purge (from the unpacked download)\n",
 			ctlData, agentData, ctlUser, agentUser)
 		a.printf("%s", kept)
+		if rec != nil && len(rec.Operators) > 0 {
+			again := ""
+			for _, op := range rec.Operators {
+				again += " --operator " + shellWord(op)
+			}
+			a.printf("%s can no longer use it. To set up again with them: sudo ./fps setup%s (from the unpacked download)\n",
+				strings.Join(rec.Operators, ", "), again)
+		}
 	}
 	return nil
+}
+
+// printPersonal names the data of the person who ran uninstall, which it never
+// deletes: that of a trial with fps up, and the list of uploads.
+func (a *app) printPersonal(ctx context.Context) {
+	uid := a.env.Geteuid()
+	if v, err := strconv.Atoi(a.env.Getenv("SUDO_UID")); err == nil && v > 0 {
+		uid = v
+	}
+	line, err := a.host().run(ctx, "getent", "passwd", strconv.Itoa(uid))
+	if err != nil {
+		return
+	}
+	f := strings.Split(strings.TrimSpace(string(line)), ":")
+	if len(f) < 7 || !filepath.IsAbs(f[5]) {
+		return
+	}
+	var there, words []string
+	for _, d := range []struct{ name, what string }{
+		{"fixingpoint", "a trial with ./fps up, with its token and keys"},
+		{"fps", "the list of uploaded tests"},
+	} {
+		p := filepath.Join(f[5], ".local", "state", d.name)
+		if exists(a.at(p)) {
+			there = append(there, "  "+p+"  ("+d.what+")\n")
+			words = append(words, shellWord(p))
+		}
+	}
+	if len(there) > 0 {
+		a.printf("\nNot deleted, because it belongs to %s:\n%sIf you do not need it, stop a trial with ./fps down, then: rm -r %s\n",
+			f[0], strings.Join(there, ""), strings.Join(words, " "))
+	}
 }
 
 // stop ends both services. Nothing is removed while they run. A unit file is
@@ -328,6 +372,7 @@ func (u *uninstaller) removeBlind(ctx context.Context, acc *accounts, purge bool
 
 func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool) (keptConfig bool) {
 	a := u.a
+	u.sayFiles(rec.Files)
 	for _, f := range rec.Files {
 		if f == configPath && !purge {
 			if now, err := readSmall(a.at(f)); err == nil && sumOf(now) != rec.ConfigSum {
@@ -336,7 +381,11 @@ func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool
 				continue
 			}
 		}
-		u.do("remove "+f, func() error { return a.removePath(f) })
+		if u.dry || fileGroup(f) == "" {
+			u.do("remove "+f, func() error { return a.removePath(f) })
+		} else if err := a.removePath(f); err != nil {
+			u.left = append(u.left, fmt.Sprintf("could not remove %s: %v", f, err))
+		}
 	}
 	u.leftovers()
 	for _, d := range deepestFirst(rec.Dirs) {
@@ -374,6 +423,35 @@ func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool
 		return err
 	})
 	return keptConfig
+}
+
+// fileGroup is the directory under which a real run counts a file, instead of
+// naming it: the version or the modules below /opt. It is "" for the few other
+// files.
+func fileGroup(f string) string {
+	rest, ok := strings.CutPrefix(f, optDir+"/")
+	top, _, below := strings.Cut(rest, "/")
+	if !ok || !below {
+		return ""
+	}
+	return optDir + "/" + top
+}
+
+// sayFiles says how many files a real run removes from each directory. A dry
+// run names each one.
+func (u *uninstaller) sayFiles(files []string) {
+	if u.dry {
+		return
+	}
+	count := map[string]int{}
+	for _, f := range files {
+		if g := fileGroup(f); g != "" {
+			count[g]++
+		}
+	}
+	for _, g := range slices.Sorted(maps.Keys(count)) {
+		u.a.printf("  remove %d files below %s\n", count[g], g)
+	}
 }
 
 // names lists what a directory that is kept still holds, so that the person
