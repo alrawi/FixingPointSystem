@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The first party scenarios that do not pass the open form as they are (QA-19).
+# Every scenario that is not listed runs with its defaults and must pass. The
+# compiler refuses none of them on two machines. Columns, separated by tabs:
+# scenario, params of the mix entry (- for none), pass or fail, reason.
+hls/vod_segments	segment_ms: 250	pass	A session lasts 72 s, longer than the 10 s that the controller waits after the load.
+hls/vod_ladder	segment_ms: 250	pass	A session lasts 72 s, longer than the 10 s that the controller waits after the load.
+hls/live_refresh	segment_ms: 250	pass	A session lasts 48 s, longer than the 10 s that the controller waits after the load.
+mqtt/keepalive	keepalive: 2, pings: 2	pass	A session lasts 180 s, longer than the 10 s that the controller waits after the load.
+ntp/kod_rate	poll_interval_ms: 1000	pass	A session lasts 64 s, longer than the 10 s that the controller waits after the load.
+ntp/symmetric_peer	poll_interval_ms: 1000	pass	A session lasts 64 s, longer than the 10 s that the controller waits after the load.
+ntp/poll_cycle	poll_interval_ms: 1000, poll_interval_long_ms: 2000	pass	A session lasts 192 s, longer than the 10 s that the controller waits after the load.
+strike/conn_churn	-	fail	Bug, also on one computer: the server side of no session finishes.
