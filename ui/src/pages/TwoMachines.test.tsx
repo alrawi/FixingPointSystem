@@ -19,29 +19,33 @@ afterEach(async () => {
 interface Extra {
   id: string;
   ports?: string[];
-  engine_api?: string;
+  backend?: "kernel" | "af_xdp";
 }
 
 /** Opens the page with the agent of the mock, which has client0 and server0, and more. */
 async function open(...extra: Extra[]) {
   const mock = await startMockServer(0, "127.0.0.1");
   running.push(mock);
-  for (const { id, ports = ["lo", "eth1"], engine_api } of extra) {
+  for (const { id, ports = ["lo", "eth1"], backend = "kernel" } of extra) {
     const agent = {
       id,
       state: "online" as const,
-      backend: "kernel" as const,
+      backend,
       ports: ports.map((name) => ({ name })),
-      ...(engine_api === undefined ? {} : { engine_api }),
     };
     mock.agents.push(agent);
   }
+  await renderNew(mock);
+  return { mock, user: userEvent.setup() };
+}
+
+/** Renders the new configuration page and waits for its editor. */
+async function renderNew(mock: RunningMockServer) {
   window.sessionStorage.setItem("fps.token", MOCK_TOKEN);
   window.history.replaceState(null, "", "/configs/new");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<App baseUrl={mock.baseUrl} queryClient={queryClient} runSettings={{ pollMs: 20 }} />);
   await screen.findByRole("textbox", { name: "YAML" });
-  return { mock, user: userEvent.setup() };
 }
 
 const yaml = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "YAML" }).value;
@@ -132,15 +136,26 @@ describe("the starter with two agents", () => {
     expect(yaml()).not.toContain("# mine");
   });
 
-  it("names the agent that is too old and does not offer the text", async () => {
-    const { user } = await open({ id: "old-one", engine_api: "0.2.8" });
-    const start = yaml();
+  it("offers an AF_XDP agent for a side and says what it runs on", async () => {
+    const { user } = await open({ id: "fast", backend: "af_xdp" });
     await user.click(await two());
-    expect(screen.getByText(/old-one reports engine_api 0\.2\.8/)).toBeDefined();
-    expect(yaml()).toBe(start);
-    expect(commands()).toEqual([]);
-    expect(screen.queryByRole("button", { name: /Replace my changes/ })).toBeNull();
+    expect(yaml()).toContain("location: fast/eth1");
+    expect(screen.getByText(/fast selected AF_XDP.*kernel backend.*refuses it/)).toBeDefined();
     await expectNoAxeViolations();
+    await user.click(screen.getByRole("radio", { name: "One machine" }));
+    expect(screen.queryByText(/selected AF_XDP/)).toBeNull();
+    expect(yaml()).toContain("location: agent-local/client0");
+  });
+
+  it("starts on two machines when no agent can take one", async () => {
+    const mock = await startMockServer(0, "127.0.0.1");
+    running.push(mock);
+    for (const agent of mock.agents) Object.assign(agent, { backend: "af_xdp" });
+    mock.agents.push({ id: "b", state: "online", backend: "af_xdp", ports: [{ name: "eth1" }] });
+    await renderNew(mock);
+    expect(yaml()).toContain("location: b/eth1");
+    expect((await two()) as HTMLInputElement).toHaveProperty("checked", true);
+    expect(screen.getByRole("radio", { name: "One machine" })).toHaveProperty("disabled", true);
   });
 
   it("says when a chosen agent goes offline", async () => {

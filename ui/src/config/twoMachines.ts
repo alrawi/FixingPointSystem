@@ -11,9 +11,6 @@ import type { Agent } from "../api/client";
 import { configText, connectedAgents, describeLoad, usesKernel } from "./starter";
 import type { StarterTarget } from "./starter";
 
-/** The first engine_api whose agents run one side of a test (CON-41). */
-export const SPLIT_ENGINE_API = "0.2.9";
-
 export const POOLS = { clients: "198.18.0.0/24", servers: "198.19.0.0/24" } as const;
 
 /** Stands for an address that only the person knows. `ip` rejects it if it is left in place. */
@@ -28,66 +25,32 @@ export type SplitChoice = Record<Side, StarterTarget>;
 export interface Candidate {
   id: string;
   ports: string[];
-  /** Absent when the controller does not say. */
-  engineApi?: string;
-}
-
-/** The three numbers of a version, without a pre-release or build suffix. */
-function versionNumbers(version: string): number[] | undefined {
-  // As in the compiler, the third part keeps the dots of a suffix such as `-rc.1`.
-  const [major, minor, ...rest] = version.split(".");
-  if (major === undefined || minor === undefined || rest.length === 0) return undefined;
-  const parts = [major, minor, rest.join(".")];
-  const numbers = parts.map((part) => /^(\d+)([-+].*)?$/.exec(part)?.[1]);
-  return numbers.every((number) => number !== undefined) ? numbers.map(Number) : undefined;
+  /**
+   * True when the agent selected AF_XDP. It runs one side of a test on the kernel backend, unless
+   * it was started with --backend af_xdp (CON-35).
+   */
+  afXdp?: true;
 }
 
 /**
- * True when the version is below the floor, part by part as numbers. It decides as the compiler of
- * the controller does: an empty version means unknown and passes, and one that does not parse
- * counts as too old.
+ * The connected agents that report a port, whichever of the kernel and AF_XDP backends they
+ * selected. Loopback counts only without another port.
  */
-export function isOlderThan(version: string | undefined, floor: string): boolean {
-  if (version === undefined || version === "") return false;
-  const have = versionNumbers(version);
-  const want = versionNumbers(floor) ?? [];
-  if (have === undefined) return true;
-  const differs = have.findIndex((number, i) => number !== want[i]);
-  return differs >= 0 && (have[differs] ?? 0) < (want[differs] ?? 0);
-}
-
-/**
- * The engine_api of an agent. The Agent of the REST API has no such property yet, so this is
- * undefined with a controller of today, and the controller alone refuses an old agent.
- */
-function engineApiOf(agent: Agent): string | undefined {
-  const value = (agent as { engine_api?: unknown }).engine_api;
-  return typeof value === "string" ? value : undefined;
-}
-
-export function isTooOld(candidate: Candidate): boolean {
-  return isOlderThan(candidate.engineApi, SPLIT_ENGINE_API);
-}
-
-/** The connected kernel agents that report a port. Loopback counts only without another port. */
 export function splitCandidates(agents: readonly Agent[]): Candidate[] {
   return connectedAgents(agents)
-    .filter(usesKernel)
+    .filter((agent) => usesKernel(agent) || agent.backend === "af_xdp")
     .flatMap((agent) => {
       const names = (agent.ports ?? []).map((port) => port.name);
       const others = names.filter((name) => name !== "lo");
       const ports = others.length > 0 ? others : names;
-      const engineApi = engineApiOf(agent);
       if (ports.length === 0) return [];
-      return [{ id: agent.id, ports, ...(engineApi === undefined ? {} : { engineApi }) }];
+      return [{ id: agent.id, ports, ...(usesKernel(agent) ? {} : { afXdp: true as const }) }];
     });
 }
 
-/** The first two agents and their first ports, the ones that are new enough before the others. */
+/** The first two agents and their first ports. */
 export function presetChoice(candidates: readonly Candidate[]): SplitChoice | undefined {
-  const [clients, servers] = candidates.toSorted(
-    (a, b) => Number(isTooOld(a)) - Number(isTooOld(b)),
-  );
+  const [clients, servers] = candidates;
   if (clients === undefined || servers === undefined) return undefined;
   return {
     clients: { agent: clients.id, port: clients.ports[0] ?? "" },

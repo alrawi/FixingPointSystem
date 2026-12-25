@@ -2,7 +2,13 @@
 
 import { expect, test } from "@playwright/test";
 import { AGENT_SPARE } from "./constants";
-import { expectAccessible, openFromNavigation, signIn, waitForAgentOnline } from "./helpers";
+import {
+  expectAccessible,
+  openFromNavigation,
+  signIn,
+  startFakeAgent,
+  waitForAgentOnline,
+} from "./helpers";
 
 // UI-10: the starter text is made from the agents and modules of the real controller, so it is
 // saved and run with no edit. The fake agents report the port `lo`. The example http1 module has
@@ -61,4 +67,27 @@ test("The test on two machines passes the check of the controller with no edit",
 
   await page.getByRole("button", { name: "Validate on controller" }).click();
   await expect(page.getByText(/^The controller accepts the configuration cfg_/)).toBeVisible();
+});
+
+// The REST answer has no engine_api, so the check of the controller is what names an old agent.
+test("The check of the controller names an agent that is too old for two machines", async ({
+  page,
+}) => {
+  await waitForAgentOnline();
+  const stopAgent = await startFakeAgent("older", "0.2.8");
+  try {
+    await signIn(page);
+    await openFromNavigation(page, "Configurations");
+    await page.getByRole("link", { name: "New configuration" }).click();
+    await page.getByRole("radio", { name: "Two machines" }).check();
+    await page.getByRole("combobox", { name: "Agent for the servers" }).selectOption("older");
+    await page.getByRole("button", { name: "Validate on controller" }).click();
+    await expect(page.getByText("The controller found problems")).toBeVisible();
+    await expect(
+      page.getByText(/agent older reports engine_api 0\.2\.8 .* upgrade the agent/).first(),
+    ).toBeVisible();
+    await expectAccessible(page);
+  } finally {
+    stopAgent();
+  }
 });

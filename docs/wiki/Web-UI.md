@@ -119,18 +119,17 @@ The page cannot see the module directory of an agent. An agent that lacks the mo
 
 ### One machine or two
 
-With two agents that can take a side, the new configuration page shows the choice One machine or Two machines above the YAML view (`ui/src/pages/StarterChoice.tsx`, UI-11). With one agent nothing changes. An agent can take a side when it is not offline, uses the kernel backend, and reports a port.
+With two agents that can take a side, the new configuration page shows the choice One machine or Two machines above the YAML view (`ui/src/pages/StarterChoice.tsx`, UI-11). With one agent nothing changes. An agent can take a side when it is not offline, selected the kernel or the AF_XDP backend, and reports a port. One machine still needs a kernel agent. When there is none and two agents can take a side, the page starts on two machines and says why one machine is off.
 
 | Part | Rule |
 |---|---|
 | Preset | One machine. Two machines starts with the first two agents, in the order of the starter, and the first port of each. A port `lo` is offered only when the agent reports no other |
 | Text | The two locations, the benchmarking pools `198.18.0.0/24` (clients) and `198.19.0.0/24` (servers) of RFC 2544, and the same scenario and load as on one machine |
 | Edited text | A choice replaces only a text that the page wrote. After an edit, a button asks for the replacement |
-| Old agent | An agent below `engine_api` 0.2.9 is named, and its text is not offered. The parts compare as numbers, as in the compiler |
+| AF_XDP agent | When a chosen agent selected AF_XDP, one sentence says that the test runs on the kernel backend there, and that an agent started with `--backend af_xdp` refuses it |
+| Old agent | The page does not judge the version, because the REST `Agent` has none. The check of the controller (Validate on controller) names an agent below `engine_api` 0.2.9 and says what to do |
 
-Below the choice the page lists what each machine needs, as root: the local route of the pool of its side (`ip route add local PREFIX dev lo`), and the route to the other pool, either `via REPLACE_WITH_GATEWAY` through a firewall or router, or directly on the port when both machines share a network. A device between them needs a route to each pool through the machine of that side. The clocks must agree within 10 ms. A device that blocks the traffic gives a failed verdict.
-
-The `Agent` of the REST API has no `engine_api` property yet. The page reads one when the controller sends it, so with a controller of today it cannot name an old agent, and the controller refuses the run instead.
+Below the choice the page lists what each machine needs, as root: the local route of the pool of its side (`ip route add local PREFIX dev lo`), and the route to the other pool, either `via REPLACE_WITH_GATEWAY` through a firewall or router, or directly on the port when both machines share a network. A device between them needs a route to each pool through the machine of that side. The clocks must agree within 10 ms, unless the controller sets another limit. A device that blocks the traffic gives a failed verdict.
 
 ### Round trip definition
 

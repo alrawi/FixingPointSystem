@@ -5,7 +5,6 @@ import { parse } from "yaml";
 import type { Agent } from "../api/client";
 import { checkConfig } from "./schema";
 import {
-  isOlderThan,
   presetChoice,
   routeCommands,
   splitCandidates,
@@ -29,7 +28,7 @@ const choice: SplitChoice = {
 };
 
 describe("the agents for two machines", () => {
-  it("lists the connected kernel agents with a port, an online one first", () => {
+  it("lists the connected agents with a port, AF_XDP ones too, an online one first", () => {
     const found = splitCandidates([
       agent("e", []),
       agent("d", ["eth1"], { state: "offline" }),
@@ -37,7 +36,8 @@ describe("the agents for two machines", () => {
       agent("b", ["eth1"], { state: "busy" }),
       agent("z"),
     ]);
-    expect(found.map((candidate) => candidate.id)).toEqual(["z", "b"]);
+    expect(found.map((candidate) => candidate.id)).toEqual(["c", "z", "b"]);
+    expect(found.map((candidate) => candidate.afXdp ?? false)).toEqual([true, false, false]);
   });
 
   it("offers lo only when the agent has nothing else", () => {
@@ -53,35 +53,6 @@ describe("the agents for two machines", () => {
       servers: { agent: "b", port: "ens3" },
     });
     expect(presetChoice(candidates.slice(0, 1))).toBeUndefined();
-  });
-
-  it("presets agents that are new enough before one that is too old", () => {
-    const candidates = splitCandidates([
-      agent("a", ["eth1"], { engine_api: "0.2.8" }),
-      agent("b", ["eth1"], { engine_api: "0.2.9" }),
-      agent("c", ["eth1"]),
-    ]);
-    expect(presetChoice(candidates)?.clients.agent).toBe("b");
-    expect(presetChoice(candidates)?.servers.agent).toBe("c");
-  });
-});
-
-describe("the engine_api of an agent", () => {
-  it.each([
-    ["0.2.8", true],
-    ["0.1.99", true],
-    ["0.2.9", false],
-    ["0.2.10", false],
-    ["0.10.0", false],
-    ["1.0.0", false],
-    ["0.2.9-rc.1", false],
-    ["0.2.8+build", true],
-    ["0.3", true],
-    ["new", true],
-    ["", false],
-    [undefined, false],
-  ])("%s is below 0.2.9: %s, as the compiler of the controller decides", (version, older) => {
-    expect(isOlderThan(version, "0.2.9")).toBe(older);
   });
 });
 

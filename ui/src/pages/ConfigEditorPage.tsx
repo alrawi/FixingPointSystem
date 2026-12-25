@@ -29,6 +29,7 @@ import {
   TimelineSection,
 } from "../config/sections";
 import { BLANK_TEXT } from "../config/starter";
+import type { SplitChoice } from "../config/twoMachines";
 import { configsKey, useConfig } from "./configsQuery";
 import { StarterChoice } from "./StarterChoice";
 import { useModules, useSignOutWhenUnauthorized } from "./modulesQuery";
@@ -87,10 +88,12 @@ interface ConfigEditorProps {
   stored?: { id: string; name: string };
   /** The starter scenario of a new configuration, which the choice of machines needs. */
   scenario?: string | undefined;
+  /** The two machines of a starter text that one machine cannot run. */
+  twoOnly?: SplitChoice | undefined;
 }
 
 /** The editor for one configuration, new or loaded. */
-export function ConfigEditor({ initialText, stored, scenario }: ConfigEditorProps) {
+export function ConfigEditor({ initialText, stored, scenario, twoOnly }: ConfigEditorProps) {
   const client = useApiClient();
   const { signOut } = useSession();
   const queryClient = useQueryClient();
@@ -244,7 +247,8 @@ export function ConfigEditor({ initialText, stored, scenario }: ConfigEditorProp
 
       {scenario !== undefined && (
         <StarterChoice
-          oneMachine={initialText}
+          initial={initialText}
+          only={twoOnly}
           scenario={scenario}
           text={draft.text}
           setText={setText}
@@ -328,7 +332,10 @@ function RunLink({ id, text }: { id: string; text: string }) {
  */
 export function NewConfigPage() {
   const [start, setStart] = useState<StarterStart | null>(null);
-  if (start !== null) return <ConfigEditor initialText={start.text} scenario={start.scenario} />;
+  if (start !== null) {
+    const { text, scenario, twoOnly } = start;
+    return <ConfigEditor initialText={text} scenario={scenario} twoOnly={twoOnly} />;
+  }
   return <Starter onReady={setStart} />;
 }
 
@@ -337,6 +344,7 @@ interface StarterStart {
   text: string;
   /** Set when the text is the starter test, and absent for a test written by hand. */
   scenario?: string | undefined;
+  twoOnly?: SplitChoice | undefined;
 }
 
 /** Waits for the starter text, or says what the system lacks to make one. */
@@ -345,10 +353,10 @@ function Starter({ onReady }: { onReady: (start: StarterStart) => void }) {
   const unauthorized = useSignOutWhenUnauthorized(starter.error);
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const ready = starter.text;
-  const { scenario } = starter;
+  const { scenario, twoOnly } = starter;
   useEffect(() => {
-    if (ready !== undefined) onReady({ text: ready, scenario });
-  }, [ready, scenario, onReady]);
+    if (ready !== undefined) onReady({ text: ready, scenario, twoOnly });
+  }, [ready, scenario, twoOnly, onReady]);
   const blocked = starter.missing.length > 0 || starter.error !== null;
   return (
     <>

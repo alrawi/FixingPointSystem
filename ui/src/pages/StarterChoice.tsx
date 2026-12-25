@@ -10,11 +10,9 @@ import { fetchAgents } from "../api/client";
 import { useApiClient } from "../auth/session";
 import {
   GATEWAY_PLACEHOLDER,
-  isTooOld,
   POOLS,
   presetChoice,
   routeCommands,
-  SPLIT_ENGINE_API,
   splitCandidates,
   twoMachineText,
   type Candidate,
@@ -60,7 +58,6 @@ function MachineFields({ side, choice, candidates, onChange }: MachineFieldsProp
           {candidates.map((candidate) => (
             <option key={candidate.id} value={candidate.id}>
               {candidate.id}
-              {isTooOld(candidate) ? " (too old)" : ""}
             </option>
           ))}
         </select>
@@ -118,7 +115,8 @@ function Needs({ choice }: { choice: SplitChoice }) {
       <p>
         A device between the machines needs its own routes: to {POOLS.clients} through the machine
         of the clients, and to {POOLS.servers} through the machine of the servers. The clocks of the
-        two machines must agree within 10 ms, so keep both synchronized, for example with NTP.
+        two machines must agree within 10 ms, unless the controller sets another limit, so keep both
+        synchronized, for example with NTP.
       </p>
       <p>
         A firewall between the machines that blocks the traffic gives a failed verdict, which can be
@@ -129,8 +127,12 @@ function Needs({ choice }: { choice: SplitChoice }) {
 }
 
 interface StarterChoiceProps {
-  /** The starter text on one machine. */
-  oneMachine: string;
+  /**
+   * The starter text on one machine, or on two when `only` is set, which the editor starts with.
+   */
+  initial: string;
+  /** Set when no agent can take a test on one machine: the two machines of the starter text. */
+  only?: SplitChoice | undefined;
   scenario: string;
   /** The text that the editor shows. */
   text: string;
@@ -141,7 +143,7 @@ interface StarterChoiceProps {
  * The choice writes its text into the editor. A text that the person edited stays until they ask
  * for the replacement.
  */
-export function StarterChoice({ oneMachine, scenario, text, setText }: StarterChoiceProps) {
+export function StarterChoice({ initial, only, scenario, text, setText }: StarterChoiceProps) {
   const client = useApiClient();
   const { pollMs } = useRunSettings();
   const agents = useQuery({
@@ -149,43 +151,41 @@ export function StarterChoice({ oneMachine, scenario, text, setText }: StarterCh
     queryFn: ({ signal }) => fetchAgents(client, signal),
     refetchInterval: pollMs * 5,
   });
-  const [two, setTwo] = useState(false);
-  const [choice, setChoice] = useState<SplitChoice>();
+  const [two, setTwo] = useState(only !== undefined);
+  const [choice, setChoice] = useState(only);
   // The last text that this choice wrote, to tell it from one that the person edited.
-  const [written, setWritten] = useState(oneMachine);
+  const [written, setWritten] = useState(initial);
   const candidates = splitCandidates(agents.data ?? []);
 
   if (!two && candidates.length < 2) return null;
 
-  const chosen = SIDES.map((side) => ({
-    agent: choice?.[side].agent ?? "",
-    candidate: candidates.find((candidate) => candidate.id === choice?.[side].agent),
-  }));
-  const gone = two ? chosen.filter((side) => side.candidate === undefined) : [];
-  const old = two
-    ? chosen.flatMap(({ candidate }) =>
-        candidate !== undefined && isTooOld(candidate) ? [candidate] : [],
+  const gone = two
+    ? SIDES.flatMap((side) => {
+        const agent = choice?.[side].agent ?? "";
+        return candidates.some((candidate) => candidate.id === agent) ? [] : [agent];
+      })
+    : [];
+  const afXdp = two
+    ? candidates.filter(
+        (candidate) =>
+          candidate.afXdp === true && SIDES.some((side) => choice?.[side].agent === candidate.id),
       )
     : [];
-  const offered = two && choice !== undefined && gone.length === 0 && old.length === 0;
-  const target = !two ? oneMachine : offered ? twoMachineText(choice, scenario) : undefined;
+  const offered = two && choice !== undefined && gone.length === 0;
+  const target = !two ? initial : offered ? twoMachineText(choice, scenario) : undefined;
 
   /** Writes the text of the new choice, unless the person edited the one that is there. */
   function choose(nextTwo: boolean, next: SplitChoice | undefined) {
     setTwo(nextTwo);
     setChoice(next);
+    if (text !== written) return;
     const usable =
       next !== undefined &&
-      SIDES.every((side) =>
-        candidates.some((candidate) => candidate.id === next[side].agent && !isTooOld(candidate)),
-      );
-    const nextText = !nextTwo ? oneMachine : usable ? twoMachineText(next, scenario) : undefined;
-    // A choice that offers nothing leaves the test on one machine behind.
-    const replacement = nextText ?? oneMachine;
-    if (text === written) {
-      setText(replacement);
-      setWritten(replacement);
-    }
+      SIDES.every((side) => candidates.some((candidate) => candidate.id === next[side].agent));
+    // A choice that offers nothing leaves the starter text behind.
+    const replacement = !nextTwo || !usable ? initial : twoMachineText(next, scenario);
+    setText(replacement);
+    setWritten(replacement);
   }
 
   const edited = target !== undefined && text !== target && text !== written;
@@ -200,6 +200,7 @@ export function StarterChoice({ oneMachine, scenario, text, setText }: StarterCh
             type="radio"
             name="machines"
             checked={!two}
+            disabled={only !== undefined}
             onChange={() => {
               choose(false, choice);
             }}
@@ -218,6 +219,12 @@ export function StarterChoice({ oneMachine, scenario, text, setText }: StarterCh
           Two machines
         </label>
       </fieldset>
+      {only !== undefined && (
+        <p className="hint">
+          One machine needs an agent with the kernel backend. Start an agent with --backend kernel
+          to get that choice.
+        </p>
+      )}
       {two && choice !== undefined && (
         <>
           {SIDES.map((side) => (
@@ -234,13 +241,13 @@ export function StarterChoice({ oneMachine, scenario, text, setText }: StarterCh
         </>
       )}
       <div role="status">
-        {gone.map(({ agent }) => (
+        {gone.map((agent) => (
           <p key={agent}>The agent {agent} is not online. Start it again, or choose another one.</p>
         ))}
-        {old.map((candidate) => (
-          <p key={candidate.id} className="notice">
-            The agent {candidate.id} reports engine_api {candidate.engineApi}, and a test on two
-            machines needs {SPLIT_ENGINE_API} or later. Upgrade this agent, or choose another one.
+        {afXdp.map((candidate) => (
+          <p key={candidate.id}>
+            The agent {candidate.id} selected AF_XDP: this test runs on the kernel backend there,
+            and an agent that was started with --backend af_xdp refuses it.
           </p>
         ))}
         {offered && !edited && (

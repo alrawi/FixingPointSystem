@@ -2,9 +2,17 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AGENT_LOCAL, CONTROLLER_URL_VAR, RUN_TOKEN } from "./constants";
+import {
+  ADMIN_TOKEN,
+  AGENT_LOCAL,
+  CONTROLLER_URL_VAR,
+  FAKEAGENT_BIN_VAR,
+  GRPC_ADDR_VAR,
+  RUN_TOKEN,
+} from "./constants";
 
 const smokePath = resolve(
   import.meta.dirname,
@@ -61,6 +69,28 @@ export async function rest<T>(
     );
   }
   return (text === "" ? undefined : JSON.parse(text)) as T;
+}
+
+/**
+ * Enrolls and starts one more fake agent with the given engine_api and the port `lo`, and returns
+ * the function that ends it. It stays in the inventory as offline.
+ */
+export async function startFakeAgent(id: string, engineApi: string): Promise<() => void> {
+  const enrolled = await fetch(`${controllerUrl()}/v1/agents`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+  if (enrolled.status !== 201) throw new Error(`enroll ${id}: ${String(enrolled.status)}`);
+  const child = spawn(
+    process.env[FAKEAGENT_BIN_VAR] ?? "",
+    ["-controller", process.env[GRPC_ADDR_VAR] ?? "", "-agents", id, "-engine-api", engineApi],
+    { stdio: "ignore" },
+  );
+  await waitForAgentOnline(id);
+  return () => {
+    child.kill("SIGTERM");
+  };
 }
 
 interface AgentState {
