@@ -1,12 +1,12 @@
 # Contracts v0.2
 
-The heading names the engine API generation, which is the minor part of `engine_api` that modules declare (`>=0.2, <0.3`) and of `EngineAPIVersion` of the controller (`controller/internal/api/capabilities.go`, and `TestCapabilitiesVersions` compares the two). It is not the version of any single contract. Each contract carries its own version, and the table below names it: the REST API 0.14.0, the agent protocol 0.2.9, the module manifest v0.5, the scenario contract v0.6, the test configuration v0.4, the extension interface 0.1.0, and the metric catalog 0.8.0.
+The heading names the engine API generation, which is the minor part of `engine_api` that modules declare (`>=0.2, <0.3`) and of `EngineAPIVersion` of the controller (`controller/internal/api/capabilities.go`, and `TestCapabilitiesVersions` compares the two). It is not the version of any single contract. Each contract carries its own version, and the table below names it: the REST API 0.15.0, the agent protocol 0.2.9, the module manifest v0.5, the scenario contract v0.6, the test configuration v0.4, the extension interface 0.1.0, and the metric catalog 0.8.0.
 
 These files define the interfaces between FixingPointSystem workstreams. Implementation work must conform to them, and changes follow the process in `CONTRIBUTING.md`.
 
 | File | Defines |
 |---|---|
-| `openapi/fps-api-v1.yaml` | Controller REST API (OpenAPI 3.1, version 0.14.0) |
+| `openapi/fps-api-v1.yaml` | Controller REST API (OpenAPI 3.1, version 0.15.0) |
 | `schemas/module-manifest.schema.json` | Module manifest (v0.5), including the template function catalog |
 | `schemas/scenario.schema.json` | Scenarios and flow program actions (scenario contract v0.6) |
 | `schemas/test-config.schema.json` | Test configuration (v0.4) |
@@ -90,7 +90,7 @@ The levels follow the counter table of the specification. Its application and sc
 
 A metric reference names a counter or a gauge directly. A reference to a histogram appends one statistic, which is `p50`, `p90`, `p99`, `p999`, `min`, `max`, `mean`, or `count`, as in `sessions.response_time.p99`. A criterion carries no labels and applies to the whole run, so the controller aggregates the metric over every label before it compares the value.
 
-The OpenAPI document names the metric behind a response field with the `x-fps-metric` keyword. Every property of `RunSummary` carries one. Prometheus exposition maps a catalog name to `fps_` followed by the name with dots replaced by underscores, and adds `_total` to counters.
+The OpenAPI document names the metric behind a response field with the `x-fps-metric` keyword. Every property of `RunSummary` carries one, and its description names the side when it is not the client side (`server_sessions_arrived` and `server_sessions_finished`). Prometheus exposition maps a catalog name to `fps_` followed by the name with dots replaced by underscores, and adds `_total` to counters.
 
 The label `application` takes the value `all` for a series that totals every application of the run, and the label `property` takes the value `both` for the payload sizes of the two directions pooled (metric catalog 0.3.0). The realism metrics `realism.ks_statistic` and `realism.ks_p_value` use them for comparisons that no single module owns. Metric catalog 0.5.0 (CON-23) gives every check kind of the realism report a series: `realism.check_failures` (label `check`) for all of them, and `realism.parser_errors`, `realism.decrypted_ratio`, `realism.ja4_match_ratio`, `realism.duplicate_ratio`, `realism.structure_failures`, and `realism.transport_deviations` for the kinds that judge such a thing. The change entry `changes/CON-23.md` gives the target and the outcome of each, and `examples/realism/check-metrics.yaml` holds a passing and a failing case for every kind. No module may be named `all`, and the validator rejects the name. An `all` series sits next to the per application series, so a criterion on such a gauge selects it with `where: {application: all}`, and a reader that sums an `application` label must leave the `all` series out.
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CON-42: REST 0.15.0 gives the role of each agent of a run, and the number of sessions that arrived at the servers and that finished there.
 - CON-41: Protocol 0.2.9 gives a server slice of `count` 0 a meaning, a pool that other agents serve, and the plan checker accepts a plan with servers only and no rate. No field changes.
 
 ## Contracts of v1 (2026-12-24)

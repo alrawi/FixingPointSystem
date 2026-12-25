@@ -513,6 +513,11 @@ export interface components {
              * @enum {string}
              */
             selected_backend?: "kernel" | "af_xdp" | "dpdk";
+            /**
+             * @description Which sides of the sessions the plan of the agent runs: `clients` when it only starts sessions, `servers` when it only accepts them, and `both` otherwise. The controller takes it from the plan. A controller older than 0.15.0 does not send it.
+             * @enum {string}
+             */
+            role?: "clients" | "servers" | "both";
             /** @description One entry for each port of the plan, in plan order. */
             ports?: {
                 /** @description Port name of the test configuration. */
@@ -611,6 +616,10 @@ export interface components {
             throughput_bps?: number;
             sessions_per_second?: number;
             concurrent_sessions?: number;
+            /** @description Sessions that reached the servers, which is `sessions.attempted` with `side: server`. A server counts a session when it accepts the TCP connection of the entry flow, before any TLS handshake, or when it receives the first UDP datagram. Compare it with `sessions_attempted`, which counts the client side. A connection from another program counts too. 0 when an agent of the run serves and nothing arrived. Absent when no agent of the run runs servers, and from a controller older than 0.15.0. */
+            server_sessions_arrived?: number;
+            /** @description Sessions in which the server side finished every action, which is `sessions.succeeded` with `side: server`. A device that lets the handshake pass and drops the data gives arrived sessions and none that finished. Present and absent as `server_sessions_arrived`. */
+            server_sessions_finished?: number;
         };
         /** @enum {string} */
         MetricView: "application" | "scenario" | "port" | "tcp" | "tls" | "realism";
