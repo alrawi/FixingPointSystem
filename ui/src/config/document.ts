@@ -213,31 +213,3 @@ export function canonicalYaml(value: unknown, schema: object): string {
   const ordered = orderLike(value, schema, schema);
   return stringify(ordered, SERIALIZE_OPTIONS);
 }
-
-/** The text of a new configuration. It passes the schema, so the forms start without errors. */
-export const NEW_CONFIG_TEXT = `# A new test configuration. Edit the forms or this text; both stay in step.
-apiVersion: fixingpoint.dev/v1alpha1
-kind: Test
-metadata:
-  name: new_test
-  description: Describe what the test shows.
-topology: app_sim
-network:
-  ports:
-    - { name: client0, location: local/lo }
-    - { name: server0, location: local/lo }
-  host_pools:
-    - { name: clients, port: client0, role: client, ipv4: 16.0.0.0/24, count: 254 }
-    - { name: servers, port: server0, role: server, ipv4: 48.0.0.0/24, count: 1 }
-profile:
-  basis: sessions
-  mix:
-    - { scenario: http1/web_get, weight: 1 }
-load:
-  objective: { type: sessions_per_second, value: 100 }
-  phases:
-    - { name: steady, duration_s: 30, shape: hold }
-timeline: { seed: 1 }
-criteria:
-  - { metric: sessions.failed_ratio, op: "<", value: 0.01 }
-`;

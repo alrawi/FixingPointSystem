@@ -6,7 +6,7 @@
 // config/document.ts for what a round trip preserves.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "react-aria-components";
 import { Link, useParams } from "react-router";
 import {
@@ -17,7 +17,7 @@ import {
   type ValidationReport,
 } from "../api/client";
 import { useApiClient, useSession } from "../auth/session";
-import { canonicalYaml, NEW_CONFIG_TEXT, type ConfigIssue } from "../config/document";
+import { analyze, canonicalYaml, readPath, type ConfigIssue } from "../config/document";
 import { ConfigModelProvider, useConfigDraft } from "../config/model";
 import { TEST_CONFIG_SCHEMA } from "../config/schema";
 import {
@@ -28,8 +28,11 @@ import {
   ProfileSection,
   TimelineSection,
 } from "../config/sections";
+import { BLANK_TEXT } from "../config/starter";
 import { configsKey, useConfig } from "./configsQuery";
 import { useModules, useSignOutWhenUnauthorized } from "./modulesQuery";
+import { useAgents } from "./runsQuery";
+import { useStarter } from "./starterQuery";
 import { useHeadingFocus } from "./useHeadingFocus";
 
 function controllerIssue(finding: Finding): ConfigIssue {
@@ -223,6 +226,7 @@ export function ConfigEditor({ initialText, stored }: ConfigEditorProps) {
               <>
                 {" "}
                 <Link to={`/configs/${encodeURIComponent(copy.id)}`}>Open the stored copy</Link>
+                <RunLink id={copy.id} text={copy.text} />
               </>
             )}
           </p>
@@ -274,9 +278,105 @@ export function ConfigEditor({ initialText, stored }: ConfigEditorProps) {
   );
 }
 
-/** The route `/configs/new`. */
+/** The agents that the port locations of the text pin a port to. */
+function pinnedAgents(text: string): string[] {
+  const ports = readPath(analyze(text).value, ["network", "ports"]);
+  const agents = (Array.isArray(ports) ? ports : []).flatMap((port: unknown) => {
+    const location = readPath(port, ["location"]);
+    const [agent, iface] = typeof location === "string" ? location.split("/") : [];
+    return agent !== undefined && agent !== "*" && iface !== undefined ? [agent] : [];
+  });
+  return [...new Set(agents)];
+}
+
+/**
+ * A link to the run form with the stored copy and its agents chosen. It shows only while an
+ * agent can take the run.
+ */
+function RunLink({ id, text }: { id: string; text: string }) {
+  const agents = useAgents();
+  const usable = (agents.data ?? [])
+    .filter((agent) => agent.state === "online" || agent.state === "reserved")
+    .map((agent) => agent.id);
+  const pinned = pinnedAgents(text);
+  if (usable.length === 0 || !pinned.every((agent) => usable.includes(agent))) return null;
+  const query = new URLSearchParams([["config", id], ...pinned.map((agent) => ["agent", agent])]);
+  return (
+    <>
+      {" "}
+      <Link to={`/runs?${query.toString()}`}>Run this configuration</Link>
+    </>
+  );
+}
+
+/**
+ * The route `/configs/new`. The starter text is made once, from what the controller has when the
+ * page opens. Later changes of the agents or modules never touch the editor, so nothing that the
+ * user typed is lost.
+ */
 export function NewConfigPage() {
-  return <ConfigEditor initialText={NEW_CONFIG_TEXT} />;
+  const [text, setText] = useState<string | null>(null);
+  if (text !== null) return <ConfigEditor initialText={text} />;
+  return <Starter onReady={setText} />;
+}
+
+/** Waits for the starter text, or says what the system lacks to make one. */
+function Starter({ onReady }: { onReady: (text: string) => void }) {
+  const starter = useStarter();
+  const unauthorized = useSignOutWhenUnauthorized(starter.error);
+  const heading = useHeadingFocus<HTMLHeadingElement>();
+  const ready = starter.text;
+  useEffect(() => {
+    if (ready !== undefined) onReady(ready);
+  }, [ready, onReady]);
+  const blocked = starter.missing.length > 0 || starter.error !== null;
+  return (
+    <>
+      <h1 ref={heading} tabIndex={-1}>
+        New configuration
+      </h1>
+      <p>
+        <Link to="/configs">Back to the configurations</Link>
+      </p>
+      {ready === undefined && !blocked && (
+        <p role="status" aria-live="polite">
+          Looking for agents and modules
+        </p>
+      )}
+      {starter.error !== null && !unauthorized && (
+        <p role="alert" className="notice">
+          The agents and modules could not be loaded. {starter.error.message}
+        </p>
+      )}
+      {starter.missing.length > 0 && (
+        <section aria-labelledby="missing-heading" className="notice">
+          <h2 id="missing-heading">No test can run yet</h2>
+          <ul>
+            {starter.missing.map((missing) => (
+              <li key={missing.what}>
+                {missing.what} {missing.todo}{" "}
+                <Link to={missing.page}>
+                  {missing.page === "/agents" ? "See the agents" : "See the modules"}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p>This page fills in a test by itself when that is done.</p>
+        </section>
+      )}
+      {blocked && !unauthorized && (
+        <p>
+          <Button
+            onPress={() => {
+              onReady(BLANK_TEXT);
+            }}
+          >
+            Write a test by hand
+          </Button>
+        </p>
+      )}
+    </>
+  );
 }
 
 /** The route `/configs/:id`, which loads a stored configuration. */

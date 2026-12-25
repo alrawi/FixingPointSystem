@@ -8,6 +8,7 @@
 
 import type { ReactNode } from "react";
 import { CheckboxField, Field, ItemList, SelectField, YamlOnly } from "./fields";
+import { readPath } from "./document";
 import { useConfigModel } from "./model";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -39,6 +40,22 @@ export function GeneralSection() {
   );
 }
 
+/**
+ * The range of an added pool. When every pool is a loopback range, as in the starter test, the
+ * next free one, because the kernel backend cannot bind another address without set up.
+ */
+export function newPoolRange(pools: unknown): string {
+  const ranges = (Array.isArray(pools) ? pools : []).map((pool: unknown) => {
+    const range = readPath(pool, ["ipv4"]);
+    return typeof range === "string" ? range : "";
+  });
+  if (ranges.length === 0 || !ranges.every((range) => range.startsWith("127."))) {
+    return "10.0.0.0/24";
+  }
+  const second = Math.max(...ranges.map((range) => Number(range.split(".")[1])));
+  return `127.${String(second + 1)}.0.0/24`;
+}
+
 /** Ports, host pools, and external servers. */
 export function NetworkSection() {
   const model = useConfigModel();
@@ -61,7 +78,11 @@ export function NetworkSection() {
       <ItemList
         path={["network", "ports"]}
         noun="port"
-        create={(index) => ({ name: `port${String(index)}`, location: "local/lo" })}
+        create={(index) => ({
+          name: `port${String(index)}`,
+          // Only a location that the text already names. An empty one shows as a problem.
+          location: model.get(["network", "ports", 0, "location"]) ?? "",
+        })}
       >
         {(_, path) => (
           <>
@@ -83,7 +104,7 @@ export function NetworkSection() {
           name: `pool${String(index)}`,
           port: portNames[0] ?? "",
           role: "client",
-          ipv4: "10.0.0.0/24",
+          ipv4: newPoolRange(model.get(["network", "host_pools"])),
           count: 1,
         })}
       >

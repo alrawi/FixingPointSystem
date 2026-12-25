@@ -88,7 +88,7 @@ The component tests in `ui/src/pages/Modules.test.tsx` start a mock server per t
 
 ## Test configuration editor
 
-UI-03 added the configuration views. `/configs` lists the stored configurations through `GET /configs`, `/configs/new` opens the editor on a starter configuration, and `/configs/{id}` opens the editor on a stored one through `GET /configs/{id}`. The main navigation gained the entry Configurations. The editor route loads on demand, so the initial JavaScript grew only from 110.9 kB to 112.2 kB gzip against the budget of 250 kB, and the editor chunk adds 75.5 kB when someone opens it.
+UI-03 added the configuration views. `/configs` lists the stored configurations through `GET /configs`, `/configs/new` opens the editor on a starter configuration (see Starter configuration below), and `/configs/{id}` opens the editor on a stored one through `GET /configs/{id}`. The main navigation gained the entry Configurations. The editor route loads on demand, so the initial JavaScript grew only from 110.9 kB to 112.2 kB gzip against the budget of 250 kB, and the editor chunk adds 75.5 kB when someone opens it.
 
 ### Editor
 
@@ -101,6 +101,21 @@ UI-03 added the configuration views. `/configs` lists the stored configurations 
 | Page | `ui/src/pages/ConfigEditorPage.tsx` | A list of checks, the buttons Save as new and Validate on controller, the forms, and the YAML view side by side on wide screens |
 
 The forms and the YAML view edit the same text. A form edit changes the text at once, and a YAML edit changes the forms at once. A syntax error in the YAML pauses the forms, shows the line and column, and disables saving, and fixing the text brings the forms back. Fields that the forms do not cover, which are `metadata.labels`, `modules`, `params` of a mix entry, and `where` of a criterion, stay in the YAML and show as read only text with a pointer to the YAML view. A scenario field suggests the scenarios of the installed modules from `GET /modules`.
+
+### Starter configuration
+
+`/configs/new` makes its text from what the controller has when the page opens (`ui/src/config/starter.ts`, UI-10), so it can be saved and run with no edit.
+
+| Part | Rule |
+|---|---|
+| Agent and port | An agent that is not offline and uses the kernel backend. An online agent comes before a reserved or busy one, then the order of the ids. The port is the first one that the agent reports, and it serves client and server |
+| Host pools | The loopback ranges `127.91.0.0/24` (16 clients) and `127.92.0.0/24` (1 server), so the traffic stays on the computer of the agent |
+| Scenario | `http1/single_fetch` when installed. Otherwise the first scenario of the first application module in name order whose server ports are all above 1023 and which requires no other application module. `hls` requires `http1`, and its playback is longer than the 20 seconds of the test |
+| Load | 100 sessions a second for 20 seconds, and the run passes below a failed ratio of 0.01 |
+
+Without a usable agent or module the page names what is missing and what to do, offers no run, and fills in by itself when that is done. The button Write a test by hand opens the editor with empty locations and an empty scenario, which the schema check reports. The text is set once, so a later change of the agents or modules never replaces what the user typed. After a save, the link Run this configuration opens the run form with the configuration and its agents chosen.
+
+The page cannot see the module directory of an agent. An agent that lacks the module of the scenario fails the run.
 
 ### Round trip definition
 
