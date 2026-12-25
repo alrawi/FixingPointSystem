@@ -20,7 +20,7 @@ version: 0.1.0
 # One of app, transport, host, content, tunnel, strike, evasion, fuzzer. The
 # guide lists which types run today. An application scenario is type app.
 type: app
-summary: Starting point for a module, with one scenario in which a client sends a request and a server answers.
+summary: Starting point for a module, with a request and an answer of fixed sizes and with a body after its length.
 # Engine contract versions that the module supports, as a semver range.
 engine_api: ">=0.2, <0.3"
 # SPDX expression, compatible with GPL-3.0. The controller registry refuses a
@@ -34,27 +34,32 @@ provides:
 # `requires: [{ module: content, version: ">=0.1" }]`. Leave it out when the
 # scenarios call no other module.
 # Parameters. A test configuration sets them per mix entry (profile.mix[].params).
-# Every property must be a variable under `vars` in the scenario, because the
-# engine refuses a parameter that names no variable. Leave `settings` out, since
-# the agent refuses settings for a module without native functions.
+# Every property must be a variable under `vars` in a scenario, because the
+# engine refuses a parameter that names no variable. `fps module test` runs each
+# integer at its minimum, minimum + 1, default, and maximum. Leave `settings`
+# out, since the agent refuses settings for a module without native functions.
 parameters:
   type: object
   additionalProperties: false
   properties:
     server_port: { type: integer, minimum: 1, maximum: 65535, default: 9000, description: TCP port of the server side. }
-    request_size: { type: integer, minimum: 1, maximum: 65536, default: 256, description: Bytes of the request. }
-    response_size: { type: integer, minimum: 1, maximum: 1048576, default: 1024, description: Bytes of the response. }
+    request_size: { type: integer, minimum: 1, maximum: 65536, default: 256, description: Bytes of the request in request_response. }
+    response_size: { type: integer, minimum: 1, maximum: 1048576, default: 1024, description: Bytes of the response in request_response. }
+    body_size: { type: integer, minimum: 1, maximum: 1048576, default: 64, description: Bytes of the body in length_prefix. }
 # Scenario files, relative to this manifest. Every file listed must exist.
 scenarios:
   - scenarios/request_response.yaml
+  - scenarios/length_prefix.yaml
 # Application payload bytes that one session of each scenario moves in both
-# directions with the default parameters (256 + 1024). The controller uses it
-# for the throughput_bps objective, so keep it equal to the defaults above.
+# directions with the default parameters: 256 + 1024, and 85 + 71. The controller
+# uses it for the throughput_bps objective. `fps module test DIR
+# --write-expected-bytes` measures it and writes it here.
 expected_bytes:
   request_response: 1280
+  length_prefix: 156
 # Where the module content comes from. Use `synthetic` for content that you
 # wrote, `specification` for content that follows a public specification, and
 # `capture` only with consent and scrubbing, see the guide section "Provenance".
 provenance:
   source: synthetic
-  notes: The scenario sends printable filler bytes from the seeded generator and carries no third party content.
+  notes: The scenarios send printable filler bytes from the seeded generator and carry no third party content.
