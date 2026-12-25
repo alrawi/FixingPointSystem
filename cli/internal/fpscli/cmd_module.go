@@ -7,6 +7,7 @@ package fpscli
 // and install uploads it and places its tree for the agent.
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -271,6 +272,29 @@ func (a *app) agentModule(ctx context.Context, sub string, args []string, stdout
 	return 0, nil
 }
 
+// agentHints rewrites the hints of the agent, which name fps-agent, for a user
+// who has fps. The agent writes its report at once, so no hint is cut in two.
+type agentHints struct {
+	w    io.Writer
+	self string
+	// quiet drops the next step of the check, which install does not take.
+	quiet bool
+}
+
+var checkNext = regexp.MustCompile(`\. Next: fps-agent module test [^\n]*`)
+
+func (h agentHints) Write(p []byte) (int, error) {
+	out := p
+	if h.quiet {
+		out = checkNext.ReplaceAll(out, nil)
+	}
+	out = bytes.ReplaceAll(out, []byte("fps-agent module "), []byte(h.self+" module "))
+	if _, err := h.w.Write(out); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
 // moduleDirArg returns the directory in the options of check and test.
 func moduleDirArg(args []string) string {
 	for i := 0; i < len(args); i++ {
@@ -299,7 +323,11 @@ func (a *app) moduleRun(ctx context.Context, sub string, args []string) error {
 	if a.g.JSON && !slices.Contains(args, "--json") {
 		args = append(args, "--json")
 	}
-	code, err := a.agentModule(ctx, sub, args, a.env.Stdout)
+	out := a.env.Stdout
+	if !slices.Contains(args, "--json") {
+		out = agentHints{w: out, self: a.self()}
+	}
+	code, err := a.agentModule(ctx, sub, args, out)
 	if err != nil {
 		return err
 	}

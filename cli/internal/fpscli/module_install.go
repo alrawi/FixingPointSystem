@@ -94,7 +94,7 @@ func (in *moduleInstaller) check(ctx context.Context) error {
 	if a.g.JSON {
 		out = a.env.Stderr
 	}
-	code, err := a.agentModule(ctx, "check", []string{in.dir}, out)
+	code, err := a.agentModule(ctx, "check", []string{in.dir}, agentHints{w: out, self: a.self(), quiet: true})
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()

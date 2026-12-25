@@ -191,3 +191,28 @@ func TestModuleFindsTheAgent(t *testing.T) {
 		t.Errorf("exit %d, stderr %s", res.code, res.stderr)
 	}
 }
+
+// The agent names itself in its hints, and a user of fps calls fps.
+func TestModuleHintsNameFps(t *testing.T) {
+	f := newFakeInstall(t)
+	script := "#!/bin/sh\necho '0 errors: checked 8 rules. Next: fps-agent module test ./m'\necho '  repeat: fps-agent module test ./m --seed 1'\n"
+	if err := os.WriteFile(filepath.Join(f.dir, agentName), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res := f.run(t, "module", "check", "./m")
+	if strings.Contains(res.stdout, "fps-agent") || !strings.Contains(res.stdout, f.exe+" module test ./m --seed 1") {
+		t.Errorf("check: %s", res.stdout)
+	}
+	// JSON is passed as it is.
+	if res = f.run(t, "module", "check", "./m", "--json"); !strings.Contains(res.stdout, "fps-agent module test") {
+		t.Errorf("--json: %s", res.stdout)
+	}
+	// In the middle of an install the check names no other next step.
+	res = f.run(t, "module", "install", "./m")
+	if strings.Contains(res.stdout, "Next: ") && strings.Contains(res.stdout, "module test ./m\n") {
+		t.Errorf("install: %s", res.stdout)
+	}
+	if !strings.Contains(res.stdout, "checked 8 rules") {
+		t.Errorf("install lost the report of the check: %s", res.stdout)
+	}
+}
