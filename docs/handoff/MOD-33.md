@@ -4,7 +4,7 @@
 |---|---|
 | Issue | #960 |
 | Branch | `wp/MOD-33` |
-| Pull request | none yet |
+| Pull request | #993 |
 | Status | in progress |
 | Progress | 90% (5 of 6 plan steps) |
 | Current holder | claude-d20dad |
@@ -32,11 +32,11 @@ An agent of another developer, who has only the download of a release, writes a 
 
 ## Remaining
 
-CI of the pull request, and the merge of main after #991 (AGT-41), whose commits this branch holds.
+CI of the pull request.
 
 ## Next action
 
-Watch CI. Fix failures inside the paths of the package.
+Watch CI of #993. Fix failures inside the paths of the package.
 
 ## Blockers and open questions
 
