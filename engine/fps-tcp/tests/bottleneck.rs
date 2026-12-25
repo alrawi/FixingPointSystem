@@ -29,6 +29,13 @@ use fps_tcp::{ImpairConfig, LossyOwn, MonotonicClock, OwnConfig};
 const KIB: u64 = 1024;
 /// The size of one transfer. At 20 Mbit/s it takes about 0.9 s.
 const TRANSFER_KIB: u64 = 2048;
+/// The most retransmissions with the loss switches on, twice those of the kernel.
+const BOUND: u64 = 18;
+/// The transfers with the loss switches on, and how many of them may miss
+/// [`BOUND`]. At one miss in ten, more than five of twelve are about one test
+/// in 2,000. At one in two, the test fails more often than not.
+const TRIES: u16 = 12;
+const MISSES: usize = 5;
 
 fn bottleneck() -> ImpairConfig {
     ImpairConfig {
@@ -68,6 +75,8 @@ struct Measured {
     run: LossRun,
     /// The retransmission timeouts of the sender.
     timeouts: u64,
+    /// How often HyStart left the slow start of the sender before a loss.
+    hystart_exits: u64,
 }
 
 async fn transfer(cfg: OwnConfig, port: u16) -> Measured {
@@ -80,8 +89,12 @@ async fn transfer(cfg: OwnConfig, port: u16) -> Measured {
         ..LossConfig::default()
     };
     let run = loss_transfer(&stack, &config).await;
-    let timeouts = stack.stack().counters().client.timeouts;
-    Measured { run, timeouts }
+    let sender = stack.stack().counters().client;
+    Measured {
+        run,
+        timeouts: sender.timeouts,
+        hystart_exits: sender.hystart_exits,
+    }
 }
 
 /// The run with the best goodput of `runs` transfers.
@@ -102,12 +115,13 @@ async fn best_of(runs: usize, cfg: &OwnConfig, port: u16) -> Measured {
 
 fn show(label: &str, m: &Measured) {
     eprintln!(
-        "{label}: {:.2} Mbit/s in {:?}, {} retransmissions, {} queue drops, {} timeouts",
+        "{label}: {:.2} Mbit/s in {:?}, {} retransmissions, {} queue drops, {} timeouts, {} HyStart exits",
         m.run.goodput_mbit_per_s(),
         m.run.elapsed,
         m.run.retransmits,
         m.run.link_queue_dropped,
-        m.timeouts
+        m.timeouts,
+        m.hystart_exits
     );
 }
 
@@ -145,16 +159,17 @@ async fn options_do_not_collapse_the_sender_in_a_short_queue() {
 /// TRN-34: with HyStart, RACK and tail loss probes switched on the
 /// sender retransmits close to what the kernel does on this link, which is 8
 /// to 9 segments in a transfer of 2 MiB with CUBIC. The bound is twice that.
-/// Of three runs the one with the fewest retransmissions counts, because
-/// HyStart sometimes misses its exit when the acknowledgments of a round
-/// are spread (about one run in ten).
+/// About one run in ten sends more than the bound on an idle host, so a few of
+/// the runs may miss it. The cause is not known: HyStart leaves the slow start
+/// once in these runs too, as in the others.
 #[tokio::test(flavor = "current_thread")]
 async fn the_loss_switches_keep_the_retransmissions_near_the_kernels() {
     let legacy = best_of(3, &options(true), 9610).await;
     let mut runs = Vec::new();
-    for i in 0..3 {
+    for i in 0..TRIES {
         let one = transfer(switched_on(), 9620 + i).await;
         assert!(one.run.completed, "{:?}", one.run.failure);
+        show("switches on", &one);
         runs.push(one);
     }
     let fewest = runs.iter().min_by_key(|m| m.run.retransmits).expect("runs");
@@ -165,9 +180,14 @@ async fn the_loss_switches_keep_the_retransmissions_near_the_kernels() {
     show("legacy (switches off)", &legacy);
     show("switches on, fewest retransmissions", fewest);
     assert!(
-        fewest.run.retransmits <= 18,
-        "{} retransmissions, bound 18 (the kernel sends 8 to 9)",
+        fewest.run.retransmits <= BOUND,
+        "{} retransmissions, bound {BOUND} (the kernel sends 8 to 9)",
         fewest.run.retransmits
+    );
+    let misses = runs.iter().filter(|m| m.run.retransmits > BOUND).count();
+    assert!(
+        misses <= MISSES,
+        "{misses} of {TRIES} runs sent more than {BOUND} retransmissions, at most {MISSES} may"
     );
     assert!(
         fewest.run.retransmits < legacy.run.retransmits,
