@@ -229,6 +229,10 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The installed fps has no download beside it: it can only add operators.
+	if filepath.Dir(filepath.Dir(exe)) == a.at(optDir) {
+		return s.addFromInstalled(ctx, operators)
+	}
 	// Who can write to the directory, before anything in it is read.
 	if err := a.checkDirs(ctx, filepath.Dir(exe), []int{0, caller}); err != nil {
 		return err
@@ -245,14 +249,11 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 		}
 	}
 	if !s.dry {
-		lock, err := os.OpenFile(a.at(lockPath), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: a fixed path
+		lock, err := s.lock()
 		if err != nil {
 			return err
 		}
 		defer func() { _ = lock.Close() }()
-		if err := lockFile(lock); err != nil {
-			return errors.New("another fps setup or fps uninstall is at work, try again when it ends")
-		}
 	}
 	if err := s.readOld(); err != nil {
 		return a.unfinished() // says that the record is damaged, and the way out
@@ -309,6 +310,56 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	default:
 		return errors.New("setup failed; the computer is as it was before")
 	}
+}
+
+// addFromInstalled is setup --operator run by the installed fps.
+func (s *installer) addFromInstalled(ctx context.Context, operators []string) error {
+	a := s.a
+	if len(operators) == 0 || s.port != 0 {
+		return fmt.Errorf("this is the installed fps, which has no download to install from: to install or upgrade, run sudo ./fps setup in the unpacked download; to add a user: sudo %s setup --operator NAME", linkPath)
+	}
+	for _, u := range operators {
+		if err := s.checkOperator(ctx, u); err != nil {
+			return err
+		}
+	}
+	if !s.dry {
+		lock, err := s.lock()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = lock.Close() }()
+	}
+	if err := a.unfinished(); err != nil {
+		return err
+	}
+	if err := s.readOld(); err != nil {
+		return err
+	}
+	if s.old == nil {
+		return errors.New("there is no permanent install here; run sudo ./fps setup in the unpacked download")
+	}
+	s.rec = *s.old
+	if err := s.addOperators(ctx, operators); err != nil {
+		return err
+	}
+	if !s.dry {
+		s.printAccess(ctx)
+	}
+	return nil
+}
+
+// lock keeps a second setup or uninstall out.
+func (s *installer) lock() (*os.File, error) {
+	f, err := os.OpenFile(s.a.at(lockPath), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: a fixed path
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, errors.New("another fps setup or fps uninstall is at work, try again when it ends")
+	}
+	return f, nil
 }
 
 func (s *installer) readOld() error {
@@ -862,6 +913,14 @@ func (s *installer) copyBundle(versionDir string) error {
 	if err := s.saveRecord(); err != nil {
 		return err
 	}
+	// So that uninstall knows the directory also without the record.
+	if err := a.writeFile(filepath.Join(staging, madeByMarker), []byte(unitMark+"\n"), 0o644, 0, 0); err != nil {
+		return err
+	}
+	s.rec.addFile(versionDir + "/" + madeByMarker)
+	if err := s.saveRecord(); err != nil {
+		return err
+	}
 	// The names in the copy are on the disk before the copy gets its name.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		if err := a.syncDir(staging + strings.TrimPrefix(dirs[i], versionDir)); err != nil {
@@ -1336,7 +1395,7 @@ func (s *installer) printAccess(ctx context.Context) {
 		return
 	}
 	members = slices.DeleteFunc(members, func(m string) bool { return m == ctlUser })
-	who := "root only; add a user with: sudo ./fps setup --operator NAME, in the unpacked download"
+	who := "root only; add a user with: sudo " + linkPath + " setup --operator NAME"
 	if len(members) > 0 {
 		who = "root and " + strings.Join(members, ", ") + " (who must log out and in again after being added)"
 	}

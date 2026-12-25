@@ -318,7 +318,8 @@ func TestPermanentInstall(t *testing.T) {
 
 	// A user that --operator names finds the install, another one does not.
 	okay(t, "/", "useradd", "--create-home", testOperator)
-	setup(one, "--operator", testOperator)
+	// As the hint about the token says it, with the installed fps.
+	okay(t, "/", fps, "setup", "--operator", testOperator)
 	group = okay(t, "/", "getent", "group", "fps")
 	if !strings.HasSuffix(strings.TrimSpace(group), ":"+testOperator) {
 		t.Errorf("the group fps: %s", group)

@@ -122,8 +122,10 @@ func (s *installer) makePoint(whole bool) error {
 	if err := errors.Join(os.RemoveAll(part), os.Mkdir(part, 0o700), mkdir("data")); err != nil {
 		return err
 	}
+	// Gone after the rename; else no half copy stays.
+	defer func() { _ = os.RemoveAll(part) }()
 	if err := a.copyData(a.at(ctlData), filepath.Join(part, "data"), "captures"); err != nil {
-		return errors.Join(err, os.RemoveAll(part))
+		return err
 	}
 	version := ""
 	if whole {

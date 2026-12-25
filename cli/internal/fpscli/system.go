@@ -28,13 +28,15 @@ import (
 // The paths of the permanent install. They are fixed, and uninstall removes
 // nothing outside them.
 const (
-	optDir       = "/opt/fixingpoint"
-	currentDir   = optDir + "/current"
-	modulesDir   = optDir + "/modules"
-	linkPath     = "/usr/local/bin/fps"
-	etcDir       = "/etc/fps"
-	recordPath   = etcDir + "/install.json"
-	configPath   = etcDir + "/controller.yaml"
+	optDir     = "/opt/fixingpoint"
+	currentDir = optDir + "/current"
+	modulesDir = optDir + "/modules"
+	linkPath   = "/usr/local/bin/fps"
+	etcDir     = "/etc/fps"
+	recordPath = etcDir + "/install.json"
+	configPath = etcDir + "/controller.yaml"
+	// madeByMarker is the file that marks a version directory as one of setup.
+	madeByMarker = ".made-by-fps-setup"
 	agentEnvPath = etcDir + "/agent.env" // an administrator may write it
 	tokenPath    = etcDir + "/admin.token"
 	caPath       = etcDir + "/ca.crt"
@@ -335,7 +337,7 @@ func (a *app) unfinished() error {
 // noTokenHint says what a user who cannot read the token can do.
 func noTokenHint() string {
 	return "this computer has a permanent install, and you may not read its token " + tokenPath +
-		"; run the command with sudo, or let an administrator add you with: sudo ./fps setup --operator YOUR_NAME (then log in again)"
+		"; run the command with sudo, or let an administrator add you with: sudo " + linkPath + " setup --operator YOUR_NAME (then log in again)"
 }
 
 // canRead reports whether this user can open the file.

@@ -1622,3 +1622,92 @@ func TestUpgradeChecksTheFreeSpace(t *testing.T) {
 	wantAll(t, out, "bytes are needed", "only 1000 are free")
 	wantSame(t, "a refused upgrade", before, f.tree())
 }
+
+// Without a record, only the version directories that setup made are removed,
+// and the others are named.
+func TestUninstallWithoutARecordKeepsOtherDirectories(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	others := []string{optDir + "/2.0.0", optDir + "/mine"}
+	for _, d := range others {
+		if err := os.Mkdir(filepath.Join(f.root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(f.root, recordPath)); err != nil {
+		t.Fatal(err)
+	}
+	out := f.must(b, "1.1.0", "uninstall")
+	for _, d := range others {
+		if !exists(filepath.Join(f.root, d)) {
+			t.Errorf("%s is gone", d)
+		}
+		wantAll(t, out, "keep "+d)
+	}
+	if exists(filepath.Join(f.root, optDir, "1.1.0")) {
+		t.Error("the version of setup is left")
+	}
+}
+
+func TestUninstallWithADamagedNoteOfAccounts(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		t.Run(fmt.Sprint("purge=", purge), func(t *testing.T) {
+			f, one, _ := withUserData(t)
+			if err := os.WriteFile(filepath.Join(f.root, accountsPath), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"uninstall"}
+			if purge {
+				args = append(args, "--purge")
+			}
+			out := f.must(one, "1.1.0", args...)
+			wantAll(t, out, "no user and no group is removed")
+			if _, ok := f.users[ctlUser]; !ok {
+				t.Error("the user fps is gone")
+			}
+			if purge {
+				if exists(filepath.Join(f.root, ctlData)) {
+					t.Error("--purge left the data")
+				}
+				return
+			}
+			f.wantData()
+			f.must(one, "1.1.0", "setup")
+			f.wantData()
+		})
+	}
+}
+
+// A copy that fails leaves no half copy.
+func TestFailedCopyLeavesNoPart(t *testing.T) {
+	f, _, two := withUserData(t)
+	ca := filepath.Join(f.root, caPath)
+	if err := errors.Join(os.Remove(ca), os.Mkdir(ca, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.exec(two, "1.2.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("exit 0:\n%s", out)
+	}
+	if exists(filepath.Join(f.root, backupDir+".part")) {
+		t.Errorf("a half copy is left:\n%s", out)
+	}
+}
+
+// The command that the hint about the token prints works with the installed
+// fps, which has no download beside it.
+func TestInstalledFpsAddsAnOperator(t *testing.T) {
+	wantAll(t, noTokenHint(), "sudo /usr/local/bin/fps setup --operator")
+	f := newFakeHost(t)
+	f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+	installed := filepath.Join(f.root, optDir, "1.1.0")
+	f.must(installed, "1.1.0", "setup", "--operator", "alice")
+	if !slices.Contains(f.groups[ctlUser], "alice") {
+		t.Errorf("the group fps holds %v", f.groups[ctlUser])
+	}
+	code, out := f.exec(installed, "1.1.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("exit 0:\n%s", out)
+	}
+	wantAll(t, out, "sudo ./fps setup")
+}

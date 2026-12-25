@@ -111,10 +111,25 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	// fixed names.
 	blind := damaged != nil || (rec == nil && (a.ourUnit(controllerUnit) || a.ourUnit(agentUnit)))
 	acc, err := a.readAccounts()
-	if err != nil {
-		return err
+	damagedNote := err != nil
+	if damagedNote {
+		// The note is there, so setup made the data, but not which users.
+		a.printf("The note of setup about the accounts cannot be read (%v), so no user and no group is removed.\n", err)
+		acc = &accounts{}
 	}
 	u := &uninstaller{a: a, dry: *dry}
+	if damagedNote && !*purge {
+		u.do("write the note of setup anew, without users", func() error {
+			if rec != nil && rec.Complete {
+				acc.Version = rec.Version
+			}
+			data, err := json.Marshal(acc)
+			if err != nil {
+				return err
+			}
+			return a.writeFile(a.at(accountsPath), data, 0o644, 0, 0)
+		})
+	}
 	kept := ""
 	switch {
 	case blind:
@@ -284,9 +299,13 @@ func (u *uninstaller) removeBlind(ctx context.Context, acc *accounts, purge bool
 		u.left = append(u.left, err.Error())
 	}
 	for _, e := range entries {
-		if e.IsDir() && e.Name() != modulesName && versionPattern.MatchString(e.Name()) {
-			dir := optDir + "/" + e.Name()
+		dir := optDir + "/" + e.Name()
+		switch {
+		case e.Name() == modulesName || e.Name() == filepath.Base(currentDir):
+		case e.IsDir() && exists(a.at(dir+"/"+madeByMarker)):
 			u.do("remove "+dir, func() error { return os.RemoveAll(a.at(dir)) })
+		default:
+			a.printf("  keep %s, which setup did not make\n", dir)
 		}
 	}
 	for _, d := range []string{modulesDir, optDir} {
