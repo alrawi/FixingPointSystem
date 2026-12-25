@@ -160,7 +160,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 			u.do("forget the version before the unfinished setup", func() error { return a.removeIfThere(previousPath) })
 		}
 		if !rec.Complete && !*purge && exists(a.at(backupDir)) {
-			kept += "A setup did not finish. The data from before it is in " + a.at(backupDir) + ": keep it, the next sudo ./fps setup restores it.\n"
+			kept += "A setup did not finish. The data from before it, of version " + a.dataVersion(acc) + ", is in " + a.at(backupDir) + ": keep it, the next sudo ./fps setup restores it.\n"
 		}
 	}
 	if *purge {

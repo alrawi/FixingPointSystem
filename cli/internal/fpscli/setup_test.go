@@ -210,8 +210,10 @@ func (f *fakeHost) ops() *hostOps {
 			return added, nil
 		},
 		controllerHolds: func(*record) bool { return true },
-		sync:            func(f *os.File) error { return f.Sync() },
-		rename:          os.Rename,
+		// The tests run hundreds of setups; the order of the syncs has its
+		// own test.
+		sync:   func(*os.File) error { return nil },
+		rename: os.Rename,
 	}
 }
 
@@ -1349,7 +1351,7 @@ func (d *durable) watch(ops *hostOps, before func(oldpath, newpath string)) {
 	ops.sync = func(f *os.File) error {
 		d.synced[f.Name()] = true
 		d.events = append(d.events, "sync "+f.Name())
-		return f.Sync()
+		return nil
 	}
 	ops.rename = func(oldpath, newpath string) error {
 		before(oldpath, newpath)
@@ -1518,4 +1520,55 @@ func TestLeftoverCopyOfAFinishedUpgrade(t *testing.T) {
 			})
 		}
 	}
+}
+
+// killAtStart kills a setup when the new controller has run.
+func killAtStart(t *testing.T, f *fakeHost, bundle, version string) {
+	t.Helper()
+	ops := f.ops()
+	ops.step = func(what string) {
+		if strings.HasPrefix(what, "start "+controllerUnit) {
+			panic(errKilled)
+		}
+	}
+	if _, out, killed := f.execWith(ops, bundle, version, "setup"); !killed {
+		t.Fatalf("not killed:\n%s", out)
+	}
+}
+
+// The copy is restored only over the record that it was made from.
+func TestCopyOfAnotherVersionIsNotRestored(t *testing.T) {
+	f, one, two := withUserData(t)
+	killAtStart(t, f, two, "1.2.0")
+	other := strings.Replace(f.read(previousPath), `"1.1.0"`, `"1.1.5"`, 1)
+	if err := os.WriteFile(filepath.Join(f.root, previousPath), []byte(other), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][2]string{{one, "1.1.0"}, {two, "1.2.0"}} {
+		before := f.tree()
+		code, out := f.exec(b[0], b[1], "setup")
+		if code == ExitOK {
+			t.Fatalf("exit 0:\n%s", out)
+		}
+		wantAll(t, out, filepath.Join(f.root, backupDir), "version 1.1.0", "nothing was changed")
+		wantSame(t, "a refused restore", before, f.tree())
+	}
+}
+
+// The data of a version never goes to an older one, also from the copy.
+func TestCopyOfANewerVersionIsNotForAnOlderOne(t *testing.T) {
+	f, one, two := withUserData(t)
+	f.must(two, "1.2.0", "setup")
+	f.must(two, "1.2.0", "uninstall")
+	killAtStart(t, f, two, "1.2.0")
+	f.must(two, "1.2.0", "uninstall")
+	before := f.tree()
+	code, out := f.exec(one, "1.1.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("exit 0:\n%s", out)
+	}
+	wantAll(t, out, "version 1.2.0")
+	wantSame(t, "a refused older version", before, f.tree())
+	f.must(two, "1.2.0", "setup")
+	f.wantData()
 }

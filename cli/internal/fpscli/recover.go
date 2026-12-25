@@ -8,6 +8,8 @@ package fpscli
 //
 //	/var/lib/fps-setup/previous.json  the last complete record (upgrade only)
 //	/var/lib/fps-setup/backup/data    the data of the controller
+//	/var/lib/fps-setup/backup/version the version that wrote that data
+//	/var/lib/fps-setup/backup/record.json the record that the copy was made from (upgrade only)
 //	/var/lib/fps-setup/backup/files   the settings and units (upgrade only)
 //	/var/lib/fps-setup/backup/modules the modules of the agent (upgrade only)
 //
@@ -16,6 +18,7 @@ package fpscli
 // complete way back, removes it. A kill at any point leaves it in place.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,7 +36,43 @@ const (
 	pointData    = backupDir + "/data"
 	pointFiles   = backupDir + "/files"
 	pointModules = backupDir + "/modules"
+	pointRecord  = backupDir + "/record.json"
+	pointVersion = backupDir + "/version"
 )
+
+// dataVersion is the version that wrote the data: that of the copy when there
+// is one, else the one that was noted. It is empty when nobody knows.
+func (a *app) dataVersion(acc *accounts) string {
+	if data, err := readSmall(a.at(pointVersion)); err == nil {
+		return strings.TrimSpace(string(data))
+	}
+	if acc != nil {
+		return acc.Version
+	}
+	return ""
+}
+
+// foreignPoint refuses to restore a copy over an install that it was not made
+// from, whose data it may not be.
+func (a *app) foreignPoint(prev []byte) error {
+	made, err := readSmall(a.at(pointRecord))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err == nil && bytes.Equal(made, prev) {
+		return nil
+	}
+	version := a.dataVersion(nil)
+	if version == "" {
+		version = "unknown"
+	}
+	return &foreignPointError{fmt.Sprintf("the copy in %s is not of the install that an upgrade left: it holds the data of version %s. So nothing was changed. Keep the copy; its data is in %s",
+		a.at(backupDir), version, a.at(pointData))}
+}
+
+type foreignPointError struct{ msg string }
+
+func (e *foreignPointError) Error() string { return e.msg }
 
 // restored lists the files outside the version directory that an upgrade
 // changes.
@@ -85,6 +124,22 @@ func (s *installer) makePoint(whole bool) error {
 	}
 	if err := a.copyData(a.at(ctlData), filepath.Join(part, "data"), "captures"); err != nil {
 		return errors.Join(err, os.RemoveAll(part))
+	}
+	version := ""
+	if whole {
+		version = s.old.Version
+		if err := a.writeFile(filepath.Join(part, "record.json"), s.oldData, 0o600, 0, 0); err != nil {
+			return err
+		}
+	} else {
+		acc, err := a.readAccounts()
+		if err != nil {
+			return err
+		}
+		version = a.dataVersion(acc)
+	}
+	if err := a.writeFile(filepath.Join(part, "version"), []byte(version+"\n"), 0o600, 0, 0); err != nil {
+		return err
 	}
 	if whole {
 		if err := mkdir("files", "modules"); err != nil {
@@ -206,6 +261,9 @@ func (s *installer) putBack(ctx context.Context, prev *record, prevData []byte) 
 	}
 	// Without the point, no file of the old version and no data was changed.
 	if exists(a.at(backupDir)) {
+		if err := a.foreignPoint(prevData); err != nil {
+			return err
+		}
 		if err := a.checkPoint(true); err != nil {
 			return err
 		}
@@ -300,6 +358,11 @@ func (s *installer) recoverFirst(ctx context.Context) error {
 		s.a.printf("would put version %s back first, because an upgrade from it did not finish\n", prev.Version)
 		s.old, s.oldData = prev, data
 		return nil
+	}
+	if exists(s.a.at(backupDir)) {
+		if err := s.a.foreignPoint(data); err != nil {
+			return err
+		}
 	}
 	s.a.printf("An upgrade from version %s did not finish. Putting that version and its data back first.\n", prev.Version)
 	if err := s.putBack(ctx, prev, data); err != nil {

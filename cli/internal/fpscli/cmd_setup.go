@@ -432,6 +432,11 @@ func (s *installer) preflight(ctx context.Context) error {
 		}
 		s.port = old.Port
 	}
+	// The copy of an unfinished setup is restored, and its data never goes to
+	// an older version.
+	if v := a.dataVersion(nil); exists(a.at(backupDir)) && olderVersion(s.version, v) {
+		return fmt.Errorf("the data here, whose copy is in %s, is of version %s and this is the older %s; install %s or newer", a.at(backupDir), v, s.version, v)
+	}
 	// After the version checks, and with the port as the user gave it.
 	chosen := s.port
 	s.port = asked
@@ -483,8 +488,8 @@ func (s *installer) preflight(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The copy of the data from before an unfinished setup is older than the
-	// version that the note names.
+	// With a copy of the data, the version of the copy counts (above), not the
+	// note.
 	if acc != nil && !exists(a.at(backupDir)) && olderVersion(s.version, acc.Version) {
 		return fmt.Errorf("the data here is of version %s and this is the older %s; install %s or newer, or delete the data with: sudo ./fps uninstall --purge", acc.Version, s.version, acc.Version)
 	}
