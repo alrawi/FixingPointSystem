@@ -211,6 +211,7 @@ The command runs the module check first and stops with its findings on an error.
 | `unread-bytes` | Bytes that one side sent and the other never read, such as a reply that is too long |
 | `expected-bytes` | An `expected_bytes` value that differs by more than 5 percent from the measured payload of a session with the defaults. `--write-expected-bytes` replaces that number in the manifest and leaves every other byte. Without the option no file changes |
 | `parameter-bound` | The defaults pass, and a value of the manifest makes a module function refuse its argument or an `expect pattern` pass its buffer limit. The exit code stays 0 |
+| `late-data` | At most 1 percent of the sessions of a set fail on a timeout, and the same session passes with longer timeouts: a random delay of the other side can pass `timeout_ms`. A run fails the same share. A larger share is a failure |
 
 `--transcript DIR` writes, for one session of each scenario with the defaults, `<scenario>.<flow>.client-to-server.bin`, `<scenario>.<flow>.server-to-client.bin`, and `<scenario>.sends.txt` with the order of the sends. TLS flows show the plaintext. The exit code is 0 for a pass, with or without warnings, 1 for a failure or an error of the check, and 2 for a wrong command line.
 
