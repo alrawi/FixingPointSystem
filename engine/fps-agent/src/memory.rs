@@ -709,6 +709,10 @@ impl StreamListener for GuardedListener {
         })
     }
 
+    fn keeps_queue(&self) -> bool {
+        self.inner.keeps_queue()
+    }
+
     // A queued session passes the guard as an accepted one does (bug #914).
     fn try_accept(&mut self) -> Option<io::Result<StreamSession>> {
         loop {
