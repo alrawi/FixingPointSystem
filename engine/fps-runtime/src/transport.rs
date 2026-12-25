@@ -109,6 +109,14 @@ pub trait StreamListener {
     fn try_accept(&mut self) -> Option<io::Result<StreamSession>> {
         None
     }
+
+    /// Returns true when what is queued, and what is half way through its
+    /// handshake, survives the drop of the listener. A data port of another
+    /// listener stays open for a moment after its last waiter left
+    /// (bug #1009). A wrapper must forward the call.
+    fn keeps_queue(&self) -> bool {
+        false
+    }
 }
 
 /// The accept side of [`Transport::listen_datagram`].

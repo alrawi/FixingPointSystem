@@ -16,19 +16,38 @@
 //! gives up and nothing waits for anybody.
 //!
 //! A listener of the kernel resets what is in its backlog when it closes, also
-//! the connection of a flow that binds a moment later (bug #914). Before the
-//! close, the task of the port therefore takes what is queued and holds it for
-//! a later waiter, at most [`HELD_MAX`] sessions and at most [`HOLD`] after the
-//! last waiter left; then it resets what nobody took. A handshake that is still
-//! half open at the close is lost all the same, so the window that remains is
-//! one round trip of the path. The UDP ports (`datagram`) were not examined.
+//! the connection of a flow that binds a moment later (bug #914), and a
+//! handshake that is half open at the close, which no accept can take before it
+//! ends (bug #1009). A port without a waiter therefore stays open and goes on
+//! accepting for [`LINGER`], which covers a round trip of the path. Before the
+//! close, the task of the port takes what is queued. What it accepted without a
+//! waiter it holds, at most [`HELD_MAX`] sessions and at most [`HOLD`] after
+//! the last waiter left; then it resets what nobody took.
+//!
+//! [`LINGER`] is much shorter than [`HOLD`] on purpose. The listeners do not
+//! share a port (no `SO_REUSEPORT`), so while a port lingers, another worker or
+//! process cannot bind it, and a client of theirs that dials meets this
+//! listener. Another worker of this process asks for the port when its bind
+//! fails, and a lingering port closes at once; another process waits at most
+//! [`LINGER`]. A port that is used once and never again holds one descriptor
+//! for [`LINGER`], and at most [`LINGER_MAX`] ports of the process linger; one
+//! more closes the oldest.
+//!
+//! A connection of a stranger, or of a flow that nobody will accept, that
+//! arrives while a port lingers completes its handshake and is reset within
+//! [`HOLD`], where a closed port refused it. What remains of the window: a
+//! handshake that is half open when the port closes, more than [`LINGER`] less
+//! one round trip after the last waiter left, and a flow that binds later
+//! still. A transport whose listener keeps its queue when it is dropped, the
+//! datapath of the agent, needs none of this and does not linger. The UDP ports
+//! (`datagram`) were not examined.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use fps_io::SessionIo;
@@ -47,6 +66,65 @@ const HELD_MAX: usize = 256;
 /// process retries for [`OPEN_GRACE`] and gives up one step before it ends, so
 /// the port is free two of the longest steps earlier.
 const HOLD: Duration = OPEN_GRACE.saturating_sub(RETRY_MAX.saturating_mul(2));
+
+/// How long a port without a waiter and without a held session stays open
+/// after its last waiter left. It is above the 200 ms for which Linux delays an
+/// acknowledgement at most.
+const LINGER: Duration = Duration::from_millis(250);
+
+/// The most ports of the process that linger at once, which bounds their
+/// descriptors. It is half of the headroom that the agent keeps beside its
+/// sessions (`fps-agent`, `fdlimit`).
+const LINGER_MAX: usize = 256;
+
+/// The lingering ports of the process, the oldest first: the address of each,
+/// and the signal that asks it to close. Only the data ports take this lock.
+static LINGERING: Mutex<VecDeque<(SocketAddr, Arc<Notify>)>> = Mutex::new(VecDeque::new());
+
+fn lingering() -> MutexGuard<'static, VecDeque<(SocketAddr, Arc<Notify>)>> {
+    // The critical sections only push, remove, and read whole entries.
+    LINGERING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The place of one port among the lingering ones, which its drop gives back,
+/// also when the run stops and drops the task of the port.
+struct Linger {
+    close: Arc<Notify>,
+}
+
+impl Linger {
+    fn new(addr: SocketAddr) -> Self {
+        Self {
+            close: enter(&mut lingering(), addr),
+        }
+    }
+}
+
+/// Adds a port to `list`, asks the oldest one to close when the list is full,
+/// and returns the signal of the new one.
+fn enter(list: &mut VecDeque<(SocketAddr, Arc<Notify>)>, addr: SocketAddr) -> Arc<Notify> {
+    if list.len() >= LINGER_MAX {
+        if let Some((_, oldest)) = list.pop_front() {
+            oldest.notify_one();
+        }
+    }
+    let close = Arc::new(Notify::new());
+    list.push_back((addr, Arc::clone(&close)));
+    close
+}
+
+impl Drop for Linger {
+    fn drop(&mut self) {
+        lingering().retain(|(_, close)| !Arc::ptr_eq(close, &self.close));
+    }
+}
+
+/// Asks the ports that linger on `addr`, of any worker, to close now.
+fn ask_to_close(addr: SocketAddr) {
+    for (_, close) in lingering().iter().filter(|(a, _)| *a == addr) {
+        close.notify_one();
+    }
+}
 
 /// The listeners of the data ports of one worker.
 #[derive(Clone)]
@@ -127,6 +205,8 @@ impl DataPorts {
                 Err(e)
                     if e.kind() == io::ErrorKind::AddrInUse && Instant::now() + wait < deadline =>
                 {
+                    // Another worker may keep the port without a use for it.
+                    ask_to_close(addr);
                     sleep(wait).await;
                     wait = (wait * 2).min(RETRY_MAX);
                 }
@@ -167,7 +247,7 @@ fn drain(
 }
 
 /// Accepts the connections of one port and hands them to the waiters, until
-/// nobody waits and no connection waits for anybody.
+/// nobody waits, no connection waits for anybody, and the port has lingered.
 async fn serve(
     inner: Rc<Inner>,
     addr: SocketAddr,
@@ -175,6 +255,11 @@ async fn serve(
     mut listener: Box<dyn StreamListener>,
 ) {
     let mut drains = addr.port() != 0;
+    let lingers = drains && !listener.keeps_queue();
+    // The place among the lingering ports, and whether the port was asked to
+    // give it up.
+    let mut linger: Option<Linger> = None;
+    let mut close_now = false;
     loop {
         let (deadline, accepts) = {
             let mut waiting = port.waiting.borrow_mut();
@@ -183,7 +268,12 @@ async fn serve(
             for mut lost in waiting.expire(now) {
                 lost.abort();
             }
-            if waiting.is_idle() {
+            // A port without a waiter lingers for the handshakes that are
+            // still on their way (bug #1009).
+            let open_until = until
+                .map(|u| u - (HOLD - LINGER))
+                .filter(|end| lingers && !close_now && now < *end);
+            if waiting.is_idle() && open_until.is_none() {
                 if drains && until.is_none_or(|u| now < u) {
                     drains = drain(listener.as_mut(), &mut waiting, now);
                     if !waiting.is_idle() {
@@ -195,9 +285,21 @@ async fn serve(
                 inner.ports.borrow_mut().remove(&addr);
                 return;
             }
+            let idle = waiting.is_idle();
+            if idle {
+                linger.get_or_insert_with(|| Linger::new(addr));
+            } else {
+                linger = None;
+                close_now = false;
+            }
             // A full port without a waiter leaves the rest in the backlog.
             let accepts = waiting.has_waiters() || waiting.held() < HELD_MAX;
-            (waiting.next_deadline(), accepts)
+            let deadline = if idle {
+                open_until
+            } else {
+                waiting.next_deadline()
+            };
+            (deadline, accepts)
         };
         tokio::select! {
             accepted = listener.accept(), if accepts => match accepted {
@@ -206,8 +308,18 @@ async fn serve(
                     port.waiting.borrow_mut().offer(from, session, Instant::now());
                 }
                 // One failed accept, such as EMFILE, leaves the listener usable.
-                Err(_) => tokio::task::yield_now().await,
+                // A port that only lingers gives its descriptor back.
+                Err(_) => {
+                    close_now = linger.is_some();
+                    tokio::task::yield_now().await;
+                }
             },
+            () = async {
+                match &linger {
+                    Some(l) => l.close.notified().await,
+                    None => std::future::pending().await,
+                }
+            } => close_now = true,
             () = port.changed.notified() => {}
             () = async {
                 match deadline {
@@ -269,8 +381,8 @@ mod tests {
                 let (one, two) = (one.await.expect("task"), two.await.expect("task"));
                 assert_eq!(peer_ip(&one.expect("first")), IpAddr::from([127, 0, 0, 2]));
                 assert_eq!(peer_ip(&two.expect("second")), IpAddr::from([127, 0, 0, 3]));
-                // Both are served, so the port is free again.
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                // Both are served, so the port is free again after it lingered.
+                tokio::time::sleep(LINGER + RETRY_MAX).await;
                 assert!(ports.inner.ports.borrow().is_empty());
                 std::net::TcpListener::bind(addr).expect("the port is free");
             })
@@ -371,7 +483,7 @@ mod tests {
                 second.write_all(b"y").await.expect("write");
                 b.read_exact(&mut buf).await.expect("read");
                 assert_eq!(&buf, b"y");
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(LINGER + RETRY_MAX).await;
                 assert!(ports.inner.ports.borrow().is_empty());
             })
             .await;
@@ -420,7 +532,7 @@ mod tests {
                 )
                 .await;
                 assert!(waiting.is_err());
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(LINGER + RETRY_MAX).await;
                 assert!(ports.inner.ports.borrow().is_empty());
                 std::net::TcpListener::bind(addr).expect("the port is free");
             })
@@ -452,5 +564,125 @@ mod tests {
                 assert!(accept.await.expect("task").is_ok());
             })
             .await;
+    }
+
+    /// Dials `to` and keeps back the last packet of the handshake: the client
+    /// is connected, and the listener holds a half open handshake until the
+    /// client writes, or for the 200 ms of a delayed acknowledgement.
+    async fn dial_half_open(from: u8, to: SocketAddr) -> TcpStream {
+        let socket = TcpSocket::new_v4().expect("a socket");
+        socket2::SockRef::from(&socket)
+            .set_tcp_quickack(false)
+            .expect("delayed acknowledgements");
+        socket
+            .bind(SocketAddr::from(([127, 0, 0, from], 0)))
+            .expect("a source address");
+        socket.connect(to).await.expect("the port answers")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_handshake_that_ends_after_the_last_waiter_left_reaches_the_next_one() {
+        LocalSet::new()
+            .run_until(async {
+                let ports = DataPorts::new(Arc::new(KernelTransport::default()));
+                let addr = free_port();
+                let first = tokio::task::spawn_local({
+                    let ports = ports.clone();
+                    async move { ports.accept(addr, Some(IpAddr::from([127, 0, 0, 2]))).await }
+                });
+                tokio::task::yield_now().await;
+                let _a = dial(2, addr).await;
+                let mut b = dial_half_open(3, addr).await;
+                first.await.expect("task").expect("first");
+                // The last waiter left, and its port has done what it does then.
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                // The handshake ends now (bug #1009).
+                b.write_all(b"x").await.expect("write");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                let second = ports.accept(addr, Some(IpAddr::from([127, 0, 0, 3])));
+                let mut second = tokio::time::timeout(Duration::from_secs(1), second)
+                    .await
+                    .expect("the connection was not lost")
+                    .expect("second");
+                let mut buf = [0u8; 1];
+                second.read_exact(&mut buf).await.expect("read");
+                assert_eq!(&buf, b"x");
+            })
+            .await;
+    }
+
+    /// Serves one waiter on `addr`, so that the port is left lingering.
+    async fn use_once(ports: &DataPorts, addr: SocketAddr) {
+        let first = tokio::task::spawn_local({
+            let ports = ports.clone();
+            async move { ports.accept(addr, None).await }
+        });
+        tokio::task::yield_now().await;
+        let _client = dial(2, addr).await;
+        first.await.expect("task").expect("first");
+        tokio::task::yield_now().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn another_worker_gets_a_lingering_port_at_once() {
+        LocalSet::new()
+            .run_until(async {
+                let transport: Arc<dyn NetTransport> = Arc::new(KernelTransport::default());
+                let (one, two) = (
+                    DataPorts::new(Arc::clone(&transport)),
+                    DataPorts::new(transport),
+                );
+                let addr = free_port();
+                use_once(&one, addr).await;
+                assert!(!one.inner.ports.borrow().is_empty(), "the port lingers");
+                let asked = Instant::now();
+                let second = tokio::task::spawn_local({
+                    let two = two.clone();
+                    async move { two.accept(addr, None).await }
+                });
+                while two.inner.ports.borrow().is_empty() {
+                    tokio::time::sleep(RETRY_FIRST).await;
+                }
+                assert!(asked.elapsed() < LINGER / 2, "{:?}", asked.elapsed());
+                assert!(one.inner.ports.borrow().is_empty());
+                let _client = dial(3, addr).await;
+                second.await.expect("task").expect("second");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stranger_on_a_lingering_port_is_reset_and_the_port_is_freed() {
+        LocalSet::new()
+            .run_until(async {
+                let ports = DataPorts::new(Arc::new(KernelTransport::default()));
+                let addr = free_port();
+                use_once(&ports, addr).await;
+                let left = Instant::now();
+                let mut stranger = dial(3, addr).await;
+                let mut buf = [0u8; 1];
+                let read = tokio::time::timeout(OPEN_GRACE, stranger.read(&mut buf))
+                    .await
+                    .expect("the connection ended")
+                    .expect_err("a reset");
+                assert_eq!(read.kind(), io::ErrorKind::ConnectionReset);
+                assert!(left.elapsed() < OPEN_GRACE);
+                tokio::time::sleep(RETRY_MAX).await;
+                std::net::TcpListener::bind(addr).expect("the port is free");
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_oldest_port_closes_when_too_many_linger() {
+        // A list of its own, so that the ports of the other tests stay.
+        let mut list = VecDeque::new();
+        let addr = SocketAddr::from(([192, 0, 2, 1], 9));
+        let places: Vec<_> = (0..=LINGER_MAX).map(|_| enter(&mut list, addr)).collect();
+        assert_eq!(list.len(), LINGER_MAX);
+        let oldest = places.first().expect("a place");
+        tokio::time::timeout(Duration::ZERO, oldest.notified())
+            .await
+            .expect("the oldest was asked to close");
     }
 }

@@ -1375,6 +1375,12 @@ struct HubStreamListener {
 }
 
 impl StreamListener for HubStreamListener {
+    // The stack completes a handshake whatever a call does, and the port parks
+    // what is queued for a call that goes (bug #807).
+    fn keeps_queue(&self) -> bool {
+        true
+    }
+
     fn local_addrs(&self) -> Vec<SocketAddr> {
         self.sub.addresses.clone()
     }
