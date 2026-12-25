@@ -32,13 +32,17 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
-	"github.com/alrawi/FixingPointSystem/controller/internal/api"
+	"github.com/alrawi/FixingPointSystem/controller/internal/compiler"
 	"github.com/alrawi/FixingPointSystem/controller/internal/fakeagent"
 )
 
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
+
+// defaultEngineAPI is the engine_api of a new agent of this release. A test with
+// clients and servers on different agents needs it.
+const defaultEngineAPI = compiler.SplitEngineAPI
 
 // run returns the exit code: 0 after a clean end, 1 when an agent fails to
 // register, and 2 for a bad command line.
@@ -47,6 +51,7 @@ func run(args []string) int {
 	addr := fs.String("controller", "", "host:port of the agent gRPC service of the controller (required)")
 	ids := fs.String("agents", "local", "comma separated agent identities, one fake agent each")
 	ports := fs.String("ports", "lo", "comma separated port names that every agent reports")
+	engineAPI := fs.String("engine-api", defaultEngineAPI, "engine_api that every agent reports")
 	finishAfter := fs.Duration("finish-after", 0, "end the plan of an agent on its own after it ran this long, 0 never")
 	bytesPer := fs.Float64("bytes-per-session", 1000, "payload bytes of one simulated session")
 	speed := fs.Float64("speed", 1, "simulated seconds per real second")
@@ -86,7 +91,7 @@ func run(args []string) int {
 	}()
 	for _, id := range agentIDs {
 		caps := fakeagent.DefaultCapabilities()
-		caps.EngineApi = api.EngineAPIVersion
+		caps.EngineApi = *engineAPI
 		caps.Ports = nil
 		for _, p := range portNames {
 			caps.Ports = append(caps.Ports, &agentpb.PortInfo{Name: p, Driver: "loopback", SpeedMbps: 10000, Mtu: 65536})

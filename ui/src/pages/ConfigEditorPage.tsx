@@ -29,7 +29,9 @@ import {
   TimelineSection,
 } from "../config/sections";
 import { BLANK_TEXT } from "../config/starter";
+import type { SplitChoice } from "../config/twoMachines";
 import { configsKey, useConfig } from "./configsQuery";
+import { StarterChoice } from "./StarterChoice";
 import { useModules, useSignOutWhenUnauthorized } from "./modulesQuery";
 import { useAgents } from "./runsQuery";
 import { useStarter } from "./starterQuery";
@@ -84,10 +86,14 @@ interface ConfigEditorProps {
   initialText: string;
   /** Set when the text came from a stored configuration. */
   stored?: { id: string; name: string };
+  /** The starter scenario of a new configuration, which the choice of machines needs. */
+  scenario?: string | undefined;
+  /** The two machines of a starter text that one machine cannot run. */
+  twoOnly?: SplitChoice | undefined;
 }
 
 /** The editor for one configuration, new or loaded. */
-export function ConfigEditor({ initialText, stored }: ConfigEditorProps) {
+export function ConfigEditor({ initialText, stored, scenario, twoOnly }: ConfigEditorProps) {
   const client = useApiClient();
   const { signOut } = useSession();
   const queryClient = useQueryClient();
@@ -239,6 +245,16 @@ export function ConfigEditor({ initialText, stored }: ConfigEditorProps) {
         )}
       </section>
 
+      {scenario !== undefined && (
+        <StarterChoice
+          initial={initialText}
+          only={twoOnly}
+          scenario={scenario}
+          text={draft.text}
+          setText={setText}
+        />
+      )}
+
       <div className="editor-grid">
         <div className="editor-forms">
           <ConfigModelProvider
@@ -315,20 +331,32 @@ function RunLink({ id, text }: { id: string; text: string }) {
  * user typed is lost.
  */
 export function NewConfigPage() {
-  const [text, setText] = useState<string | null>(null);
-  if (text !== null) return <ConfigEditor initialText={text} />;
-  return <Starter onReady={setText} />;
+  const [start, setStart] = useState<StarterStart | null>(null);
+  if (start !== null) {
+    const { text, scenario, twoOnly } = start;
+    return <ConfigEditor initialText={text} scenario={scenario} twoOnly={twoOnly} />;
+  }
+  return <Starter onReady={setStart} />;
+}
+
+/** What the editor of a new configuration starts with. */
+interface StarterStart {
+  text: string;
+  /** Set when the text is the starter test, and absent for a test written by hand. */
+  scenario?: string | undefined;
+  twoOnly?: SplitChoice | undefined;
 }
 
 /** Waits for the starter text, or says what the system lacks to make one. */
-function Starter({ onReady }: { onReady: (text: string) => void }) {
+function Starter({ onReady }: { onReady: (start: StarterStart) => void }) {
   const starter = useStarter();
   const unauthorized = useSignOutWhenUnauthorized(starter.error);
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const ready = starter.text;
+  const { scenario, twoOnly } = starter;
   useEffect(() => {
-    if (ready !== undefined) onReady(ready);
-  }, [ready, onReady]);
+    if (ready !== undefined) onReady({ text: ready, scenario, twoOnly });
+  }, [ready, scenario, twoOnly, onReady]);
   const blocked = starter.missing.length > 0 || starter.error !== null;
   return (
     <>
@@ -368,7 +396,7 @@ function Starter({ onReady }: { onReady: (text: string) => void }) {
         <p>
           <Button
             onPress={() => {
-              onReady(BLANK_TEXT);
+              onReady({ text: BLANK_TEXT });
             }}
           >
             Write a test by hand

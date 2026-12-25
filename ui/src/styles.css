@@ -347,3 +347,34 @@ p.ok {
 p.error {
   color: var(--danger);
 }
+
+/* One machine or two (UI-11) */
+
+.machines {
+  max-width: 45rem;
+}
+
+.machines fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.machine-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-top: 0.5rem;
+}
+
+/* A long command wraps, so nothing scrolls sideways and a copy keeps it on one line. */
+.machines pre {
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

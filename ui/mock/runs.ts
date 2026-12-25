@@ -37,6 +37,11 @@ const TOTAL_RATE = 100;
 const RAMP_TICKS = 5;
 
 /** A run that the mock holds. */
+interface MockRole {
+  agent: string;
+  role: "clients" | "servers" | "both";
+}
+
 interface MockRun {
   id: string;
   configId: string;
@@ -53,6 +58,8 @@ interface MockRun {
   }[];
   /** The criteria of the configuration, in order. */
   criteria: Criterion[];
+  /** The sides of each agent. */
+  roles: MockRole[];
   /** The tick of a stop request and whether it was forced. */
   stop?: { tick: number; force: boolean };
   /** How many ticks the run lasts when nobody stops it. */
@@ -77,6 +84,8 @@ export interface MockRunOptions {
    * controller, and not in `completed`. Off by default, so scripts that expect `completed` hold.
    */
   verdictStates?: boolean;
+  /** When true, a run names no role and counts no server side, as before REST 0.15.0. */
+  beforeCon42?: boolean;
 }
 
 /** The values of one application at a tick, keyed by the names of the metric catalog. */
@@ -184,6 +193,29 @@ export function scenarioTotalsAt(apps: MockRun["apps"], tick: number): ScenarioT
   return totals;
 }
 
+/**
+ * The sides that each agent of a configuration runs, ordered by agent id. A location without an
+ * agent counts as the agent of the examples.
+ */
+function rolesOf(config: StoredConfig): MockRole[] {
+  const { ports, host_pools: pools } = config.body.network as {
+    ports: { name: string; location: string }[];
+    host_pools: { port: string; role: string }[];
+  };
+  const agentsOf = (side: "client" | "server") =>
+    pools
+      .filter((pool) => pool.role === side)
+      .map((pool) => ports.find((port) => port.name === pool.port)?.location ?? "")
+      .map((location) => (location.includes("/") ? location.split("/")[0] : undefined))
+      .map((agent) => (agent === undefined || agent === "*" ? "agent-local" : agent));
+  const clients = new Set(agentsOf("client"));
+  const servers = new Set(agentsOf("server"));
+  return [...new Set([...clients, ...servers])].sort().map((agent) => ({
+    agent,
+    role: !servers.has(agent) ? "clients" : !clients.has(agent) ? "servers" : "both",
+  }));
+}
+
 /** The runs of one mock server. */
 export class MockRuns {
   private readonly runs: MockRun[] = [];
@@ -193,6 +225,7 @@ export class MockRuns {
   private readonly origin: number;
   private readonly failedEvery: (ordinal: number, configId: string) => number;
   private readonly verdictStates: boolean;
+  private readonly beforeCon42: boolean;
 
   constructor(options: MockRunOptions = {}) {
     this.now = options.now ?? (() => Date.now());
@@ -200,6 +233,7 @@ export class MockRuns {
     this.runTicks = options.runTicks ?? 30;
     this.failedEvery = options.failedEvery ?? (() => DEFAULT_FAILED_EVERY);
     this.verdictStates = options.verdictStates ?? false;
+    this.beforeCon42 = options.beforeCon42 ?? false;
     this.origin = this.now();
   }
 
@@ -210,6 +244,7 @@ export class MockRuns {
 
   /** Creates a run for a stored configuration. */
   create(config: StoredConfig, moduleOf: (scenario: string) => string): Run {
+    const roles = rolesOf(config);
     const mix = config.body.profile.mix;
     const total = mix.reduce((sum, entry) => sum + entry.weight, 0);
     const byModule = new Map<
@@ -246,6 +281,7 @@ export class MockRuns {
       createdTick: this.clockTick(),
       apps,
       criteria: config.body.criteria ?? [],
+      roles,
       duration: this.runTicks,
     };
     this.runs.push(run);
@@ -317,6 +353,15 @@ export class MockRuns {
     if (state === "aborted") out.reason = "stopped by request";
     if (failedVerdict) out.reason = failureReason(verdict.criteria ?? []);
     if (summary !== undefined) out.summary = summary;
+    // REST 0.15.0 (CON-42). The sessions that failed never reached a server here.
+    if (summary !== undefined && !this.beforeCon42) {
+      out.summary = {
+        ...summary,
+        server_sessions_arrived: (summary.sessions_attempted ?? 0) - (summary.sessions_failed ?? 0),
+        server_sessions_finished: summary.sessions_succeeded ?? 0,
+      };
+      out.agents = run.roles.map(({ agent, role }) => ({ agent, role, backend: "kernel" }));
+    }
     return out;
   }
 
