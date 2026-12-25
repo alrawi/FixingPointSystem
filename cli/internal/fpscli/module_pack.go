@@ -121,7 +121,7 @@ func readTree(dir string, skip os.FileInfo) (*moduleTree, error) {
 		if err != nil || p == "." {
 			return err
 		}
-		out := leftOut(e.Name(), e.IsDir()) || oldArchive.MatchString(p)
+		out := leftOut(e.Name(), e.IsDir()) || oldArchive.MatchString(p) || p == agentsName
 		if !out && skip != nil {
 			if st, err := e.Info(); err == nil && os.SameFile(st, skip) {
 				out = true

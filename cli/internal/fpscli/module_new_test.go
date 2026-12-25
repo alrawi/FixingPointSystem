@@ -62,7 +62,7 @@ func TestEmbeddedTemplateIsNotStale(t *testing.T) {
 			}
 		}
 	}
-	const fix = "the copy of modules/_template is stale; refresh it with: cd cli && go test ./internal/fpscli -run TestEmbeddedTemplate -update-template"
+	const fix = "the copy of modules/_template is stale; refresh it with: cd cli && go test ./internal/fpscli -run TestEmbedded -update-template"
 	got := templateFiles(t, "template")
 	if !slices.Equal(got, want) {
 		t.Fatalf("%s\nfiles %v, want %v", fix, got, want)
@@ -73,6 +73,38 @@ func TestEmbeddedTemplateIsNotStale(t *testing.T) {
 		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
 			t.Errorf("%s: %s differs (%v %v)", fix, f, err1, err2)
 		}
+	}
+}
+
+func TestEmbeddedGuideIsNotStale(t *testing.T) {
+	const source, copied = "../../../modules/AGENTS.md", "module_guide.md"
+	want := readFile(t, source)
+	if *updateTemplate {
+		if err := os.WriteFile(copied, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The file and not moduleGuideText, which -update-template cannot change.
+	if readFile(t, copied) != want {
+		t.Error("the copy of modules/AGENTS.md is stale; refresh it with: cd cli && go test ./internal/fpscli -run TestEmbedded -update-template")
+	}
+	// The reader must know it all before the first line of a module.
+	if n := len(strings.Fields(want)); n > 1500 {
+		t.Errorf("modules/AGENTS.md has %d words, want at most 1500", n)
+	}
+}
+
+func TestModuleGuide(t *testing.T) {
+	res := local(t, nil, "module", "guide")
+	if res.code != ExitOK || res.stdout != moduleGuideText {
+		t.Errorf("exit %d, stderr %s, stdout %.80q", res.code, res.stderr, res.stdout)
+	}
+	if res = local(t, nil, "module", "guide", "x"); res.code != ExitUsage {
+		t.Errorf("guide with an argument: exit %d", res.code)
+	}
+	first, _, _ := strings.Cut(local(t, nil, "module", "--help").stdout, "\n")
+	if !strings.Contains(first, "fps module guide") {
+		t.Errorf("the first line of the help does not name the guide: %q", first)
 	}
 }
 
@@ -113,6 +145,12 @@ func TestModuleNewWritesTheTemplate(t *testing.T) {
 		if strings.Contains(all, not) {
 			t.Errorf("the module still says %q", not)
 		}
+	}
+	if !strings.Contains(res.stdout, "module guide") {
+		t.Errorf("new does not name the guide: %s", res.stdout)
+	}
+	if agents := readFile(t, filepath.Join(dir, "AGENTS.md")); !strings.Contains(agents, "acme_ping") || !strings.Contains(agents, "Run `fps module guide` before") {
+		t.Errorf("AGENTS.md: %s", agents)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "native")); !os.IsNotExist(err) {
 		t.Errorf("the native crate was written: %v", err)
