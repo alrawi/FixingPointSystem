@@ -439,8 +439,7 @@ func RandomID() (string, error) {
 	return RunIDPrefix + hex.EncodeToString(b[:]), nil
 }
 
-// Close aborts every run that has not ended and waits for them. With a
-// History these runs end as failed, with ReasonControllerStopped.
+// Close aborts every run that has not ended and waits for them.
 func (o *Orchestrator) Close() {
 	o.mu.Lock()
 	o.closed = true
@@ -1151,10 +1150,6 @@ func (o *Orchestrator) stopping(r *run) {
 		if err != nil {
 			o.log.Warn("multi agent stop", "run_id", r.ID, "error", err)
 		}
-		if out.Totals == nil && o.stopState(r) == stopForce {
-			o.abort(r, o.abortReason("stopped by request"))
-			return
-		}
 		if out.Totals == nil {
 			// The sum failed, and criteria on a missing sum would pass.
 			o.finish(r, Failed, fmt.Sprintf("counter totals: %v", err))
@@ -1363,11 +1358,6 @@ func (o *Orchestrator) stopAgent(ctx context.Context, a *runAgent, r *run, mode 
 // finish ends r in state to, releases its agents, and wakes the waiters.
 func (o *Orchestrator) finish(r *run, to State, reason string) {
 	o.mu.Lock()
-	// The history lists a run that the stop of the controller cut short as
-	// failed. Without one, nothing outlives the process.
-	if to == Aborted && o.cfg.History != nil && o.ctx.Err() != nil {
-		to, reason = Failed, ReasonControllerStopped
-	}
 	from := r.State
 	next, err := Transition(from, to)
 	if err != nil {

@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// ReasonControllerStopped is the reason of a run that was not final when the
-// controller stopped, which an orchestrator with a History ends as failed.
+// ReasonControllerStopped is the reason of a run that New finds open in the
+// history, because the process before it ended without ending the run, as
+// after a crash. A run that Close aborts is not open.
 const ReasonControllerStopped = "the controller stopped before the run ended"
 
 // History keeps the runs beyond the life of the process. The orchestrator

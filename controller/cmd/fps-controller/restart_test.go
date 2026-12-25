@@ -291,9 +291,10 @@ func TestFinishedRunsSurviveARestart(t *testing.T) {
 	p2.stop(t)
 }
 
-// TestOpenRunsEndAsFailedAfterAStop covers an orderly stop and a kill: a run
-// that was not final is listed as failed, and its agent is free again.
-func TestOpenRunsEndAsFailedAfterAStop(t *testing.T) {
+// TestOpenRunsAfterAStopAndAKill covers a run that was under way. An orderly
+// stop ends it as aborted, as without a run store, and a kill leaves it open,
+// so the next start ends it as failed. Its agent is free again either way.
+func TestOpenRunsAfterAStopAndAKill(t *testing.T) {
 	s := newRestartSetup(t, "")
 	p := startController(t, s.bin, s.cfgPath)
 	s.install(t, p)
@@ -312,11 +313,19 @@ func TestOpenRunsEndAsFailedAfterAStop(t *testing.T) {
 	<-p2.waitErr
 
 	p3 := startController(t, s.bin, s.cfgPath)
-	for _, id := range []string{stopped, killed} {
+	for _, want := range []struct {
+		id     string
+		state  api.RunState
+		reason string
+	}{
+		{stopped, api.RunStateAborted, "controller shutdown"},
+		{killed, api.RunStateFailed, "the controller stopped before the run ended"},
+	} {
+		id := want.id
 		var run api.Run
 		p3.getJSON(t, "/v1/runs/"+id, e2eReadToken, &run)
-		if run.State != api.RunStateFailed || run.Reason == nil || !strings.Contains(*run.Reason, "controller stopped") {
-			t.Errorf("run %s = %s, want failed because the controller stopped", id, p3.body(t, "/v1/runs/"+id))
+		if run.State != want.state || run.Reason == nil || *run.Reason != want.reason {
+			t.Errorf("run %s = %s, want %s with reason %q", id, p3.body(t, "/v1/runs/"+id), want.state, want.reason)
 		}
 		if run.StartedAt == nil {
 			t.Errorf("run %s lost its start time", id)

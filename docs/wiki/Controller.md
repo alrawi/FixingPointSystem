@@ -587,8 +587,8 @@ A criterion is a `runs.Criterion`, the `compiler.CriterionConfig` and its `Where
 | Every agent failed during the run | `every agent failed` |
 | A prepare or start command failed | `prepare: ` or `start: ` and the error |
 | A stop request | `stopped by request`, `stopped before preparing`, `stopped while preparing`, or `stopped while starting` |
-| The shutdown of the controller, without `data_dir` | `controller shutdown`, and the state is `aborted` |
-| The stop or the crash of the controller, with `data_dir` | `the controller stopped before the run ended`, and the state is `failed`, see [Stored runs](#stored-runs) |
+| The shutdown of the controller | `controller shutdown` |
+| A crash of the controller, with `data_dir` | `the controller stopped before the run ended`, and the state is `failed` after the next start, see [Stored runs](#stored-runs) |
 | A rejected state change | The error of the state machine |
 
 A run that ends as failed or aborted without a reason gets `failed` or `aborted`, so no failed run lacks one.
@@ -605,7 +605,7 @@ With `data_dir`, the package `internal/runstore` keeps the runs in `data_dir/run
 | Metrics: the merged series and the views of every second | When the run ended, and again one second after a snapshot that arrived later | When a query asks for a run that the aggregator does not hold, into its cache of 64 runs |
 | Realism report | When it is attached | For each report |
 
-A run that was not final when the controller stopped, by a signal or a crash, is listed as `failed` with the reason `the controller stopped before the run ended`. An orderly stop also sends the agents the abort first. After a crash the run has no `ended_at`, no totals, no verdict, and no metrics, because the time and the counters were not on disk. It holds no agent. An agent that still runs its plan shows as busy until it stops.
+An orderly stop ends an open run as `aborted` with the reason `controller shutdown`, with or without `data_dir`, and the run is stored like any other. A run that was not final when the controller crashed or was killed is listed after the next start as `failed` with the reason `the controller stopped before the run ended`. Such a run has no `ended_at`, no totals, no verdict, and no metrics, because the time and the counters were not on disk. It holds no agent. An agent that still runs its plan shows as busy until it stops.
 
 A failed write is logged (`run not saved`, `run metrics not saved`, or `realism report not saved`) and fails neither the run nor the controller. A file that is not a database, or one of a newer controller, stops the start with `open run store` and the reason. Delete or move `runs.db` to start without the old runs.
 
