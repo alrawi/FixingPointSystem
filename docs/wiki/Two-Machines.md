@@ -289,7 +289,6 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 | `ntp/kod_rate`, `ntp/symmetric_peer` | about 64 seconds | `{ poll_interval_ms: 1000 }` |
 | `ntp/poll_cycle` | about 3 minutes | `{ poll_interval_ms: 1000, poll_interval_long_ms: 2000 }` |
 
-- **One scenario fails sometimes:** `hls/vod_segments` can end with one failed session although the firewall blocked nothing, mostly with many sessions at once. This is a known fault of the program. Run it again, and look whether the same happens with the firewall open.
 - **One scenario does not work:** `strike/conn_churn` fails, on two computers and on one. It is not part of the download.
 - Every other scenario of the modules of this release passes on two computers, including FTP transfers and voice calls (SIP and RTP), with a small load and an open path.
 - The test of QA-19 uses IPv4. IPv6 on two computers is not tested.
