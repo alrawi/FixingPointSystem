@@ -107,7 +107,7 @@ function Needs({ choice }: { choice: SplitChoice }) {
             <p>
               Then add the route to the {other}. With a firewall or a router between the machines,
               replace <strong>{GATEWAY_PLACEHOLDER}</strong> with the address of that device on the
-              side of this machine:
+              side of this machine. The port needs an address in the network of that device:
             </p>
             <pre>{commands.gateway}</pre>
             <p>With both machines on one network and no device between them, use this instead:</p>

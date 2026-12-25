@@ -193,15 +193,6 @@ export function ConfigEditor({ initialText, stored, scenario }: ConfigEditorProp
         <Link to="/configs">Back to the configurations</Link>
       </p>
 
-      {scenario !== undefined && (
-        <StarterChoice
-          oneMachine={initialText}
-          scenario={scenario}
-          text={draft.text}
-          setText={setText}
-        />
-      )}
-
       <section aria-labelledby="ed-check" className="editor-check">
         <h2 id="ed-check">Checks</h2>
         <p role="status">{status}</p>
@@ -250,6 +241,15 @@ export function ConfigEditor({ initialText, stored, scenario }: ConfigEditorProp
           </p>
         )}
       </section>
+
+      {scenario !== undefined && (
+        <StarterChoice
+          oneMachine={initialText}
+          scenario={scenario}
+          text={draft.text}
+          setText={setText}
+        />
+      )}
 
       <div className="editor-grid">
         <div className="editor-forms">
