@@ -353,9 +353,26 @@ func TestPermanentInstall(t *testing.T) {
 	}
 	demo(t, fps)
 
-	// Killed again, and then the same upgrade again.
-	killSetup(t, two, "start "+sysUnits[0]+" and wait")
+	// Killed again after the new controller ran, and then the same upgrade
+	// again: what was written since the copy is undone.
+	killSetup(t, two, "enroll the agent")
+	const copied, written = "/var/lib/fps-setup/backup/data/configs.db", "/var/lib/fps/written-after-the-copy"
+	if _, err := os.Stat(copied); err != nil {
+		t.Fatalf("no copy of the data: %v", err)
+	}
+	if err := os.WriteFile(written, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	upgraded := setup(two)
+	if _, err := os.Lstat(written); err == nil {
+		t.Errorf("%s is still there, so the data was not restored", written)
+	}
+	if _, err := os.Lstat("/var/lib/fps-setup/backup"); err == nil {
+		t.Error("the copy is still there after the upgrade")
+	}
+	if list := okay(t, "/", fps, "run", "list"); !strings.Contains(list, firstRun) {
+		t.Errorf("the run %s is gone after the second killed upgrade", firstRun)
+	}
 	if target, err := os.Readlink("/opt/fixingpoint/current"); err != nil || target != "1.2.0" {
 		t.Errorf("current is %q, %v\n%s", target, err, upgraded)
 	}
