@@ -20,7 +20,7 @@ Issue #956, branch `wp/CLI-05`.
 
 ## Remaining
 
-Nothing in this package. B1, S1 to S5, and the small notes of the second review are fixed, each with its test.
+Nothing in this package. The findings of the second review (B1, S1 to S5, notes) and of the third (N1 to N5 and the small points) are fixed, each with its test. See CI of the head of #966.
 
 ## Next action
 
@@ -55,3 +55,4 @@ cd cli && GOWORK=off go test ./internal/...
 | 2026-12-25 | CLI-05 worker | in progress | | second review of #966 |
 | 2026-12-25 | CLI-05 worker | checkpoint | 21e16e95 | B1, S1 to S5, and notes fixed; waiting for CI |
 | 2026-12-25 | CLI-05 worker | ready for review | | 100% |
+| 2026-12-25 | CLI-05 worker | ready for review | 23208b7a | third review of #966: N1 to N5 and small points; 100% |
