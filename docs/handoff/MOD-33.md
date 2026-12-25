@@ -8,7 +8,7 @@
 | Status | in progress |
 | Progress | 90% (5 of 6 plan steps) |
 | Current holder | none: the claim waits for #957 to close |
-| Last verified commit | see the session log |
+| Last verified commit | 295d772d |
 
 ## Goal
 
@@ -25,7 +25,7 @@ An agent of another developer, who has only the download of a release, writes a 
 
 ## Done and verified
 
-- `TestModuleGuideCommands`, `TestModuleGuideLengths`, `TestModuleReferenceRules`, `TestModuleReferenceAnchors` pass as root with tshark 4.2.2 and an agent of `wp/AGT-36` built at 04:06 UTC-5 on 2026-12-25.
+- `TestModuleGuideCommands`, `TestModuleGuideLengths`, `TestModuleReferenceRules`, `TestModuleReferenceAnchors` and `TestModuleLoop` pass as root with tshark 4.2.2 and an agent built from this branch at 295d772d, which holds `wp/AGT-36` at cd55fa20. Later commits merge `wp/CLI-06` and `wp/AGT-36` only; the agent was not built again from them.
 - `TestLocalInstallModule` passes with the agent of v1.0.0, so the new scenario runs there too.
 - `make lint-mod-template`, `plan.py check`, `plan.py lint`, `golangci-lint` in `cli/`.
 
