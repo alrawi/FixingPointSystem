@@ -41,7 +41,7 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use fps_flow::program::{Op, L4};
+use fps_flow::program::{Op, StopRule, L4};
 use fps_flow::template::Filler;
 use fps_flow::{FnErrorKind, ModuleSet, Scenario, TemplateError, Value};
 use fps_interp::{
@@ -118,6 +118,8 @@ pub struct Report {
     scenarios: Vec<ScenarioReport>,
     failures: Vec<Failed>,
     warnings: Vec<Warning>,
+    /// Findings of sessions that completed, which fail the test.
+    errors: Vec<Warning>,
     skipped: Vec<Skipped>,
     notes: Vec<String>,
 }
@@ -788,6 +790,28 @@ fn unread(all: &mut Vec<Unread>, ran: &Ran, set: &str, notes: &mut BTreeSet<Stri
     }
 }
 
+/// True when the last read of the `reader` side of `flow` (0 is the client) is
+/// a pattern that ends in the middle of a line, and only `delay` and `close`
+/// follow. Such a side looks for a marker, such as a status code, and hangs up
+/// without reading the rest.
+fn hangs_up(scenario: &Scenario, flow: &str, reader: usize) -> bool {
+    let program = scenario
+        .flows
+        .iter()
+        .find(|f| f.id == flow)
+        .and_then(|f| match reader {
+            0 => Some(&f.client),
+            _ => f.server.as_ref(),
+        });
+    let last = program.and_then(|p| {
+        p.ops
+            .iter()
+            .rev()
+            .find(|op| !matches!(op, Op::Close(_) | Op::Delay(_)))
+    });
+    matches!(last, Some(Op::Expect { rule: StopRule::Pattern(p), .. }) if !p.ends_with(b"\n"))
+}
+
 /// Writes the bytes of one session.
 fn write_transcript(dir: &Path, scenario: &str, net: &Net) -> Result<(), String> {
     let fail = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
@@ -893,6 +917,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
         scenarios: Vec::new(),
         failures: Vec::new(),
         warnings: Vec::new(),
+        errors: Vec::new(),
         skipped: Vec::new(),
         notes: Vec::new(),
     };
@@ -1196,21 +1221,33 @@ async fn one(
         }
     }
     for u in unread_bytes {
+        let hang_up = hangs_up(scenario, &u.flow, 1 - u.writer);
         let kind = if u.udp { "datagram bytes" } else { "bytes" };
-        report.warnings.push(Warning {
+        let finding = Warning {
             kind: "unread-bytes",
             scenario: name.clone(),
             message: format!(
-                "flow '{}': the {} sent {} {kind} that the {} never read, starting {} (in {} sessions, first with {}): a message is longer than the other side expects",
+                "flow '{}': the {} sent {} {kind} that the {} never read, starting {} (in {} sessions, first with {}): a message is longer than the other side expects{}",
                 u.flow,
                 ["client", "server"][u.writer],
                 u.count,
                 ["client", "server"][1 - u.writer],
                 escape(&u.head),
                 u.sessions,
-                u.parameters
+                u.parameters,
+                if hang_up {
+                    ". The reader stopped in the middle of a line, at a marker, and hung up, so this can be meant"
+                } else {
+                    ""
+                }
             ),
-        });
+        };
+        if hang_up {
+            report.warnings.push(finding);
+        } else {
+            summary.failed = true;
+            report.errors.push(finding);
+        }
     }
     report.warnings.extend(bounds);
     for note in notes {
@@ -1229,7 +1266,7 @@ const ONE_AUTHOR: &str = "Both sides of a scenario have one author, so a pass do
 impl Report {
     /// True when a session failed.
     pub fn failed(&self) -> bool {
-        !self.failures.is_empty()
+        !self.failures.is_empty() || !self.errors.is_empty()
     }
 
     /// The report for people. The last line says what was run.
@@ -1287,6 +1324,13 @@ impl Report {
                 self.seed
             );
         }
+        for e in &self.errors {
+            let _ = writeln!(
+                out,
+                "error[{}]: scenario {}: {}",
+                e.kind, e.scenario, e.message
+            );
+        }
         for w in &self.warnings {
             let _ = writeln!(
                 out,
@@ -1313,7 +1357,11 @@ impl Report {
         let sets: usize = self.scenarios.iter().map(|s| s.sets).sum();
         let sessions: u64 = self.scenarios.iter().map(|s| s.sessions).sum();
         let verdict = if self.failed() {
-            format!("FAILED, {} failures", self.failures.len())
+            format!(
+                "FAILED, {} failures, {} errors",
+                self.failures.len(),
+                self.errors.len()
+            )
         } else {
             "passed".to_owned()
         };
@@ -1357,6 +1405,11 @@ impl Report {
                 "failed_sessions": f.failed_sessions,
                 "sessions": f.sessions,
                 "also": f.also,
+            })).collect::<Vec<_>>(),
+            "errors": self.errors.iter().map(|e| json!({
+                "kind": e.kind,
+                "scenario": e.scenario,
+                "message": e.message,
             })).collect::<Vec<_>>(),
             "warnings": self.warnings.iter().map(|w| json!({
                 "kind": w.kind,
