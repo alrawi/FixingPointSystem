@@ -65,6 +65,7 @@ type Run struct {
 	EngineVersion string             `json:"engine_version"`
 	Summary       map[string]float64 `json:"summary"`
 	Verdict       *Verdict           `json:"verdict"`
+	Agents        []reportAgent      `json:"agents"`
 }
 
 // RunReport is the JSON report of a run.
