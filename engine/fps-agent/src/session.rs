@@ -535,6 +535,7 @@ fn code_of(e: &RunError) -> ErrorCode {
             | ModuleError::Settings { .. }
             | ModuleError::Param { .. } => ErrorCode::InvalidArgument,
         },
+        RunError::Host(_) => ErrorCode::FailedPrecondition,
         RunError::Unimplemented(_) => ErrorCode::Unimplemented,
         RunError::Backend(b) => match b {
             BackendError::Mismatch { .. } | BackendError::Open { .. } | BackendError::Leases(_) => {
@@ -1157,6 +1158,10 @@ impl Shared {
             &ports,
         )
         .map_err(|e| (code_of(&e), chain(&e)))?;
+        if prepared.backend() == BackendKind::Kernel {
+            crate::hostcheck::check(prepared.plan(), self.cfg.sides)
+                .map_err(|e| (code_of(&e), chain(&e)))?;
+        }
         prepared.set_memory(self.cfg.memory);
         if let Some(cause) = prepared.fallback() {
             tracing::warn!(

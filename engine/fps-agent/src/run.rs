@@ -131,6 +131,9 @@ pub enum RunError {
     /// The plan needs something that the standalone mode does not run.
     #[error("unimplemented: {0}")]
     Unimplemented(String),
+    /// The host lacks an address or a route that the plan needs (AGT-40).
+    #[error("{0}")]
+    Host(String),
     /// A TCP worker failed.
     #[error("runtime")]
     Runtime(#[from] RuntimeError),
@@ -1046,6 +1049,11 @@ pub fn run_with_backend(
              --tcp-rto-ms, --lanes) apply to the AF_XDP backend, and this run uses the kernel backend"
                 .to_owned(),
         ));
+    }
+    // After the flags: a wrong command line is refused before the host is
+    // looked at.
+    if prepared.backend() == BackendKind::Kernel {
+        crate::hostcheck::check(prepared.plan(), opts.sides)?;
     }
     prepared.set_tuning(opts.tuning.clone());
     for warning in prepared.warnings() {

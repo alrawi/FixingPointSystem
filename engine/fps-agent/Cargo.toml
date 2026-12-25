@@ -74,6 +74,9 @@ serde_json = "1"
 serde_norway = "0.9"
 # SHA-256 of module trees and scenario sources. MIT or Apache-2.0.
 sha2 = "0.10"
+# The netlink socket that asks the kernel for routes and interfaces, without
+# unsafe code (AGT-40). The dev dependency below turns on all its features.
+socket2 = "0.6"
 # Error enums for library code, as docs/wiki/Coding-Standards.md requires.
 thiserror = "2"
 # test-util is for the paused clock of `module test` (AGT-36), in which a
