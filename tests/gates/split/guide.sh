@@ -59,11 +59,11 @@ cleanup() {
   ip netns pids "${NS_B}" 2>/dev/null | xargs -r kill -KILL 2>/dev/null || true
   [[ ! -x /usr/local/bin/fps ]] || /usr/local/bin/fps uninstall --purge >"${OUT}/uninstall.log" 2>&1 || true
   ip route del local 198.18.0.0/24 dev lo 2>/dev/null || true
-  ip route del unreachable 198.19.0.0/24 2>/dev/null || true
   ip link del eth1 2>/dev/null || true
   ip link del mgmt0 2>/dev/null || true
   ip netns del "${NS_B}" 2>/dev/null || true
   ip netns del "${NS_FW}" 2>/dev/null || true
+  rm -rf "/etc/netns/${NS_B}"
   rm -rf "${WORK}"
   exit "${rc}"
 }
@@ -105,6 +105,10 @@ for name, body in found:
 PY
 
 # The cables, and the management addresses that the computers already have.
+# ip netns exec shows this file as /etc/hosts, so that sudo on computer B finds
+# the name of the host without a DNS server.
+mkdir -p "/etc/netns/${NS_B}"
+printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$(hostname)" >"/etc/netns/${NS_B}/hosts"
 ip netns add "${NS_B}"
 ip netns add "${NS_FW}"
 ip -n "${NS_B}" link set lo up

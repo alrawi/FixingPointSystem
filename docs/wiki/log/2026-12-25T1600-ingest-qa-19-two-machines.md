@@ -4,7 +4,8 @@
 
 ### Found
 
-- Bug #1006: when the servers' computer has no route to the clients and a default route through another network, the answers go around the device under test, and `fps preflight` and the run both report success (case `noway-default`). The page's `unreachable` route prevents it.
+- Bug #1006, fixed by #1008 while this package ran: with no route to the clients and a default route elsewhere, the answers went around the device under test and the run passed. The case `noway-default` now expects the refusal.
+- `hls/vod_segments` fails sometimes, under investigation: a data connection is reset right after its handshake, seen on two computers and on one (1 of 30 runs under load at 30 sessions at once).
 - `strike/conn_churn` fails on one computer and on two: no session finishes on the server side (`tests/gates/split/scenarios.tsv`).
 - Bug #1007: the wait after the load is fixed at 10 seconds, so `hls`, `ntp` poll scenarios and `mqtt/keepalive` fail a full run with their default parameters.
 - A second agent takes an edit of `controller.yaml`, a token, two copied files, and a long command that runs in the foreground.

@@ -72,7 +72,6 @@ Each computer must hold its own test addresses and send the other range to the f
 ```bash
 sudo ip route add local 198.18.0.0/24 dev lo
 sudo ip route add 198.19.0.0/24 via 10.1.0.1 dev eth1
-sudo ip route add unreachable 198.19.0.0/24 metric 4000
 ```
 
 On computer B:
@@ -81,10 +80,9 @@ On computer B:
 ```bash
 sudo ip route add local 198.19.0.0/24 dev lo
 sudo ip route add 198.18.0.0/24 via 10.2.0.1 dev eth1
-sudo ip route add unreachable 198.18.0.0/24 metric 4000
 ```
 
-**Do not leave out any line, above all on computer B.** The third line of each block matters when the second is missing, for example after a cable was pulled. Without it, a computer sends test traffic over the management network, around the firewall. On computer B the program cannot notice that, and **the test then passes although the firewall never saw the answers**.
+**Do not leave out a line.** Without the second route, computer B would send its answers over the management network, around the firewall. The program then refuses to run the test, and prints the command that repairs it.
 
 Addresses and routes are gone after a restart of the computer. Run steps 1 and 2 again then.
 
@@ -190,16 +188,16 @@ Preflight runs the test for a few seconds and tells you one of three things:
 
 For each scenario it prints what happened. When a line starts with `Blocked. None of` or says that answers do not come back, it also prints a command to check the way back on computer B. A scenario with long sessions, such as `ntp/poll_cycle`, ends with `Nothing was blocked, but the end of the sessions ... was not seen`, which is not a fault.
 
-## Before you trust a result
+## Servers on more than one port
 
-Run this on computer B, the computer of the servers:
+The program checks that computer B sends its answers through the test port. It does not check this when the servers of one test are on several ports of computer B. Check it yourself then. Run this on computer B, once for each pool of clients:
 
 <!-- split:b-guard -->
 ```bash
 ip route get 198.18.0.1
 ```
 
-The answer must name `dev eth1`, the test port. If it names your management port, the answers of the servers go around the firewall, and **neither preflight nor the run notices it: both say that all is well**. Then run the routes of step 2 on computer B again. Its third line, the `unreachable` route, is what keeps a lost route from turning into a passed test: the traffic then shows as blocked.
+The answer must name a test port, here `dev eth1`. If it names your management port, the answers go around the firewall and the test can pass although the firewall never saw them.
 
 ## Step 7: run it
 
@@ -263,7 +261,7 @@ Everything else stays. The firewall needs no routes.
 
 ## Address translation
 
-A firewall that translates the source address of the clients (NAT, masquerade) needs nothing special: the servers answer the address that they see. If that address is not in the network of the test port of computer B, computer B needs a route to it through the firewall. A firewall that translates the address of the servers does not work with this test, because the clients dial the test addresses of the servers.
+A firewall that translates the source address of the clients (NAT, masquerade) needs nothing special: the servers answer the address that they see. If that address is not in the network of the test port of computer B, computer B needs a route to it through the firewall. If the program refuses to start because of the route to the clients, add the route that it prints: with address translation the route is not used, and adding it does no harm. A firewall that translates the address of the servers does not work with this test, because the clients dial the test addresses of the servers.
 
 ## If the run does not start
 
@@ -271,6 +269,7 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 |---|---|
 | `no agents for the run` | Name both agents: `--agent local --agent agent-b` |
 | A missing address or route, with a line that starts with `run:` | Run the commands of that line on the computer that the message names |
+| `the answers would pass by the device under test` | Run the command of the `run:` line on computer B, with the address of your firewall in it |
 | An agent is offline or unknown | Start the command of step 4 again, and look at what it prints |
 | A clock offset | The clocks of the two computers differ by more than 10 milliseconds. Turn on time synchronization on both: `timedatectl set-ntp true`, or install `chrony` |
 
@@ -287,6 +286,7 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 | `ntp/kod_rate`, `ntp/symmetric_peer` | about 64 seconds | `{ poll_interval_ms: 1000 }` |
 | `ntp/poll_cycle` | about 3 minutes | `{ poll_interval_ms: 1000, poll_interval_long_ms: 2000 }` |
 
+- **One scenario fails sometimes:** `hls/vod_segments` can end with one failed session although the firewall blocked nothing, mostly with many sessions at once. This is under investigation. Run it again, and look whether the same happens with the firewall open.
 - **One scenario does not work:** `strike/conn_churn` fails, on two computers and on one. It is not part of the download.
 - Every other scenario of the modules of this release passes on two computers, including FTP transfers and voice calls (SIP and RTP), with a small load and an open path.
 - The test of QA-19 uses IPv4. IPv6 on two computers is not tested.

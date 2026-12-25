@@ -173,47 +173,16 @@ missing_address() {
   on a ip route add local "${CLIENTS}" dev lo
 }
 
-mgmt_packets() {
-  on a nft list counter inet mgmt_watch test_packets | sed -n 's/.*packets \([0-9]*\) .*/\1/p'
-}
-
-# What the product does when the servers' computer sends its answers through
-# the management network: passes is today's bug #1006, and refused is the
-# state after its fix. This is the line to change.
-NOWAY_DEFAULT=passes
-
-# The answers go around the firewall, and the run and preflight both say that
-# all is well. It fails when the product learns to notice it.
-noway_default_passes() {
-  local around side
-  run_file noway-default
-  python3 -I "${HERE}/check.py" "${OUT}/noway-default" passed ||
-    die "noway-default: the product no longer passes this test, set NOWAY_DEFAULT=refused"
-  around="$(mgmt_packets)"
-  [[ "${around}" -gt 0 ]] || die "noway-default: no answer went over the management link"
-  log "KNOWN BUG #1006: noway-default passed, with ${around} test packets on the management link of computer A"
-  reset_mgmt
-  run_preflight_only noway-default
-  [[ "$(mgmt_packets)" -gt 0 ]] || die "noway-default: preflight sent nothing over the management link"
-  reset_mgmt
-}
-
-# The servers' agent refuses the plan and says which command repairs it.
-noway_default_refused() {
+# The answers of the servers' computer would go around the firewall through its
+# default route, so its agent refuses the run and names the command (bug #1006).
+noway_default() {
   run_file noway-default
   local want
   for want in 'would pass by the device under test' 'ip route replace'; do
-    grep -q "${want}" "${OUT}/noway-default/report.json" ||
+    grep -qs "${want}" "${OUT}/noway-default/report.json" "${OUT}/noway-default/refused.txt" ||
       die "noway-default: the run was not refused with: ${want}"
   done
   preflight noway-default 2 agent_setup
-}
-
-reset_mgmt() {
-  local side
-  for side in a b; do
-    on "${side}" nft reset counter inet mgmt_watch test_packets >/dev/null
-  done
 }
 
 # no_way_back takes the route to the clients from the computer of the servers.
@@ -226,13 +195,8 @@ no_way_back() {
   # A computer has a default route through its management network.
   on b ip route add default via "${MGMT_A}" dev mgmt0
   MIX="${WEB_AND_NAMES}" test_file noway-default
-  "noway_default_${NOWAY_DEFAULT}"
+  noway_default
 
-  # The page adds an unreachable route behind the route, which closes this.
-  on b ip route add unreachable "${CLIENTS}" metric 4000
-  one noway-guarded nothing "${WEB_AND_NAMES}"
-  preflight noway-guarded 1 nothing_arrives nothing_arrives
-  on b ip route del unreachable "${CLIENTS}" metric 4000
   on b ip route del default
   routed_up
 }
@@ -329,7 +293,7 @@ run_modules() {
       else
         log "${scenario}: $(head -n 1 "${OUT}/${name}/check.txt")"
       fi
-    elif [[ "${want}" == fail ]]; then
+    elif [[ "${want}" == fail || "${want}" == flaky ]]; then
       log "${scenario}: fails, as scenarios.tsv says: $(head -n 1 "${OUT}/${name}/check.txt")"
     else
       log "${scenario}: FAILED: $(cat "${OUT}/${name}/check.txt")"

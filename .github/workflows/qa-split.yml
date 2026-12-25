@@ -74,6 +74,13 @@ jobs:
           cargo build -p fps-agent
           GOWORK=off go build -C controller -o ../bin/fps-controller ./cmd/fps-controller
           GOWORK=off go build -C cli -o ../bin/fps ./cmd/fps
+      # setup refuses to install below a directory that every user can write,
+      # and the runner image may open /opt to everybody.
+      - name: Close /opt
+        if: matrix.part == 'guide'
+        run: |
+          stat -c '%A %U:%G %n' / /opt /etc /etc/systemd/system /var/lib /usr/local/bin
+          sudo chmod go-w /opt
       - name: Two machines and a firewall, as root
         timeout-minutes: 30
         env:
