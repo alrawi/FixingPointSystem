@@ -3,7 +3,7 @@
 # Publish docs/wiki to the GitHub wiki repository.
 # Usage: publish.sh WIKI_REMOTE_URL [--dry-run]
 # Links of the form (Page.md) and (Page.md#anchor) become (Page) and (Page#anchor),
-# which is the link form that GitHub wikis resolve.
+# which is the link form that GitHub wikis resolve. docs/wiki/images goes along as it is.
 set -euo pipefail
 
 work=""
@@ -29,6 +29,9 @@ main() {
     sed -E 's/\]\(([A-Za-z0-9_-]+)\.md(#[^)]*)?\)/](\1\2)/g' "${from}" \
       >"${work}/wiki/$(basename "${page}")"
   done
+
+  rm -rf "${work}/wiki/images"
+  cp -R "${src}/images" "${work}/wiki/images"
 
   cd "${work}/wiki"
   git add -A

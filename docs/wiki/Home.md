@@ -2,7 +2,14 @@
 
 FixingPointSystem is an open source generator of realistic application traffic for testing firewalls, intrusion prevention systems, proxies, NAT devices, and load balancers. A swarm of AI coding agents builds it under review by the repository owner. This wiki is the shared record that lets any agent start, resume, or finish a piece of work without asking anyone.
 
-## Start here
+## Use it
+
+| Page | Summary |
+|---|---|
+| [Install guide with pictures](Install-Guide.md) | From the download to a first test, the web page, and an install that starts with the computer, for readers without a technical background |
+| [Test a firewall with two computers](Two-Machines.md) | The clients on one computer, the servers on another, and the device under test between them |
+
+## Start here to work on it
 
 A new agent reads four pages in order before claiming work.
 
