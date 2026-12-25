@@ -1,8 +1,8 @@
 # How to write a FixingPointSystem module
 
-This guide is for an agent or a person who writes a module and has only the download of a release. If you develop this repository, read `AGENTS.md` at its root instead.
+This guide is for authors who have only the download of a release. To develop this repository, read `AGENTS.md` at its root.
 
-A module makes clients and servers speak one protocol. It is a directory of YAML files. `./fps module guide` prints this page.
+A module makes clients and servers speak one protocol. It is a directory of YAML files.
 
 ## 1. The loop
 
@@ -78,7 +78,7 @@ A test can set `body_size` because the manifest lists it under `parameters`. Wit
 
 If words stand before the length, as in `VALUE key 0 64\r\n`, read each word with `pattern: " "`, and then the length with `pattern: "\r\n"`.
 
-For every other form, borrow functions from modules that come with the download. Add to `manifest.yaml`:
+For every other form, borrow functions from the modules of the download. Add to `manifest.yaml`:
 
 ```yaml
 requires:
@@ -95,20 +95,30 @@ requires:
 | The number in 4 bytes, big endian, below 16 MiB | `smb2.message_length(last)` |
 | The number in 2 bytes, big endian | `dns.tcp_length(last)`, with `dns` in `requires` |
 
-Store each result with `set` before you use it as a count or an argument.
+`set` each result before you use it as a count or an argument.
+
+**When a message with a length holds a field with a length**, read the field by its own, and then what the outer one leaves, which is 0 bytes when both are right:
+
+```yaml
+- set: { used: "-{{ vars.field_size }}" }
+- set: { left: "{{ smb2.add(vars.message_size, vars.used) }}" }
+- expect: { bytes: "{{ vars.left }}" }
+```
+
+Subtract the headers between them too. A length that no side reads by passes every test.
 
 ## 4. Rules that no tool decides
 
 - **Take every message from the specification, not from memory.** You write both sides, so a pass proves only that they agree.
 - **Write `"\r\n"` in double quotes.**
-- **Use `fill(n)` for bodies only.** It holds spaces, quotes, and LF, but no CR. A body that you read up to LF ends too early, and a key with a space breaks the protocol. Write a key as `key{{ rand_int(1, 999999) }}`.
+- **Use `fill(n)` for bodies only.** It holds letters, digits, spaces, LF, and `.,;:-_<>/="'`, but no CR, `$`, or backslash. A body that you read up to LF ends too early, and a key with a space breaks the protocol. Write a key as `key{{ rand_int(1, 999999) }}`.
 - **Store a drawn value before you use it twice.** Each `fill` and `rand_int` draws a new value. `set` comes after `connect` or `accept`.
 - **Read a fixed reply with its whole text**, such as `pattern: "STORED\r\n"`. Another reply then fails. A pattern is literal, so it cannot hold `{{ }}`.
 - **Let the server take from the request what its reply repeats**, with `set` from `last`. The two sides share no variables.
 
 ## 5. Prove the protocol
 
-Look for a decoder, and for the fields that it prints:
+Look for a decoder and its fields:
 
 ```bash
 tshark -G protocols | grep -i redis
@@ -148,7 +158,7 @@ api --json '{"port":"client0"}' "$url"
 api -o run.pcap "$url/$(api "$url" | grep -o 'cap-[0-9a-f]*')"
 ```
 
-Decode it. The first command must print nothing. The others list how often each server port saw each length, in requests and in replies. Every length must be the size that you gave to that port, plus what else the length of your protocol counts. The requests also show the 4 of `ECHO`:
+Decode it. The first command must print nothing. The others count each length per server port, in requests and in replies. It must be the size of that port, plus what else your protocol counts. The requests also show the 4 of `ECHO`:
 
 ```bash
 tshark -r run.pcap -d tcp.port==9001-9007,resp -Y '_ws.malformed || _ws.expert.severity == error'
@@ -156,9 +166,9 @@ tshark -r run.pcap -d tcp.port==9001-9007,resp -Y 'resp.bulk_string.length && tc
 tshark -r run.pcap -d tcp.port==9001-9007,resp -Y 'resp.bulk_string.length && tcp.srcport in {9001..9007}' -T fields -e tcp.srcport -e resp.bulk_string.length | sort | uniq -c
 ```
 
-For your protocol, put its decoder in place of `resp`, its length field in place of `resp.bulk_string.length`, and your parameter in place of `body_size`.
+For your protocol, replace `resp`, `resp.bulk_string.length`, and `body_size`. List **every** length field, because the first command misses wrong lengths.
 
-Then prove that this check can fail: write a wrong length into a copy of the module, and decode a run of the copy.
+Then prove that this check can fail: decode a run of a copy with a wrong length.
 
 If there is no decoder, write the bytes of one session to files, and give them to a real client or server of the protocol, or compare them with the examples of the specification:
 
