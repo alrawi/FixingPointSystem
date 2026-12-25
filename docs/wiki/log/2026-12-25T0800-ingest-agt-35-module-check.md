@@ -4,7 +4,7 @@
 
 ### Shared page notes
 
-`docs/wiki/Module-Development.md` needs four changes.
+`docs/wiki/Module-Development.md` needs five changes.
 
 1. In "The manifest", replace the bullet "**The version line.**" with:
 
@@ -35,3 +35,5 @@
 
    - **A pattern is literal text (AGT-35).** You see `expect_timeout` in every session, although the module validates and installs. A `{{ }}` placeholder in `expect.pattern` is not rendered, so the session waits for the braces. Use `expect.bytes` with a template, or a literal pattern, and run `fps-agent module check`.
    - **Each side has its own variables (AGT-35).** You see a reply that carries the value under `vars` instead of the one that the other side chose, or `template_error` when `vars` has none. The client and the server share no variables. Read the value from `last` with `set` on the side that needs it, and run `fps-agent module check`, which warns about such a read.
+
+5. In "Gaps", delete item 9, "**The agent reads `version` by line.**", and renumber the items after it. AGT-35 closes it.

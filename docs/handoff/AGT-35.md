@@ -6,9 +6,9 @@
 | Branch | `wp/AGT-35` |
 | Pull request | none yet |
 | Status | in progress |
-| Progress | 0% (0 of 5 plan steps) |
+| Progress | 80% (4 of 5 plan steps) |
 | Current holder | claude-b75799, lease until 2026-12-25T07:56:00Z |
-| Last verified commit | none |
+| Last verified commit | af965b3e |
 
 ## Goal
 
@@ -16,15 +16,19 @@
 
 ## Plan
 
-- [ ] 1. Split the loader so that a run and the check share it; read the version as YAML
-- [ ] 2. Tests of the rules (failing first), the trial variants and the first party modules
-- [ ] 3. The command, the rules and the output
-- [ ] 4. Agent.md, log entry, strace check
+- [x] 1. Split the loader so that a run and the check share it; read the version as YAML
+- [x] 2. Tests of the rules (failing first), the trial variants and the first party modules
+- [x] 3. The command, the rules and the output
+- [x] 4. Agent.md, log entry, strace check
 - [ ] 5. Pull request and CI
+
+## Done and verified
+
+`cargo test -p fps-agent --test module_check --lib --bins`: 231 passed. `cargo clippy -p fps-agent --all-targets -- -D warnings`: clean. The AF_XDP and cgroup tests of the crate cannot run in the worker sandbox.
 
 ## Next action
 
-Step 1 in `engine/fps-agent/src/modules.rs`.
+Open the pull request and wait for CI.
 
 ## Blockers and open questions
 
