@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Module
+name: m
+version: 0.1.0
+type: app
+engine_api: ">=0.2, <0.3"
+license: GPL-3.0-only
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    port: { type: integer }
+    size: { type: integer, default: 4 }
+scenarios:
+  - scenarios/echo.yaml
+expected_bytes:
+  echo: 12
+provenance:
+  source: synthetic
