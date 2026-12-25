@@ -1273,11 +1273,15 @@ fn locate(ops: &[Op], pc: usize) -> (usize, &'static str) {
         Some(Op::LoopEnd { start }) => *start,
         _ => pc,
     };
-    let index = 1 + ops
-        .iter()
-        .take(pc)
-        .filter(|op| !matches!(op, Op::LoopEnd { .. } | Op::Jump(_)))
-        .count();
+    // The upgrade of `transport` is no action of the author and counts as the
+    // opening action.
+    let index = usize::from(pc >= detail::implicit_ops(ops))
+        + ops
+            .iter()
+            .take(pc)
+            .skip(detail::implicit_ops(ops))
+            .filter(|op| !matches!(op, Op::LoopEnd { .. } | Op::Jump(_)))
+            .count();
     // A failure after the last op, such as an abort at the end, counts as
     // `close`.
     let kind = ops.get(pc).map_or("close", detail::name);
