@@ -156,11 +156,14 @@ func (a *app) exitCode(ctx context.Context, err error) int {
 	if errors.Is(err, flag.ErrHelp) {
 		return ExitOK
 	}
+	var status exitStatus
 	var out *outcomeError
 	var use *usageError
 	var apiErr *APIError
 	var netErr *NetError
 	switch {
+	case errors.As(err, &status):
+		return int(status)
 	case errors.As(err, &out):
 		if out.msg != "" {
 			a.eprintf("fps: %s\n", out.msg)
@@ -280,6 +283,7 @@ Commands:
   run stop ID [--force]                stop a run
   watch RUN_ID                         follow the live metrics of a run
   report RUN_ID [--format FORMAT]      print the report of a run
+  module new|check|test|pack|install   write, check, and install a module, see fps module --help
   help                                 print this text
   --version                            print the version and exit
 
@@ -359,6 +363,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.watchCmd(ctx, rest)
 	case "report":
 		return a.reportCmd(ctx, rest)
+	case "module":
+		return a.moduleCmd(ctx, rest)
 	default:
 		return usagef("unknown command %q", cmd)
 	}

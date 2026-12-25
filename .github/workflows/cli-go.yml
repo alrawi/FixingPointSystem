@@ -8,6 +8,7 @@ on:
       - cli/**
       - controller/**
       - contracts/**
+      - modules/_template/**
       - .github/**
       - Makefile
       - mk/cli.mk
@@ -16,6 +17,7 @@ on:
       - cli/**
       - controller/**
       - contracts/**
+      - modules/_template/**
       - .github/**
       - Makefile
       - mk/cli.mk
