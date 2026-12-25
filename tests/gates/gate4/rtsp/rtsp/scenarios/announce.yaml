@@ -1,0 +1,28 @@
+scenario: announce
+description: A client sends ANNOUNCE with a body of body_size bytes and the server answers.
+vars:
+  server_port: 554
+  body_size: 460
+  url: "rtsp://media.example.test/stream"
+flows:
+  - id: control
+    module: rtsp
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - send: "ANNOUNCE {{ vars.url }} RTSP/1.0\r\nCSeq: 1\r\nSession: 12345678\r\nContent-Type: text/plain\r\nContent-Length: {{ vars.body_size }}\r\n\r\n{{ fill(vars.body_size) }}"
+      - expect: { pattern: "RTSP/1.0 200 OK\r\nCSeq: 1\r\n", timeout_ms: 30000 }
+      - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - expect: { pattern: "ANNOUNCE ", timeout_ms: 5000 }
+      - expect: { pattern: "CSeq: " }
+      - expect: { pattern: "\r\n" }
+      - set: { cseq_line: "{{ last }}" }
+      - expect: { pattern: "Content-Length: " }
+      - expect: { pattern: "\r\n" }
+      - set: { size_line: "{{ last }}" }
+      - expect: { bytes: 2 }
+      - expect: { bytes: "{{ vars.size_line }}", timeout_ms: 30000 }
+      - send: "RTSP/1.0 200 OK\r\nCSeq: {{ vars.cseq_line }}Session: 12345678\r\n\r\n"
+      - close: fin

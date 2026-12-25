@@ -1,0 +1,48 @@
+# Manifest of the module pgwire, written by fps module new. Read first what
+# fps module guide prints. Every field: https://github.com/alrawi/FixingPointSystem/wiki/Module-Development
+# A version that a controller has cannot change: raise it, or install with --bump.
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Module
+# Identifier: a lower case letter, then lower case letters, digits, or
+# underscores, 63 characters at most. The names vars, session, last, profiles,
+# dist, true, false, and all are reserved.
+name: pgwire
+# Semantic version. A published version is immutable in a registry, so a new
+# build needs a new version.
+version: 0.1.0
+# One of app, transport, host, content, tunnel, strike, evasion, fuzzer. The
+# reference lists which types run today. An application scenario is type app.
+type: app
+summary: PostgreSQL frontend/backend protocol 3.0 in clear text, with a simple query that reads and one that writes a text value of a set size.
+# Engine contract versions that the module supports, as a semver range.
+engine_api: ">=0.2, <0.3"
+# SPDX expression, compatible with GPL-3.0. The controller registry refuses a
+# license that is not on its allow list; the reference section "Licenses" lists it.
+license: GPL-3.0-only
+# Protocols and default ports that the module speaks. Port 9000 is a
+# placeholder, so replace the protocol name and the port with your own.
+provides:
+  - { protocol: pgwire, transport: tcp, port: 5432 }
+# Other modules whose template functions the scenarios call, for example
+# `requires: [{ module: content, version: ">=0.1" }]`. Leave it out when the
+# scenarios call no other module.
+requires:
+  - { module: ftp, version: ">=0.1" }
+  - { module: smb2, version: ">=0.1" }
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    server_port: { type: integer, minimum: 1, maximum: 65535, default: 5432, description: TCP port of the server side. }
+    value_size: { type: integer, minimum: 1, maximum: 1048576, default: 64, description: Bytes of the text value that is read or written. }
+    user: { type: string, default: fps, description: User name of the StartupMessage. }
+    database: { type: string, default: fpsdb, description: Database name of the StartupMessage. }
+scenarios:
+  - scenarios/read.yaml
+  - scenarios/write.yaml
+expected_bytes:
+  read: 293
+  write: 250
+provenance:
+  source: specification
+  notes: Messages follow the PostgreSQL documentation, chapter Frontend/Backend Protocol, Message Formats. Values are generated filler.

@@ -1,0 +1,48 @@
+scenario: describe
+description: A client asks OPTIONS and DESCRIBE, the DESCRIBE reply carries a body of body_size bytes, and the client ends with TEARDOWN.
+vars:
+  server_port: 554
+  body_size: 460
+  url: "rtsp://media.example.test/stream"
+flows:
+  - id: control
+    module: rtsp
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - send: "OPTIONS {{ vars.url }} RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: FixingPoint\r\n\r\n"
+      - expect: { pattern: "RTSP/1.0 200 OK\r\nCSeq: 1\r\n", timeout_ms: 5000 }
+      - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+      - send: "DESCRIBE {{ vars.url }} RTSP/1.0\r\nCSeq: 2\r\nUser-Agent: FixingPoint\r\nAccept: text/plain\r\n\r\n"
+      - expect: { pattern: "RTSP/1.0 200 OK\r\nCSeq: 2\r\n", timeout_ms: 5000 }
+      - expect: { pattern: "Content-Length: ", timeout_ms: 5000 }
+      - expect: { pattern: "\r\n", timeout_ms: 5000 }
+      - set: { size_line: "{{ last }}" }
+      - expect: { bytes: 2 }
+      - expect: { bytes: "{{ vars.size_line }}", timeout_ms: 30000 }
+      # No Session header came from a SETUP, but RFC 2326 section 12 wants one in TEARDOWN.
+      - send: "TEARDOWN {{ vars.url }} RTSP/1.0\r\nCSeq: 3\r\nUser-Agent: FixingPoint\r\nSession: 12345678\r\n\r\n"
+      # Read the reply that follows the body by its size, 28 bytes, not with a
+      # pattern: a pattern would skip a body that is longer than its length.
+      - expect: { bytes: 28, timeout_ms: 5000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - expect: { pattern: "OPTIONS ", timeout_ms: 5000 }
+      - expect: { pattern: "CSeq: " }
+      - expect: { pattern: "\r\n" }
+      - set: { cseq_line: "{{ last }}" }
+      - expect: { pattern: "\r\n\r\n" }
+      - send: "RTSP/1.0 200 OK\r\nCSeq: {{ vars.cseq_line }}Public: OPTIONS, DESCRIBE, TEARDOWN, ANNOUNCE\r\n\r\n"
+      - expect: { pattern: "DESCRIBE " }
+      - expect: { pattern: "CSeq: " }
+      - expect: { pattern: "\r\n" }
+      - set: { cseq_line: "{{ last }}" }
+      - expect: { pattern: "\r\n\r\n" }
+      - send: "RTSP/1.0 200 OK\r\nCSeq: {{ vars.cseq_line }}Content-Base: {{ vars.url }}/\r\nContent-Type: text/plain\r\nContent-Length: {{ vars.body_size }}\r\n\r\n{{ fill(vars.body_size) }}"
+      - expect: { pattern: "TEARDOWN " }
+      - expect: { pattern: "CSeq: " }
+      - expect: { pattern: "\r\n" }
+      - set: { cseq_line: "{{ last }}" }
+      - expect: { pattern: "\r\n\r\n" }
+      - send: "RTSP/1.0 200 OK\r\nCSeq: {{ vars.cseq_line }}\r\n"
+      - close: fin

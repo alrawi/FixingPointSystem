@@ -1,0 +1,162 @@
+# tshark -r cap/run.pcap -d tcp.port==9001-9014,pgsql -Y "_ws.malformed || _ws.expert.severity == error" : lines =
+0
+# count port type length (server->client and client->server)
+     20 C 9001	Simple query	46	
+     20 C 9001	Startup message	33	
+     20 C 9001	Termination	4	
+     15 C 9002	Simple query	46	
+     15 C 9002	Startup message	33	
+     15 C 9002	Termination	4	
+     13 C 9003	Simple query	47	
+     13 C 9003	Startup message	33	
+     13 C 9003	Termination	4	
+     16 C 9004	Simple query	47	
+     16 C 9004	Startup message	33	
+     16 C 9004	Termination	4	
+     16 C 9005	Simple query	48	
+     16 C 9005	Startup message	33	
+     16 C 9005	Termination	4	
+     13 C 9006	Simple query	50	
+     13 C 9006	Startup message	33	
+     13 C 9006	Termination	4	
+     14 C 9007	Simple query	52	
+     14 C 9007	Startup message	33	
+     14 C 9007	Termination	4	
+     16 C 9008	Simple query	47	
+     16 C 9008	Startup message	33	
+     16 C 9008	Termination	4	
+     11 C 9009	Simple query	55	
+     11 C 9009	Startup message	33	
+     11 C 9009	Termination	4	
+     20 C 9010	Simple query	56	
+     20 C 9010	Startup message	33	
+     20 C 9010	Termination	4	
+     21 C 9011	Simple query	145	
+     21 C 9011	Startup message	33	
+     21 C 9011	Termination	4	
+     14 C 9012	Simple query	146	
+     14 C 9012	Startup message	33	
+     14 C 9012	Termination	4	
+     18 C 9013	Simple query	65581	
+     18 C 9013	Startup message	33	
+     18 C 9013	Termination	4	
+     18 C 9014	Simple query	1048622	
+     18 C 9014	Startup message	33	
+     18 C 9014	Termination	4	
+     20 S 9001	Authentication request	8	
+     20 S 9001	Backend key data	12	
+     20 S 9001	Command completion	13	
+     20 S 9001	Data row	11	1
+     20 S 9001	Parameter status	24	
+     20 S 9001	Parameter status	25	
+     40 S 9001	Ready for query	5	
+     20 S 9001	Row description	32	-1
+     15 S 9002	Authentication request	8	
+     15 S 9002	Backend key data	12	
+     15 S 9002	Command completion	13	
+     15 S 9002	Data row	19	9
+     15 S 9002	Parameter status	24	
+     15 S 9002	Parameter status	25	
+     30 S 9002	Ready for query	5	
+     15 S 9002	Row description	32	-1
+     13 S 9003	Authentication request	8	
+     13 S 9003	Backend key data	12	
+     13 S 9003	Command completion	13	
+     13 S 9003	Data row	20	10
+     13 S 9003	Parameter status	24	
+     13 S 9003	Parameter status	25	
+     26 S 9003	Ready for query	5	
+     13 S 9003	Row description	32	-1
+     16 S 9004	Authentication request	8	
+     16 S 9004	Backend key data	12	
+     16 S 9004	Command completion	13	
+     16 S 9004	Data row	109	99
+     16 S 9004	Parameter status	24	
+     16 S 9004	Parameter status	25	
+     32 S 9004	Ready for query	5	
+     16 S 9004	Row description	32	-1
+     16 S 9005	Authentication request	8	
+     16 S 9005	Backend key data	12	
+     16 S 9005	Command completion	13	
+     16 S 9005	Data row	110	100
+     16 S 9005	Parameter status	24	
+     16 S 9005	Parameter status	25	
+     32 S 9005	Ready for query	5	
+     16 S 9005	Row description	32	-1
+     13 S 9006	Authentication request	8	
+     13 S 9006	Backend key data	12	
+     13 S 9006	Command completion	13	
+     13 S 9006	Data row	65545	65535
+     13 S 9006	Parameter status	24	
+     13 S 9006	Parameter status	25	
+     26 S 9006	Ready for query	5	
+     13 S 9006	Row description	32	-1
+     14 S 9007	Authentication request	8	
+     14 S 9007	Backend key data	12	
+      6 S 9007	Command completion	13	
+      6 S 9007	Data row	1048586	1048576
+      8 S 9007	Data row,Command completion,Ready for query	1048586,13,5	1048576
+     14 S 9007	Parameter status	24	
+     14 S 9007	Parameter status	25	
+     20 S 9007	Ready for query	5	
+     14 S 9007	Row description	32	-1
+     16 S 9008	Authentication request	8	
+     16 S 9008	Backend key data	12	
+     16 S 9008	Command completion	15	
+     16 S 9008	Parameter status	24	
+     16 S 9008	Parameter status	25	
+     32 S 9008	Ready for query	5	
+     11 S 9009	Authentication request	8	
+     11 S 9009	Backend key data	12	
+     11 S 9009	Command completion	15	
+     11 S 9009	Parameter status	24	
+     11 S 9009	Parameter status	25	
+     22 S 9009	Ready for query	5	
+     20 S 9010	Authentication request	8	
+     20 S 9010	Backend key data	12	
+     20 S 9010	Command completion	15	
+     20 S 9010	Parameter status	24	
+     20 S 9010	Parameter status	25	
+     40 S 9010	Ready for query	5	
+     21 S 9011	Authentication request	8	
+     21 S 9011	Backend key data	12	
+     21 S 9011	Command completion	15	
+     21 S 9011	Parameter status	24	
+     21 S 9011	Parameter status	25	
+     42 S 9011	Ready for query	5	
+     14 S 9012	Authentication request	8	
+     14 S 9012	Backend key data	12	
+     14 S 9012	Command completion	15	
+     14 S 9012	Parameter status	24	
+     14 S 9012	Parameter status	25	
+     28 S 9012	Ready for query	5	
+     18 S 9013	Authentication request	8	
+     18 S 9013	Backend key data	12	
+     18 S 9013	Command completion	15	
+     18 S 9013	Parameter status	24	
+     18 S 9013	Parameter status	25	
+     36 S 9013	Ready for query	5	
+     18 S 9014	Authentication request	8	
+     18 S 9014	Backend key data	12	
+     18 S 9014	Command completion	15	
+     18 S 9014	Parameter status	24	
+     18 S 9014	Parameter status	25	
+     36 S 9014	Ready for query	5	
+# check.py
+streams 225 messages 2464 values compared 9587
+  port 9001 read  size       1: 20 sessions
+  port 9002 read  size       9: 15 sessions
+  port 9003 read  size      10: 13 sessions
+  port 9004 read  size      99: 16 sessions
+  port 9005 read  size     100: 16 sessions
+  port 9006 read  size   65535: 13 sessions
+  port 9007 read  size 1048576: 14 sessions
+  port 9008 write size       1: 16 sessions
+  port 9009 write size       9: 11 sessions
+  port 9010 write size      10: 20 sessions
+  port 9011 write size      99: 21 sessions
+  port 9012 write size     100: 14 sessions
+  port 9013 write size   65535: 18 sessions
+  port 9014 write size 1048576: 18 sessions
+ports without a session: []
+MISMATCHES: 0
