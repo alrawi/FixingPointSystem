@@ -8,6 +8,7 @@ package fpscli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -125,8 +126,26 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		if err := u.stop(ctx); err != nil {
 			return err
 		}
+		// After a complete setup a copy of the data is of no more use, and
+		// the version of the data is noted for a later setup.
+		if rec.Complete {
+			u.do("note the version of the data", func() error {
+				if err := a.dropPoint(); err != nil || acc == nil {
+					return err
+				}
+				acc.Version = rec.Version
+				data, err := json.Marshal(acc)
+				if err != nil {
+					return err
+				}
+				return a.writeFile(a.at(accountsPath), data, 0o644, 0, 0)
+			})
+		}
 		if u.removeInstall(ctx, rec, *purge) {
 			kept = "Your changed " + configPath + " is kept too.\n"
+		}
+		if !rec.Complete && !*purge && exists(a.at(backupDir)) {
+			kept += "A setup did not finish. The data from before it is in " + a.at(backupDir) + ": keep it, the next sudo ./fps setup restores it.\n"
 		}
 	}
 	if *purge {

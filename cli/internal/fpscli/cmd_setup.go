@@ -74,6 +74,9 @@ func (s *installer) do(ctx context.Context, what string, fn func() error) error 
 	if err := fn(); err != nil {
 		return fmt.Errorf("could not %s: %w", what, err)
 	}
+	if s.h.step != nil {
+		s.h.step(what)
+	}
 	return nil
 }
 
@@ -240,6 +243,8 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	left := s.rollback(back)
 	upgrade := s.old != nil && s.old.Complete
 	switch {
+	case len(left) > 0 && (upgrade || exists(a.at(backupDir))):
+		return fmt.Errorf("setup failed, and this is left over:\n  %s\n%s", strings.Join(left, "\n  "), a.safeData())
 	case len(left) > 0:
 		return fmt.Errorf("setup failed, and this is left over:\n  %s\nRemove it with: sudo ./fps uninstall", strings.Join(left, "\n  "))
 	case upgrade:
@@ -248,7 +253,7 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 		}
 		return fmt.Errorf("the upgrade to %s failed; version %s is installed and runs again, with its data", s.version, s.old.Version)
 	case s.old != nil:
-		return errors.New("setup failed; what the earlier, unfinished setup left is still there, and sudo ./fps uninstall removes it")
+		return errors.New("setup failed; what the earlier, unfinished setup left is still there; run sudo ./fps setup again")
 	default:
 		return errors.New("setup failed; the computer is as it was before")
 	}
@@ -405,7 +410,9 @@ func (s *installer) preflight(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if acc != nil && olderVersion(s.version, acc.Version) {
+	// The copy of the data from before an unfinished setup is older than the
+	// version that the note names.
+	if acc != nil && !exists(a.at(backupDir)) && olderVersion(s.version, acc.Version) {
 		return fmt.Errorf("the data here is of version %s and this is the older %s; install %s or newer, or delete the data with: sudo ./fps uninstall --purge", acc.Version, s.version, acc.Version)
 	}
 	if acc == nil {
@@ -564,7 +571,7 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 	if err != nil {
 		return err
 	}
-	if upgrade || hadData {
+	if upgrade || hadData || exists(a.at(backupDir)) {
 		if err := s.saveData(ctx, upgrade); err != nil {
 			return err
 		}
@@ -739,58 +746,40 @@ func (s *installer) copyBundle(versionDir string) error {
 	return nil
 }
 
-// saveData stops the programs and copies the data of the controller, so that a
-// version that does not come up leaves the data as it was. Captures can be
-// large and are neither copied nor touched.
+// saveData copies the data before it can change. A copy that is there while
+// the record is not complete is the truth: it is restored and not copied anew.
 func (s *installer) saveData(ctx context.Context, upgrade bool) error {
 	a := s.a
 	if upgrade {
 		s.onFail("the services, which may not run", func(ctx context.Context) error {
-			if !s.old.Complete {
-				return nil
+			if !s.old.Complete || exists(a.at(backupDir)) {
+				return nil // no start on data that was not restored
 			}
 			return errors.Join(s.startUnit(ctx, controllerUnit), s.startUnit(ctx, agentUnit))
 		})
+	}
+	undo := func(ctx context.Context) error {
+		if err := s.restoreData(ctx); err != nil {
+			return err
+		}
+		return a.dropPoint()
+	}
+	complete := s.old != nil && s.old.Complete
+	if !complete && exists(a.at(backupDir)) {
+		s.onFail("the data, whose copy is in "+a.at(backupDir), undo)
+		return s.do(ctx, "put back the data from before the setup that did not finish", func() error { return s.restoreData(ctx) })
 	}
 	if err := s.do(ctx, "stop "+agentUnit+" and "+controllerUnit, func() error { return s.stopUnits(ctx) }); err != nil {
 		return err
 	}
 	return s.do(ctx, "copy the data to "+backupDir+" until the new version runs", func() error {
-		dst := a.at(backupDir)
-		// The copy that an unfinished setup left is the older data: keep it.
-		// Any other one is stale.
-		if s.old == nil || s.old.Complete {
-			if err := os.RemoveAll(dst); err != nil {
-				return err
-			}
+		if err := a.dropPoint(); err != nil { // of a setup that ended well
+			return err
 		}
-		if !exists(dst) {
-			part := dst + ".part"
-			if err := os.RemoveAll(part); err != nil {
-				return err
-			}
-			if err := os.Mkdir(part, 0o700); err != nil {
-				return err
-			}
-			if err := a.copyData(a.at(ctlData), part, "captures"); err != nil {
-				return errors.Join(err, os.RemoveAll(part))
-			}
-			if err := os.Rename(part, dst); err != nil {
-				return err
-			}
+		if err := s.makePoint(); err != nil {
+			return err
 		}
-		s.onFail("the data, whose copy is in "+dst, func(ctx context.Context) error {
-			if err := s.stopUnits(ctx); err != nil {
-				return err
-			}
-			if err := clearDir(a.at(ctlData), "captures"); err != nil {
-				return err
-			}
-			if err := a.copyData(dst, a.at(ctlData)); err != nil {
-				return err
-			}
-			return os.RemoveAll(dst)
-		})
+		s.onFail("the data, whose copy is in "+a.at(backupDir), undo)
 		return nil
 	})
 }
@@ -1118,10 +1107,10 @@ func (s *installer) finish(ctx context.Context, versionDir string) error {
 	}
 	isGone := func(p string) bool { return gone[p] }
 	s.rec.Files, s.rec.Dirs = slices.DeleteFunc(s.rec.Files, isGone), slices.DeleteFunc(s.rec.Dirs, isGone)
-	left := []string{a.at(backupDir)}
-	if m, err := filepath.Glob(a.at(modulesDir + "/.old-*")); err == nil {
-		left = append(left, m...)
+	if err := a.dropPoint(); err != nil {
+		a.eprintf("fps: left %s: %v\n", a.at(backupDir), err)
 	}
+	left, _ := filepath.Glob(a.at(modulesDir + "/.old-*"))
 	for _, p := range left {
 		if err := os.RemoveAll(p); err != nil {
 			a.eprintf("fps: left %s: %v\n", p, err)

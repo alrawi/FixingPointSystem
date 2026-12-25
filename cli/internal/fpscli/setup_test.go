@@ -751,3 +751,118 @@ func TestEnrollTokenReplacesALink(t *testing.T) {
 		t.Errorf("the target of the link changed: %q %v", data, err)
 	}
 }
+
+// failRestore makes the restore of the data fail after the directory was
+// cleared.
+func failRestore(f *fakeHost) *hostOps {
+	ops := f.ops()
+	ops.chown = func(file *os.File, _, _ int) error {
+		if strings.HasPrefix(file.Name(), filepath.Join(f.root, ctlData)+"/") {
+			return errors.New("disk full")
+		}
+		return nil
+	}
+	return ops
+}
+
+// execWith runs fps with the given fakes. killed reports that a step panicked
+// with errKilled, which stands for kill -9: nothing is taken back.
+func (f *fakeHost) execWith(ops *hostOps, bundle, version string, args ...string) (code int, out string, killed bool) {
+	var buf bytes.Buffer
+	defer func() {
+		if r := recover(); r != nil {
+			if err, ok := r.(error); !ok || !errors.Is(err, errKilled) {
+				panic(r)
+			}
+			code, out, killed = -1, buf.String(), true
+		}
+	}()
+	code = Execute(f.t.Context(), args, Env{
+		Stdout: &buf, Stderr: &buf, Version: version,
+		Executable: filepath.Join(bundle, "fps"),
+		Geteuid:    func() int { return 0 },
+		Getenv: func(k string) string {
+			if k == "SUDO_UID" {
+				return strconv.Itoa(os.Getuid())
+			}
+			return ""
+		},
+		root: f.root, host: ops,
+	})
+	return code, buf.String(), false
+}
+
+var errKilled = errors.New("killed")
+
+const userData = "the runs of the user\n"
+
+// withUserData installs 1.1.0 and puts data of the user there.
+func withUserData(t *testing.T) (f *fakeHost, one, two string) {
+	t.Helper()
+	f, one, two = newFakeHost(t), fakeBundle(t, "1.1.0"), fakeBundle(t, "1.2.0")
+	f.must(one, "1.1.0", "setup")
+	if err := os.WriteFile(filepath.Join(f.root, ctlData, "runs.db"), []byte(userData), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f, one, two
+}
+
+func (f *fakeHost) wantData() {
+	f.t.Helper()
+	if got := f.read(ctlData + "/runs.db"); got != userData {
+		f.t.Errorf("the data of the user is %q", got)
+	}
+}
+
+// B1 (A): an upgrade is killed after the new version wrote to the data, then
+// uninstall, then setup of the old version.
+func TestKilledUpgradeUninstallThenOldSetup(t *testing.T) {
+	f, one, two := withUserData(t)
+	ops := f.ops()
+	ops.step = func(what string) {
+		if strings.HasPrefix(what, "start "+controllerUnit) {
+			f.damageData()
+			panic(errKilled)
+		}
+	}
+	if _, out, killed := f.execWith(ops, two, "1.2.0", "setup"); !killed {
+		t.Fatalf("not killed:\n%s", out)
+	}
+	wantAll(t, f.must(two, "1.2.0", "uninstall"), backupDir, "keep it")
+	f.must(one, "1.1.0", "setup")
+	f.wantData()
+}
+
+// B1 (B): the way back fails after it cleared the data. The next setup
+// restores the copy and does not delete it before the data is there.
+func TestFailedRestoreThenSetup(t *testing.T) {
+	f, one, two := withUserData(t)
+	f.failAgent = "1.2.0"
+	code, out, _ := f.execWith(failRestore(f), two, "1.2.0", "setup")
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantAll(t, out, "safe in", "setup again")
+	if strings.Contains(out, "uninstall") {
+		t.Errorf("the message names uninstall:\n%s", out)
+	}
+	wantAll(t, out, "left over")
+	if !exists(filepath.Join(f.root, pointData, "runs.db")) {
+		t.Fatal("the copy is gone")
+	}
+	// Once more, and it fails again: the copy stays.
+	f.execWith(failRestore(f), one, "1.1.0", "setup")
+	if !exists(filepath.Join(f.root, pointData, "runs.db")) {
+		t.Fatal("a second try lost the copy")
+	}
+	f.failAgent = ""
+	f.must(one, "1.1.0", "setup")
+	f.wantData()
+}
+
+// damageData stands for a newer controller that changed the data.
+func (f *fakeHost) damageData() {
+	if err := os.WriteFile(filepath.Join(f.root, ctlData, "runs.db"), []byte("migrated\n"), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}

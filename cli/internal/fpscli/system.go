@@ -133,6 +133,8 @@ type hostOps struct {
 	waitAgent       func(ctx context.Context, r *record) error
 	upload          func(ctx context.Context, r *record, archive []byte) (added bool, err error)
 	controllerHolds func(r *record) bool
+	// step is for tests: it is called after each step of a setup.
+	step func(what string)
 }
 
 var errNoEntry = errors.New("no such entry")
