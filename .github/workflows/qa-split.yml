@@ -72,8 +72,8 @@ jobs:
       - name: Build the programs as the runner user
         run: |
           cargo build -p fps-agent
-          go build -o bin/fps-controller ./controller/cmd/fps-controller
-          go build -o bin/fps ./cli/cmd/fps
+          GOWORK=off go build -C controller -o ../bin/fps-controller ./cmd/fps-controller
+          GOWORK=off go build -C cli -o ../bin/fps ./cmd/fps
       - name: Two machines and a firewall, as root
         timeout-minutes: 30
         env:
@@ -86,6 +86,14 @@ jobs:
         if: always()
         with:
           name: qa-split-${{ matrix.part }}
-          path: ${{ runner.temp }}/split
+          # Logs and results only. The tokens and the keys stay in a work
+          # directory that run.sh removes, and no other kind of file goes up.
+          path: |
+            ${{ runner.temp }}/split/**/*.log
+            ${{ runner.temp }}/split/**/*.txt
+            ${{ runner.temp }}/split/**/*.json
+            ${{ runner.temp }}/split/**/*.csv
+            ${{ runner.temp }}/split/**/*.yaml
+            ${{ runner.temp }}/split/**/*.html
           retention-days: 7
           if-no-files-found: ignore

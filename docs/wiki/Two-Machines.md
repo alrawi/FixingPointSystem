@@ -199,13 +199,7 @@ Run this on computer B, the computer of the servers:
 ip route get 198.18.0.1
 ```
 
-The answer must name `dev eth1`, the test port. If it names your management port, the answers of the servers go around the firewall, and **neither preflight nor the run notices it: both say that all is well**. One command on computer B prevents this, the third line of step 2:
-
-```text
-sudo ip route add unreachable 198.18.0.0/24 metric 4000
-```
-
-With it, a lost route to the clients shows as blocked traffic instead of a passed test.
+The answer must name `dev eth1`, the test port. If it names your management port, the answers of the servers go around the firewall, and **neither preflight nor the run notices it: both say that all is well**. Then run the routes of step 2 on computer B again. Its third line, the `unreachable` route, is what keeps a lost route from turning into a passed test: the traffic then shows as blocked.
 
 ## Step 7: run it
 

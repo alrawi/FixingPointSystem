@@ -192,6 +192,14 @@ cp "${BLOCKS}/a-report.sh" "${WORK}/a-report.template"
 preflight() {
   local name="$1" want="$2" rc=0 config
   a a-preflight >"${OUT}/${name}-preflight.txt" 2>&1 || rc=$?
+  # Both computers read one clock here, and a busy runner can delay a heartbeat
+  # past the 10 ms limit: once more then.
+  if grep -q 'clock offset' "${OUT}/${name}-preflight.txt"; then
+    log "${name}: preflight saw a clock offset on one clock, again"
+    sleep 6
+    rc=0
+    a a-preflight >"${OUT}/${name}-preflight.txt" 2>&1 || rc=$?
+  fi
   cat "${OUT}/${name}-preflight.txt"
   [[ "${rc}" -eq "${want}" ]] || die "${name}: preflight ended with code ${rc}, not ${want}"
   config="$(grep -om1 'cfg_[0-9a-f]\{8,\}' "${OUT}/${name}-preflight.txt" || true)"
@@ -210,6 +218,12 @@ guard() {
 run_and_report() {
   local name="$1" want="$2" rc=0 run
   a a-run >"${OUT}/${name}-watch.txt" 2>&1 || rc=$?
+  if grep -q 'clock offset' "${OUT}/${name}-watch.txt"; then
+    log "${name}: the run saw a clock offset on one clock, again"
+    sleep 6
+    rc=0
+    a a-run >"${OUT}/${name}-watch.txt" 2>&1 || rc=$?
+  fi
   cat "${OUT}/${name}-watch.txt"
   [[ "${rc}" -eq "${want}" ]] || die "${name}: the run ended with code ${rc}, not ${want}"
   run="$(grep -om1 'run_[0-9a-f]\{8,\}' "${OUT}/${name}-watch.txt")" || die "${name}: no run identifier"

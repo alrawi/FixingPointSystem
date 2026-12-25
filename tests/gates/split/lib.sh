@@ -144,6 +144,9 @@ listen: ${REST}
 grpc_listen: 0.0.0.0:8444
 enroll_listen: 0.0.0.0:8445
 tls_names: [localhost, 127.0.0.1, ${MGMT_A}]
+# Both namespaces read one clock. The offset that the controller measures holds
+# the delay of a heartbeat, which passed 10 ms on a busy machine.
+max_clock_offset: 500ms
 data_dir: ${WORK}/data
 admin_socket: ${WORK}/admin.sock
 tokens:

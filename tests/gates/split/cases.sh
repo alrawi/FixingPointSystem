@@ -177,6 +177,45 @@ mgmt_packets() {
   on a nft list counter inet mgmt_watch test_packets | sed -n 's/.*packets \([0-9]*\) .*/\1/p'
 }
 
+# What the product does when the servers' computer sends its answers through
+# the management network: passes is today's bug #1006, and refused is the
+# state after its fix. This is the line to change.
+NOWAY_DEFAULT=passes
+
+# The answers go around the firewall, and the run and preflight both say that
+# all is well. It fails when the product learns to notice it.
+noway_default_passes() {
+  local around side
+  run_file noway-default
+  python3 -I "${HERE}/check.py" "${OUT}/noway-default" passed ||
+    die "noway-default: the product no longer passes this test, set NOWAY_DEFAULT=refused"
+  around="$(mgmt_packets)"
+  [[ "${around}" -gt 0 ]] || die "noway-default: no answer went over the management link"
+  log "KNOWN BUG #1006: noway-default passed, with ${around} test packets on the management link of computer A"
+  reset_mgmt
+  run_preflight_only noway-default
+  [[ "$(mgmt_packets)" -gt 0 ]] || die "noway-default: preflight sent nothing over the management link"
+  reset_mgmt
+}
+
+# The servers' agent refuses the plan and says which command repairs it.
+noway_default_refused() {
+  run_file noway-default
+  local want
+  for want in 'would pass by the device under test' 'ip route replace'; do
+    grep -q "${want}" "${OUT}/noway-default/report.json" ||
+      die "noway-default: the run was not refused with: ${want}"
+  done
+  preflight noway-default 2 agent_setup
+}
+
+reset_mgmt() {
+  local side
+  for side in a b; do
+    on "${side}" nft reset counter inet mgmt_watch test_packets >/dev/null
+  done
+}
+
 # no_way_back takes the route to the clients from the computer of the servers.
 no_way_back() {
   fw_clear
@@ -184,27 +223,10 @@ no_way_back() {
   one noway nothing "${WEB_AND_NAMES}"
   preflight noway 1 nothing_arrives nothing_arrives
 
-  # A computer has a default route through its management network. The answers
-  # then go around the firewall, and the run passes: a bug of the product,
-  # which this case records. It fails when the product learns to notice it.
+  # A computer has a default route through its management network.
   on b ip route add default via "${MGMT_A}" dev mgmt0
   MIX="${WEB_AND_NAMES}" test_file noway-default
-  run_file noway-default
-  python3 -I "${HERE}/check.py" "${OUT}/noway-default" passed ||
-    die "noway-default: the product no longer passes a test whose answers go around the firewall, update this case"
-  local around side
-  around="$(mgmt_packets)"
-  [[ "${around}" -gt 0 ]] || die "noway-default: no answer went over the management link"
-  log "KNOWN BUG: noway-default passed, with ${around} test packets on the management link of computer A"
-  for side in a b; do
-    on "${side}" nft reset counter inet mgmt_watch test_packets >/dev/null
-  done
-  # fps preflight does not notice it either.
-  run_preflight_only noway-default
-  [[ "$(mgmt_packets)" -gt 0 ]] || die "noway-default: preflight sent nothing over the management link"
-  for side in a b; do
-    on "${side}" nft reset counter inet mgmt_watch test_packets >/dev/null
-  done
+  "noway_default_${NOWAY_DEFAULT}"
 
   # The page adds an unreachable route behind the route, which closes this.
   on b ip route add unreachable "${CLIENTS}" metric 4000
