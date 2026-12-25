@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+//nolint:gosec // G304: files of the repository and of temporary directories.
 package fpscli
 
 import (
