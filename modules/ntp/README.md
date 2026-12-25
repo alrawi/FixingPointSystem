@@ -52,6 +52,8 @@ A server keeps its character from reply to reply. The precision, the root delay 
 
 The client of each scenario binds a field of the last reply with `ntp.field` and a `set` action, which shows that it parsed the reply, and the server side accepts any request of at least 48 bytes, so extension fields and a message authentication code do not stop it.
 
+The server side reads a later request with `ntp.idle_ms`: it waits out the part of a long client pause that its timeout does not cover, so a pause of any length works, and a run with the default pauses does not wait at all.
+
 The module carries no mode 5 broadcast packets, no mode 6 or 7 control and private messages, no extension fields, no authentication, and no NTPv5 or NTS. A scenario that needs them needs a new function.
 
 ## Port 123

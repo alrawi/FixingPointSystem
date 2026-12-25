@@ -104,5 +104,15 @@ pub const FIELD: FunctionSpec = FunctionSpec {
     ],
 };
 
+/// `ntp.idle_ms`, the part of a client pause that a server sits out before it
+/// waits for the next request.
+pub const IDLE_MS: FunctionSpec = FunctionSpec {
+    name: "idle_ms",
+    params: &[
+        req("pause_ms", ValueType::Int),
+        req("margin_ms", ValueType::Int),
+    ],
+};
+
 /// Every function of the module, in the order of the manifest.
-pub const FUNCTIONS: &[FunctionSpec] = &[QUERY, REPLY, FIELD];
+pub const FUNCTIONS: &[FunctionSpec] = &[QUERY, REPLY, FIELD, IDLE_MS];

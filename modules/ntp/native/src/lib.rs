@@ -426,6 +426,12 @@ impl TemplateFn for Ntp {
                 out.extend_from_slice(text.as_bytes());
                 Ok(())
             }
+            "idle_ms" => {
+                let a = args::bind(&catalog::IDLE_MS, &call.args)?;
+                let idle = a.int("pause_ms")?.saturating_sub(a.int("margin_ms")?);
+                out.extend_from_slice(idle.max(0).to_string().as_bytes());
+                Ok(())
+            }
             other => Err(FnError::new(
                 FnErrorKind::Unsupported,
                 format!("ntp has no function '{other}'"),

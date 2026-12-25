@@ -22,9 +22,13 @@ flows:
       - close: fin
     server:
       - accept: { port: "{{ vars.server_port }}" }
-      - loop:
-          count: 3
-          do:
-            - expect: { min_bytes: 48, max_datagram: 1024, timeout_ms: 600000 }
-            - send: "{{ ntp.reply(last, now_ms=now('epoch_ms')) }}"
+      - expect: { min_bytes: 48, max_datagram: 1024, timeout_ms: 600000 }
+      - send: "{{ ntp.reply(last, now_ms=now('epoch_ms')) }}"
+      # A pause longer than the timeout is waited out here, so that any interval works.
+      - delay: { ms: "{{ ntp.idle_ms(vars.poll_interval_ms, 300000) }}" }
+      - expect: { min_bytes: 48, max_datagram: 1024, timeout_ms: 600000 }
+      - send: "{{ ntp.reply(last, now_ms=now('epoch_ms')) }}"
+      - delay: { ms: "{{ ntp.idle_ms(vars.poll_interval_long_ms, 300000) }}" }
+      - expect: { min_bytes: 48, max_datagram: 1024, timeout_ms: 600000 }
+      - send: "{{ ntp.reply(last, now_ms=now('epoch_ms')) }}"
       - close: fin
