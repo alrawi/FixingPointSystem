@@ -299,6 +299,24 @@ flows:
       - set: { short: "{{ dns.tcp_length(last) }}" }
       - expect: { bytes: "{{ vars.short }}" }
       - close: fin
+  - id: nested
+    module: acme_kv
+    after: two_bytes
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      - expect: { bytes: 4 }
+      - set: { outer: "{{ smb2.message_length(last) }}" }
+      - set: { message_size: "{{ smb2.add(vars.outer, -4) }}" }
+      - expect: { bytes: 4 }
+      - set: { field_size: "{{ smb2.message_length(last) }}" }
+      - expect: { bytes: "{{ vars.field_size }}" }
+      # the block of the guide
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - set: { outer: "{{ smb2.add(vars.body_size, 4) }}" }
+      - send: "{{ int_bytes(vars.outer, 4) }}{{ int_bytes(vars.body_size, 4) }}{{ fill(vars.body_size) }}"
+      - close: fin
 `
 
 func TestModuleGuideLengths(t *testing.T) {
@@ -322,20 +340,24 @@ func TestModuleGuideLengths(t *testing.T) {
 		}
 	}
 	in.fps(t, "module", "new", guideModule).expect(t, "new", 0)
-	requires := ""
+	requires, nested := "", ""
 	for _, b := range blocks(page, "yaml") {
 		if strings.HasPrefix(b, "requires:\n") {
 			requires = b
 		}
+		if strings.HasPrefix(b, "- set: { used:") {
+			nested = regexp.MustCompile("(?m)^-").ReplaceAllString(b, "      -")
+		}
 	}
-	if requires == "" {
-		t.Fatal("the guide has no block with requires")
+	if requires == "" || nested == "" {
+		t.Fatal("the guide has no block with requires, or none for a length inside a message")
 	}
+	scenarios := strings.Replace(lengthScenarios, "      # the block of the guide\n", nested, 1)
 	manifest := guideModule + "/manifest.yaml"
 	in.edit(t, manifest, "\nparameters:\n", "\n"+requires+"  - { module: dns, version: \">=0.1\" }\nparameters:\n")
 	in.edit(t, manifest, "  - scenarios/length_prefix.yaml\n", "  - scenarios/length_prefix.yaml\n  - scenarios/counted.yaml\n")
 	in.edit(t, manifest, "  length_prefix: 156\n", "  length_prefix: 156\n  counted: 1\n")
-	if err := os.WriteFile(filepath.Join(in.work, guideModule, "scenarios", "counted.yaml"), []byte(lengthScenarios), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(in.work, guideModule, "scenarios", "counted.yaml"), []byte(scenarios), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	o := in.fps(t, "module", "check", "./"+guideModule, "--modules", modules).expect(t, "check", 0)
@@ -344,6 +366,17 @@ func TestModuleGuideLengths(t *testing.T) {
 	contains(t, o, "ok: scenario counted")
 	if strings.Contains(o.stdout, "unread-bytes") || strings.Contains(o.stdout, "parameter-bound") {
 		t.Error("a length of the table is not right for every size")
+	}
+
+	// The block of the guide finds a wrong outer length, which no other tool does.
+	counted := guideModule + "/scenarios/counted.yaml"
+	for _, wrong := range []string{"3", "5"} {
+		in.edit(t, counted, "smb2.add(vars.body_size, 4)", "smb2.add(vars.body_size, "+wrong+")")
+		o = in.fps(t, "module", "test", "./"+guideModule, "--modules", modules, "--scenario", "counted").expect(t, "test with a wrong outer length", 1)
+		contains(t, o, "flow 'nested'")
+		if err := os.WriteFile(filepath.Join(in.work, counted), []byte(scenarios), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
