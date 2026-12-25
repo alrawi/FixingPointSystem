@@ -272,7 +272,7 @@ A flow that declares `spawned: true` starts through a `spawn` action. The first 
 
 A `profiles` block holds named header sets, which a template reads as `profiles.<name>` (`contracts/examples/modules/http1/scenarios/web_profile.yaml` shows one). The validator reports a reference to an undeclared profile.
 
-A flow gets TLS with the `transport` keyword or with `tls_upgrade`. The profile names a TLS profile that the run builds, such as a browser profile, and the scenario cannot define one. The profile names that exist belong to the agent ([Transport](Transport.md#browser-profiles-and-ja4) and [Agent](Agent.md#tls-profiles)).
+A flow gets TLS with the `transport` keyword or with `tls_upgrade`. The profile names a TLS profile that the run builds, such as a browser profile, and the scenario cannot define one. The profile names that exist belong to the agent ([Transport](Transport.md#browser-profiles-and-ja4) and [Agent](Agent.md#tls-profiles)). The agent has no profile name that serves both roles, and `transport` names one profile for both sides, so a flow with a server side cannot use it: `module check` and a run both refuse it (BUG-992). Write a `tls_upgrade` on each side.
 
 ## Template functions of your own
 
@@ -539,6 +539,8 @@ These are problems that the project has already met while it built modules, with
 **Spawned flows from one host are interchangeable.** The runtime matches an arriving session to a waiting flow by the source host, so it cannot tell apart two concurrent instances whose clients dial from the same host, and the oldest waiter takes the first session. Write spawned flows so that any child may get any connection, or give the client pool more hosts than concurrent sessions (ENG-26).
 
 **The accept timeout is 5 s, and flows have no arithmetic.** The k-th server spawn pairs with the k-th client spawn and waits at most 5 s. A count derived from others, such as segments as stages times segments per stage, goes into the scenario variables, and every place that uses it must agree (MOD-15, AGT-21).
+
+**A server timeout that a client pause passes.** You see a session that fails with `expect_timeout` on the server, always for a large value of a pause parameter, or in a fraction of a percent of the sessions when the client pause is a random `delay` (`module test` warns with `late-data`). `timeout_ms` is a plain number and no template, so a server cannot raise it with a parameter. Give the server read that follows a random delay a timeout far above its tail, such as 30 s for a median of 2 s. Where a parameter without a maximum sets the pause, let the server sit out the part that the timeout does not cover with a `delay` of its own, from a module function that returns 0 for the default, as `ntp.idle_ms` does. A `delay` is at most one hour on either side (BUG-992).
 
 **`close: fin` waits for the peer.** A side that closes with `fin` waits until the peer closes too, so a test listener that never closes its side makes the session fail with `expect_timeout` (ENG-29).
 

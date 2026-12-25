@@ -496,3 +496,37 @@ fn a_key_log_path_that_cannot_be_written_ends_the_run_before_any_load() {
     assert!(matches!(err, RunError::Output(_)), "{err}");
     assert!(out.is_empty(), "the run started before the key log failed");
 }
+
+/// Bug #992: the flow keyword `transport` names one profile for both sides,
+/// and the agent has no profile of one name for both roles. A run refuses such
+/// a flow with a server side, also when it runs the client side only, as
+/// `module check` does.
+#[test]
+fn a_run_refuses_the_transport_keyword_on_a_flow_with_a_server_side() {
+    for (profile, side) in [("chrome-136", "server"), ("server-tls13", "client")] {
+        let mut plan = https_plan(18_862);
+        let source = plan["scenarios"][0]["source"]
+            .as_str()
+            .expect("source")
+            .lines()
+            .filter(|l| !l.contains("- tls_upgrade:"))
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+            .replace(
+                "    client:\n",
+                &format!("    transport: {{ module: tls, profile: {profile} }}\n    client:\n"),
+            );
+        plan["scenarios"][0]["digest"] = sha256_digest(source.as_bytes()).into();
+        plan["scenarios"][0]["source"] = source.into();
+        let path = write_plan("https-transport.json", &plan);
+        for sides in [Sides::Both, Sides::Client] {
+            let mut opts = RunOptions::new(path.clone(), repo_modules());
+            opts.sides = sides;
+            let err = run(&opts, &mut Vec::new(), &mut Vec::new())
+                .unwrap_err()
+                .to_string();
+            let expected = format!("the {side} TLS profile '{profile}'");
+            assert!(err.contains(&expected), "{err}");
+        }
+    }
+}
