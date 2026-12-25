@@ -5,10 +5,10 @@
 | Issue | #972 |
 | Branch | `wp/AGT-39` |
 | Pull request | #990 |
-| Status | in progress |
-| Progress | 80% (3 of 4 plan steps) |
+| Status | ready for review |
+| Progress | 100% (4 of 4 plan steps) |
 | Current holder | claude-bc26d8, lease until 2026-12-25T12:09:56Z |
-| Last verified commit | 86d9cc06 |
+| Last verified commit | 4f5e0b94 |
 
 ## Goal
 
@@ -19,7 +19,7 @@ Clients dial the whole pool of a slice of count 0. AF_XDP refuses such a plan an
 - [x] 1. Behaviour, with tests seen to fail first
 - [x] 2. Namespace smoke test and controller end to end
 - [x] 3. Agent page, CON-41 sentences, log entry
-- [ ] 4. Pull request, CI, review
+- [x] 4. Pull request, CI, review
 
 ## Done and verified
 
@@ -29,11 +29,11 @@ Clients dial the whole pool of a slice of count 0. AF_XDP refuses such a plan an
 
 ## Remaining
 
-CI and review of #990.
+Review and merge of #990. CI passed on 4f5e0b94 with 82 of 82 checks.
 
 ## Next action
 
-Wait for CI on #990.
+The coordinator reviews and merges #990.
 
 ## Blockers and open questions
 
