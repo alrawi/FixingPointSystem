@@ -360,6 +360,7 @@ fn sorted_vars(vars: &Vars) -> Vec<(&str, ArgValue<'_>)> {
                 Value::Float(f) => ArgValue::Float(*f),
                 Value::Bool(b) => ArgValue::Boolean(*b),
                 Value::Str(s) => ArgValue::Text(s.as_str()),
+                Value::Bytes(b) => ArgValue::Bytes(b),
             };
             (k.as_str(), v)
         })

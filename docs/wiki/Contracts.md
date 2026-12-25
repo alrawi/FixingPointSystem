@@ -388,6 +388,10 @@ CON-35 moves the controller API from 0.13.0 to 0.14.0 and the agent protocol fro
 
 The values sit on the heartbeat and not on the start result, because the start result is sent once and a controller that lost the stream during the run would never learn them, while the heartbeat repeats on every session. AGT-29 fills the fields and CTL-55 stores and shows them.
 
+## What set and pattern do
+
+CON-38 changes text only and moves no version. A `set` result is a number or boolean only when that value renders back to the same bytes, other text stays text, and other bytes stay bytes (`contracts/README.md`, Variables across `after`). The scenario schema says that `expect.pattern` is literal text, and rule 5 of the template grammar no longer says that the registry accepts `profiles`, `dist`, or `all` as a module name. The entry `contracts/changes/CON-38.md` has the details.
+
 ## The index of an agent in its run
 
 CON-37 moves the agent protocol from 0.2.7 to 0.2.8 with one field, `Plan.agent_index` (19, `uint32`). The vetting agent decides it under decision D13, as an additive change (bug #875). Every agent of a run used the run seed, and worker ids count from 0 in every agent, so all agents drew the same streams and started their sessions in step.

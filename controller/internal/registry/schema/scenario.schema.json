@@ -123,7 +123,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "pattern": { "type": "string", "minLength": 1 },
+            "pattern": {
+              "description": "Literal text that ends the expect. Placeholders are not rendered in it, so {{ vars.x }} waits for those very characters.",
+              "type": "string",
+              "minLength": 1
+            },
             "bytes": { "$ref": "#/$defs/count" },
             "min_bytes": { "$ref": "#/$defs/count" },
             "timeout_ms": { "type": "integer", "minimum": 1 },

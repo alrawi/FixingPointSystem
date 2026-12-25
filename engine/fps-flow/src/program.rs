@@ -583,6 +583,18 @@ fn build(
         flows.push(flow);
     }
     let mut flows = topo_order(flows, &after)?;
+    if let Some(ctx) = modules {
+        for (i, flow) in flows.iter_mut().enumerate() {
+            let id = flow.id.clone();
+            let at = |e: LoadError, side| e.in_side(side).in_flow(Some(i), Some(&id));
+            let mark = |t: &Template| {
+                let mut t = t.clone();
+                t.mark_numbers(ctx);
+                Ok(t)
+            };
+            fold_flow(flow, &mark, at)?;
+        }
+    }
     let profiles = read_profiles(&doc)?;
     if !profiles.is_empty() {
         for (i, flow) in flows.iter_mut().enumerate() {
