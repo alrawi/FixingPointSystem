@@ -212,9 +212,11 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 		Catalog:   catalog,
 		Evaluator: c.Evaluator.RunEvaluator(),
 		// A run on two or more agents refuses a clock that differs from the
-		// controller clock by more than 10 ms, as measured from heartbeats.
-		Clocks: multiagent.HeartbeatClocks{Agents: c.Agents},
-		Logger: logger,
+		// controller clock by more than max_clock_offset, as measured from
+		// heartbeats.
+		Clocks:         multiagent.HeartbeatClocks{Agents: c.Agents},
+		MaxClockOffset: time.Duration(cfg.MaxClockOffset),
+		Logger:         logger,
 	}); err != nil {
 		return nil, fmt.Errorf("create run orchestrator: %w", err)
 	}

@@ -88,6 +88,7 @@ type options struct {
 	allowUnsigned    bool
 	captureRetention time.Duration
 	keptRuns         int
+	maxClockOffset   time.Duration
 	logLevel         string
 	version          bool
 	set              map[string]bool
@@ -113,6 +114,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&o.allowUnsigned, "allow-unsigned-modules", false, "install modules without a signature even with a trust store (development only)")
 	fs.DurationVar(&o.captureRetention, "capture-retention", app.DefaultCaptureRetention, "how long the controller keeps a stored capture file, as a Go `duration` such as 168h")
 	fs.IntVar(&o.keptRuns, "kept-runs", app.DefaultKeptRuns, "`number` of finished runs that the controller keeps in data-dir")
+	fs.DurationVar(&o.maxClockOffset, "max-clock-offset", app.DefaultMaxClockOffset, "largest clock offset of an agent with which a run on two or more agents starts, as a Go `duration` such as 25ms")
 	fs.StringVar(&o.logLevel, "log-level", app.DefaultLogLevel, "log `level`: debug, info, warn, or error")
 	fs.BoolVar(&o.version, "version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
@@ -174,6 +176,9 @@ func loadConfig(o options) (app.Config, error) {
 	}
 	if o.set["kept-runs"] {
 		cfg.KeptRuns = o.keptRuns
+	}
+	if o.set["max-clock-offset"] {
+		cfg.MaxClockOffset = app.Duration(o.maxClockOffset)
 	}
 	if o.set["log-level"] {
 		cfg.LogLevel = o.logLevel

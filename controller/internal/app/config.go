@@ -57,6 +57,9 @@ const (
 	RunsFile = "runs.db"
 	// DefaultKeptRuns is how many finished runs the run store keeps.
 	DefaultKeptRuns = 100
+	// DefaultMaxClockOffset is the largest clock offset of an agent with which
+	// a run on two or more agents starts.
+	DefaultMaxClockOffset = 10 * time.Millisecond
 	// MinTokenLength is the shortest API token that the controller accepts.
 	MinTokenLength = 16
 )
@@ -138,6 +141,10 @@ type Config struct {
 	// DataDir/runs.db. The run that ended first is deleted first. Without
 	// DataDir runs live in memory, and the setting has no effect.
 	KeptRuns int `yaml:"kept_runs"`
+	// MaxClockOffset is the largest absolute difference between the clock of
+	// an agent and the clock of the controller with which a run on two or more
+	// agents starts.
+	MaxClockOffset Duration `yaml:"max_clock_offset"`
 }
 
 // Token is one bearer token of the REST API. Exactly one of Token and
@@ -188,6 +195,7 @@ func DefaultConfig() Config {
 		EnrollListen:      DefaultEnrollListen,
 		CaptureRetention:  Duration(DefaultCaptureRetention),
 		KeptRuns:          DefaultKeptRuns,
+		MaxClockOffset:    Duration(DefaultMaxClockOffset),
 	}
 }
 
@@ -238,6 +246,9 @@ func (c Config) Validate() error {
 	}
 	if c.CaptureRetention <= 0 {
 		return fmt.Errorf("%w: capture_retention must be positive", ErrInvalidConfig)
+	}
+	if c.MaxClockOffset <= 0 {
+		return fmt.Errorf("%w: max_clock_offset must be positive", ErrInvalidConfig)
 	}
 	if c.KeptRuns <= 0 {
 		return fmt.Errorf("%w: kept_runs must be positive", ErrInvalidConfig)
