@@ -344,8 +344,8 @@ func (s *Service) find(runID, id string) *capture {
 	return nil
 }
 
-// Start starts a capture on every agent of the running run runID that takes
-// part in it. Agents that cannot capture, such as an agent below engine_api
+// Start starts a capture on every agent of the running run runID whose plan
+// holds the port. Agents that cannot capture, such as an agent below engine_api
 // 0.2.0 or one without the named port, stay out of the capture and their
 // reason is recorded. When no agent starts, Start fails and keeps nothing.
 func (s *Service) Start(ctx context.Context, runID string, req StartRequest) (Capture, error) {
@@ -368,7 +368,11 @@ func (s *Service) Start(ctx context.Context, runID string, req StartRequest) (Ca
 		return Capture{}, fmt.Errorf("%w: run id %q cannot name a directory", ErrInvalidRequest, runID)
 	}
 	var targets []string
+	holders := portHolders(run, req.Port)
 	for _, a := range run.Agents {
+		if len(holders) > 0 && !holders[a] {
+			continue
+		}
 		if !slices.Contains(run.FailedAgents, a) && agents.ValidID(a) {
 			targets = append(targets, a)
 		}
@@ -428,6 +432,19 @@ func (s *Service) Start(ctx context.Context, runID string, req StartRequest) (Ca
 	s.mu.Unlock()
 	s.log.Info("capture started", "run_id", runID, "capture_id", id, "port", req.Port, "agents", started)
 	return c.view(), nil
+}
+
+// portHolders returns the agents of run whose plan holds port. It is empty when
+// the run names no plan with the port, so that every agent is asked and says
+// itself why it cannot capture there.
+func portHolders(run runs.Run, port string) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range run.AgentPlans {
+		if slices.Contains(p.Ports, port) {
+			out[p.Agent] = true
+		}
+	}
+	return out
 }
 
 // startFailure joins the errors of every agent. It wraps ErrInvalidRequest
