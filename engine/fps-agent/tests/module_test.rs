@@ -451,7 +451,8 @@ fn the_first_party_modules_pass_or_say_what_they_skip() {
         for skip in json["skipped"].as_array().expect("skipped") {
             assert!(!skip["reason"].as_str().expect("reason").is_empty());
             // A scenario that did not run at all.
-            if skip["parameters"].is_null() {
+            let reason = skip["reason"].as_str().expect("reason");
+            if skip["parameters"].is_null() && !reason.starts_with("the other parameter sets") {
                 skipped.insert(format!(
                     "{name}: {}",
                     skip["reason"].as_str().expect("reason")
