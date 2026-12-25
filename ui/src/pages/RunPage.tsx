@@ -80,6 +80,7 @@ function RunView({ id }: { id: string }) {
       {run.data && (
         <>
           <RunHeader run={run.data} history={history} />
+          <Sides run={run.data} />
           <p role="status" aria-live="polite" className="feed-status">
             {FEED_TEXT[status]}
             {metrics.error !== undefined && ` ${metrics.error}`}
@@ -182,6 +183,41 @@ function RunHeader({ run, history }: { run: Run; history: RunState[] }) {
       {stop.isError && (
         <p role="alert" className="notice">
           The run was not stopped. {stop.error instanceof ApiError ? stop.error.message : ""}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The role of each agent, and for clients and servers on different agents how many sessions
+ * arrived. A controller older than 0.15.0 sends neither, and then this shows nothing.
+ */
+function Sides({ run }: { run: Run }) {
+  const agents = (run.agents ?? []).filter((agent) => agent.role !== undefined);
+  // A role of one side only on each: an agent with both sides keeps its sessions to itself.
+  const split =
+    agents.some((agent) => agent.role === "clients") &&
+    agents.some((agent) => agent.role === "servers");
+  const {
+    sessions_attempted: attempted,
+    server_sessions_arrived: arrived,
+    server_sessions_finished: finished,
+  } = run.summary ?? {};
+  if (agents.length === 0) return null;
+  return (
+    <section aria-labelledby="agents-heading">
+      <h2 id="agents-heading">Agents</h2>
+      <ul aria-label="Agents">
+        {agents.map(({ agent, role }) => (
+          <li key={agent}>
+            {agent}: {role}
+          </li>
+        ))}
+      </ul>
+      {split && attempted !== undefined && arrived !== undefined && finished !== undefined && (
+        <p>
+          {`Arrived at the servers: ${formatCount(arrived)} of ${formatCount(attempted)} sessions, ${formatCount(finished)} finished`}
         </p>
       )}
     </section>
