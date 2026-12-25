@@ -124,6 +124,7 @@ LimitMEMLOCK=infinity
 An author of a module needs only the download of a release: no checkout, no Python, and no Rust (CLI-06). The loop is below, after `./fps up` or with the permanent install.
 
 ```bash
+./fps module guide                  # how to write a module, 1,500 words at most
 ./fps module new acme_ping          # write ./acme_ping, which passes check and test as it is
 ./fps module check ./acme_ping      # what a run would refuse or get wrong
 ./fps module test ./acme_ping       # every scenario in memory, without a controller
@@ -134,11 +135,13 @@ An author of a module needs only the download of a release: no checkout, no Pyth
 
 Every command ends with the next step, and `fps module --help` shows the loop.
 
-**new** `NAME [--dir DIR]` writes `DIR/NAME` (default `./NAME`) from a copy of `modules/_template/` that is inside `fps`, without the native Rust crate and the README of the template, which serve a checkout. The name starts with a lower case letter, holds lower case letters, digits, and underscores, and has at most 63 characters. `vars`, `session`, `last`, `profiles`, `dist`, `true`, `false`, and `all` are reserved, and the name of a module that comes with the download is refused. `new` never writes into something that exists.
+**guide** prints [`modules/AGENTS.md`](https://github.com/alrawi/FixingPointSystem/blob/main/modules/AGENTS.md), of which `fps` holds a copy, so an author with a download reads the guide that belongs to this version.
+
+**new** `NAME [--dir DIR]` writes `DIR/NAME` (default `./NAME`) from a copy of `modules/_template/` that is inside `fps`, without the native Rust crate and the README of the template, which serve a checkout. The name starts with a lower case letter, holds lower case letters, digits, and underscores, and has at most 63 characters. `vars`, `session`, `last`, `profiles`, `dist`, `true`, `false`, and `all` are reserved, and the name of a module that comes with the download is refused. `new` also writes a short `AGENTS.md`, which sends an agent that works on the module to `fps module guide`. `new` never writes into something that exists.
 
 **check** and **test** run `fps-agent module check` and `module test` and pass every option and the exit code through: 0 for clean or warnings, 1 for an error, 2 for a wrong command line. The agent is the one beside `fps`, else `/opt/fixingpoint/current/fps-agent`. The modules of `requires` are found in the modules directory of the `fps up` install while it runs, else of the permanent install, else of a stopped `fps up` install, else of the download, unless `--modules DIR` is given. In the text output, the hints of the agent that name `fps-agent` name `fps`.
 
-**pack** `DIR [--output FILE]` writes `NAME-VERSION.tar.gz` with `manifest.yaml` at its root and prints the tree digest that the controller computes. It leaves out and names files and directories that start with a dot, editor backups (`*~`, `#*#`, `*.bak`, `*.orig`, `*.rej`, `*.swp`, `*.swo`), `target/` and `__pycache__/` directories, and earlier archives of the module. It refuses links, special files, and names that the registry refuses. The same tree gives the same bytes.
+**pack** `DIR [--output FILE]` writes `NAME-VERSION.tar.gz` with `manifest.yaml` at its root and prints the tree digest that the controller computes. It leaves out and names files and directories that start with a dot, editor backups (`*~`, `#*#`, `*.bak`, `*.orig`, `*.rej`, `*.swp`, `*.swo`), `target/` and `__pycache__/` directories, the `AGENTS.md` at the root of the module, and earlier archives of the module. It refuses links, special files, and names that the registry refuses. The same tree gives the same bytes.
 
 **install** `DIR [--force] [--bump]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
 
@@ -177,7 +180,7 @@ After the upload, `install` writes `NAME-test.yaml` beside the module directory,
 | `fps run stop ID [--force]` | `stopRun` | The new state |
 | `fps watch RUN_ID` | `getRun`, `streamRunMetrics` or `getRunMetrics` | Live metrics, then the final state and verdict |
 | `fps report RUN_ID [--format text\|json\|csv\|html] [-o FILE]` | `getRunReport` | `text` is a summary that the client renders from the JSON report |
-| `fps module new\|check\|test\|pack\|install` | `installModule`, `listAgents` | See [Modules](#modules) |
+| `fps module guide\|new\|check\|test\|pack\|install` | `installModule`, `listAgents` | See [Modules](#modules) |
 | `fps up`, `down`, `status`, `demo`, `token` | several | See The local install |
 | `fps setup`, `uninstall` | several | See The permanent install |
 
@@ -244,7 +247,7 @@ A watch ends with the final run state, the totals, and the criteria of the verdi
 | End to end test `TestEndToEnd` in `e2e/` | The real `fps-controller` in plain mode on loopback with a temporary data directory and three tokens, and fake agents. It validates, uploads, lists, and shows a configuration, starts a run, watches it to completion, reads the run and its report in text, JSON, CSV, and HTML, starts a run whose criterion fails and expects exit 1, stops a run, and checks the 401, 403, 404, and unreachable codes |
 
 | End to end tests in `e2e/local_test.go` | A bundle directory with `fps`, the controller of the checkout, an agent, and three modules, run as a user that is not root: `up` in a shell that is then hung up, modes, loopback listeners, no token on a command line or in a log, `demo`, `status`, each error, the repair after a killed program, and `down`. `FPS_E2E_AGENT` names the agent binary, for example that of a release. Without it the tests that need it skip, and with `FPS_REQUIRE_AGENT=1` they fail |
-| Unit tests in `internal/fpscli/module_*_test.go` | The module commands with a fake agent and a stub registry. `TestEmbeddedTemplateIsNotStale` compares the copy inside `fps` with `modules/_template/`; `-update-template` refreshes it |
+| Unit tests in `internal/fpscli/module_*_test.go` | The module commands with a fake agent and a stub registry. `TestEmbeddedTemplateIsNotStale` compares the copy inside `fps` with `modules/_template/`, and `TestEmbeddedGuideIsNotStale` the guide with `modules/AGENTS.md`; `-run TestEmbedded -update-template` refreshes both |
 | End to end tests in `e2e/module_test.go` | `TestLocalInstallModule` installs a new module and runs it, with any agent. `TestModuleLoop` runs new, check, test, install, and a run; it needs an agent with `module test` and skips without one, or fails with `FPS_REQUIRE_MODULE_TEST=1` |
 | Unit tests in `internal/fpscli/setup_test.go` | setup and uninstall against a directory that stands for `/`, with fakes of `useradd`, `systemctl`, and the controller: dry run, modes, a second run, upgrade, rollback, interrupt, a kill after every step followed by each way forward, a lost record, each refusal, and links |
 | End to end test `TestPermanentInstall` in `e2e/setup_test.go` | The same on a real systemd host, as root, with two upgrades killed by `kill -9`. It installs for the whole machine, so it runs only with `FPS_ALLOW_SETUP_TEST=1`, on a machine that may be thrown away, such as a hosted runner |

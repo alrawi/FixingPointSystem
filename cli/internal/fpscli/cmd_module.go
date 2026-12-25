@@ -181,8 +181,8 @@ func ownHeader(data []byte, name string) []byte {
 	for len(lines) > 0 && strings.HasPrefix(lines[0], "#") {
 		lines = lines[1:]
 	}
-	head := "# Manifest of the module " + name + ", written by fps module new. The guide\n" +
-		"# is fps module guide. Every field: " + moduleGuide + "\n" +
+	head := "# Manifest of the module " + name + ", written by fps module new. Read first what\n" +
+		"# fps module guide prints. Every field: " + moduleGuide + "\n" +
 		"# A version that a controller has cannot change: raise it, or install with --bump.\n"
 	return []byte(head + strings.Join(lines, ""))
 }

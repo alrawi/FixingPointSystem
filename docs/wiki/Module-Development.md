@@ -1,8 +1,33 @@
 # Module Development
 
-This page is the guide for people who write modules outside the project. It assumes that you have never seen the repository internals. It tells you how a module is laid out, how to write and validate one, how to package, sign, and upload it, and how the agent loads it. It also says plainly what a third party can do today and what only the project can do. Every statement names the file that it rests on, so you can check it and so a later change to that file shows which statement to update.
+**Write your first module with the short guide and not with this page.** `fps module guide` prints it, and in a checkout it is [`modules/AGENTS.md`](https://github.com/alrawi/FixingPointSystem/blob/main/modules/AGENTS.md). It has 1,500 words at most, and it holds the commands from an empty directory to a run that a protocol decoder has judged.
+
+This page is the reference for a module that lives outside the project. It holds every field, action, and rule, what a third party can and cannot do today, how a module is packaged, signed, uploaded, and loaded, and the [problems that the project has already solved](#watch-out-for). Every statement names the file that it rests on, so you can check it and so a later change to that file shows which statement to update.
 
 [Modules](Modules.md) catalogs the first party modules and is the place to look for worked examples, `modules/dns/` being the fullest. [Contracts](Contracts.md) summarizes the contracts that this page uses, and the [contracts README](https://github.com/alrawi/FixingPointSystem/blob/main/contracts/README.md) is the normative text. [SDK](SDK.md) describes the Python client of the controller REST API. A pull request that changes how a module is written updates this page in the same pull request, as the Modules section of [Coding Standards](Coding-Standards.md#modules) requires.
+
+## From a rule to its section
+
+`fps module check` names the rule of each finding. `fps module check --rules` (or `fps-agent module check --rules`) prints each rule with its reason and its remedy. The table leads from the rule to the section that explains the subject. A test compares it with the output of `--rules` (`cli/e2e/guide_test.go`).
+
+| Rule | Level | Section |
+|---|---|---|
+| `load-error` | error | [How the agent loads a module](#how-the-agent-loads-a-module), [Actions](#actions), and [Templates](#templates) |
+| `missing-module` | error | [Check and test](#check-and-test) |
+| `missing-scenario-file` | error | [Module layout](#module-layout) |
+| `pattern-placeholder` | error | [Actions](#actions) |
+| `unknown-parameter` | error | [The manifest](#the-manifest) |
+| `function-not-run` | error | [Template functions of your own](#template-functions-of-your-own) |
+| `other-side-variable` | warning | [Templates](#templates) |
+| `missing-expected-bytes` | warning | [`expected_bytes`](#expected_bytes-bytes-per-session-of-each-scenario) |
+
+`fps module test` gives its warnings a kind in the same form.
+
+| Kind | Section |
+|---|---|
+| `expected-bytes` | [`expected_bytes`](#expected_bytes-bytes-per-session-of-each-scenario) |
+| `parameter-bound` | [Check and test](#check-and-test) |
+| `unread-bytes` | [Lengths and text](#lengths-and-text) |
 
 ## What you can do today
 
@@ -17,7 +42,7 @@ The table separates what works from what does not. The sections below give the d
 | Give a module settings | Not for a module outside the repository. The agent refuses settings for a module without native functions in its registry. | `engine/fps-agent/src/modules.rs` (`for_modules`) |
 | Publish to a shared registry | Not supported. A registry is one local directory of one controller, and an operator uploads a module to it. | `controller/internal/registry/doc.go` |
 | Sign a module | Works with any Ed25519 library, and the procedure is below. The repository has no signing command. | `controller/internal/registry/signing/`, `docs/wiki/Controller.md` |
-| Have the controller send a module to the agents | Not supported. An operator copies the module tree into the modules directory of every agent. | `docs/wiki/Agent.md` |
+| Have the controller send a module to the agents | Not supported. `fps module install` gives the tree to the agent on the same computer. For any other agent it prints the command that copies it. | `docs/wiki/Agent.md`, `docs/wiki/CLI.md` |
 | Use the types `tunnel`, `evasion`, and `fuzzer` | Not supported. The schema accepts the types, and the specification reserves them. | `docs/spec/specification.md`, `tools/contracts/validate.py` |
 | Write bytes without templating with the `raw` action | Works in a module of type `strike` or `fuzzer`, see [Module types](#module-types). Any other module type fails to load. | `engine/fps-flow/src/check.rs`, `engine/fps-flow/src/program.rs` |
 
@@ -57,32 +82,12 @@ The directory `scenarios-pending/` holds scenarios that use syntax the engine do
 
 ## Start from the template
 
-The directory [`modules/_template/`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/_template) is a complete starting point. It holds a manifest of a module named `template`, one scenario in which a client sends a request and a server answers, and a README. It validates as it stands, and `make lint-mod-template` proves that on every change (`mk/mod-template.mk`). Its comments point at the sections of this page.
+With a download of a release you need no checkout, no Python, and no Rust. `fps module new NAME` writes a module that passes as it is, and the [short guide](https://github.com/alrawi/FixingPointSystem/blob/main/modules/AGENTS.md) has the loop of `new`, `check`, `test`, `install`, and run. [CLI](CLI.md#modules) has the options, the permanent install, and a controller on another computer. The files come from [`modules/_template/`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/_template), which holds a manifest and two scenarios:
 
-You need Python 3 with the packages of `tools/contracts/requirements.txt` (CI runs Python 3.12) and a checkout of the repository, because the validator reads the schemas from `contracts/` next to it (`tools/contracts/validate.py`, `REPO`). Your module does not have to live in the checkout.
+- `request_response`: a request and an answer of given sizes.
+- `length_prefix`: a body after its length, which each side reads by the length that came. Start from this one when a message of your protocol carries a length. Its form is the ECHO command of redis, so tshark decodes it.
 
-```bash
-git clone https://github.com/alrawi/FixingPointSystem.git fps
-python3 -m pip install -r fps/tools/contracts/requirements.txt
-
-mkdir mods
-cp -r fps/modules/_template mods/acme_ping
-rm -r mods/acme_ping/native            # the Rust crate serves first party modules only
-
-sed -i 's/^name: template$/name: acme_ping/; s/protocol: template/protocol: acme_ping/' mods/acme_ping/manifest.yaml
-sed -i 's/module: template/module: acme_ping/' mods/acme_ping/scenarios/request_response.yaml
-
-python3 fps/tools/contracts/validate.py --modules mods --tests --no-openapi
-```
-
-The last command prints `contracts: 0 error(s), 0 warning(s)` and exits with 0. Four details of the command matter.
-
-- `--modules` names a directory that holds module directories. The validator treats every subdirectory as a module (`run`), so do not point it at the module itself. This is why the first party targets validate through a parent directory that holds a link (`mk/mod-dns.mk`).
-- `--tests` with no file switches the test configurations off. Without it the validator checks the example configurations of `contracts/examples/tests/` against your modules and reports their scenarios as unknown (`main`).
-- `--no-openapi` skips the OpenAPI document, which a module author does not need.
-- The exit code is 1 when any finding has the severity error, and warnings do not change it (`main`).
-
-Then work through the manifest and the scenario in the following sections, replace the README, and run the validator after every change. The comment blocks of the template are yours to delete.
+In a checkout you can copy the directory by hand. Name the copy after your module, delete `native/` (the Rust crate serves first party modules only) and the README, and replace `template` in the lines `name:` and `protocol:` of the manifest and `module:` of each scenario. `make lint-mod-template` validates the template on every change (`mk/mod-template.mk`).
 
 ### Starting from a capture
 
@@ -109,22 +114,22 @@ The manifest is `manifest.yaml` at the root. The schema sets `additionalProperti
 | `scenarios` | Scenario files relative to the manifest, unique, each of which must exist. | `validate.py`, registry, agent |
 | `expected_bytes` | Application payload bytes per session in both directions with default parameters, keyed by scenario name, each an integer of at least 1. The controller reads it into the scenario catalog (CTL-47), see [below](#expected_bytes-bytes-per-session-of-each-scenario). The registry and `validate.py` reject a key that names no scenario of `scenarios`. | Controller compiler, registry (keys), `validate.py` (keys) |
 | `assets` | Items with a `name` and exactly one of `path` and `generator` (`module.function`). | Existence check only |
-| `functions` | The template function catalog, see [Template functions](#template-functions-and-the-catalog). | `validate.py`, agent, registry |
+| `functions` | The template function catalog, see [Template functions](#what-the-manifest-says). | `validate.py`, agent, registry |
 | `extension` | `wasm`, which must be the text `extension.wasm` because the agent loads only that file at the module root, and `hooks` (a non empty list from `on_open`, `on_data`, `on_timer`, `on_close`, `render`). | Schema, `validate.py`, registry, agent |
 | `fixtures` | Items with a `capture` path and an `expect` object with `ndpi` or `zeek` name lists. | Existence check only |
 | `provenance` | Where the content comes from, see [Provenance](#provenance). | Schema |
 
 The first column names fields of `contracts/schemas/module-manifest.schema.json`. The last column comes from the readers: `tools/contracts/validate.py`, the registry in `controller/internal/registry/` (`manifest.go`, `registry.go`), the controller compiler (`controller/internal/compiler/settings.go`, `controller/internal/mixcontrol/`, `controller/internal/runs/calibrate/`), and the agent (`engine/fps-agent/src/modules.rs`).
 
-Three details need care.
+Three details need care. The next subsection explains `expected_bytes`.
 
-- **The version line.** The agent reads the top level `version` by a line prefix and not through the YAML parser (`modules.rs`, `version_of`). Write `version: 0.1.0` on a line of its own, with no trailing comment, or the agent sees a different version than the plan and refuses the module.
-- **Parameters name variables.** An entry of `profile.mix[].params` overrides a scenario variable, and the engine refuses a parameter that names no variable of the scenario (`engine/fps-flow/src/program.rs`, `override_vars`). Give every property of `parameters` the name of a `vars` entry. The validator checks a test configuration against the `parameters` schema (`check_test_config`), and it does not check that the names agree.
-- **Byte estimates.** Give every scenario an entry in `expected_bytes`. A test with the `bytes` basis or the `throughput_bps` objective cannot compile a mix with a scenario that has none. The next subsection explains the field. For the template the estimate is 256 plus 1024.
+- **The version line.** The agent reads the top level `version` as YAML (AGT-35), so quotes and a comment on its line are no part of the version.
+- **Parameters name variables.** An entry of `profile.mix[].params` overrides a scenario variable, and the engine refuses a parameter that names no variable of the scenario (`engine/fps-flow/src/program.rs`, `override_vars`). Give every property of `parameters` the name of a `vars` entry. The validator checks a test configuration against the `parameters` schema (`check_test_config`), and it does not check that the names agree. `fps module check` reports a parameter that names no `vars` entry of any scenario. A parameter that names a variable of some scenarios only is correct, and a test sets it only on a mix entry of one of those.
+- **A `default` changes nothing.** A run without a value for a parameter uses the value under `vars`, and nothing reads the `default` of the manifest for a run. Keep the two equal, because no tool compares them (MOD-33).
 
 #### `expected_bytes`: bytes per session of each scenario
 
-`expected_bytes` maps the name of each scenario to the estimated application payload bytes that one session of the scenario moves, in both directions together, with the default parameters of the scenario. A session is one run of the entry flow, and every other flow of the instance, spawned or ordered with `after`, belongs to it, so the estimate counts the bytes of all of them (see [Spawned flows, profiles, and TLS](#spawned-flows-profiles-and-tls)). Each value is an integer of at least 1, and each key follows the identifier pattern of scenario names (`contracts/schemas/module-manifest.schema.json`, key `expected_bytes`). Each key must also be the name of a scenario that `scenarios` lists, and both the registry and `validate.py` report a key that is not, with the finding `/expected_bytes/<key>` at install (a typo in a key would otherwise leave the real scenario without an estimate). The schema marks the field as optional, but a module that has scenarios needs an entry for each of them.
+`expected_bytes` maps the name of each scenario to the estimated application payload bytes that one session of the scenario moves, in both directions together, with the default parameters of the scenario. A session is one run of the entry flow, and every other flow of the instance, spawned or ordered with `after`, belongs to it, so the estimate counts the bytes of all of them (see [Spawned flows, profiles, and TLS](#spawned-flows-profiles-and-tls)). Each value is an integer of at least 1, and each key follows the identifier pattern of scenario names (`contracts/schemas/module-manifest.schema.json`, key `expected_bytes`). Each key must also be the name of a scenario that `scenarios` lists, and both the registry and `validate.py` report a key that is not, with the finding `/expected_bytes/<key>` at install. The files of `scenarios-pending/` do not count. The schema marks the field as optional, but give each scenario an entry.
 
 ```yaml
 scenarios:
@@ -140,22 +145,23 @@ expected_bytes:
 - `profile.basis: bytes`. The test configuration gives byte weights, and the compiler turns them into session shares with `share_i = (weight_i / bytes_i) / sum_j (weight_j / bytes_j)`, where `bytes_i` is your estimate. Sessions at these shares then carry the byte weights.
 - `load.objective.type: throughput_bps`. The session rate is `objective / (8 * mean bytes per session)`, with the mean taken over the mix. A wrong estimate makes the run miss the objective by the same ratio until the calibration of the run loop corrects it.
 
-**What happens without it.** A scenario without an entry has no estimate. A test that uses the bytes basis, or the `throughput_bps` objective, and mixes that scenario fails to compile with the error `no bytes per session estimate` (`ErrNoByteEstimate`), and the message names the scenario as `<module>/<scenario>`. The controller never falls back to session shares, because that would run another mix than the one the test asks for. A test with the `sessions` basis and a session rate or concurrency objective does not need the field. Scenarios in `scenarios-pending/` are not in the manifest, need no entry, and may not have one.
+**What happens without it.** A scenario without an entry has no estimate. A test that uses the bytes basis, or the `throughput_bps` objective, and mixes that scenario fails to compile with the error `no bytes per session estimate` (`ErrNoByteEstimate`), and the message names the scenario as `<module>/<scenario>`. The controller never falls back to session shares, because that would run another mix than the one the test asks for. A test with the `sessions` basis and a session rate or concurrency objective does not need the field.
 
 **The estimate is a starting point.** During a run the controller measures the real bytes per session and replaces the manifest estimate of a scenario after 20 pooled sessions (`controller/internal/runs/calibrate/`, the Throughput rate calibration section of [Controller](Controller.md)). A good estimate keeps the first seconds of a run on target, so measure it and do not guess it.
 
-**What the run counts.** The contract defines one session for each start of the entry flow, with `bytes.tx` and `bytes.rx` holding the bytes of all its flows under the labels of the entry flow, so the controller measures bytes per session in the same unit as your estimate. The engine counts this way since ENG-30. A scenario whose flows counted as sessions of their own needs no new estimate, because `expected_bytes` always meant the bytes of the whole session.
+**What the run counts.** The contract defines one session for each start of the entry flow, with `bytes.tx` and `bytes.rx` holding the bytes of all its flows under the labels of the entry flow, so the controller measures bytes per session in the same unit as your estimate. The engine counts this way since ENG-30.
 
-**How to measure it.**
+**How to measure it.** `fps module test DIR` runs many sessions of each scenario with the default parameters, takes the mean of their payload bytes, and warns when the manifest is more than 5 percent away. `fps module test DIR --write-expected-bytes` writes the mean into `manifest.yaml`. The scenario needs an entry with any number first, because the command replaces a number and adds no line. The measurement counts what the contract counts:
 
-1. Run the scenario to its end with the default parameters, in a test of your module over the in memory network, as `modules/hls/tests/scenarios.rs` does. A scenario whose sizes come from the session generator, such as a message with `attachment_min` and `attachment_max` or a file with `file_min` and `file_max`, moves a different number of bytes in every session. One session then says little about the mean that the controller needs. In the first party `ftp` module the `retr_epsv` scenario moved between 46000 and 413000 bytes over 100 sessions. Run such a scenario with the session ids 1 to N under one seed and take the mean. A scenario without drawn sizes gives the same count in every session, and one session is enough, as in `hls`. The tests of `modules/ftp/tests/scenarios.rs` (`ESTIMATE_SESSIONS`, 100 sessions) and `modules/smtp/tests/scenarios.rs` (100 sessions) show the loop. A larger N narrows the mean and lengthens the test, since a session of the `ssh` module takes about 150 milliseconds in a debug build. The first party modules use between 10 and 100 sessions.
-2. Add the payload bytes of every connection that the session opens, client to server and server to client, for every flow of the instance. That sum includes the connections of the flows that the entry flow spawns, once for every run of a spawned flow (the three data connections of an FTP session with three transfers, the RTP media of `sip_rtp`), and the connections of the flows that `after` orders. `modules/hls/tests/scenarios.rs` does this with `c2s().len() + s2c().len()` over `net.conns()`. A datagram counts with its whole payload (`modules/dns/tests/scenarios.rs`, `modules/ntp/tests/scenarios.rs`, `modules/sip_rtp/tests/scenarios.rs`). For a session over TLS count the plaintext above the TLS layer, which is what `Run::c2s` and `Run::s2c` hold in the `http1`, `http2`, `smtp`, `imap`, and `pop3` tests. The handshake and the record overhead in `TlsRun::wire_c2s` are not application payload. The plaintext before a STARTTLS upgrade counts.
-3. Write the result into the manifest as an integer. Round to a figure that you can reproduce, since the value is an estimate and the calibration corrects the rest. The first party manifests of MOD-25 keep three significant digits from 1000 bytes up and the whole number below that, which stays within 0.5 percent of the measurement.
-4. Keep the estimate true. A test like `default_parameters_move_the_expected_bytes` reads `expected_bytes` from the manifest, runs each scenario, and fails when the measured bytes differ from the estimate by 2 percent or more. `modules/hls/tests/scenarios.rs` has the single session form, and the other first party modules have the form of step 1 with a mean over `ESTIMATE_SESSIONS` sessions. The test also fails for a key that names no scenario, and with `--nocapture` it prints each mean, minimum, and maximum as `MEASURED` lines, which is where the number of step 3 comes from. Add the same test to your module, so that a change of a template or a fixture that alters the size of a session also changes the manifest. A guard of this kind found four hand written estimates of `sip_rtp` that were 12 to 21 percent above the measurement (MOD-25), so do not skip the measurement.
+- every connection of the session in both directions, and with it every run of a spawned flow and every flow that `after` orders, such as the three data connections of an FTP session with three transfers or the RTP media of `sip_rtp`,
+- a datagram with its whole payload,
+- the plaintext of a session over TLS, without the handshake and the record overhead, and with the plaintext before a STARTTLS upgrade.
+
+A scenario whose sizes come from the session generator, such as a file with `file_min` and `file_max`, moves a different number of bytes in every session. In the first party `ftp` module the `retr_epsv` scenario moved between 46000 and 413000 bytes over 100 sessions, so one session says little about the mean.
+
+A first party module has a guard as well. The test `default_parameters_move_the_expected_bytes` of its Rust crate reads `expected_bytes` from the manifest, runs 10 to 100 sessions of each scenario (`ESTIMATE_SESSIONS`), and fails when the mean differs by 2 percent or more, or when a key names no scenario. With `--nocapture` it prints each mean, minimum, and maximum as `MEASURED` lines (`modules/ftp/tests/scenarios.rs`, `modules/smtp/tests/scenarios.rs`, and `modules/hls/tests/scenarios.rs` for the form with one session). The first party manifests keep three significant digits from 1000 bytes up, which stays within 0.5 percent of the measurement (MOD-25).
 
 The schema defines the estimate as application payload bytes. It holds for the default parameters, so a test configuration that sets a size parameter such as `body_size` moves more or fewer bytes than the estimate says, and the calibration absorbs the difference. The Gate 2 suite sets such parameters, and it stages its module trees with the estimates of its own `mix.yaml` for them (`tests/gates/gate2/mix_config.py`, `stage_modules`), which replace the manifest value for the scenarios of the mix only.
-
-The registry refuses an install, and `tools/contracts/validate.py` reports an error, when a key names no scenario of the manifest, so a misspelled key cannot reach a controller. A key must name a scenario that `scenarios` lists, and the files of `scenarios-pending/` do not count.
 
 ### Names
 
@@ -221,9 +227,9 @@ An action is a mapping with exactly one key.
 | `connect` | `port` (integer or template), `host` (template, optional) | Without `host` the engine picks an address from the server pool |
 | `accept` | `port` | Listens and accepts one session |
 | `send` | A template | Renders and writes the bytes |
-| `expect` | One of `pattern`, `bytes`, `min_bytes`, plus `timeout_ms` and, for UDP, `max_datagram` | `pattern` consumes through the first match, `bytes` consumes exactly N, `min_bytes` waits for N and consumes everything buffered. The default timeout is 10,000 ms. The consumed bytes become `last`. |
+| `expect` | One of `pattern`, `bytes`, `min_bytes`, plus `timeout_ms` and, for UDP, `max_datagram` | `pattern` is literal text: placeholders are not rendered in it, so `{{ vars.x }}` waits for those very characters. It consumes through the first match, `bytes` consumes exactly N, `min_bytes` waits for N and consumes everything buffered. `bytes` and `min_bytes` may be templates. The default timeout is 10,000 ms. The consumed bytes become `last`. |
 | `delay` | `ms`, or `dist` with `exponential`, `uniform`, `lognormal`, or `pareto` and their parameters | `lognormal` parameters apply to the natural log of the delay in `unit`, which defaults to seconds |
-| `set` | A mapping from variable names to templates | The rendered bytes parse as text with the rules of a command line override, so `42` binds an integer |
+| `set` | A mapping from variable names to templates | The variable keeps the rendered bytes. It is an `int`, `float`, or `boolean` only when that value renders back to the same bytes, so `42` binds an integer. `03`, `.4`, `2.`, and `+5` stay text, and bytes that are not UTF-8 stay bytes. Text such as `03` still reads as 3 in a count, in a core function, and in an `int` or `float` parameter that takes the variable. White space around the number does not matter there, so a length that was read with its CR LF is a count (MOD-33). Command line overrides and test parameters read `03` as the integer 3 |
 | `loop` | `count` (integer or template) and `do` | |
 | `branch` | A list of at least two arms with `p` and `do` | The probabilities must sum to 1 |
 | `spawn` | `flow` | The named flow must declare `spawned: true` |
@@ -259,6 +265,22 @@ The references and the core functions are these (`contracts/README.md`, `tools/c
 | `int_bytes(value, width, endianness)` | bytes | An unsigned integer as exactly `width` bytes (1 to 8), `'big'` by default or `'little'` |
 | `now(format)` | text or int | The wall clock as `'http_date'`, `'epoch_s'`, or `'epoch_ms'`. Golden tests must pin the clock. |
 | `dist.pareto`, `dist.lognormal`, `dist.exponential`, `dist.uniform` | int | A draw from the seeded generator, limited by `cap` |
+
+`fill(n)` draws printable bytes from letters, digits, the space, the characters `.,;:-_<>/="'`, and the line feed (LF). It never draws a carriage return (CR), so a `fill` body never holds CR LF, but it does hold lines that end with a bare LF. A protocol that ends a message with a line of its own, such as `.` in SMTP and POP3, needs a check for bare LF lines if the peer splits on LF.
+
+The core functions hold no arithmetic, no length of a text, and no number from binary bytes. First party modules have such functions, and your module may call them when it names the module in `requires`: the agent holds their native code, and every download holds their trees (MOD-33).
+
+| You need | Function | Module |
+|---|---|---|
+| The number of bytes of a text or of bytes | `ftp.length(data)` | `ftp` |
+| The last decimal number in a line, such as `12:` or `{12}` | `ftp.number(line)` | `ftp` |
+| A sum, or a difference when `b` is negative | `smb2.add(a, b)` | `smb2` |
+| A number rounded up to a count of parts | `smb2.chunks(total, size)` | `smb2` |
+| The number in 4 bytes, big endian, with a first byte of 0, so below 16 MiB | `smb2.message_length(header)` | `smb2` |
+| The number in 2 bytes, big endian | `dns.tcp_length(prefix)` | `dns` |
+| The variable byte integer of MQTT, and its number | `mqtt.varint(value)`, `mqtt.varint_value(data)` | `mqtt` |
+
+A module call gives bytes. Store the result with `set` before you use it as a count or as an `int` argument.
 
 Values have the types `int`, `float`, `boolean`, `text`, `bytes`, and `any`. An argument binds a parameter of the same type, a `float` parameter also takes an `int`, a `bytes` parameter also takes `text`, and `any` matches everything. A variable that only a `set` action binds has the type `any`.
 
@@ -367,9 +389,7 @@ temporal:
 
 A property that no label expresses still needs a small check script next to the fixture. Test the labels with a capture that you change on purpose, as `modules/sip_rtp/fixtures/test_packet_labels.py` does, so that you know they can fail. `modules/hls/fixtures/test_temporal_labels.py` goes further: it stretches the time of the committed capture to show that a slow, a fast, and a drifting cadence fail, it writes small playbacks with the wrong bit rate, a burst, or a missing playback, and it compares the labels with `params.json`, because the ladder, the segment duration, the playback counts, and the ports are written in the labels and in the parameters of the capture, and a change to one of them must not leave the other behind. Run such tests with `python3 -m unittest discover -s modules/<name>/fixtures`, which needs neither tshark nor nDPI.
 
-For a module whose sessions run inside TLS, `python3 -m realism decrypted` scores the decrypted view with a labels file whose session rules match the server ports of the TLS sessions. Without `--view-port`, tshark decodes each TCP `server_port` that a rule names as TLS, so name the real server port of every TLS session in a rule (`realism/README.md`, Decrypted view, RLM-18). A TLS session on a port that no rule names is found only by the heuristic of tshark, which misses a ClientHello split after its first bytes.
-
-A STARTTLS session starts in clear text, so do not name its port as a TLS port. Name the capture port of every STARTTLS session with `--starttls-port PORT:PROTOCOL` (`smtp`, `imap`, or `pop`), for example `--starttls-port 5587:smtp`, in the workflow and in the capture script that run `python3 -m realism decrypted`. tshark then decodes the port as that protocol and starts TLS after the STARTTLS reply, so a ClientHello split after its first bytes still counts. This is needed when the labels use `--view-port` (the labels then name the port of the view, not of the capture) or when the capture port is not the standard one of the protocol (`realism/README.md`, Decrypted view, STARTTLS ports, RLM-21).
+For a module whose sessions run inside TLS, `python3 -m realism decrypted` scores the decrypted view with a labels file whose session rules match the server ports of the TLS sessions (`realism/README.md`, Decrypted view, RLM-18). Name the real server port of every TLS session, and give a STARTTLS port with `--starttls-port`, see [TLS](#tls).
 
 You score a capture that you recorded yourself with the runner of the checkout. It needs `ndpiReader` and tshark, and Zeek is optional.
 
@@ -380,7 +400,7 @@ python3 -m realism score --pcap run.pcapng --labels expected.yaml --parsers tsha
 
 The exit code is 0 when every check passes, 1 when a check fails, and 2 when the capture, the labels, or a tool cannot be read or run (`realism/README.md`, Command).
 
-A fixture score can list a parser finding as not counted. The operating system picks the client port of each session at random, and tshark decodes the traffic of about 900 TCP and UDP ports with the dissector that is bound to the port (UDP 41170 is Manolito, and TCP 44322 is the Performance Co-Pilot proxy). When a session of your module uses such a port as its client port, tshark reports malformed packets for payload that is well formed. The runner leaves a tshark finding out of the count when the client port of its session is bound to a dissector for the transport and the server port is not bound to the same dissector. The `parser_errors` entry of the report lists it under `not_counted` with the rule `port_collision` and the dissector, and the job summary of a module says `N findings not counted (port collision)`. A finding that is not counted does not change `errors_total` or the verdict. You do not change your traffic or your labels for it, and a recording that you make again draws another client port. Findings of Zeek, findings in a session whose client port is free, and findings that belong to no session always count, so a malformed message of your module still fails the check. A runner older than report format 0.18.0 counts these findings, so score with the runner of the checkout that you build against (`realism/README.md`, Parser errors).
+A fixture score can list a tshark finding as not counted, because the client port of its session belongs to the dissector of another protocol, see [Classifiers and parsers](#classifiers-and-parsers). The `parser_errors` entry lists it under `not_counted` with the rule `port_collision` and the dissector, and it changes neither `errors_total` nor the verdict. You do not change your traffic or your labels for it. Findings of Zeek, findings in a session whose client port is free, findings of a session whose server port is bound to the same dissector, and findings that belong to no session always count. A runner older than report format 0.18.0 counts them all (`realism/README.md`, Parser errors).
 
 A module whose traffic is malformed on purpose, such as a scenario that sends an invalid request line, produces parser findings that you want, and the check must not count them as faults. Declare them in the label rule of the session. A rule takes `expect_findings`, which lists per parser the items that its sessions must produce.
 
@@ -395,7 +415,7 @@ sessions:
 
 A Zeek item is the name of a weird, as `weird.log` prints it in its `name` column. A tshark item is the protocol of the frame with the expert item, which is the last name in the `frame.protocols` field of that frame (`http`, `dns`, `tcp`), and optionally a colon, a space, and a part of the expert message, which the first expert item of error severity of the frame must contain. List exactly what a recording of your scenario shows: take the items from the `errors` of the `parser_errors` entry of a first score that has no declaration, and check each against the traffic that you meant to send. A declared finding does not count, and the entry lists it under `expected_findings`. A declared item that no session of the rule produced fails the check and is listed under `missing_findings`, so a scenario that stops being malformed fails, and a finding that no rule declares fails as before, so a second fault in the same scenario does not hide behind the first. The first rule that matches a session applies, so declare the items on the rule that the sessions of the malformed scenario match first, and keep well formed scenarios on their own rules. Unless the rule sets `expect_every_session`, one finding of any session of the rule meets an item. When a parser is not installed, its items are listed under `unchecked_expectations` and do not fail the check, so score with `--parsers tshark,zeek` to require both (`realism/README.md`, Parser errors).
 
-When every session of a scenario must be malformed, set `expect_every_session: true` on its rule. Every session that the rule matches first must then show every declared item of a parser that ran, and the entry of `missing_findings` for a session that lacks one names the session (`session`, `transport`, `client`, `server`), so a scenario that comes out malformed in only some of its sessions fails and you can find the session in the capture. The setting needs `expect_findings` in the same rule. A finding of one session never meets the item of another, so declare only items that every session of the rule produces. The rule selects sessions by transport, addresses, and ports only, so give each malformed scenario its own server port and its own rule, as above, and do not set `expect_every_session` on a rule that also matches a well formed scenario, because its sessions would lack the items.
+When every session of a scenario must be malformed, set `expect_every_session: true` on its rule, which needs `expect_findings` in the same rule. Every session that the rule matches first must then show every declared item of a parser that ran, and `missing_findings` names each session that lacks one (`session`, `transport`, `client`, `server`). Give each malformed scenario its own server port and its own rule, see [Classifiers and parsers](#classifiers-and-parsers).
 
 ```yaml
 sessions:
@@ -408,9 +428,27 @@ sessions:
 
 What the repository does for first party modules goes further than what it does for yours. A first party module records its capture with `fixtures/capture.sh` in the QA-01 namespace harness (`tests/harness/netns.sh`), which needs root, a checkout, and a peer program built from the native crate (`modules/dns/fixtures/capture.sh`). The `realism` workflow runs a module only when it has `native/Cargo.toml`, `fixtures/capture.sh`, and `fixtures/expected.yaml` (`realism/modules.py`, `docs/wiki/Realism.md`, Module realism job). A module outside the repository therefore gets no recording in CI, and the project rule that fixtures come from harness runs and never from third party captures (Coding Standards, Modules) applies to modules that join the repository. The template has no `fixtures/` directory for this reason, and its native crate is not selected by the job.
 
+## Check and test
+
+`fps module check DIR` loads and compiles your module as a run does and reports what would fail, with no controller and no Python. `fps module test DIR` then runs each scenario, client against server, in memory. Run both after every edit, in this order. They call `fps-agent module check` and `fps-agent module test`, which take the same options ([Agent](Agent.md#module-check)). Both exit with 0 for a clean module or warnings, 1 for an error or a failed session, and 2 for a wrong command line, and `--json` gives the findings to a program. The modules of `requires` come from the installed modules, or from `--modules DIR`.
+
+**What the test runs.** It runs each scenario with its `vars`, and then with each integer parameter alone at `minimum`, `minimum` + 1, `default`, and `maximum`, or at each value of its `enum`. So the bounds of the manifest are the sizes that the test proves. It runs up to 4,096 sessions for each of these sets, so a fault that depends on the random data has a chance to show. A value above 4 MiB is skipped and named. A value that a module function refuses, or that passes the 16 MiB that `expect` with `pattern` buffers, is a `parameter-bound` warning: narrow `minimum` or `maximum`.
+
+**What the test cannot know.** Both sides have one author, so a pass proves that they agree and not that they speak the protocol. The test finds a wrong length only when a side reads by that length, see [Lengths and text](#lengths-and-text). Prove the rest with a capture of a run and a protocol decoder, as the short guide shows. `--transcript DIR` writes the bytes of one session of each scenario with the default parameters.
+
 ## Validate
 
-Run the validator on every change. It checks three things (`tools/contracts/validate.py`).
+The Python validator of a checkout checks a tree by the rules that the registry applies at an upload, and it checks test configurations. It needs Python 3 with the packages of `tools/contracts/requirements.txt` (CI runs Python 3.12), and it reads the schemas from `contracts/` next to it (`tools/contracts/validate.py`, `REPO`). Your module does not have to live in the checkout. This command checks the modules below `mods/`:
+
+```bash
+git clone https://github.com/alrawi/FixingPointSystem.git fps
+python3 -m pip install -r fps/tools/contracts/requirements.txt
+python3 fps/tools/contracts/validate.py --modules mods --tests --no-openapi
+```
+
+It prints `contracts: 0 error(s), 0 warning(s)` and exits with 0, or with 1 when a finding has the severity error. `--modules` names the directory that holds module directories and not a module itself, so the first party targets validate through a parent directory with a link (`mk/mod-dns.mk`). `--tests` with no file switches off the example configurations of `contracts/examples/tests/`, which would report their scenarios as unknown, and `--no-openapi` skips a document that a module author does not need.
+
+The validator checks three things (`tools/contracts/validate.py`).
 
 1. **Schemas.** The manifest and every scenario that it lists validate against their JSON Schemas, and the `parameters` value is itself a valid JSON Schema (`check_module_dir`).
 2. **Module rules.** The directory name equals `name`, the name is not reserved, the license is on the allow list, every file and directory of the tree has a path of letters, digits, `_`, `.`, and `-`, the tree holds no symbolic link, no module requires itself, function and parameter names are unique, parameter defaults match their types, every path that `scenarios`, `assets`, `fixtures`, and `extension.wasm` names is a regular file of the tree, and every key of `expected_bytes` names a scenario of `scenarios`.
@@ -420,16 +458,14 @@ The validator applies the rules that the registry applies to a tree: the license
 
 ## Package
 
+`fps module pack DIR` writes the archive and prints its tree digest. It leaves out dot files, editor backups, `target/`, and the `AGENTS.md` at the root, which `fps module new` writes for the agent that works on the module. The rules of the archive follow.
+
 A module package is a tar archive, optionally gzip compressed, with `manifest.yaml` at its root (`controller/internal/registry/archive.go`, `unpack`). The rules follow.
 
 - Only directories and regular files are allowed, and every path is relative, uses only `relpath` characters, has no `.` or `..` segment, and appears once.
 - The unpacked size is at most 256 MiB and the file count at most 10,000 by default (`DefaultLimits`).
 
-```bash
-tar -C mods -czf acme_ping-0.1.0.tar.gz acme_ping/
-```
-
-That command puts the module under a directory in the archive, and the registry wants the manifest at the root, so package with the directory as the working directory.
+To pack by hand, make the module directory the working directory, because the registry wants the manifest at the root and not below a directory.
 
 ```bash
 tar -C mods/acme_ping -czf acme_ping-0.1.0.tar.gz .
@@ -462,7 +498,9 @@ The signature is not part of the module tree, so signing changes no digest. Keep
 
 ## Upload
 
-The controller keeps modules in a local registry, a directory with `index.json` and one tree per installed module (`controller/internal/registry/doc.go`). An operator installs a module with `POST /v1/modules`, the operation `installModule`. It needs a token with the scope `admin` (`contracts/openapi/fps-api-v1.yaml`). The body is the archive with the content type `application/octet-stream`.
+`fps module install DIR` checks, packs, and uploads a module and gives its tree to the agent of the same computer. The section explains what it does, and the request that a signed upload needs.
+
+The controller keeps modules in a local registry, a directory with `index.json` and one tree per installed module (`controller/internal/registry/doc.go`). An operator installs a module with `POST /v1/modules`, the operation `installModule`. It needs a token with the scope `admin` (`contracts/openapi/fps-api-v1.yaml`). The body is the archive. The contract names the content type `application/octet-stream`, and the controller takes `application/gzip` as well, which `fps` sends.
 
 ```bash
 curl -sS -X POST "$FPS_URL/v1/modules" \
@@ -498,11 +536,11 @@ The registry checks an install in a fixed order (`registry.go`, `checkTree`, and
 
 ### Publishing
 
-The repository supports no publication outside one controller. We found no remote registry, no index that a controller fetches, no `fps` command for modules, and no publishing step. The registry code can sign an index, which lets a client trust a list of modules, but it stores no serials, and the publisher tooling that would build and sign one is a follow up (`docs/wiki/Controller.md`, Signed index and Publisher tooling). If you want others to use your module, give them the archive, its digest, and your public key, and have each operator upload it to their own controller and copy it to their agents.
+The repository supports no publication outside one controller. `fps module install` uploads to one controller. We found no remote registry, no index that a controller fetches, and no publishing step. The registry code can sign an index, which lets a client trust a list of modules, but it stores no serials, and the publisher tooling that would build and sign one is a follow up (`docs/wiki/Controller.md`, Signed index and Publisher tooling). If you want others to use your module, give them the archive, its digest, and your public key, and have each operator upload it to their own controller and copy it to their agents.
 
 ## How the agent loads a module
 
-The agent never reads an archive and never fetches a module. The controller compiles a plan that lists each module by name, version, and tree digest, with the signature and the settings, and the agent already holds the module tree in its modules directory (`contracts/README.md`, Plan rules; `docs/wiki/Agent.md`, Signed modules). Placing the tree there is the operator's step. The end to end test installs the same trees in the controller and in the agent directory for this reason (`docs/wiki/Agent.md`, end to end level).
+The agent never reads an archive and never fetches a module. The controller compiles a plan that lists each module by name, version, and tree digest, with the signature and the settings, and the agent already holds the module tree in its modules directory (`contracts/README.md`, Plan rules; `docs/wiki/Agent.md`, Signed modules). Placing the tree there is the operator's step, and `fps module install` does it for an agent on the same computer. On a local install (`fps up`) the agent reads `~/.local/state/fixingpoint/modules/<name>/`. `fps up` installs a module of the download that the controller does not hold at that version, and leaves the tree of an installed version as it is. The end to end test installs the same trees in the controller and in the agent directory for this reason (`docs/wiki/Agent.md`, end to end level).
 
 `modules::load` in `engine/fps-agent/src/modules.rs` runs these steps for each module of a plan, in the standalone mode and for a `prepare` command alike.
 
@@ -522,6 +560,32 @@ You can run a plan without a controller with `fps-agent run --plan FILE --module
 
 These are problems that the project has already met while it built modules, with what you see, why it happens, and what to do. Most of them cost a package a day or more to find. Read this section before you write a fixture peer or record a fixture, and check a failure against it before you debug. Each entry names the package whose log entry or handoff holds the evidence. A package that resolves a problem that a module author could meet adds it here (see [Coding Standards](Coding-Standards.md), Modules).
 
+### Lengths and text
+
+**A wrong length passes the test and the run.** You see 100 percent passed sessions, and a decoder, or a real peer, reads the messages wrongly. A header said `$65` before 64 bytes, and 3 bytes followed a body, and both passed. The cause is a side that reads the body by its own parameter: it never looks at the length that came. Read the length first, store it with `set`, and give the variable to `expect` with `bytes`, as `length_prefix` of the template does. A length that is wrong by one then fails `fps module test`, or gives an `unread-bytes` warning, which is a fault as well although the exit code is 0 (MOD-33).
+
+**A pattern hides a body that is too long.** You see a pass, although bytes stand between the body and its line end. `pattern` skips everything before its match. Read the bytes after a body of known length with `bytes`, such as `bytes: 2` for a CR LF (MOD-33).
+
+**A length that is no plain number in the text.** You want to read a binary length, or one that ends with a character other than white space, such as `12:`, or to write one that counts a header as well as the body. The core functions cannot do it, and a constant is right for one size only. Call the functions of `ftp` and `smb2` in the table of [Templates](#templates), so the length still follows the message at every size and the other side still reads by it (MOD-33).
+
+**A line end that comes twice.** You see an `unread-bytes` warning that starts with `\r\n`. A variable that was read up to the line end holds the line end, and a `send` writes it again. Leave the `\r\n` out after such a variable (MOD-33).
+
+**Single quotes send a backslash.** You see a protocol error in the decoder and a pass in the test. YAML reads `\r\n` as CR LF only in double quotes. In single quotes it is four characters, and both sides agree on them (MOD-33).
+
+**`fill` is not a word.** You see a key or a name that the decoder cuts in two, in some sessions only. `fill(n)` draws spaces, quotes, and LF. Use it for a body, and use `key{{ rand_int(100000, 999999) }}` for a word: it always has the same length, so the length can stand in the message as a constant. Store it with `set` before you send it twice, because each call draws a new value (MOD-33).
+
+**A pattern is literal text (AGT-35).** You see `expect_timeout` in every session, although the module validates and installs. A `{{ }}` placeholder in `expect.pattern` is not rendered, so the session waits for the braces. Use `expect.bytes` with a template, or a literal pattern, and run `fps module check`.
+
+**Each side has its own variables (AGT-35).** You see a reply that carries the value under `vars` instead of the one that the other side chose, or `template_error` when `vars` has none. The client and the server share no variables. Read the value from `last` with `set` on the side that needs it, and run `fps module check`, which warns about such a read.
+
+**A stored number is text when it is not written as the engine writes it (ENG-32).** You see a module function fail with `argument 'value' of 'next' ...`, or a text comparison that gets `007` where it got `7` before. `set` keeps the bytes that it rendered. Declare a parameter that needs a number as `int` or `float`, which reads such text, and do not declare it `any` when the function expects an integer.
+
+### Upload and load
+
+**An edited module under the same version.** You see an upload that is refused with 409, or a run that fails because the digest differs from the plan. A version never changes, and the agent needs the files of the upload. Run `fps module install DIR --bump` (CLI-06).
+
+**The default of a parameter has no effect.** You change `default` in the manifest, and the run sends the old size. A run uses the value under `vars` when the test sets none. Change both (MOD-33).
+
 ### Listeners, ports, and spawned flows
 
 **Concurrent spawned flows on one fixed port.** You see a connect that fails with `ECONNRESET` right after the handshake (SYN, SYN-ACK, then RST), for some of the children only. It gets worse on a slow or cold machine, and under `strace` every child fails. The cause is a peer that gives each spawned server flow a listener of its own, which binds the port, accepts one connection, and closes: the next child's SYN lands in the queue of a listener that then closes, and the kernel resets every connection still queued on it. A missing listener looks different, because Linux answers that SYN with an RST that the client reports as `ECONNREFUSED`. Do what the engine does. Keep one listener per port open for as long as any flow waits on it, hand each accepted connection to the oldest waiting flow, and hold a connection that arrives before its waiter for up to 2 s (`engine/fps-runtime/src/data_ports.rs`, `rendezvous.rs`, `PENDING_GRACE`). On the client side retry a connect only when it is refused, from 2 ms doubling up to 50 ms within 2 s (`instance.rs`, `OPEN_GRACE`). Never retry a reset, which would hide a real fault. Do not narrow the window with a delay before the first spawn or a warm up run, which only moves the race (AGT-18, ENG-26, the strike module of issue #491).
@@ -538,7 +602,7 @@ These are problems that the project has already met while it built modules, with
 
 **Spawned flows from one host are interchangeable.** The runtime matches an arriving session to a waiting flow by the source host, so it cannot tell apart two concurrent instances whose clients dial from the same host, and the oldest waiter takes the first session. Write spawned flows so that any child may get any connection, or give the client pool more hosts than concurrent sessions (ENG-26).
 
-**The accept timeout is 5 s, and flows have no arithmetic.** The k-th server spawn pairs with the k-th client spawn and waits at most 5 s. A count derived from others, such as segments as stages times segments per stage, goes into the scenario variables, and every place that uses it must agree (MOD-15, AGT-21).
+**The accept timeout is 5 s, and flows have no arithmetic of their own.** The k-th server spawn pairs with the k-th client spawn and waits at most 5 s. A count derived from others, such as segments as stages times segments per stage, goes into the scenario variables, and every place that uses it must agree (MOD-15, AGT-21).
 
 **`close: fin` waits for the peer.** A side that closes with `fin` waits until the peer closes too, so a test listener that never closes its side makes the session fail with `expect_timeout` (ENG-29).
 
@@ -568,7 +632,7 @@ These are problems that the project has already met while it built modules, with
 
 **tshark checks the payload formats inside your protocol.** A synthetic payload must still be well framed. A random first byte of an Opus packet gave one parser error per packet, and MPEG-TS segments whose continuity counters restarted in every segment gave "missing TS frames" (MOD-14, MOD-15).
 
-**A random client port can collide with a tshark dissector.** tshark binds about 900 TCP and UDP ports to a dissector, among them 41170 and 44322, so a clean session whose client draws such a port gets findings by chance. The runner lists them under `not_counted` and leaves them out of the verdict, but a real fault in such a session is listed there too, so read that list when a count looks wrong (QA-11, RLM-19).
+**A random client port can collide with a tshark dissector.** tshark binds about 900 TCP and UDP ports to a dissector, among them UDP 41170 (Manolito) and TCP 44322 (Performance Co-Pilot), so a clean session whose client draws such a port gets findings by chance. The runner lists them under `not_counted` and leaves them out of the verdict, but a real fault in such a session is listed there too, so read that list when a count looks wrong (QA-11, RLM-19).
 
 **Traffic that is malformed on purpose.** Declare the findings each rule must produce in `expect_findings`, and take their names from the `errors` of a first score without declarations, because a guessed weird name will not match (RLM-20).
 
@@ -582,11 +646,15 @@ These are problems that the project has already met while it built modules, with
 
 **TLS on a port that is not 443.** tshark finds TLS on another port only by a heuristic, which misses a session whose ClientHello the sender split after its first bytes. Name the real server port of every TLS session in a rule of the decrypted labels, so the runner decodes it as TLS (MOD-23, RLM-18).
 
-**STARTTLS ports.** Never decode a STARTTLS port as TLS from its first byte, because the dialogue starts in clear text. Pass `--starttls-port PORT:smtp` (or `imap`, `pop`) to `python3 -m realism decrypted`, and name the capture port, not the view port (RLM-21). The `capture.sh` scripts and fixture tests of the first party `smtp` and `imap` modules do this with `5587:smtp` and `1143:imap` (MOD-30).
+**STARTTLS ports.** Never decode a STARTTLS port as TLS from its first byte, because the dialogue starts in clear text. Pass `--starttls-port PORT:smtp` (or `imap`, `pop`) to `python3 -m realism decrypted`, in the workflow and in the capture script, and name the capture port, not the view port (RLM-21). tshark then starts TLS after the STARTTLS reply, so a ClientHello that is split after its first bytes still counts. You need this when the labels use `--view-port`, or when the capture port is not the standard one of the protocol. The `capture.sh` scripts and fixture tests of the first party `smtp` and `imap` modules do this with `5587:smtp` and `1143:imap` (MOD-30).
 
 **Zeek does not decrypt TLS.** Checks of the dialogue inside TLS run on the decrypted view of `python3 -m realism decrypted` (MOD-04, RLM-12).
 
 ### Captures and the harness
+
+**A wrong length is no error for tshark.** You see no malformed frame and no expert item, although the length in a header is wrong: a decoder that expects more data waits for it and says nothing. Print the length field of every message and compare it with the size that the test set, as the short guide does. Then break a length on purpose, and look whether your check shows it (MOD-33).
+
+**A capture of the agent cuts a large session.** You see requests without replies in the file of `startCapture`, for sessions with large bodies only, while `dropped` is 0. The agent keeps the first 1 MiB of each session (`engine/fps-capture`, `max_session_bytes`) and the answer of the API does not say that it cut one. Use a smaller size, or capture the interface with tcpdump as root (MOD-33).
 
 **Sessions still open at the capture stop count as dropped.** Quiesce a run before you stop its capture (AGT-18, ENG-27).
 
@@ -634,10 +702,10 @@ A first party module needs an entry in `engine/fps-datapath/realism/profiles.yam
 
 Work through this list for a new version.
 
-- The directory name equals `name`, and `version` is new and stands on a line of its own with no trailing comment.
-- `validate.py` reports 0 errors and 0 warnings.
+- The directory name equals `name`, and `version` is new.
+- `fps module check` and `fps module test` report no error and no warning.
+- A protocol decoder accepts a capture of a run at the smallest and at the largest size, and shows the right length for each.
 - `license` is on the allow list, which `validate.py` checks, and `provenance` states the real source.
-- `parameters` names only variables of the scenarios, and `expected_bytes` matches the default parameters.
 - The manifest declares `functions` only when the module ships `extension.wasm`, and it declares no `settings`.
 - The tree holds no symbolic link and no file name outside the `relpath` characters, which `validate.py` checks.
 - The README names the scenarios, the parameters, and the results that you measured.
@@ -645,17 +713,13 @@ Work through this list for a new version.
 
 ## Gaps
 
-We recorded what the repository does not support yet, so that you do not look for it. Each item names the file that shows the gap.
+The table in [What you can do today](#what-you-can-do-today) names what does not work for a third party: a shared registry, a signing command, the distribution to agents, settings, native crates, and the authoring of a WebAssembly component. These gaps come on top.
 
-1. **No out of tree publishing.** A registry is a local directory of one controller, there is no remote or shared registry, and no tooling builds or signs a registry index (`controller/internal/registry/doc.go`, `docs/wiki/Controller.md`).
-2. **No signing command, and no signed upload in the SDK.** Keys and signatures need your own code, and `install_module` of the Python SDK cannot send the signature headers (`sdk/python/fixingpoint/_generated.py`).
-3. **No distribution to agents.** The controller does not send module trees, so each agent needs the tree by other means (`docs/wiki/Agent.md`).
-4. **No WebAssembly toolchain for authors.** The host exists, and the repository gives no SDK, example, or instructions. Only `render` and `on-close` run (`engine/fps-runtime/src/extension.rs`).
-5. **No settings for third party modules.** The agent refuses them for a module without native functions (`engine/fps-agent/src/modules.rs`).
-6. **Native crates are first party only**, and decision D10 still has the status Proposed (`docs/decisions/0010-native-extensions.md`).
-7. **Declared and not enforced.** `engine_api` is read by nothing that compares it with an engine version, `assets` and `fixtures[].expect` are never read beyond the existence of a file, and `provides` and the version of `requires` document only (`controller/internal/registry/manifest.go`, `tools/contracts/validate.py`). A search of `controller/`, `engine/`, and `realism/` found no other reader. The module types `tunnel`, `strike`, `evasion`, and `fuzzer` are reserved in the schema text and no reader rejects them.
-8. **No realism job for third party modules.** The job selects modules that have a native crate and a recording script, and the harness records only the traffic of first party peers (`realism/modules.py`).
-9. **The agent reads `version` by line.** A trailing comment on the line makes it differ from the plan (`engine/fps-agent/src/modules.rs`, `version_of`).
+1. **No signed upload in the SDK, and no tool for a registry index.** `install_module` of the Python SDK cannot send the signature headers (`sdk/python/fixingpoint/_generated.py`), and no tooling builds or signs an index (`docs/wiki/Controller.md`).
+2. **Decision D10 still has the status Proposed** (`docs/decisions/0010-native-extensions.md`).
+3. **Declared and not enforced.** `engine_api` is read by nothing that compares it with an engine version, `assets` and `fixtures[].expect` are never read beyond the existence of a file, and `provides` and the version of `requires` document only (`controller/internal/registry/manifest.go`, `tools/contracts/validate.py`). The module types `tunnel`, `strike`, `evasion`, and `fuzzer` are reserved in the schema text and no reader rejects them.
+4. **No realism job for third party modules.** The job selects modules that have a native crate and a recording script, and the harness records only the traffic of first party peers (`realism/modules.py`).
+5. **No arithmetic among the core functions.** A sum, the length of a text, and the number in binary bytes come from first party modules, see [Templates](#templates). No function reads a little endian number.
 
 ## Sources
 
@@ -665,6 +729,7 @@ The files below are the sources of this page. When one of them changes, the chan
 |---|---|
 | Manifest and scenario contracts | `contracts/schemas/module-manifest.schema.json`, `contracts/schemas/scenario.schema.json`, `contracts/README.md` |
 | Extension interface | `contracts/extension/fps-extension.wit`, `contracts/extension/README.md` |
+| Commands and checks | `cli/internal/fpscli/`, `engine/fps-agent/src/check.rs`, `engine/fps-agent/src/module_test/`, [CLI](CLI.md) |
 | Validation | `tools/contracts/validate.py`, `tools/contracts/check_plans.py`, `tools/contracts/requirements.txt` |
 | Registry, upload, digest | `controller/internal/registry/` (`registry.go`, `archive.go`, `digest.go`, `http.go`, `manifest.go`, `license.go`, `scenario.go`), `contracts/openapi/fps-api-v1.yaml` |
 | Signing and trust | `controller/internal/registry/signing/`, `controller/internal/registry/trust.go`, [Controller](Controller.md) |
@@ -672,5 +737,5 @@ The files below are the sources of this page. When one of them changes, the chan
 | Native crates and the sandbox | `docs/decisions/0010-native-extensions.md`, `docs/decisions/0003-extension-sandbox.md`, [Engine](Engine.md) |
 | Fixtures and labels | `realism/README.md`, `realism/schema/labels.schema.json`, [Realism](Realism.md), `modules/dns/fixtures/` |
 | First party examples | [Modules](Modules.md), `modules/dns/`, `contracts/examples/modules/` |
-| Starting point | `modules/_template/`, `mk/mod-template.mk` |
+| Starting point | `modules/AGENTS.md`, `modules/_template/`, `mk/mod-template.mk` |
 | Related pages | [Contracts](Contracts.md), [SDK](SDK.md), [Coding Standards](Coding-Standards.md), [Testing](Testing.md) |

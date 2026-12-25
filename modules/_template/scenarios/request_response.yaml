@@ -1,9 +1,10 @@
-# Scenario contract v0.6 (contracts/schemas/scenario.schema.json). The guide
+# Scenario contract v0.6 (contracts/schemas/scenario.schema.json). The reference
 # docs/wiki/Module-Development.md, section "Scenarios", explains every action.
 #
 # One client session sends `request_size` bytes and reads `response_size` bytes,
 # and the server side reads the request and answers. Both sides run their action
-# lists in order, and a flow fails when an action fails or times out.
+# lists in order, and a flow fails when an action fails or times out. No message
+# carries a length here. When yours do, start from length_prefix.yaml.
 scenario: request_response
 description: A client sends a request of request_size bytes and the server answers with response_size bytes.
 # Variables. A test configuration overrides them through the manifest

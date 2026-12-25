@@ -153,7 +153,7 @@ Each heuristic names what it detects and what stops it from firing on ordinary d
 | Epoch timestamp | 10 digits (seconds) or 13 digits (milliseconds) within `--timestamp-window` of the capture time | `rand_int` over a window around the observed value that keeps the digit count | The value has to be inside the window and not part of a longer run of digits |
 | Cookie | A `Set-Cookie` value that a later `Cookie` header repeats | The same echo mechanism as an identifier | The value has to occur in both, in the right direction and order |
 
-A numeric token that is long, or that has trailing zeros, would be parsed by the agent as a number when `set` stores it, and its text would change. The generator therefore puts a literal letter in front of such a token, and the byte count stays the same.
+Before engine ENG-32 a numeric token that is long, or that has trailing zeros, changed its text when `set` stored it, so the generator puts a literal letter in front of such a token, and the byte count stays the same. `set` now keeps the bytes. The letter is no longer needed and does no harm.
 
 ### Provenance
 

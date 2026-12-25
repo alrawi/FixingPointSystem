@@ -1,8 +1,8 @@
 # Module manifest, contract v0.5 (contracts/schemas/module-manifest.schema.json).
-# The guide docs/wiki/Module-Development.md explains every field, and each
+# The reference docs/wiki/Module-Development.md explains every field, and each
 # comment below names the section that applies. Copy this directory to
 # modules/<name>/ (or to any directory named <name>), then follow the section
-# "Start from the template" of the guide.
+# "Start from the template" of the reference.
 #
 # tools/contracts/validate.py requires the directory name to equal `name`. This
 # directory is called _template, which is not an identifier, so the target
@@ -18,13 +18,13 @@ name: template
 # build needs a new version.
 version: 0.1.0
 # One of app, transport, host, content, tunnel, strike, evasion, fuzzer. The
-# guide lists which types run today. An application scenario is type app.
+# reference lists which types run today. An application scenario is type app.
 type: app
 summary: Starting point for a module, with a request and an answer of fixed sizes and with a body after its length.
 # Engine contract versions that the module supports, as a semver range.
 engine_api: ">=0.2, <0.3"
 # SPDX expression, compatible with GPL-3.0. The controller registry refuses a
-# license that is not on its allow list; the guide section "Licenses" lists it.
+# license that is not on its allow list; the reference section "Licenses" lists it.
 license: GPL-3.0-only
 # Protocols and default ports that the module speaks. Port 9000 is a
 # placeholder, so replace the protocol name and the port with your own.
@@ -59,7 +59,7 @@ expected_bytes:
   length_prefix: 156
 # Where the module content comes from. Use `synthetic` for content that you
 # wrote, `specification` for content that follows a public specification, and
-# `capture` only with consent and scrubbing, see the guide section "Provenance".
+# `capture` only with consent and scrubbing, see the reference section "Provenance".
 provenance:
   source: synthetic
   notes: The scenarios send printable filler bytes from the seeded generator and carry no third party content.
