@@ -115,6 +115,8 @@ tokio-stream = "0.1"
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 tikv-jemalloc-ctl = "0.6.1"
 tikv-jemallocator = "0.6.1"
+# memcpy and memmove in place of those of musl, in the build that ships (AGT-34).
+fps-mem = { path = "../fps-mem" }
 
 [build-dependencies]
 # Compiles agent.proto in pure Rust, so the build needs no protoc. MIT or Apache-2.0.

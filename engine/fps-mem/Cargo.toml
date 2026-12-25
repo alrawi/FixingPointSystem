@@ -1,0 +1,11 @@
+[package]
+name = "fps-mem"
+description = "memcpy and memmove for the static musl build of the agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+proptest = "1"

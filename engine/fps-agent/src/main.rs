@@ -47,6 +47,10 @@ use fps_agent::trust::{ModulePolicy, TrustStore};
 use fps_agent::{detect, require_kernel, Outcome, RunOptions, SystemRoot};
 use fps_backend_afxdp::BackendKind;
 
+// The static musl build takes its memcpy and memmove from here (AGT-34).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use fps_mem as _;
+
 /// The allocator of the binary (AGT-33). The library, its tests, and the other
 /// binaries keep the system allocator.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
