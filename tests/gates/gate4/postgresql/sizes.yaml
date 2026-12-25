@@ -1,0 +1,37 @@
+# A test of the module pgwire over loopback, written by fps module install.
+# It is yours to change. Delete it, and the next install writes a new one.
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Test
+metadata: { name: pgwire_test }
+topology: app_sim
+network:
+  ports:
+    - { name: client0, location: local/eth0 }
+    - { name: server0, location: local/eth0 }
+  host_pools:
+    - { name: clients, port: client0, role: client, ipv4: 127.93.0.0/24, count: 16 }
+    - { name: servers, port: server0, role: server, ipv4: 127.94.0.0/24, count: 1 }
+profile:
+  basis: sessions
+  mix:
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9001, value_size: 1 } }
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9002, value_size: 9 } }
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9003, value_size: 10 } }
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9004, value_size: 99 } }
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9005, value_size: 100 } }
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9006, value_size: 65535 } }
+    - { scenario: pgwire/read, weight: 1, params: { server_port: 9007, value_size: 1048576 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9008, value_size: 1 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9009, value_size: 9 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9010, value_size: 10 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9011, value_size: 99 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9012, value_size: 100 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9013, value_size: 65535 } }
+    - { scenario: pgwire/write, weight: 1, params: { server_port: 9014, value_size: 1048576 } }
+load:
+  objective: { type: sessions_per_second, value: 40 }
+  phases:
+    - { name: steady, duration_s: 5, shape: hold }
+timeline: { seed: 1 }
+criteria:
+  - { metric: sessions.failed_ratio, op: "==", value: 0 }

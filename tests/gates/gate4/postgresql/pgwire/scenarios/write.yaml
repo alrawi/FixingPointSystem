@@ -1,0 +1,73 @@
+scenario: write
+description: A client logs in without a password and writes one text value of value_size bytes.
+vars:
+  server_port: 5432
+  value_size: 64
+  user: "fps"
+  database: "fpsdb"
+flows:
+  - id: session
+    module: pgwire
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      # StartupMessage: Int32 length, Int32 196608 (3.0), "user" NUL value NUL
+      # "database" NUL value NUL NUL. Length = 25 + both values.
+      - set: { user_len: "{{ ftp.length(vars.user) }}" }
+      - set: { db_len: "{{ ftp.length(vars.database) }}" }
+      - set: { names_len: "{{ smb2.add(vars.user_len, 25) }}" }
+      - set: { startup_len: "{{ smb2.add(vars.names_len, vars.db_len) }}" }
+      - send: "{{ int_bytes(vars.startup_len, 4) }}\0\x03\0\0user\0{{ vars.user }}\0database\0{{ vars.database }}\0\0"
+      # AuthenticationOk, two ParameterStatus, BackendKeyData, ReadyForQuery.
+      # Each is a type byte, an Int32 length that counts itself, and length - 4 bytes.
+      - loop:
+          count: 5
+          do:
+            - expect: { bytes: 1 }
+            - expect: { bytes: 4 }
+            - set: { msg_len: "{{ smb2.message_length(last) }}" }
+            - set: { rest: "{{ smb2.add(vars.msg_len, -4) }}" }
+            - expect: { bytes: "{{ vars.rest }}" }
+      # Query with the value in a dollar quoted literal: fill() never draws "$".
+      - set: { sql: "INSERT INTO blobs (payload) VALUES ($${{ fill(vars.value_size) }}$$)" }
+      - set: { sql_len: "{{ ftp.length(vars.sql) }}" }
+      - set: { query_len: "{{ smb2.add(vars.sql_len, 5) }}" }
+      - send: "Q{{ int_bytes(vars.query_len, 4) }}{{ vars.sql }}\0"
+      # CommandComplete and ReadyForQuery
+      - loop:
+          count: 2
+          do:
+            - expect: { bytes: 1 }
+            - expect: { bytes: 4 }
+            - set: { msg_len: "{{ smb2.message_length(last) }}" }
+            - set: { rest: "{{ smb2.add(vars.msg_len, -4) }}" }
+            - expect: { bytes: "{{ vars.rest }}" }
+      # Terminate: 'X' 4
+      - send: "X\0\0\0\x04"
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      # StartupMessage has no type byte.
+      - expect: { bytes: 4 }
+      - set: { msg_len: "{{ smb2.message_length(last) }}" }
+      - set: { rest: "{{ smb2.add(vars.msg_len, -4) }}" }
+      - expect: { bytes: "{{ vars.rest }}" }
+      # AuthenticationOk (trust): 'R' 8 0
+      - send: "R\0\0\0\x08\0\0\0\0"
+      # ParameterStatus: 'S' length name NUL value NUL
+      - send: "S\0\0\0\x18server_version\016.4\0"
+      - send: "S\0\0\0\x19client_encoding\0UTF8\0"
+      # BackendKeyData: 'K' 12 process-id secret-key
+      - send: "K\0\0\0\x0c{{ int_bytes(rand_int(100, 65000), 4) }}{{ int_bytes(rand_int(1, 2000000000), 4) }}"
+      # ReadyForQuery, idle
+      - send: "Z\0\0\0\x05I"
+      # Query: 'Q' length SQL NUL
+      - expect: { bytes: 1 }
+      - expect: { bytes: 4 }
+      - set: { msg_len: "{{ smb2.message_length(last) }}" }
+      - set: { rest: "{{ smb2.add(vars.msg_len, -4) }}" }
+      - expect: { bytes: "{{ vars.rest }}" }
+      - send: "C\0\0\0\x0fINSERT 0 1\0"
+      - send: "Z\0\0\0\x05I"
+      # Terminate
+      - expect: { bytes: 5 }
+      - close: fin

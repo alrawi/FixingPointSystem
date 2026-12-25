@@ -1,0 +1,88 @@
+$ tshark --version
+TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1.1build3).
+$ tshark -r run.pcap -d tcp.port==29101-29114,rtsp -Y '_ws.malformed || _ws.expert.severity == error' | wc -l
+0
+$ ... -Y 'rtsp.content-length' -T fields (count, server-or-client, port, method|status, content-length)
+     13 reply 29101 200 1
+      8 reply 29102 200 9
+      6 reply 29103 200 10
+      9 reply 29104 200 99
+     10 reply 29105 200 100
+      4 reply 29106 200 65535
+      8 reply 29107 200 1048576
+      5 request 29108 ANNOUNCE 1
+      4 request 29109 ANNOUNCE 9
+     11 request 29110 ANNOUNCE 10
+     10 request 29111 ANNOUNCE 99
+      9 request 29112 ANNOUNCE 100
+     11 request 29113 ANNOUNCE 65535
+      7 request 29114 ANNOUNCE 1048576
+$ python3 -I verify.py run.pcap
+port 29101 describe size       1: 13 sessions,  78 messages
+port 29102 describe size       9:  8 sessions,  48 messages
+port 29103 describe size      10:  6 sessions,  36 messages
+port 29104 describe size      99:  9 sessions,  54 messages
+port 29105 describe size     100: 10 sessions,  60 messages
+port 29106 describe size   65535:  4 sessions,  24 messages
+port 29107 describe size 1048576:  8 sessions,  48 messages
+port 29108 announce size       1:  5 sessions,  10 messages
+port 29109 announce size       9:  4 sessions,   8 messages
+port 29110 announce size      10: 11 sessions,  22 messages
+port 29111 announce size      99: 10 sessions,  20 messages
+port 29112 announce size     100:  9 sessions,  18 messages
+port 29113 announce size   65535: 11 sessions,  22 messages
+port 29114 announce size 1048576:  7 sessions,  14 messages
+total 115 sessions, 462 messages, 16756450 payload bytes, 0 mismatches
+
+
+one decoded DESCRIBE session with size 9 (tshark -O rtsp):
+Real Time Streaming Protocol
+    Request: OPTIONS rtsp://media.example.test/stream RTSP/1.0\r\n
+        Method: OPTIONS
+        URL: rtsp://media.example.test/stream
+    CSeq: 1\r\n
+    User-Agent: FixingPoint\r\n
+    \r\n
+
+Real Time Streaming Protocol
+    Response: RTSP/1.0 200 OK\r\n
+        Status: 200
+    CSeq: 1\r\n
+    Public: OPTIONS, DESCRIBE, TEARDOWN, ANNOUNCE\r\n
+    \r\n
+
+Real Time Streaming Protocol
+    Request: DESCRIBE rtsp://media.example.test/stream RTSP/1.0\r\n
+        Method: DESCRIBE
+        URL: rtsp://media.example.test/stream
+    CSeq: 2\r\n
+    User-Agent: FixingPoint\r\n
+    Accept: text/plain\r\n
+    \r\n
+
+Real Time Streaming Protocol
+    Response: RTSP/1.0 200 OK\r\n
+        Status: 200
+    CSeq: 2\r\n
+    Content-Base: rtsp://media.example.test/stream/\r\n
+    Content-type: text/plain
+    Content-length: 9
+    \r\n
+    Line-based text data: text/plain (1 lines)
+        >ikY8/dAO
+
+Real Time Streaming Protocol
+    Request: TEARDOWN rtsp://media.example.test/stream RTSP/1.0\r\n
+        Method: TEARDOWN
+        URL: rtsp://media.example.test/stream
+    CSeq: 3\r\n
+    User-Agent: FixingPoint\r\n
+    Session: 12345678
+    \r\n
+
+Real Time Streaming Protocol
+    Response: RTSP/1.0 200 OK\r\n
+        Status: 200
+    CSeq: 3\r\n
+    \r\n
+

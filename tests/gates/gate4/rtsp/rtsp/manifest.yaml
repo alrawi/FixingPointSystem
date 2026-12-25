@@ -1,0 +1,25 @@
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Module
+name: rtsp
+version: 0.1.1
+type: app
+summary: RTSP 1.0 (RFC 2326) over TCP, OPTIONS, DESCRIBE, TEARDOWN, and ANNOUNCE, with bodies of a settable size.
+engine_api: ">=0.2, <0.3"
+license: GPL-3.0-only
+provides:
+  - { protocol: rtsp, transport: tcp, port: 554 }
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    server_port: { type: integer, minimum: 1, maximum: 65535, default: 554, description: TCP port of the server side. }
+    body_size: { type: integer, minimum: 1, maximum: 1048576, default: 460, description: Bytes of the body of the DESCRIBE reply or of the ANNOUNCE request. }
+scenarios:
+  - scenarios/describe.yaml
+  - scenarios/announce.yaml
+expected_bytes:
+  describe: 999
+  announce: 641
+provenance:
+  source: specification
+  notes: Messages follow RFC 2326. Bodies are filler from the seeded generator and carry no third party content.
