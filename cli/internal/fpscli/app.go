@@ -281,6 +281,7 @@ Commands:
   run list                             list runs, newest first
   run show ID                          show a run, its totals and its verdict
   run stop ID [--force]                stop a run
+  preflight TEST.yaml|CONFIG_ID        tell in seconds whether a test can run and gets through
   watch RUN_ID                         follow the live metrics of a run
   report RUN_ID [--format FORMAT]      print the report of a run
   module new|check|test|pack|install   write and install a module; read fps module guide first
@@ -300,8 +301,9 @@ Global flags (also accepted after the command name):
 
 Exit codes:
   0    success; a command that waits for a run exits 0 when it completed and passed
-  1    negative result: invalid configuration, or a run that failed, aborted, or missed its criteria
-  2    usage error
+  1    negative result: invalid configuration, a run that failed, aborted, or missed its criteria,
+       or a preflight that found the traffic blocked
+  2    usage error; preflight also exits 2 when the setup is missing something
   3    authentication or permission error (HTTP 401 or 403)
   4    not found (HTTP 404)
   5    any other error response of the controller
@@ -359,6 +361,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.configCmd(ctx, rest)
 	case "run":
 		return a.runCmd(ctx, rest)
+	case "preflight":
+		return a.preflightCmd(ctx, rest)
 	case "watch":
 		return a.watchCmd(ctx, rest)
 	case "report":

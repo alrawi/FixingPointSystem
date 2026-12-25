@@ -1,0 +1,623 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package fpscli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The preflight copy of a test. The agents start sessions at random instants
+// (a Poisson process), so the rate is high enough that an entry of the mix
+// gets at least five sessions in all but about 2 of 100,000 runs: one session
+// a second for five seconds would leave fewer than five in 4 of 10.
+const (
+	preflightRate    = 4 // sessions a second of each entry
+	preflightSeconds = 5
+)
+
+// preflightWait bounds the wait for the end of the preflight run. A test
+// replaces it.
+var (
+	preflightWait = 90 * time.Second
+	preflightPoll = 500 * time.Millisecond
+)
+
+// Results of a preflight, which are also its exit codes. A command line that
+// cannot be read exits with 2 as well, as everywhere in fps.
+const (
+	preflightOK      = 0
+	preflightBlocked = 1
+	preflightSetup   = 2
+)
+
+var preflightResults = map[int]string{preflightOK: "ok", preflightBlocked: "blocked", preflightSetup: "setup"}
+
+// preflightFinding is one finding: about one entry of the mix, or about the
+// setup as a whole.
+type preflightFinding struct {
+	Entry     string  `json:"entry,omitempty"`
+	Finding   string  `json:"finding"`
+	ExitCode  int     `json:"exit_code"`
+	Text      string  `json:"text"`
+	Agent     string  `json:"agent,omitempty"`
+	Check     string  `json:"check,omitempty"`
+	Started   *uint64 `json:"sessions_started,omitempty"`
+	Succeeded *uint64 `json:"sessions_succeeded,omitempty"`
+	Arrived   *uint64 `json:"sessions_arrived,omitempty"`
+	Finished  *uint64 `json:"sessions_finished,omitempty"`
+}
+
+// preflightAnswer is what --json prints.
+type preflightAnswer struct {
+	Result      string             `json:"result"`
+	ExitCode    int                `json:"exit_code"`
+	ConfigID    string             `json:"config_id,omitempty"`
+	RunID       string             `json:"run_id,omitempty"`
+	OneComputer string             `json:"one_computer,omitempty"`
+	Findings    []preflightFinding `json:"findings"`
+	Summary     string             `json:"summary"`
+	Next        string             `json:"next_command"`
+}
+
+// preflight is one invocation of fps preflight.
+type preflight struct {
+	app    *app
+	c      *Client
+	arg    string // the file or the id of the command line
+	agents []string
+	test   testDoc
+	ans    preflightAnswer
+}
+
+// testDoc holds what preflight reads of a test configuration.
+type testDoc struct {
+	Topology string `json:"topology"`
+	Network  struct {
+		Ports []struct {
+			Name     string `json:"name"`
+			Location string `json:"location"`
+		} `json:"ports"`
+		Pools []struct {
+			Name    string `json:"name"`
+			Port    string `json:"port"`
+			Role    string `json:"role"`
+			IPv4    string `json:"ipv4"`
+			IPv6    string `json:"ipv6"`
+			Gateway string `json:"gateway"`
+		} `json:"host_pools"`
+	} `json:"network"`
+	Profile struct {
+		Mix []struct {
+			Scenario   string `json:"scenario"`
+			ClientPool string `json:"client_pool"`
+		} `json:"mix"`
+	} `json:"profile"`
+}
+
+const preflightHelp = `Usage: fps preflight TEST.yaml|CONFIG_ID [--agent ID]...
+
+Tells in a few seconds whether a test can run and whether its traffic gets
+through, before the full run. It runs a copy of the test with the same ports,
+pools, modules, and parameters: every entry of the mix starts 4 sessions a
+second for 5 seconds, with no ramp and no criteria. It waits at most 90 seconds
+for the end of that run.
+
+Exit codes:
+  0    everything arrives and comes back
+  1    blocked: nothing arrives, or only part of the traffic gets through,
+       which can be what a rule of the device under test is for
+  2    the setup is missing something, or the command line cannot be read
+  3-6  as for every fps command
+
+With --json, preflight prints a document for every finding. Exit 2 with no
+document means that the command line cannot be read.
+
+Flags:
+`
+
+func (a *app) preflightCmd(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("fps preflight")
+	var agents listFlag
+	fs.Var(&agents, "agent", "agent `ID` to run on, repeatable; by default the agents that the ports of the test name")
+	fs.Usage = func() {
+		_, _ = fmt.Fprint(fs.Output(), preflightHelp)
+		fs.PrintDefaults()
+	}
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := wantArgs("preflight", pos, "TEST.yaml|CONFIG_ID"); err != nil {
+		return err
+	}
+	for _, id := range agents {
+		if err := checkID("agent", id); err != nil {
+			return err
+		}
+	}
+	// A file, or else the id of an uploaded configuration.
+	var data []byte
+	var ctype, source string
+	if _, statErr := os.Stat(pos[0]); statErr == nil || pos[0] == "-" || !idPattern.MatchString(pos[0]) {
+		if data, ctype, source, err = a.readDocument(pos[0], ""); err != nil {
+			return err
+		}
+	}
+	c, err := a.newClient()
+	if err != nil {
+		return err
+	}
+	p := &preflight{app: a, c: c, arg: pos[0], agents: agents}
+	p.ans.Findings = []preflightFinding{}
+	if err := p.run(ctx, data, ctype, source); err != nil {
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || !refusal(apiErr.Status) {
+			return err
+		}
+		p.refused(apiErr)
+	}
+	return p.finish()
+}
+
+// refusal reports the statuses with which the controller refuses a test or a
+// run, as opposed to a failed request.
+func refusal(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusConflict, http.StatusRequestEntityTooLarge,
+		http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
+}
+
+// run uploads the copy, runs it, and fills the findings.
+func (p *preflight) run(ctx context.Context, data []byte, ctype, source string) error {
+	a := p.app
+	if data != nil {
+		ref, _, err := a.upload(ctx, p.c, data, ctype, source)
+		if err != nil {
+			return err
+		}
+		p.ans.ConfigID = ref.ID
+	} else {
+		p.ans.ConfigID = p.arg
+	}
+	stored, err := p.c.fetchJSON(ctx, request{method: http.MethodGet, path: "/configs/" + p.ans.ConfigID}, &p.test)
+	if err != nil {
+		return err
+	}
+	if p.test.Topology == "server_sim" {
+		p.setup("unsupported", "A server_sim test has real clients, so preflight has no session to start. Run the test itself.")
+		return nil
+	}
+	copied, err := preflightCopy(stored)
+	if err != nil {
+		p.setup("refused", "Preflight cannot copy the test: "+err.Error()+"\nCorrect the test, then run preflight again.")
+		return nil
+	}
+	ref, _, err := a.upload(ctx, p.c, copied, "application/json", "preflight")
+	if err != nil {
+		return err
+	}
+	if len(p.agents) == 0 {
+		p.agents = p.test.pinnedAgents()
+	}
+	body := map[string]any{"config_id": ref.ID, "labels": map[string]string{"preflight": "true"}}
+	if len(p.agents) > 0 {
+		body["agents"] = p.agents
+	}
+	start, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	var run Run
+	if _, err := p.c.fetchJSON(ctx, request{method: http.MethodPost, path: "/runs", body: start, ctype: "application/json"}, &run); err != nil {
+		return err
+	}
+	p.ans.RunID = run.ID
+	if !a.g.JSON {
+		a.printf("Preflight run %s: %d sessions a second of each entry for %d seconds.\n", run.ID, preflightRate, preflightSeconds)
+	}
+	run, ended, err := p.wait(ctx, run)
+	if err != nil {
+		return err
+	}
+	if !ended {
+		p.setup("no_end", fmt.Sprintf("The preflight run did not end within %s, state %s. It is stopped now.\nLook at the logs of the agents, then run preflight again.", preflightWait, run.State))
+		return nil
+	}
+	return p.judge(ctx, run)
+}
+
+// preflightCopy makes the preflight copy of a stored test. Ports, pools,
+// modules, and parameters stay as they are.
+func preflightCopy(stored []byte) ([]byte, error) {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(stored))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("decode the stored configuration: %w", err)
+	}
+	meta, _ := doc["metadata"].(map[string]any)
+	profile, _ := doc["profile"].(map[string]any)
+	mix, _ := profile["mix"].([]any)
+	if meta == nil || len(mix) == 0 {
+		return nil, errors.New("the stored configuration has no name or no mix")
+	}
+	name, _ := meta["name"].(string)
+	name = "preflight-" + name
+	meta["name"] = name[:min(len(name), 63)]
+	// Equal weights on a session basis give every entry the same rate.
+	profile["basis"] = "sessions"
+	for _, m := range mix {
+		if entry, ok := m.(map[string]any); ok {
+			entry["weight"] = 1
+		}
+	}
+	doc["load"] = map[string]any{
+		"objective": map[string]any{"type": "sessions_per_second", "value": preflightRate * len(mix)},
+		"phases":    []any{map[string]any{"name": "preflight", "duration_s": preflightSeconds, "shape": "hold"}},
+	}
+	delete(doc, "criteria")
+	if timeline, ok := doc["timeline"].(map[string]any); ok {
+		delete(timeline, "warmup_s")
+	}
+	return json.Marshal(doc)
+}
+
+// pinnedAgents returns the agents that the ports name, or nil when a port
+// names no single agent: the controller then picks the reserved agents.
+func (t *testDoc) pinnedAgents() []string {
+	var ids []string
+	for _, port := range t.Network.Ports {
+		id, _, ok := strings.Cut(port.Location, "/")
+		if !ok || id == "*" || !idPattern.MatchString(id) {
+			return nil
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// wait follows the run to its end, within preflightWait. It stops a run that
+// does not end, and one that an interrupt ends.
+func (p *preflight) wait(ctx context.Context, run Run) (Run, bool, error) {
+	stop := func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = p.c.fetch(sctx, request{method: http.MethodPost, path: "/runs/" + run.ID + ":stop", body: []byte(`{"force":true}`), ctype: "application/json"})
+	}
+	deadline := time.NewTimer(preflightWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(preflightPoll)
+	defer tick.Stop()
+	for !finalState(run.State) {
+		select {
+		case <-ctx.Done():
+			stop()
+			return run, false, ctx.Err()
+		case <-deadline.C:
+			stop()
+			return run, false, nil
+		case <-tick.C:
+		}
+		next, _, err := p.app.getRun(ctx, p.c, run.ID)
+		if err != nil {
+			return run, false, err
+		}
+		run = next
+	}
+	return run, true, nil
+}
+
+// agentFailure finds each agent that answered a command with a failure in the
+// reason of a run.
+var agentFailure = regexp.MustCompile(`(?:agent ([A-Za-z0-9_.-]+): )+command failed with [A-Z0-9_]+: `)
+
+// judge fills the findings from an ended run.
+func (p *preflight) judge(ctx context.Context, run Run) error {
+	switch {
+	case run.State == "aborted":
+		p.setup("stopped", "The preflight run was stopped: "+run.Reason+"\nRun preflight again.")
+		return nil
+	case run.Degraded:
+		p.setup("agent_failed", "An agent failed during the preflight run, so its counts say nothing. "+run.Reason+
+			"\nLook at the log of each agent, then run preflight again.")
+		return nil
+	case run.State == "failed":
+		p.failed(run.Reason)
+		return nil
+	}
+	var rep struct {
+		Run struct {
+			Agents []reportAgent `json:"agents"`
+		} `json:"run"`
+		Scenarios []struct {
+			Application string `json:"application"`
+			Scenario    string `json:"scenario"`
+			Attempted   uint64 `json:"sessions_attempted"`
+			Succeeded   uint64 `json:"sessions_succeeded"`
+		} `json:"scenarios"`
+	}
+	if _, err := p.c.fetchJSON(ctx, request{method: http.MethodGet, path: "/runs/" + run.ID + "/report", query: url.Values{"format": {"json"}}}, &rep); err != nil {
+		return err
+	}
+	// The report counts the client side. The servers are counted by the
+	// metric view, when an agent of the run serves (app_sim).
+	_, served := run.Summary["server_sessions_arrived"]
+	server := map[string]MetricSample{}
+	if served {
+		var set struct {
+			Samples []MetricSample `json:"samples"`
+		}
+		q := url.Values{"view": {"scenario"}, "side": {"server"}}
+		if _, err := p.c.fetchJSON(ctx, request{method: http.MethodGet, path: "/runs/" + run.ID + "/metrics", query: q}, &set); err != nil {
+			return err
+		}
+		for _, s := range set.Samples {
+			server[s.Key] = s // in time order, so the last one stays
+		}
+	}
+	var seen []string
+	for _, entry := range p.test.Profile.Mix {
+		// The counts are per scenario, so two entries with one scenario
+		// share a finding.
+		if slices.Contains(seen, entry.Scenario) {
+			continue
+		}
+		seen = append(seen, entry.Scenario)
+		is := func(key string) bool {
+			_, name, _ := strings.Cut(key, "/")
+			return key == entry.Scenario || name == entry.Scenario
+		}
+		var n sessionCounts
+		for _, s := range rep.Scenarios {
+			if is(s.Application + "/" + s.Scenario) {
+				n.Started += s.Attempted
+				n.Succeeded += s.Succeeded
+			}
+		}
+		for key, s := range server {
+			if is(key) {
+				n.Arrived += uint64(s.Values["sessions.attempted"])
+				n.Finished += uint64(s.Values["sessions.succeeded"])
+			}
+		}
+		p.entry(entry.Scenario, entry.ClientPool, n, served, rep.Run.Agents)
+	}
+	p.oneComputer(rep.Run.Agents)
+	return nil
+}
+
+// reportAgent is one entry of run.agents.
+type reportAgent struct {
+	Agent string `json:"agent"`
+	Role  string `json:"role"`
+}
+
+// entry adds the finding of one entry of the mix.
+func (p *preflight) entry(name, clientPool string, n sessionCounts, served bool, agents []reportAgent) {
+	f := preflightFinding{Entry: name, ExitCode: preflightBlocked, Started: &n.Started, Succeeded: &n.Succeeded}
+	if served {
+		f.Arrived, f.Finished = &n.Arrived, &n.Finished
+	}
+	kind := arrivalAll
+	if served {
+		kind = n.arrival()
+	}
+	switch {
+	case n.Started == 0:
+		f.Finding, f.ExitCode = "not_started", preflightSetup
+		f.Text = "No session started, so nothing was tested. Run preflight again, and look at the log of the agent if this stays."
+	case n.Succeeded >= n.Started && kind != arrivalNothing:
+		f.Finding, f.ExitCode = "ok", preflightOK
+		f.Text = fmt.Sprintf("All %d sessions arrived and came back.", n.Started)
+	case kind == arrivalNothing:
+		f.Finding = kind
+		f.Text = fmt.Sprintf("Blocked. %s (0 of %d) If a rule of the device under test blocks this traffic, this is the wanted result.\n"+
+			"A connection also counts only when the first answer gets back, so check the way back too.", n.sentence(), n.Started)
+		p.wayBack(&f, clientPool, agents)
+	case kind == arrivalNoData:
+		f.Finding = kind
+		f.Text = fmt.Sprintf("Blocked. %s (%d of %d arrived)\n"+
+			"The device under test drops or changes the data, or the servers' computer has no route back to the clients.", n.sentence(), n.Arrived, n.Started)
+		p.wayBack(&f, clientPool, agents)
+	case kind == arrivalNoAnswers:
+		f.Finding = kind
+		f.Text = fmt.Sprintf("Blocked. Requests arrive and answers do not come back. %s\n"+
+			"The device under test drops the answers, or the servers' computer has no route back to the clients.", n.sentence())
+		p.wayBack(&f, clientPool, agents)
+	case kind == arrivalPartly:
+		f.Finding = kind
+		f.Text = fmt.Sprintf("Blocked in part. %s Look at the rules and the limits of the device under test.", n.sentence())
+	case !served && n.Succeeded == 0:
+		f.Finding = "no_answers"
+		f.Text = fmt.Sprintf("Blocked. None of %d sessions got its answer from the servers. The device under test drops the traffic, or a server or a route is missing.", n.Started)
+	default:
+		f.Finding = "some_fail"
+		f.Text = fmt.Sprintf("Blocked in part. %d of %d sessions did not succeed. Look at the rules of the device under test, and at the scenario.", n.Started-n.Succeeded, n.Started)
+	}
+	p.ans.Findings = append(p.ans.Findings, f)
+}
+
+// wayBack adds the command that checks the route from the servers to the
+// clients of the pool, and the computer to run it on.
+func (p *preflight) wayBack(f *preflightFinding, clientPool string, agents []reportAgent) {
+	address := "<a client address>"
+	for _, pool := range p.test.Network.Pools {
+		if pool.Role != "client" || (clientPool != "" && pool.Name != clientPool) {
+			continue
+		}
+		if a := firstAddress(firstNonEmpty(pool.IPv4, pool.IPv6), pool.Gateway); a != "" {
+			address = a
+		}
+		break
+	}
+	var servers []string
+	for _, a := range agents {
+		if a.Role == "servers" {
+			servers = append(servers, a.Agent)
+		}
+	}
+	if len(servers) == 0 {
+		for _, a := range agents {
+			if a.Role != "clients" {
+				servers = append(servers, a.Agent)
+			}
+		}
+	}
+	f.Agent = strings.Join(servers, ", ")
+	f.Check = "ip route get " + address
+	where := "on the servers' computer"
+	if f.Agent != "" {
+		where += " (agent " + f.Agent + ")"
+	}
+	f.Text += "\nCheck " + where + ": " + f.Check
+}
+
+// firstAddress is the first host address of a prefix that is not the gateway.
+func firstAddress(prefix, gateway string) string {
+	p, err := netip.ParsePrefix(prefix)
+	if err != nil {
+		return ""
+	}
+	a := p.Masked().Addr()
+	if p.Bits() < a.BitLen()-1 {
+		a = a.Next()
+	}
+	if a.String() == gateway {
+		a = a.Next()
+	}
+	return a.String()
+}
+
+// oneComputer says that the traffic stays on one computer, when one agent runs
+// both sides.
+func (p *preflight) oneComputer(agents []reportAgent) {
+	if len(agents) == 1 && agents[0].Role == "both" {
+		p.ans.OneComputer = fmt.Sprintf("Clients and servers are on one computer (agent %s): the traffic stays on one computer.", agents[0].Agent)
+	}
+}
+
+func (p *preflight) setup(finding, text string) {
+	p.ans.Findings = append(p.ans.Findings, preflightFinding{Finding: finding, ExitCode: preflightSetup, Text: text})
+}
+
+// failed words a run that failed: the answer of each agent as it is, with the
+// name of the computer on which its commands run.
+func (p *preflight) failed(reason string) {
+	at := agentFailure.FindAllStringSubmatchIndex(reason, -1)
+	for i, m := range at {
+		end := len(reason)
+		if i+1 < len(at) {
+			end = at[i+1][0]
+		}
+		id := reason[m[2]:m[3]]
+		message := strings.TrimSpace(reason[m[1]:end])
+		p.ans.Findings = append(p.ans.Findings, preflightFinding{
+			Finding: "agent_setup", ExitCode: preflightSetup, Agent: id,
+			Text: "On the computer of agent " + id + ":\n" + message,
+		})
+	}
+	if len(at) == 0 {
+		p.setup("run_failed", "The preflight run failed: "+reason+"\nLook at the log of each agent.")
+	}
+}
+
+// startPrefix is what the controller puts before the cause of a refused run.
+var startPrefix = regexp.MustCompile(`^start run( of config)? [A-Za-z0-9_-]+: `)
+
+// refused words a test or a run that the controller refuses.
+func (p *preflight) refused(e *APIError) {
+	cause := startPrefix.ReplaceAllString(firstNonEmpty(e.Detail, e.Title, statusText(e.Status)), "")
+	for _, f := range e.Findings {
+		cause += fmt.Sprintf("\n%s: %s", f.Path, f.Message)
+	}
+	finding, next := "refused", "Correct the test, then run preflight again."
+	switch {
+	case strings.Contains(cause, "clock offset"):
+		finding, next = "clocks_apart", "" // the cause says what to do
+	case strings.Contains(cause, "no agents for the run"):
+		finding, next = "no_agent", "Name the agent of each port in the test (location: AGENT/INTERFACE), or pass --agent ID."
+	case strings.Contains(cause, "agent offline"), strings.Contains(cause, "unknown agent"), strings.Contains(cause, "not in the inventory"):
+		finding, next = "agent_missing", "Start the agent on that computer, or correct its name in the ports of the test."
+	case strings.Contains(cause, "interface"):
+		finding, next = "interface_missing", "Correct the interface in the ports of the test; ip link on that computer lists them."
+	case strings.Contains(cause, "unknown scenario"), strings.Contains(cause, "unknown module"):
+		finding, next = "module_missing", "Install the module, then run preflight again."
+	case strings.Contains(cause, "agent busy"), strings.Contains(cause, "reserved by another"):
+		finding, next = "agent_busy", "Wait for the other run to end (fps run list), then run preflight again."
+	}
+	if next != "" {
+		cause += "\n" + next
+	}
+	p.setup(finding, "The controller refuses the test: "+cause)
+}
+
+// finish prints the findings and the last line, and returns the exit code.
+func (p *preflight) finish() error {
+	code := preflightOK
+	for _, f := range p.ans.Findings {
+		code = max(code, f.ExitCode)
+	}
+	p.ans.ExitCode, p.ans.Result = code, preflightResults[code]
+	again := "fps preflight " + quoteArg(p.arg)
+	switch code {
+	case preflightOK:
+		p.ans.Next = "fps run start " + p.ans.ConfigID
+		for _, id := range p.agents {
+			p.ans.Next += " --agent " + id
+		}
+		p.ans.Next += " --watch"
+		p.ans.Summary = "All is well. Start the full run"
+	case preflightBlocked:
+		p.ans.Next = again
+		p.ans.Summary = "Blocked. If that is not wanted, change the device or the route, then check again"
+	default:
+		p.ans.Next = again
+		p.ans.Summary = "The setup is not ready. Do what the lines above say, then check again"
+	}
+	a := p.app
+	if a.g.JSON {
+		if err := printValue(a.env.Stdout, p.ans); err != nil {
+			return err
+		}
+	} else {
+		for _, f := range p.ans.Findings {
+			if f.Entry != "" {
+				a.printf("\n%s: %s\n", f.Entry, f.Text)
+			} else {
+				a.printf("\n%s\n", f.Text)
+			}
+		}
+		if p.ans.OneComputer != "" {
+			a.printf("\n%s\n", p.ans.OneComputer)
+		}
+		a.printf("\n%s: %s\n", p.ans.Summary, p.ans.Next)
+	}
+	if code == preflightOK {
+		return nil
+	}
+	return exitStatus(code)
+}
+
+// quoteArg quotes a file name for a shell when it needs it.
+func quoteArg(s string) string {
+	if regexp.MustCompile(`^[A-Za-z0-9_./-]+$`).MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
