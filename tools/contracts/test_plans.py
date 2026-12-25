@@ -407,8 +407,8 @@ def test_the_agent_protocol_version_is_the_same_in_the_proto_header_buf_yaml_and
     proto = (cp.v.CONTRACTS / "proto" / "fps" / "agent" / "v1" / "agent.proto").read_text(encoding="utf-8")
     buf = (cp.v.CONTRACTS / "proto" / "buf.yaml").read_text(encoding="utf-8")
     readme = (cp.v.CONTRACTS / "README.md").read_text(encoding="utf-8")
-    assert "contract version 0.2.8." in proto and "contract version 0.2.8." in buf
-    assert "Agent control protocol 0.2.8 " in readme and "the agent protocol 0.2.8," in readme
+    assert "contract version 0.2.9." in proto and "contract version 0.2.9." in buf
+    assert "Agent control protocol 0.2.9 " in readme and "the agent protocol 0.2.9," in readme
 
 
 # The place of an agent among the agents of its run (agent protocol 0.2.8, CON-37).
@@ -440,3 +440,134 @@ def test_plan_with_an_agent_index_round_trips_as_a_number(plan: dict, tmp_path: 
     assert '"agentIndex": 2' in json.dumps(written)
     assert type(parsed).FromString(parsed.SerializeToString()).agent_index == 2
     assert errors_for(doc, tmp_path) == []
+
+
+# A pool that other agents serve (agent protocol 0.2.9, CON-41). A server slice of count 0
+# lists no host of this agent, and the clients dial the indices 0 to poolCount - 1.
+
+SPLIT_CLIENT = cp.PLANS / "split_client.json"
+SPLIT_SERVER = cp.PLANS / "split_server.json"
+PINNED_B = cp.v.CONTRACTS.parent / "controller" / "internal" / "compiler" / "testdata" / "pinned_port" / "agent-b.json"
+
+
+def _clients_only(plan: dict) -> dict:
+    """The example plan with its server pool served by other agents."""
+    doc = copy.deepcopy(plan)
+    del doc["hostPools"][1]["count"]
+    for worker in doc["workers"]:
+        worker["hosts"] = [h for h in worker["hosts"] if h["pool"] != "servers"]
+    return doc
+
+
+def _servers_only(plan: dict) -> dict:
+    """The example plan of an agent that only runs servers: no client slice and no rate."""
+    doc = copy.deepcopy(plan)
+    doc["ports"] = [p for p in doc["ports"] if p["name"] == "server0"]
+    doc["hostPools"] = [p for p in doc["hostPools"] if p["role"] == "HOST_ROLE_SERVER"]
+    for entry in doc["mix"]:
+        del entry["clientPool"]
+    for worker in doc["workers"]:
+        worker["hosts"] = [h for h in worker["hosts"] if h["pool"] == "servers"]
+        del worker["rates"]
+    return doc
+
+
+def test_server_slice_of_count_0_passes(plan: dict, tmp_path: Path) -> None:
+    assert errors_for(_clients_only(plan), tmp_path) == []
+
+
+def test_count_0_on_a_client_slice_fails(plan: dict, tmp_path: Path) -> None:
+    del plan["hostPools"][0]["count"]
+    for worker in plan["workers"]:
+        worker["hosts"] = [h for h in worker["hosts"] if h["pool"] != "clients"]
+    assert any(
+        "host pool 'clients'" in m and "only a server slice" in m
+        for m in errors_for(plan, tmp_path)
+    )
+
+
+def test_count_0_with_a_worker_range_fails(plan: dict, tmp_path: Path) -> None:
+    del plan["hostPools"][1]["count"]
+    plan["workers"][1]["hosts"] = plan["workers"][1]["hosts"][:1]
+    assert any(
+        "host pool 'servers'" in m and "no host range" in m
+        for m in errors_for(plan, tmp_path)
+    )
+
+
+def test_count_0_with_an_offset_fails(plan: dict, tmp_path: Path) -> None:
+    doc = _clients_only(plan)
+    doc["hostPools"][1]["offset"] = 1
+    assert any(
+        "host pool 'servers'" in m and "offset 0" in m for m in errors_for(doc, tmp_path)
+    )
+
+
+def test_count_0_of_an_empty_pool_fails(plan: dict, tmp_path: Path) -> None:
+    doc = _clients_only(plan)
+    del doc["hostPools"][1]["poolCount"]
+    assert any(
+        "host pool 'servers'" in m and "poolCount" in m for m in errors_for(doc, tmp_path)
+    )
+
+
+def test_count_0_keeps_the_address_rule(plan: dict, tmp_path: Path) -> None:
+    doc = _clients_only(plan)
+    doc["hostPools"][1]["poolCount"] = 300
+    assert any("usable addresses" in m for m in errors_for(doc, tmp_path))
+
+
+def test_servers_only_plan_without_rates_passes(plan: dict, tmp_path: Path) -> None:
+    assert errors_for(_servers_only(plan), tmp_path) == []
+
+
+def test_plan_without_a_client_slice_and_with_a_rate_fails(plan: dict, tmp_path: Path) -> None:
+    doc = _servers_only(plan)
+    doc["workers"][0]["rates"] = [{"mixEntry": "web_get", "sessionsPerSecond": 1}]
+    assert any("app_sim needs" in m for m in errors_for(doc, tmp_path))
+
+
+def test_plan_without_a_client_slice_and_without_a_server_host_fails(plan: dict, tmp_path: Path) -> None:
+    doc = _servers_only(plan)
+    del doc["hostPools"][0]["count"]
+    for worker in doc["workers"]:
+        worker["hosts"] = []
+        del worker["hosts"]
+    assert any("app_sim needs" in m for m in errors_for(doc, tmp_path))
+
+
+def test_plan_of_the_second_agent_of_issue_910_passes(tmp_path: Path) -> None:
+    """The client port is pinned to the other agent, so this one only runs servers."""
+    doc = json.loads(PINNED_B.read_text(encoding="utf-8"))
+    doc["ports"] = [p for p in doc["ports"] if p["name"] == "web0"]
+    doc["hostPools"] = [p for p in doc["hostPools"] if p["name"] == "web"]
+    for entry in doc["mix"]:
+        entry.pop("clientPool", None)
+    for worker in doc["workers"]:
+        worker["hosts"] = [h for h in worker["hosts"] if h["pool"] == "web"]
+        worker.pop("rates", None)
+    assert errors_for(doc, tmp_path) == []
+
+
+def test_split_examples_are_the_two_plans_of_one_test(tmp_path: Path) -> None:
+    client = json.loads(SPLIT_CLIENT.read_text(encoding="utf-8"))
+    server = json.loads(SPLIT_SERVER.read_text(encoding="utf-8"))
+    for key in ("runId", "testName", "engineApi", "seed", "topology", "backend",
+                "modules", "scenarios", "load", "warmup", "criteria"):
+        assert client[key] == server[key], key
+    assert (client["agentId"], server["agentId"]) == ("agent-a", "agent-b")
+    assert (client.get("agentIndex", 0), server["agentIndex"]) == (0, 1)
+    assert client["engineApi"] == "0.2.9"
+
+    def without(items: list[dict], *keys: str) -> list[dict]:
+        return [{k: v for k, v in item.items() if k not in keys} for item in items]
+
+    assert without(client["mix"], "clientPool") == without(server["mix"], "clientPool")
+    assert all("clientPool" not in e for e in server["mix"])
+    pools = {p["name"]: p for p in client["hostPools"]}
+    (servers,) = server["hostPools"]
+    assert servers["role"] == "HOST_ROLE_SERVER" and servers["count"] == servers["poolCount"]
+    assert "count" not in pools[servers["name"]] and "offset" not in pools[servers["name"]]
+    assert without([pools[servers["name"]]], "port") == without([servers], "port", "count")
+    assert all("rates" in w for w in client["workers"])
+    assert all("rates" not in w for w in server["workers"])

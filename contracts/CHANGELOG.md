@@ -1,5 +1,9 @@
 # Contracts changelog
 
+## Unreleased
+
+- CON-41: Protocol 0.2.9 gives a server slice of `count` 0 a meaning, a pool that other agents serve, and the plan checker accepts a plan with servers only and no rate. No field changes.
+
 ## Contracts of v1 (2026-12-24)
 
 The versions of v1 are the REST API 0.14.0, the agent protocol 0.2.8, the metric catalog 0.8.0, the module manifest v0.5, the test configuration v0.4, and the scenario contract v0.6. Each line names the entry in `changes/` that says more.
