@@ -10,7 +10,9 @@
 //! session id, and time comes from the Tokio clock, so tests pause it.
 //!
 //! A failed side returns a [`Failure`], whose [`Reason`] is one value of the
-//! `reason` label of `contracts/metrics/catalog.yaml`.
+//! `reason` label of `contracts/metrics/catalog.yaml`. A caller that attaches
+//! a [`DetailBudget`] also gets a [`FailureDetail`] for a bounded number of
+//! failed sides, see [`detail`].
 //!
 //! UDP flows run over [`fps_io::DatagramIo`] with
 //! [`Session::run_datagram_program`] and a [`DatagramOpener`]. Each `send`
@@ -29,6 +31,7 @@
 #![warn(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod delay;
+pub mod detail;
 pub mod failure;
 pub mod instance;
 pub mod open;
@@ -36,6 +39,7 @@ pub mod rng;
 pub mod session;
 pub mod upgrade;
 
+pub use detail::{Cause, DetailBudget, FailureDetail, Waited};
 pub use failure::{Failure, FailureKind, Reason};
 pub use instance::{
     FlowEnv, FlowState, InstanceConfig, InstanceError, ScenarioInstance, SideRecord, Sides,

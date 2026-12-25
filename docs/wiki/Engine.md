@@ -335,6 +335,33 @@ Every failure is a `Failure` with the flow id, the side, the catalog action inde
 
 `FailureKind::reason` reads the cause of `FailureKind::Render`. A `TemplateError::Function` means `extension_error`, and every other `TemplateError` means `template_error`. A failed module call also keeps its kind, and `Failure::extension_label` returns the label `extension_<kind>` that `contracts/extension/README.md` names. The contract test `tests/catalog.rs` reads `contracts/metrics/catalog.yaml` and checks that `Reason::ALL` equals the reason values in catalog order.
 
+### Failure detail (ENG-33)
+
+A `Reason` does not say which action failed or what had arrived. A side can add a `FailureDetail` ([`engine/fps-interp/src/detail.rs`](https://github.com/alrawi/FixingPointSystem/blob/main/engine/fps-interp/src/detail.rs)), which holds the flow, the side, the path of the action, the action type, and a `Cause`.
+
+| Cause | When | Fields |
+|---|---|---|
+| `Expect` | An `expect` failed while it waited: timeout, closed or reset peer, pattern overflow, rejected datagram | `waited` (`Pattern` bytes, `Bytes` count, or `MinBytes` count), `received`, and `head`, the first 64 bytes received |
+| `Open` | `connect` or `accept` failed | `host` as the scenario rendered it, when it has one, and `port` |
+| `Template` | A template did not render, which includes a failed module function | The `TemplateError` |
+| `Invalid` | A value was out of range, or the action cannot run here | The message |
+| `Transport` | Any other failure, such as a write to a closed peer, a drain timeout, or a failed TLS handshake | The `io::ErrorKind`, when there is one |
+
+For `bytes`, `received` counts the bytes toward the count, and for `pattern` and `min_bytes` it counts the read buffer. The bytes are raw, so whoever prints them escapes them. Hosts, messages, and computed values are cut at 256 bytes, so a detail never grows with the traffic. It holds nothing that did not come from the traffic or the scenario.
+
+The path is a list of `fps_flow::Step`, the type of the loader locations, and `FailureDetail::location` returns a `fps_flow::Location`. Its `Display` counts actions from 1 with the opening action as action 1, as loader errors do.
+
+```text
+flow 'page': client: action 3: loop: action 2
+flow 'page': client: action 2: branch arm 2: action 1
+```
+
+The location carries no flow index, so `Location::pointer` is empty for it. Two things differ from the file. The action `raw` compiles to a `send` and is named so. A flow with the keyword `transport` has a `tls_upgrade` that the loader inserted after the opening action, which the program does not mark, so in such a flow every later number of the top level is one higher than in the file. The `action_index` of `Failure` and of the metric label keeps its own count over the whole flattened program.
+
+A side makes a detail only when its caller attached a `DetailBudget` (`Session::set_detail_budget` or `ScenarioInstance::set_detail_budget`) with one detail left. Each failed side takes one. A caller keeps one budget per worker, which bounds the details of the worker. A side with reason `aborted` takes none, because the engine stopped it. Without a budget, which is how `fps-runtime` runs today, no detail is made. `Session::take_detail` returns it, and `SideRecord::detail` carries it, boxed, in an instance. `Failure` itself does not change.
+
+A session that passes looks at its budget once when it starts and tests one flag at each `expect bytes` and at each of its reads. While a budget has details left, a passing side also copies up to 64 bytes of each `expect bytes`, because the next read overwrites its scratch buffer. `tests/detail_cost.rs` counts the allocations of whole sessions: they are the same without a budget and with a used up one. Instruction counts of sessions over the in memory duplex without a budget, measured with callgrind for ENG-33, did not differ from before the change for passing or failing sessions.
+
 ### The raw action
 
 Scenario contract v0.6 defines `raw: {hex: ...}`, which writes bytes without template validation, and reserves it for modules of type `strike` and `fuzzer`. ENG-29 makes the engine run it. The compiler decodes the hex string at load time and emits `Op::Send` of `Template::literal(bytes)`, so `raw` needs no op of its own and `fps-interp` runs it as any other send. A literal segment never goes through the template parser, so `{{`, `}}`, a NUL, and bytes that are not UTF-8 reach the session as written, and the render draws nothing from the session generator. On a TCP flow the bytes go out as stream bytes, and on a UDP flow they go out as one datagram, so the size limits of a datagram apply as for `send`. The action works at any depth of `loop` and `branch`.
@@ -383,6 +410,7 @@ The tests run client and server programs against each other over the in memory d
 | `tests/sessions.rs` | Programs that complete, with byte counters, the opener requests, patterns split over one byte reads, the three stop rules and `last`, bytes past an `expect bytes` count, loops, branches, `set`, the five delay distributions on the paused clock, module functions, and the three close modes |
 | `tests/failures.rs` | One test for each of the twelve reasons except the datagram one, and a second trigger for `connect_timeout`, `expect_timeout`, `peer_closed`, and `internal`, each checking the reason, action index, and action type of both sides |
 | `tests/catalog.rs` | The reasons, sides, and action types against the metric catalog |
+| `tests/detail.rs` and `tests/detail_cost.rs` | The failure detail of ENG-33: timeouts, closed peers, pattern overflow, loops and branches, render errors, open failures, datagrams, the record of an instance, the budget, and the allocations with and without one |
 | `tests/upgrade.rs` | `tls_upgrade` with a stand in upgrader that masks the bytes: the first half crosses in the clear and the second masked, each side takes the role of its side and the client passes the server name, a failed handshake is `tls_failure` at the action, an unknown profile, a missing upgrader, and bytes buffered before the handshake are `internal` |
 | `tests/core_functions.rs` | `int_bytes` and `now` in running sessions: the bytes on the wire under a pinned and a stepped clock, one instant bound with `set`, the wall clock by default, and every render time error as `template_error` with nothing sent |
 | `tests/instances.rs` (variables) | A later flow and a flow two steps later read what an earlier flow bound with `set`, the pinned clock reaches every side of an instance and survives a rerun, and a client instance and a server instance each see only their own bindings (scenario contract v0.6, "Variables across `after`") |

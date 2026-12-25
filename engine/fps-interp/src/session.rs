@@ -14,7 +14,7 @@ use std::time::Duration;
 use bytes::{Buf, BytesMut};
 use fps_flow::program::{CloseMode, Op, Program, StopRule, TlsRole, TlsUpgrade};
 use fps_flow::template::{Filler, Part, RenderCtx};
-use fps_flow::{Clock, SystemClock, Template, TemplateFn, Value, Vars};
+use fps_flow::{Clock, Step, SystemClock, Template, TemplateFn, Value, Vars};
 use fps_io::{DatagramIo, DatagramIoExt, SessionIo, MAX_DATAGRAM};
 use rand::Rng;
 use rand_pcg::Pcg64Mcg;
@@ -23,6 +23,7 @@ use tokio::time::error::Elapsed;
 use tokio::time::{timeout_at, Instant};
 
 use crate::delay;
+use crate::detail::{self, Cause, DetailBudget, FailureDetail, Waited, HEAD_BYTES};
 use crate::failure::{Failure, FailureKind};
 use crate::instance::{SpawnQueue, SpawnRequest};
 use crate::open::{DatagramOpener, OpenKind, OpenRequest, Opener};
@@ -141,6 +142,16 @@ pub struct Session<'a> {
     spawns: Option<SpawnQueue>,
     upgrader: Option<&'a dyn TlsUpgrader>,
     clock: &'a dyn Clock,
+    budget: Option<&'a DetailBudget>,
+    /// True when the budget allowed a detail as the run began. Only then does
+    /// an `expect` note what it saw.
+    capture: bool,
+    /// The first bytes of the running `expect bytes`, which reads them into a
+    /// scratch buffer that the next read overwrites.
+    head: Vec<u8>,
+    /// What a failing `expect` waited for and saw.
+    seen: Option<Box<Cause>>,
+    detail: Option<Box<FailureDetail>>,
 }
 
 impl<'a> Session<'a> {
@@ -175,7 +186,25 @@ impl<'a> Session<'a> {
             spawns: None,
             upgrader: None,
             clock: &SystemClock,
+            budget: None,
+            capture: false,
+            head: Vec::new(),
+            seen: None,
+            detail: None,
         }
+    }
+
+    /// Lets a failure of this side make a [`FailureDetail`] while `budget` has
+    /// one left. A side without a budget, the default, makes none.
+    pub fn set_detail_budget(&mut self, budget: &'a DetailBudget) {
+        self.budget = Some(budget);
+    }
+
+    /// Returns the detail of the failure of the last run, once. It is `None`
+    /// when the side did not fail, had no budget left, or was stopped with
+    /// reason `aborted`.
+    pub fn take_detail(&mut self) -> Option<Box<FailureDetail>> {
+        self.detail.take()
     }
 
     /// Hands `spawn` actions of this side to `queue`.
@@ -332,6 +361,7 @@ impl<'a> Session<'a> {
         program: &Program,
         stop: Pin<&mut F>,
     ) -> Result<O::Io, Failure> {
+        self.begin();
         let (kind, port, host) = self.render_open(program)?;
         let request = OpenRequest {
             kind,
@@ -340,7 +370,7 @@ impl<'a> Session<'a> {
         };
         let opened = race(stop, self.limits.open_timeout, opener.open(request)).await;
         self.wbuf = host;
-        self.finish_open(opened)
+        self.finish_open(opened, port, program.host.is_some())
     }
 
     async fn open_datagram_pinned<O: DatagramOpener, F: Future<Output = ()>>(
@@ -349,6 +379,7 @@ impl<'a> Session<'a> {
         program: &Program,
         stop: Pin<&mut F>,
     ) -> Result<O::Io, Failure> {
+        self.begin();
         let (kind, port, host) = self.render_open(program)?;
         let request = OpenRequest {
             kind,
@@ -357,19 +388,26 @@ impl<'a> Session<'a> {
         };
         let opened = race(stop, self.limits.open_timeout, opener.open(request)).await;
         self.wbuf = host;
-        self.finish_open(opened)
+        self.finish_open(opened, port, program.host.is_some())
+    }
+
+    /// Forgets the detail of an earlier run.
+    fn begin(&mut self) {
+        self.capture = self.budget.is_some_and(|b| b.remaining() > 0);
+        self.seen = None;
+        self.detail = None;
     }
 
     /// Renders the port and host of the opening action. The host lands in
     /// the returned buffer, which the caller hands back as the write buffer.
     fn render_open(&mut self, program: &Program) -> Result<(OpenKind, u16, Vec<u8>), Failure> {
-        let fail = |s: &Self, kind| s.open_failure(kind);
-        let port = self.render_int(&program.port).map_err(|k| fail(self, k))?;
+        let port = match self.render_int(&program.port) {
+            Ok(port) => port,
+            Err(kind) => return Err(self.open_failure(kind, None)),
+        };
         let port = u16::try_from(port).map_err(|_| {
-            fail(
-                self,
-                FailureKind::Invalid(format!("port {port} is out of range")),
-            )
+            let kind = FailureKind::Invalid(format!("port {port} is out of range"));
+            self.open_failure(kind, None)
         })?;
         let mut host = std::mem::take(&mut self.wbuf);
         host.clear();
@@ -377,7 +415,7 @@ impl<'a> Session<'a> {
             let (mut ctx, _) = self.split();
             if let Err(source) = t.render_into(&mut ctx, &mut host) {
                 self.wbuf = host;
-                return Err(fail(self, FailureKind::Render { source }));
+                return Err(self.open_failure(FailureKind::Render { source }, None));
             }
         }
         let kind = match self.side {
@@ -391,17 +429,20 @@ impl<'a> Session<'a> {
     fn finish_open<T>(
         &mut self,
         opened: Option<Result<io::Result<T>, Elapsed>>,
+        port: u16,
+        has_host: bool,
     ) -> Result<T, Failure> {
         let timeout_ms = millis(self.limits.open_timeout);
-        match opened {
-            None => Err(self.open_failure(FailureKind::Aborted)),
-            Some(Err(_)) => Err(self.open_failure(FailureKind::OpenTimeout { timeout_ms })),
-            Some(Ok(Err(e))) => Err(self.open_failure(FailureKind::from_open_io(e, timeout_ms))),
+        let kind = match opened {
+            None => FailureKind::Aborted,
+            Some(Err(_)) => FailureKind::OpenTimeout { timeout_ms },
+            Some(Ok(Err(e))) => FailureKind::from_open_io(e, timeout_ms),
             Some(Ok(Ok(io))) => {
                 self.stats.established = true;
-                Ok(io)
+                return Ok(io);
             }
-        }
+        };
+        Err(self.open_failure(kind, Some((port, has_host))))
     }
 
     async fn run_pinned<S: SessionIo, D: DatagramIo, F: Future<Output = ()>>(
@@ -413,6 +454,7 @@ impl<'a> Session<'a> {
         self.keep_last = ops.iter().any(op_uses_last);
         self.pc = 0;
         self.counters.clear();
+        self.begin();
         let outcome = {
             let body = self.run_ops(&mut wire, ops);
             tokio::pin!(body);
@@ -660,18 +702,23 @@ impl<'a> Session<'a> {
                     // A match may start in the last pattern length minus one bytes.
                     from = self.rbuf.len().saturating_sub(p.len().saturating_sub(1));
                     if self.rbuf.len() > self.limits.max_pattern_buffer {
-                        return Err(FailureKind::PatternOverflow {
+                        let kind = FailureKind::PatternOverflow {
                             buffered: self.rbuf.len(),
                             limit: self.limits.max_pattern_buffer,
-                        });
+                        };
+                        return Err(self.unmet(kind, || Waited::Pattern(p.clone())));
                     }
-                    self.fill(io, deadline, timeout_ms).await?;
+                    if let Err(kind) = self.fill(io, deadline, timeout_ms).await {
+                        return Err(self.unmet(kind, || Waited::Pattern(p.clone())));
+                    }
                 }
             }
             StopRule::MinBytes(t) => {
                 let want = self.render_count(t, "expect min_bytes")?;
                 while self.rbuf.len() < want {
-                    self.fill(io, deadline, timeout_ms).await?;
+                    if let Err(kind) = self.fill(io, deadline, timeout_ms).await {
+                        return Err(self.unmet(kind, || Waited::MinBytes(want)));
+                    }
                 }
                 self.consume_into_last(self.rbuf.len())
             }
@@ -684,31 +731,40 @@ impl<'a> Session<'a> {
                     )));
                 }
                 let buffered = want.min(self.rbuf.len());
+                if self.capture {
+                    self.head.clear();
+                    self.head
+                        .extend_from_slice(&self.rbuf[..buffered.min(HEAD_BYTES)]);
+                }
                 self.consume_into_last(buffered)?;
                 let mut remaining = want - buffered;
                 if remaining > 0 {
                     self.ensure_scratch(SMALL_SCRATCH);
                 }
                 while remaining > 0 {
-                    let n = match timeout_at(deadline, io.read(&mut self.scratch)).await {
-                        Err(_) => {
-                            return Err(FailureKind::ExpectTimeout {
-                                timeout_ms,
-                                received: want - remaining,
-                            })
-                        }
-                        Ok(Err(e)) => return Err(FailureKind::from_io(e)),
-                        Ok(Ok(0)) => {
-                            return Err(FailureKind::PeerClosed {
-                                received: want - remaining,
-                            })
-                        }
-                        Ok(Ok(n)) => n,
+                    let read = match timeout_at(deadline, io.read(&mut self.scratch)).await {
+                        Err(_) => Err(FailureKind::ExpectTimeout {
+                            timeout_ms,
+                            received: want - remaining,
+                        }),
+                        Ok(Err(e)) => Err(FailureKind::from_io(e)),
+                        Ok(Ok(0)) => Err(FailureKind::PeerClosed {
+                            received: want - remaining,
+                        }),
+                        Ok(Ok(n)) => Ok(n),
+                    };
+                    let n = match read {
+                        Ok(n) => n,
+                        Err(kind) => return Err(self.unmet_bytes(kind, want, want - remaining)),
                     };
                     self.stats.bytes_rx += n as u64;
                     let used = n.min(remaining);
                     if self.keep_last {
                         self.last.extend_from_slice(&self.scratch[..used]);
+                    }
+                    if self.capture && self.head.len() < HEAD_BYTES {
+                        let more = used.min(HEAD_BYTES - self.head.len());
+                        self.head.extend_from_slice(&self.scratch[..more]);
                     }
                     if n > used {
                         // Bytes past the count stay for the next expect.
@@ -720,6 +776,56 @@ impl<'a> Session<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// Notes what a failing `expect pattern` or `expect min_bytes` waited for
+    /// and what its read buffer holds, and hands `kind` back.
+    fn unmet(&mut self, kind: FailureKind, waited: impl FnOnce() -> Waited) -> FailureKind {
+        if self.capture {
+            self.seen = Some(Box::new(Cause::Expect {
+                waited: waited(),
+                received: self.rbuf.len(),
+                head: detail::head(&self.rbuf),
+            }));
+        }
+        kind
+    }
+
+    /// Like [`Session::unmet`] for `expect bytes`.
+    fn unmet_bytes(&mut self, kind: FailureKind, want: usize, received: usize) -> FailureKind {
+        if self.capture {
+            self.seen = Some(Box::new(Cause::Expect {
+                waited: Waited::Bytes(want),
+                received,
+                head: std::mem::take(&mut self.head),
+            }));
+        }
+        kind
+    }
+
+    /// Notes what a failing `expect` of a UDP side waited for and the
+    /// rejected datagram of `size` bytes, of which the scratch buffer holds
+    /// the first ones.
+    fn unmet_datagram(
+        &mut self,
+        kind: FailureKind,
+        rule: &StopRule,
+        want: usize,
+        size: usize,
+    ) -> FailureKind {
+        if self.capture {
+            let held = size.min(self.max_datagram);
+            self.seen = Some(Box::new(Cause::Expect {
+                waited: match rule {
+                    StopRule::Pattern(p) => Waited::Pattern(p.clone()),
+                    StopRule::Bytes(_) => Waited::Bytes(want),
+                    StopRule::MinBytes(_) => Waited::MinBytes(want),
+                },
+                received: size,
+                head: detail::head(self.scratch.get(..held).unwrap_or_default()),
+            }));
+        }
+        kind
     }
 
     /// Makes the scratch buffer at least `len` bytes long.
@@ -784,19 +890,21 @@ impl<'a> Session<'a> {
                 "invariant: the scratch buffer holds the datagram limit".into(),
             ));
         };
-        let size = match timeout_at(deadline, io.recv_datagram(buf)).await {
-            Err(_) => {
-                return Err(FailureKind::ExpectTimeout {
-                    timeout_ms: millis(timeout),
-                    received: 0,
-                })
-            }
-            Ok(Err(e)) => return Err(FailureKind::from_datagram_io(e)),
-            Ok(Ok(n)) => n,
+        let read = match timeout_at(deadline, io.recv_datagram(buf)).await {
+            Err(_) => Err(FailureKind::ExpectTimeout {
+                timeout_ms: millis(timeout),
+                received: 0,
+            }),
+            Ok(read) => read.map_err(FailureKind::from_datagram_io),
+        };
+        let size = match read {
+            Ok(size) => size,
+            Err(kind) => return Err(self.unmet_datagram(kind, rule, want, 0)),
         };
         self.stats.bytes_rx += size as u64;
         if size > limit {
-            return Err(FailureKind::DatagramTooLarge { size, limit });
+            let kind = FailureKind::DatagramTooLarge { size, limit };
+            return Err(self.unmet_datagram(kind, rule, want, size));
         }
         let datagram = self.scratch.get(..size).unwrap_or_default();
         let matched = match rule {
@@ -805,12 +913,13 @@ impl<'a> Session<'a> {
             StopRule::MinBytes(_) => size >= want,
         };
         if !matched {
-            let rule = match rule {
+            let text = match rule {
                 StopRule::Pattern(p) => format!("pattern {:?}", String::from_utf8_lossy(p)),
                 StopRule::Bytes(_) => format!("bytes {want}"),
                 StopRule::MinBytes(_) => format!("min_bytes {want}"),
             };
-            return Err(FailureKind::DatagramMismatch { size, rule });
+            let kind = FailureKind::DatagramMismatch { size, rule: text };
+            return Err(self.unmet_datagram(kind, rule, want, size));
         }
         if self.keep_last {
             if size > self.limits.max_last {
@@ -949,7 +1058,18 @@ impl<'a> Session<'a> {
         usize::try_from(n).map_err(|_| FailureKind::Invalid(format!("{what} is negative, got {n}")))
     }
 
-    fn open_failure(&self, kind: FailureKind) -> Failure {
+    fn open_failure(&mut self, kind: FailureKind, opened: Option<(u16, bool)>) -> Failure {
+        if self.allows_detail(&kind) {
+            let cause = match opened {
+                Some((port, has_host)) => Cause::Open {
+                    host: has_host
+                        .then(|| self.wbuf[..self.wbuf.len().min(detail::TEXT_BYTES)].to_vec()),
+                    port,
+                },
+                None => Cause::of(&kind),
+            };
+            self.note(detail::opener_path(self.side), self.side.opener(), cause);
+        }
         Failure {
             flow: self.flow.to_string(),
             side: self.side,
@@ -960,8 +1080,15 @@ impl<'a> Session<'a> {
         }
     }
 
-    fn failure(&self, ops: &[Op], kind: FailureKind) -> Failure {
+    fn failure(&mut self, ops: &[Op], kind: FailureKind) -> Failure {
         let (action_index, action_type) = locate(ops, self.pc);
+        if self.allows_detail(&kind) {
+            let cause = match self.seen.take() {
+                Some(seen) => *seen,
+                None => Cause::of(&kind),
+            };
+            self.note(detail::path(ops, self.pc), action_type, cause);
+        }
         Failure {
             flow: self.flow.to_string(),
             side: self.side,
@@ -970,6 +1097,22 @@ impl<'a> Session<'a> {
             reason: kind.reason(),
             kind: Box::new(kind),
         }
+    }
+
+    /// Takes one detail from the budget for the failure `kind`. A side that
+    /// the engine stopped did not fail on its own, so it takes none.
+    fn allows_detail(&self, kind: &FailureKind) -> bool {
+        !matches!(kind, FailureKind::Aborted) && self.budget.is_some_and(DetailBudget::take)
+    }
+
+    fn note(&mut self, path: Vec<Step>, action_type: &'static str, cause: Cause) {
+        self.detail = Some(Box::new(FailureDetail {
+            flow: self.flow.to_string(),
+            side: self.side,
+            path,
+            action_type,
+            cause,
+        }));
     }
 }
 
@@ -1135,19 +1278,9 @@ fn locate(ops: &[Op], pc: usize) -> (usize, &'static str) {
         .take(pc)
         .filter(|op| !matches!(op, Op::LoopEnd { .. } | Op::Jump(_)))
         .count();
-    let kind = match ops.get(pc) {
-        Some(Op::Send(_)) => "send",
-        Some(Op::Expect { .. }) => "expect",
-        Some(Op::Delay(_)) => "delay",
-        Some(Op::Set(_)) => "set",
-        Some(Op::LoopStart { .. } | Op::LoopEnd { .. }) => "loop",
-        Some(Op::Branch { .. } | Op::Jump(_)) => "branch",
-        Some(Op::Close(_)) => "close",
-        Some(Op::Spawn(_)) => "spawn",
-        Some(Op::UpgradeTls(_)) => "tls_upgrade",
-        // A failure after the last op, such as an abort at the end.
-        None => "close",
-    };
+    // A failure after the last op, such as an abort at the end, counts as
+    // `close`.
+    let kind = ops.get(pc).map_or("close", detail::name);
     (index, kind)
 }
 
