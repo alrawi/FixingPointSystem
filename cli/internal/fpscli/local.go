@@ -306,7 +306,7 @@ func (a *app) resolveURL() error {
 				a.g.URL, a.local, a.system, a.localToken = p.url(), true, p, a.at(tokenPath)
 				return nil
 			case s == nil:
-				return &NetError{Err: errors.New(noTokenHint())}
+				return &NetError{Err: errors.New(a.noTokenHint())}
 			}
 		}
 	}

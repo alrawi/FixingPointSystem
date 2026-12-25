@@ -86,8 +86,9 @@ type Globals struct {
 
 // app is one invocation of the command.
 type app struct {
-	env Env
-	g   Globals
+	env  Env
+	args []string // the command line, for hints
+	g    Globals
 	// local is true when the command talks to the local install, and
 	// localToken is then the token file of that install, unless a flag or a
 	// variable names a token.
@@ -133,7 +134,7 @@ func Execute(ctx context.Context, args []string, env Env) int {
 	if env.Executable == "" {
 		env.Executable, _ = os.Executable()
 	}
-	a := &app{env: env}
+	a := &app{env: env, args: args}
 	a.g = Globals{
 		URL:          env.Getenv("FPS_URL"),
 		TokenFile:    "",

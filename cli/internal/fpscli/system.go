@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,11 +38,13 @@ const (
 	configPath = etcDir + "/controller.yaml"
 	// madeByMarker is the file that marks a version directory as one of setup.
 	madeByMarker = ".made-by-fps-setup"
-	agentEnvPath = etcDir + "/agent.env" // an administrator may write it
-	tokenPath    = etcDir + "/admin.token"
-	caPath       = etcDir + "/ca.crt"
-	ctlData      = "/var/lib/fps"
-	agentData    = "/var/lib/fps-agent"
+	// restoreMarker is in the data directory while a restore fills it.
+	restoreMarker = ".fps-restoring"
+	agentEnvPath  = etcDir + "/agent.env" // an administrator may write it
+	tokenPath     = etcDir + "/admin.token"
+	caPath        = etcDir + "/ca.crt"
+	ctlData       = "/var/lib/fps"
+	agentData     = "/var/lib/fps-agent"
 	// setupData belongs to root. It says that the data was made by setup, and
 	// holds the copy of the data during an upgrade.
 	setupData       = "/var/lib/fps-setup"
@@ -335,9 +338,26 @@ func (a *app) unfinished() error {
 }
 
 // noTokenHint says what a user who cannot read the token can do.
-func noTokenHint() string {
+func (a *app) noTokenHint() string {
+	words := []string{"sudo", linkPath}
+	for _, arg := range a.args {
+		words = append(words, shellWord(arg))
+	}
 	return "this computer has a permanent install, and you may not read its token " + tokenPath +
-		"; run the command with sudo, or let an administrator add you with: sudo " + linkPath + " setup --operator YOUR_NAME (then log in again)"
+		"; run " + strings.Join(words, " ") + ", or let an administrator add you with: sudo " + linkPath + " setup --operator YOUR_NAME (then log in again)"
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellWord quotes an argument so that a shell reads it as it was.
+func shellWord(arg string) string {
+	switch {
+	case plainWord.MatchString(arg):
+		return arg
+	case !strings.ContainsAny(arg, "\"$`\\!"):
+		return `"` + arg + `"`
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
 // canRead reports whether this user can open the file.
@@ -402,7 +422,7 @@ func (a *app) systemStatusCmd(ctx context.Context, r *record) error {
 	case !st.Controller || !st.Agent || (mayRead && len(st.AgentsOnline) == 0):
 		return &outcomeError{msg: "a part is not working; restart it with: sudo systemctl restart " + controllerUnit + " " + agentUnit}
 	case !mayRead:
-		a.eprintf("fps: %s\n", noTokenHint())
+		a.eprintf("fps: %s\n", a.noTokenHint())
 	}
 	return nil
 }

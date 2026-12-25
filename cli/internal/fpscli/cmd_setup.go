@@ -61,6 +61,7 @@ type installer struct {
 	version string
 	undo    []undoStep
 	also    []undoStep // see onFailAlso
+	stuck   bool       // running setup again cannot bring the version back
 }
 
 // do says what comes next and does it, unless this is a dry run.
@@ -112,6 +113,8 @@ func (s *installer) rollback(ctx context.Context) []string {
 			err = s.putBack(ctx, prev, data)
 		}
 		if err != nil {
+			var foreign *foreignPointError
+			s.stuck = errors.As(err, &foreign)
 			return []string{"the version before (" + err.Error() + ")"}
 		}
 		for _, u := range s.also {
@@ -265,7 +268,7 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	// its data are what a setup that was killed after its end left. A later
 	// setup must not take them for its own.
 	if s.old != nil && s.old.Complete && !s.dry {
-		if err := a.removeIfThere(previousPath); err != nil {
+		if err := errors.Join(a.removeIfThere(previousPath), a.unmarkRestore()); err != nil {
 			return err
 		}
 		if err := a.dropPoint(); err != nil {
@@ -288,6 +291,7 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 			return nil
 		}
 		s.printDone(ctx)
+		s.printKept()
 		return nil
 	}
 	a.eprintf("fps: %v\n", err)
@@ -296,6 +300,8 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	left := s.rollback(back)
 	upgrade := s.upgrading()
 	switch {
+	case len(left) > 0 && s.stuck:
+		return fmt.Errorf("setup failed, and this is left over:\n  %s", strings.Join(left, "\n  "))
 	case len(left) > 0 && (upgrade || exists(a.at(backupDir))):
 		return fmt.Errorf("setup failed, and this is left over:\n  %s\n%s", strings.Join(left, "\n  "), a.safeData())
 	case len(left) > 0:
@@ -404,6 +410,7 @@ func (s *installer) alreadyThere(ctx context.Context, operators []string) error 
 	}
 	a.printf("FixingPointSystem %s is already installed; nothing else was changed.\n", s.version)
 	s.printAccess(ctx)
+	s.printKept()
 	return nil
 }
 
@@ -527,7 +534,11 @@ func (s *installer) preflight(ctx context.Context) error {
 			return err
 		}
 		if free, err := s.h.free(a.at("/var/lib")); err == nil && free < need {
-			return fmt.Errorf("the copy of the data before the upgrade needs room below /var/lib: %d bytes are needed and only %d are free; delete files, for example old captures in %s, and try again", need, free, ctlData+"/captures")
+			more := ""
+			if kept := a.keptAsides(); kept != "" {
+				more = ", or data that a restore replaced: " + kept
+			}
+			return fmt.Errorf("the copy of the data before the upgrade needs room below /var/lib: %d bytes are needed and only %d are free; delete files, for example old captures in %s%s, and try again", need, free, ctlData+"/captures", more)
 		}
 	}
 	if s.old != nil {
@@ -962,11 +973,19 @@ func (s *installer) saveData(ctx context.Context) error {
 		if err := s.restoreData(ctx); err != nil {
 			return err
 		}
+		if err := a.unmarkRestore(); err != nil {
+			return err
+		}
 		return a.dropPoint()
 	}
 	if exists(a.at(backupDir)) {
 		s.onFail("the data, whose copy is in "+a.at(backupDir), undo)
-		return s.do(ctx, "put back the data from before the setup that did not finish", func() error { return s.restoreData(ctx) })
+		return s.do(ctx, "put back the data from before the setup that did not finish", func() error {
+			if err := s.restoreData(ctx); err != nil {
+				return err
+			}
+			return a.unmarkRestore()
+		})
 	}
 	if err := s.do(ctx, "stop "+agentUnit+" and "+controllerUnit, func() error { return s.stopUnits(ctx) }); err != nil {
 		return err
@@ -1400,6 +1419,13 @@ func (s *installer) printAccess(ctx context.Context) {
 		who = "root and " + strings.Join(members, ", ") + " (who must log out and in again after being added)"
 	}
 	s.a.printf("The API token is in %s. It can be read by: %s\n", tokenPath, who)
+}
+
+// printKept names what restores replaced, which nothing else deletes.
+func (s *installer) printKept() {
+	if kept := s.a.keptAsides(); kept != "" && !s.dry {
+		s.a.printf("Data that a restore replaced is kept, delete it when you do not need it: %s\n", kept)
+	}
 }
 
 func (s *installer) printDone(ctx context.Context) {

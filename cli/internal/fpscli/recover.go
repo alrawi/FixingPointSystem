@@ -20,6 +20,8 @@ package fpscli
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +40,7 @@ const (
 	pointModules = backupDir + "/modules"
 	pointRecord  = backupDir + "/record.json"
 	pointVersion = backupDir + "/version"
+	pointID      = backupDir + "/id" // a random name of this copy
 )
 
 // dataVersion is the version that wrote the data: that of the copy when there
@@ -66,8 +69,8 @@ func (a *app) foreignPoint(prev []byte) error {
 	if version == "" {
 		version = "unknown"
 	}
-	return &foreignPointError{fmt.Sprintf("the copy in %s is not of the install that an upgrade left: it holds the data of version %s. So nothing was changed. Keep the copy; its data is in %s",
-		a.at(backupDir), version, a.at(pointData))}
+	return &foreignPointError{fmt.Sprintf("the copy in %s is not of the install that an upgrade left: it holds the data of version %s. So nothing was changed. Keep the copy; its data is in %s.\nThe way out: sudo %s uninstall (without --purge, the data stays), then sudo ./fps setup in the download of that version or a newer one, which restores the copy",
+		a.at(backupDir), version, a.at(pointData), linkPath)}
 }
 
 type foreignPointError struct{ msg string }
@@ -124,7 +127,14 @@ func (s *installer) makePoint(whole bool) error {
 	}
 	// Gone after the rename; else no half copy stays.
 	defer func() { _ = os.RemoveAll(part) }()
-	if err := a.copyData(a.at(ctlData), filepath.Join(part, "data"), "captures"); err != nil {
+	if err := a.copyData(a.at(ctlData), filepath.Join(part, "data"), "captures", restoreMarker); err != nil {
+		return err
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return err
+	}
+	if err := a.writeFile(filepath.Join(part, "id"), []byte(hex.EncodeToString(id)+"\n"), 0o600, 0, 0); err != nil {
 		return err
 	}
 	version := ""
@@ -211,58 +221,225 @@ func (a *app) asides() []string {
 	return found
 }
 
-// moveAside moves the data of the controller, without the captures, into a new
-// directory beside the copy, which only root can read. It returns the directory,
-// or "" when there was nothing to move. The directory of the data stays, as it
-// may be a mount point.
-func (a *app) moveAside() (string, error) {
+// A restore first moves what is there aside and only then copies the point
+// back, in this order:
+//
+//	move, or across file systems copy, into replaced-<time>.part
+//	write the marker into the data directory, which names the point
+//	rename .part away, and clear what was copied across file systems
+//	copy the point back
+//
+// While the marker is there, what the data directory holds is a half copy of
+// this point, or what was copied aside as a whole: it may be cleared. Without
+// it nothing is cleared, and a move that was cut off goes on into the same
+// .part, so that the data stays together. The marker is removed before
+// anything may write to the data again.
+
+const asidePart = ".part"
+
+// halfRestored reports whether the data directory holds only what may go: the
+// marker of this very point is in it. The name of the point is in a file that
+// only root can read, so no service can make such a marker.
+func (a *app) halfRestored() bool {
+	id, err := readSmall(a.at(pointID))
+	if err != nil || len(id) == 0 {
+		return false
+	}
+	mark, err := readSmall(a.at(ctlData + "/" + restoreMarker))
+	return err == nil && bytes.Equal(mark, id)
+}
+
+func (a *app) markRestore() error {
+	id, err := readSmall(a.at(pointID))
+	if err != nil {
+		return err
+	}
+	return a.writeFile(a.at(ctlData+"/"+restoreMarker), id, 0o600, 0, 0)
+}
+
+func (a *app) unmarkRestore() error { return a.removeIfThere(ctlData + "/" + restoreMarker) }
+
+// dataNames are the entries of the data directory that a restore replaces.
+func dataNames(dir *os.File) ([]string, error) {
+	names, err := dir.Readdirnames(-1)
+	return slices.DeleteFunc(names, func(n string) bool {
+		return n == "captures" || strings.HasPrefix(n, restoreMarker)
+	}), err
+}
+
+// parts are the directories of moves aside that did not end.
+func (a *app) parts() []string {
+	found, _ := filepath.Glob(a.at(asideData + asidePart))
+	return found
+}
+
+// newPart makes a directory for what a restore replaces.
+func (a *app) newPart() (string, error) {
+	base := a.at(setupData + "/replaced-" + a.env.Now().UTC().Format("20060102T150405Z"))
+	name := base
+	for n := 2; ; n++ {
+		if !exists(name) {
+			err := os.Mkdir(name+asidePart, 0o700)
+			if err == nil {
+				return name + asidePart, a.syncDir(filepath.Dir(name))
+			}
+			if !errors.Is(err, fs.ErrExist) {
+				return "", err
+			}
+		}
+		name = fmt.Sprintf("%s-%d", base, n)
+	}
+}
+
+// finishAside gives a whole directory of replaced data its name.
+func (a *app) finishAside(part string) error {
+	name := strings.TrimSuffix(part, asidePart)
+	if err := a.rename(part, name); err != nil {
+		return err
+	}
+	a.printf("  the data as it was before the restore is in %s\n", name)
+	return nil
+}
+
+// otherDevice reports whether nothing can be renamed from the data directory
+// into part, because it is on a file system of its own.
+func (a *app) otherDevice(part string) (bool, error) {
+	f, err := os.CreateTemp(a.at(ctlData), restoreMarker+"-*")
+	if err != nil {
+		return false, err
+	}
+	probe := f.Name()
+	to := filepath.Join(part, filepath.Base(probe))
+	defer func() { _, _ = os.Remove(probe), os.Remove(to) }()
+	if err := f.Close(); err != nil {
+		return false, err
+	}
+	err = a.rename(probe, to)
+	if errors.Is(err, syscall.EXDEV) {
+		return true, nil
+	}
+	return false, err
+}
+
+// moveAside brings the data of the controller, without the captures, into a
+// .part directory beside the copy, which only root can read. Across file
+// systems it copies, and the source stays until the marker is written. The
+// directory of the data itself stays, as it may be a mount point.
+func (a *app) moveAside() error {
 	from, err := openDir(a.at(ctlData))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return nil
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = from.Close() }()
-	names, err := from.Readdirnames(-1)
+	names, err := dataNames(from)
+	if err != nil || len(names) == 0 {
+		return err
+	}
+	var part string
+	if found := a.parts(); len(found) > 0 {
+		part = found[0]
+	} else if part, err = a.newPart(); err != nil {
+		return err
+	}
+	other, err := a.otherDevice(part)
 	if err != nil {
-		return "", err
+		return err
 	}
-	names = slices.DeleteFunc(names, func(n string) bool { return n == "captures" })
-	if len(names) == 0 {
-		return "", nil
-	}
-	base := a.at(setupData + "/replaced-" + a.env.Now().UTC().Format("20060102T150405Z"))
-	aside := base
-	for n := 2; ; n++ {
-		if err = os.Mkdir(aside, 0o700); !errors.Is(err, fs.ErrExist) {
-			break
+	// Something new under a name that was moved already is data of its own.
+	if !other && slices.ContainsFunc(names, func(n string) bool { return exists(filepath.Join(part, n)) }) {
+		if err := a.finishAside(part); err != nil {
+			return err
 		}
-		aside = fmt.Sprintf("%s-%d", base, n)
+		if part, err = a.newPart(); err != nil {
+			return err
+		}
 	}
-	if err := errors.Join(err, a.syncDir(filepath.Dir(aside))); err != nil {
-		return "", err
-	}
-	to, err := openDir(aside)
+	to, err := openDir(part)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = to.Close() }()
 	for _, name := range names {
-		old := filepath.Join(a.at(ctlData), name)
-		err := a.rename(old, filepath.Join(aside, name))
-		if errors.Is(err, syscall.EXDEV) {
-			// The data is on a file system of its own.
-			err = errors.Join(a.copyEntry(from, to, name), a.host().sync(to))
-			if err == nil {
-				err = os.RemoveAll(old)
-			}
+		if !other {
+			err = a.rename(filepath.Join(a.at(ctlData), name), filepath.Join(part, name))
+		} else {
+			// A copy that was cut off is made again: its source is whole.
+			err = errors.Join(os.RemoveAll(filepath.Join(part, name)), a.copyEntry(from, to, name), a.host().sync(to))
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
-	return aside, nil
+	return nil
+}
+
+// clearData removes what the marker says may go.
+func (a *app) clearData() error {
+	dir, err := openDir(a.at(ctlData))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if name == "captures" || name == restoreMarker {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(a.at(ctlData), name)); err != nil {
+			return err
+		}
+	}
+	return a.host().sync(dir)
+}
+
+// keptAsides names what restores replaced, with its size.
+func (a *app) keptAsides() string {
+	var out []string
+	for _, dir := range a.asides() {
+		size, err := treeSize(dir, "")
+		if err != nil {
+			out = append(out, dir)
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s (%d MB)", dir, (size+1<<20-1)>>20))
+	}
+	return strings.Join(out, ", ")
+}
+
+// treeSize is the size of the files below dir, without the directory skip.
+func treeSize(dir, skip string) (uint64, error) {
+	var sum uint64
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // the controller still runs
+			return nil
+		case err != nil:
+			return err
+		case e.IsDir() && p == skip:
+			return fs.SkipDir
+		case !e.Type().IsRegular():
+			return nil
+		}
+		info, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		sum += uint64(info.Size()) //nolint:gosec // G115: a size is not negative
+		return nil
+	})
+	return sum, err
 }
 
 // copyNeeds is the space that an upgrade needs for the copy of the data and
@@ -270,30 +447,11 @@ func (a *app) moveAside() (string, error) {
 func (a *app) copyNeeds() (uint64, error) {
 	var sum uint64
 	for _, dir := range []string{ctlData, modulesDir} {
-		err := filepath.WalkDir(a.at(dir), func(p string, e fs.DirEntry, err error) error {
-			switch {
-			case errors.Is(err, fs.ErrNotExist): // the controller still runs
-				return nil
-			case err != nil:
-				return err
-			case e.IsDir() && p == a.at(ctlData+"/captures"):
-				return fs.SkipDir
-			case !e.Type().IsRegular():
-				return nil
-			}
-			info, err := e.Info()
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			sum += uint64(info.Size()) //nolint:gosec // G115: a size is not negative
-			return nil
-		})
+		size, err := treeSize(a.at(dir), a.at(ctlData+"/captures"))
 		if err != nil {
 			return 0, err
 		}
+		sum += size
 	}
 	return 2*sum + 64<<20, nil
 }
@@ -308,12 +466,22 @@ func (s *installer) restoreData(ctx context.Context) error {
 	if err := s.stopUnits(ctx); err != nil {
 		return err
 	}
-	aside, err := a.moveAside()
-	if err != nil {
-		return err
+	if !a.halfRestored() {
+		if err := a.moveAside(); err != nil {
+			return err
+		}
+		if err := a.markRestore(); err != nil {
+			return err
+		}
 	}
-	if aside != "" {
-		a.printf("  the data as it was before the restore is in %s\n", aside)
+	s.step("the data may be replaced")
+	for _, part := range a.parts() {
+		if err := a.finishAside(part); err != nil {
+			return err
+		}
+	}
+	if err := a.clearData(); err != nil {
+		return err
 	}
 	s.step("the data is moved aside")
 	return a.copyData(a.at(pointData), a.at(ctlData))
@@ -425,7 +593,7 @@ func (s *installer) putBack(ctx context.Context, prev *record, prevData []byte) 
 	if err := s.systemctl(ctx, "enable", controllerUnit, agentUnit); err != nil {
 		return err
 	}
-	if err := a.removeIfThere(previousPath); err != nil {
+	if err := errors.Join(a.unmarkRestore(), a.removeIfThere(previousPath)); err != nil {
 		return err
 	}
 	return a.dropPoint()

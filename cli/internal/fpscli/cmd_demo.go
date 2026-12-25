@@ -70,7 +70,7 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		return usagef("fps demo runs on the install of this computer, and --url or FPS_URL names %s; unset it", a.g.URL)
 	}
 	if sys != nil && !canRead(a.at(tokenPath)) {
-		return errors.New(noTokenHint())
+		return errors.New(a.noTokenHint())
 	}
 	agentLog := func() string {
 		if sys != nil {

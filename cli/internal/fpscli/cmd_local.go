@@ -210,7 +210,7 @@ func (a *app) tokenCmd(args []string) error {
 		}
 		if p := a.permanent(); p != nil {
 			if !canRead(a.at(tokenPath)) {
-				return errors.New(noTokenHint())
+				return errors.New(a.noTokenHint())
 			}
 			s, file = &localState{Port: p.Port}, a.at(tokenPath)
 		}

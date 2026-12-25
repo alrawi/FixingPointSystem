@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1697,7 +1698,7 @@ func TestFailedCopyLeavesNoPart(t *testing.T) {
 // The command that the hint about the token prints works with the installed
 // fps, which has no download beside it.
 func TestInstalledFpsAddsAnOperator(t *testing.T) {
-	wantAll(t, noTokenHint(), "sudo /usr/local/bin/fps setup --operator")
+	wantAll(t, (&app{}).noTokenHint(), "sudo /usr/local/bin/fps setup --operator")
 	f := newFakeHost(t)
 	f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
 	installed := filepath.Join(f.root, optDir, "1.1.0")
@@ -1710,4 +1711,184 @@ func TestInstalledFpsAddsAnOperator(t *testing.T) {
 		t.Fatalf("exit 0:\n%s", out)
 	}
 	wantAll(t, out, "sudo ./fps setup")
+}
+
+// files maps each file below dir, without the captures, to its content.
+func files(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e.Name() == "captures" {
+			return fs.SkipDir
+		}
+		if !e.IsDir() {
+			data, err := os.ReadFile(p)
+			rel, _ := filepath.Rel(dir, p)
+			out[rel] = string(data)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A restore that is killed twice in a row, at any step, keeps one copy of the
+// data that was live before it, whole, and no half copies of its own.
+func TestKilledRestoreKeepsOneWholeCopy(t *testing.T) {
+	state := func(t *testing.T) (*fakeHost, string, string, map[string]string) {
+		f, one, two := withUserData(t)
+		killAtStart(t, f, two, "1.2.0")
+		f.damageData()
+		for _, p := range []string{"runs.db-wal", "reports/r.json", "captures/c.pcap"} {
+			p = filepath.Join(f.root, ctlData, p)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte("live "+filepath.Base(p)), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return f, one, two, files(t, filepath.Join(f.root, ctlData))
+	}
+	// recover runs the setup of the old version and kills it at the call k of
+	// its way back, when k is not negative. It returns the number of calls.
+	recoverAt := func(t *testing.T, f *fakeHost, one string, k int, otherDevice bool) int {
+		t.Helper()
+		// The calls that count are those of the restore itself.
+		ops, n, restoring, back := f.ops(), 0, false, false
+		call := func() {
+			if !restoring || back {
+				return
+			}
+			if n == k {
+				panic(errKilled)
+			}
+			n++
+		}
+		chown, rename := ops.chown, ops.rename
+		ops.chown = func(file *os.File, uid, gid int) error {
+			call()
+			return chown(file, uid, gid)
+		}
+		ops.rename = func(oldpath, newpath string) error {
+			if otherDevice && strings.HasPrefix(oldpath, filepath.Join(f.root, ctlData)+"/") &&
+				strings.HasPrefix(newpath, filepath.Join(f.root, setupData)+"/") {
+				return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
+			}
+			call()
+			return rename(oldpath, newpath)
+		}
+		ops.step = func(what string) {
+			restoring = restoring || what == "the settings and units are back"
+			call()
+			back = back || what == "the record is back"
+		}
+		f.execWith(ops, one, "1.1.0", "setup")
+		return n
+	}
+	for name, otherDevice := range map[string]bool{"same device": false, "other device": true} {
+		f, one, _, _ := state(t)
+		total := recoverAt(t, f, one, -1, otherDevice)
+		if total < 8 {
+			t.Fatalf("only %d calls", total)
+		}
+		for k1 := range total {
+			for k2 := range total {
+				f, one, _, live := state(t)
+				recoverAt(t, f, one, k1, otherDevice)
+				recoverAt(t, f, one, k2, otherDevice)
+				recoverAt(t, f, one, -1, otherDevice)
+				f.wantInstalled("1.1.0")
+				found, err := filepath.Glob(filepath.Join(f.root, setupData, "replaced-*"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got map[string]string
+				if len(found) == 1 {
+					got = files(t, found[0])
+				}
+				now := files(t, filepath.Join(f.root, ctlData))
+				if !maps.Equal(got, live) || now["runs.db"] != userData || now["runs.db-wal"] != "" || now[restoreMarker] != "" {
+					t.Fatalf("%s, killed at %d then %d: moved aside %v holding %v, want %v; live %v", name, k1, k2, found, got, live, now)
+				}
+			}
+		}
+	}
+}
+
+func TestSetupNamesTheDataThatRestoresKept(t *testing.T) {
+	f, one, two := withUserData(t)
+	killAtStart(t, f, two, "1.2.0")
+	out := f.must(one, "1.1.0", "setup")
+	found, err := filepath.Glob(filepath.Join(f.root, setupData, "replaced-*"))
+	if err != nil || len(found) != 1 {
+		t.Fatal(found, err)
+	}
+	line := found[0] + " (1 MB)"
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if !strings.Contains(lines[len(lines)-1], line) {
+		t.Errorf("the last line does not name %s:\n%s", line, out)
+	}
+	out = f.must(two, "1.2.0", "setup")
+	lines = strings.Split(strings.TrimSpace(out), "\n")
+	if !strings.Contains(lines[len(lines)-1], line) {
+		t.Errorf("the last line of an upgrade does not name %s:\n%s", line, out)
+	}
+	f.free = 1000
+	code, out := f.exec(fakeBundle(t, "1.3.0"), "1.3.0", "setup")
+	if code == ExitOK {
+		t.Fatal(out)
+	}
+	wantAll(t, out, "bytes are needed", line)
+}
+
+// A copy that does not belong to the install has a way out, which every
+// message names, and which keeps the data.
+func TestTheWayOutOfACopyThatDoesNotFit(t *testing.T) {
+	const way = "sudo /usr/local/bin/fps uninstall"
+	spoil := func(t *testing.T, f *fakeHost) {
+		t.Helper()
+		other := strings.Replace(f.read(previousPath), `"1.1.0"`, `"1.1.5"`, 1)
+		if err := os.WriteFile(filepath.Join(f.root, previousPath), []byte(other), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, from := range []string{"a new setup", "a rollback"} {
+		t.Run(from, func(t *testing.T) {
+			f, one, two := withUserData(t)
+			var out string
+			if from == "a new setup" {
+				killAtStart(t, f, two, "1.2.0")
+				spoil(t, f)
+				_, out = f.exec(one, "1.1.0", "setup")
+			} else {
+				f.failController = "1.2.0"
+				ops := f.ops()
+				ops.step = func(what string) {
+					if strings.HasPrefix(what, "write the units") {
+						spoil(t, f)
+					}
+				}
+				_, out, _ = f.execWith(ops, two, "1.2.0", "setup")
+			}
+			wantAll(t, out, way+" (without --purge, the data stays), then sudo ./fps setup")
+			if strings.Contains(out, "which restores it") {
+				t.Errorf("the message asks for setup again, which stops here again:\n%s", out)
+			}
+			f.failController = ""
+			f.damageData()
+			f.must(one, "1.1.0", "uninstall")
+			f.must(one, "1.1.0", "setup")
+			f.wantInstalled("1.1.0")
+			f.wantData()
+		})
+	}
+}
+
+func TestTokenHintPrintsTheWholeCommand(t *testing.T) {
+	a := &app{args: []string{"run", "list", "--state", "a b"}}
+	wantAll(t, a.noTokenHint(), `sudo /usr/local/bin/fps run list --state "a b"`)
 }
