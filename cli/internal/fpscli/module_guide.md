@@ -2,7 +2,7 @@
 
 This guide is for an agent or a person who writes a module and has only the download of a release. If you develop this repository, read `AGENTS.md` at its root instead.
 
-A module makes clients and servers speak one protocol. It is a directory of YAML files, without code. `./fps module guide` prints this page.
+A module makes clients and servers speak one protocol. It is a directory of YAML files. `./fps module guide` prints this page.
 
 ## 1. The loop
 
@@ -27,7 +27,7 @@ Run this in the directory of the download, as a user that is not root:
 
 ## 2. The files
 
-`manifest.yaml` names the module, its parameters, and its scenarios. Its comments explain every field. For a new scenario, add its file under `scenarios`, the values that a test may set under `parameters`, and any number under `expected_bytes`. Delete the scenarios that you do not need from the same places. Then let the test write the right number:
+`manifest.yaml` names the module, its parameters, and its scenarios. Its comments explain every field. For a new scenario, add its file under `scenarios`, the values that a test may set under `parameters`, and any number under `expected_bytes`. Delete the scenarios that you do not need from the same places. Delete `acme_kv-test.yaml` too: `install` then writes a new one for the new scenarios. Let the test write the right number:
 
 ```bash
 ./fps module test ./acme_kv --write-expected-bytes
@@ -102,7 +102,7 @@ Store each result with `set` before you use it as a count or an argument.
 - **Take every message from the specification, not from memory.** You write both sides, so a pass proves only that they agree.
 - **Write `"\r\n"` in double quotes.** Single quotes send a backslash and a letter.
 - **Use `fill(n)` for bodies only.** It holds spaces, quotes, and LF, but no CR. A body that you read up to LF ends too early, and a key with a space breaks the protocol. Write a key as `key{{ rand_int(1, 999999) }}`.
-- **Store a drawn value before you use it twice**, for example a key and its length. Each `fill` and `rand_int` draws a new value. `set` comes after `connect` or `accept`.
+- **Store a drawn value before you use it twice.** Each `fill` and `rand_int` draws a new value. `set` comes after `connect` or `accept`.
 - **Read a fixed reply with its whole text**, such as `pattern: "STORED\r\n"`. Another reply then fails. A pattern is literal, so it cannot hold `{{ }}`.
 - **Let the server take from the request what its reply repeats**, with `set` from `last`. The two sides share no variables.
 
