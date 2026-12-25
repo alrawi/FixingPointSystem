@@ -80,7 +80,7 @@ const TLS_COST: u64 = 96 << 10;
 const BATCH_BYTES: u64 = 256 << 20;
 
 /// Virtual time after which a session without any progress is given up.
-const STUCK: Duration = Duration::from_secs(30 * 24 * 3600);
+const STUCK: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// How far `expected_bytes` may be from the measured payload, as a share.
 const BYTES_TOLERANCE: f64 = 0.05;
@@ -148,6 +148,8 @@ struct Failed {
     /// True when a run refuses the session for the size of a value and not
     /// for what the scenario does.
     bound: bool,
+    /// True when the session passes with longer timeouts.
+    late: bool,
     failed_sessions: u64,
     sessions: u64,
     also: Vec<String>,
@@ -509,6 +511,13 @@ fn ended_sentence(side: Side) -> String {
     )
 }
 
+/// The hint of a session that passes with longer timeouts.
+const LATE: &str =
+    "The data came after the timeout: the other side sends it later than timeout_ms allows.";
+
+/// Late data in at most one session of this many is a warning.
+const LATE_SHARE: u64 = 100;
+
 /// The usual cause of an `expect` that got too little, when the session shows
 /// it.
 async fn hint(
@@ -569,10 +578,7 @@ async fn hint(
         .session(&patient, id, exact, false, MAX_SESSION_BYTES)
         .await;
     let Err(error) = &again.result else {
-        return Some(
-            "The data came after the timeout: the other side sends it later than timeout_ms allows."
-                .to_owned(),
-        );
+        return Some(LATE.to_owned());
     };
     let next = failed_record(&again, error)?;
     let peer = next.detail.as_deref()?;
@@ -641,6 +647,7 @@ async fn describe(
         message: chain(failure.kind.as_ref()),
         hint: None,
         bound: is_bound(&failure.kind),
+        late: false,
         failed_sessions: 1,
         sessions: 0,
         also: Vec::new(),
@@ -664,6 +671,7 @@ async fn describe(
             }
         }
         out.hint = hint(runner, scenario, ran, record, failure.reason, id, exact).await;
+        out.late = out.hint.as_deref() == Some(LATE);
     }
     Some(out)
 }
@@ -949,7 +957,7 @@ async fn one(
         skip(
             Some(format!("{parameter}={value}")),
             format!(
-                "the value is above {VALUE_BOUND}, and messages of that size would fill the memory"
+                "the value is above {VALUE_BOUND}, the largest that the test runs: messages of such a size take minutes and much memory"
             ),
         );
     }
@@ -969,7 +977,6 @@ async fn one(
     let mut unread_bytes = Vec::new();
     let mut notes = BTreeSet::new();
     for set in &sets {
-        let dbg_t = std::time::Instant::now();
         let defaults = set.params.is_empty();
         let reference = format!("{}/{name}", report.module);
         let folded = with_params(&reference, scenario, &set.params).and_then(|s| {
@@ -1067,7 +1074,6 @@ async fn one(
                 continue;
             }
         }
-        eprintln!("DBG {name} {} {} {:.1}s", set.label, result.sessions, dbg_t.elapsed().as_secs_f64());
         summary.sets += 1;
         summary.sessions += result.sessions;
         if defaults && !result.payload.is_empty() {
@@ -1089,6 +1095,25 @@ async fn one(
                         side_name(failure.side),
                         failure.action,
                         failure.message
+                    ),
+                });
+                continue;
+            }
+            // A few sessions whose delay draws pass a timeout: a run fails the
+            // same share of them.
+            if failure.late && failure.failed_sessions * LATE_SHARE <= result.sessions {
+                bounds.push(Warning {
+                    kind: "late-data",
+                    scenario: name.clone(),
+                    message: format!(
+                        "{} of {} sessions with {} fail with {}, at flow '{}', {}, {}, and pass with longer timeouts: a delay of the other side can pass timeout_ms. Raise the timeout or bound the delay",
+                        failure.failed_sessions,
+                        result.sessions,
+                        set.label,
+                        failure.reason,
+                        failure.flow,
+                        side_name(failure.side),
+                        failure.action
                     ),
                 });
                 continue;

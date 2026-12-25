@@ -72,7 +72,7 @@ func (a *app) moduleInstall(ctx context.Context, args []string) error {
 	}
 	switch {
 	case a.system != nil && a.env.Geteuid() != 0:
-		return in.askRoot()
+		return in.askRoot(ctx, c)
 	case a.system != nil:
 		err = in.placeSystem()
 	case a.local:
@@ -132,7 +132,7 @@ func (in *moduleInstaller) upload(ctx context.Context, c *Client) error {
 		case !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict:
 			return err
 		}
-		have := in.controllerDigest(c)
+		have, why := in.controllerDigest(c)
 		if have == in.tree.digest() {
 			in.say("the controller already has %s %s with these files\n", in.tree.name, in.tree.version)
 			return nil
@@ -140,15 +140,10 @@ func (in *moduleInstaller) upload(ctx context.Context, c *Client) error {
 		next, ok := nextPatch(in.tree.version)
 		manifest := filepath.Join(in.dir, "manifest.yaml")
 		if !in.bump || !ok || tries >= 100 {
-			what := "with other files"
-			if have == "" {
-				what = "and its API does not tell which files it holds; this computer did not send these"
-			}
 			if !ok {
 				next = "a higher one"
 			}
-			return &outcomeError{msg: fmt.Sprintf("the controller already has %s %s, %s. A version never changes: raise `version` in %s, for example to %s, or run: %s module install --bump %s",
-				in.tree.name, in.tree.version, what, manifest, next, a.self(), shellWord(in.dir))}
+			return &outcomeError{msg: in.taken(have, why, manifest, next)}
 		}
 		if err := bumpManifest(manifest); err != nil {
 			return err
@@ -218,32 +213,98 @@ func (in *moduleInstaller) uploadKey(c *Client) string {
 	return c.base.String() + " " + in.tree.name + " " + in.tree.version
 }
 
-// controllerDigest returns the tree digest of the version that the controller
-// has, or "" when nothing on this computer tells it.
-func (in *moduleInstaller) controllerDigest(c *Client) string {
+// taken says that the controller has the version, and what to do. have is its
+// digest, or "" when nothing tells it, and why is then the reason when the
+// registry is one that fps reads.
+func (in *moduleInstaller) taken(have string, why error, manifest, next string) string {
 	a := in.a
+	has := fmt.Sprintf("the controller already has %s %s", in.tree.name, in.tree.version)
+	bump := a.self() + " module install --bump " + shellWord(in.dir)
+	switch {
+	case have != "":
+		return fmt.Sprintf("%s, with other files. A version never changes: raise `version` in %s, for example to %s, or run: %s", has, manifest, next, bump)
+	case a.system != nil && a.env.Geteuid() != 0:
+		return fmt.Sprintf("%s, and only root can read which files it holds. Run: sudo %s module install %s", has, a.self(), shellWord(in.dir))
+	case a.system != nil:
+		return fmt.Sprintf("%s, and fps cannot read which files it holds, so no tree was placed: %v. Correct data_dir in %s, which names the directory that holds %s, and run this again; or send the files as version %s with: sudo %s",
+			has, why, a.at(configPath), registryIndex, next, bump)
+	case why != nil:
+		return fmt.Sprintf("%s, and fps cannot read which files it holds: %v. To send the files as version %s, run: %s", has, why, next, bump)
+	}
+	return fmt.Sprintf("%s, and its API does not tell which files it holds; this computer did not send these. To send them as version %s, run: %s", has, next, bump)
+}
+
+// systemDataDir is the data directory of the controller of the permanent
+// install, as its configuration names it.
+func (a *app) systemDataDir() (string, error) {
+	data, err := readSmall(a.at(configPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ctlData, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	dir := yamlValue(data, "data_dir")
+	switch {
+	case dir == "":
+		return ctlData, nil
+	case !filepath.IsAbs(dir):
+		return "", fmt.Errorf("data_dir %q in %s is not an absolute path", dir, a.at(configPath))
+	}
+	return dir, nil
+}
+
+// readIndex returns the digest of the version in the registry that fps can
+// read on this computer. Both are empty when there is no such registry.
+func (in *moduleInstaller) readIndex() (string, error) {
+	a := in.a
+	var path string
 	var data []byte
 	var err error
 	switch {
 	case a.system != nil:
-		if a.env.Geteuid() == 0 {
-			data, err = readBelow(a.at(ctlData), registryIndex)
+		if a.env.Geteuid() != 0 {
+			return "", nil
 		}
+		dir, derr := a.systemDataDir()
+		if derr != nil {
+			return "", derr
+		}
+		path = filepath.Join(a.at(dir), registryIndex)
+		data, err = readBelow(a.at(dir), registryIndex)
 	case a.local:
 		_, d := a.localInstall()
-		data, err = os.ReadFile(d.path("data/" + registryIndex)) //nolint:gosec // G304: the registry of fps up
+		path = d.path("data/" + registryIndex)
+		data, err = os.ReadFile(path) //nolint:gosec // G304: the registry of fps up
+	default:
+		return "", nil
 	}
 	var index struct {
 		Modules []struct{ Name, Version, Digest string } `json:"modules"`
 	}
-	if err == nil && json.Unmarshal(data, &index) == nil {
-		for _, m := range index.Modules {
-			if m.Name == in.tree.name && m.Version == in.tree.version {
-				return m.Digest
-			}
+	if err == nil {
+		err = json.Unmarshal(data, &index)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	for _, m := range index.Modules {
+		if m.Name == in.tree.name && m.Version == in.tree.version {
+			return m.Digest, nil
 		}
 	}
-	return a.uploads()[in.uploadKey(c)]
+	return "", fmt.Errorf("%s does not list the version", path)
+}
+
+// controllerDigest returns the tree digest of the version that the controller
+// has, or "" when nothing on this computer tells it, with the reason when its
+// registry was to be read.
+func (in *moduleInstaller) controllerDigest(c *Client) (string, error) {
+	digest, err := in.readIndex()
+	if digest == "" {
+		digest = in.a.uploads()[in.uploadKey(c)]
+	}
+	return digest, err
 }
 
 func (a *app) uploadsPath() string {
@@ -427,7 +488,7 @@ func (a *app) givenFlags() []string {
 }
 
 // askRoot prints the command that places the tree, which only root can do.
-func (in *moduleInstaller) askRoot() error {
+func (in *moduleInstaller) askRoot(ctx context.Context, c *Client) error {
 	a := in.a
 	exe := a.at(linkPath)
 	mine, err1 := os.Stat(a.env.Executable)
@@ -449,8 +510,10 @@ func (in *moduleInstaller) askRoot() error {
 		words = append(words, "--force")
 	}
 	command := strings.Join(append(words, shellWord(dir)), " ")
-	test, err := in.writeTest(nil)
-	if err != nil {
+	list := in.listAgents(ctx, c)
+	test, err := in.writeTest(list)
+	noAgent := errors.Is(err, errNoAgent)
+	if err != nil && !noAgent {
 		a.eprintf("fps: warning: %v\n", err)
 	}
 	if a.g.JSON {
@@ -461,7 +524,10 @@ func (in *moduleInstaller) askRoot() error {
 	}
 	a.printf("The agent does not have it yet: only root writes %s.\n", a.at(modulesDir))
 	if test != "" {
-		a.printf("After the next command, run the test %s with:\n  %s\n", test, in.runCommand(test, localAgentID))
+		a.printf("After the next command, run the test %s with:\n  %s\n", test, in.runCommand(test, in.runAgent(list)))
+	}
+	if noAgent {
+		a.printf("No agent is online, so no test file is written yet; the next command writes the test file.\n")
 	}
 	a.printf("Next: %s\n", command)
 	return nil
@@ -496,31 +562,43 @@ func (in *moduleInstaller) sayCopy(ctx context.Context, c *Client) error {
 	return nil
 }
 
-// testAgent picks the agent and the interface that the test file names.
-func (in *moduleInstaller) testAgent(list []apiAgent) (id, port string) {
-	id, port = localAgentID, "lo"
-	here := in.a.local
+// errNoAgent means that no agent is there for a test file to name.
+var errNoAgent = errors.New("no agent is online")
+
+// testAgent picks the agent and the interface that the test file names: the
+// local agent for a controller on this computer, else the first usable one.
+func (in *moduleInstaller) testAgent(list []apiAgent) (id, port string, ok bool) {
 	var pick *apiAgent
 	for i, ag := range list {
-		if ag.State == "offline" || !idPattern.MatchString(ag.ID) || len(ag.Ports) == 0 {
+		if !usable(ag) || !idPattern.MatchString(ag.ID) {
 			continue
 		}
-		if pick == nil || (here && ag.ID == localAgentID) {
+		if pick == nil || (in.a.local && ag.ID == localAgentID) {
 			pick = &list[i]
 		}
 	}
 	if pick == nil {
-		return id, port
+		return "", "", false
 	}
-	// Loopback traffic ignores the interface, but the test must name one that
-	// the agent reports.
-	port = pick.Ports[0].Name
-	for _, p := range pick.Ports {
-		if p.Name == "lo" {
-			port = "lo"
-		}
+	return pick.ID, loopbackPort(*pick), true
+}
+
+// runAgent is the agent of the printed run command. A test file that was there
+// before can be run while no agent is listed, then on the local one.
+func (in *moduleInstaller) runAgent(list []apiAgent) string {
+	if id, _, ok := in.testAgent(list); ok {
+		return id
 	}
-	return pick.ID, port
+	return localAgentID
+}
+
+// listAgents returns the agents, or none with a warning.
+func (in *moduleInstaller) listAgents(ctx context.Context, c *Client) []apiAgent {
+	list, err := agents(ctx, c)
+	if err != nil {
+		in.a.eprintf("fps: warning: could not list the agents: %v\n", err)
+	}
+	return list
 }
 
 // scenarioInfo is what the test file needs of one scenario.
@@ -658,7 +736,10 @@ func (in *moduleInstaller) writeTest(list []apiAgent) (string, error) {
 		}
 		return path, nil
 	}
-	id, port := in.testAgent(list)
+	id, port, ok := in.testAgent(list)
+	if !ok {
+		return "", errNoAgent
+	}
 	text := testText(in.tree.name, id+"/"+port, scenarios, in.a.system != nil)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G302, G304: a test file of the user
 	if err != nil {
@@ -683,17 +764,16 @@ func (in *moduleInstaller) runCommand(test, agent string) string {
 // finish writes the test file and prints the command that runs it.
 func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 	a := in.a
-	list, err := agents(ctx, c)
-	if err != nil {
-		a.eprintf("fps: warning: could not list the agents: %v\n", err)
-	}
+	list := in.listAgents(ctx, c)
 	test, err := in.writeTest(list)
 	next := ""
 	if test != "" {
-		id, _ := in.testAgent(list)
-		next = in.runCommand(test, id)
+		next = in.runCommand(test, in.runAgent(list))
 	}
-	if err != nil {
+	noAgent := errors.Is(err, errNoAgent)
+	if noAgent {
+		next = a.self() + " module install " + shellWord(in.dir)
+	} else if err != nil {
 		a.eprintf("fps: warning: %v\n", err)
 	}
 	if a.g.JSON {
@@ -701,6 +781,10 @@ func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 			"name": in.tree.name, "version": in.tree.version, "digest": in.tree.digest(),
 			"placed": a.local, "test_file": test, "next": next,
 		})
+	}
+	if noAgent {
+		a.printf("No agent is online, so no test file is written. Run install again when one is:\nNext: %s\n", next)
+		return nil
 	}
 	if next == "" {
 		a.printf("Next: write a test that uses the module, then: %s run start \"$(%s config upload TEST.yaml)\" --watch\n", a.self(), a.self())
