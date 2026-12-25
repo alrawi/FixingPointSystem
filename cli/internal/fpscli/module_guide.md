@@ -148,7 +148,7 @@ api --json '{"port":"client0"}' "$url"
 api -o run.pcap "$url/$(api "$url" | grep -o 'cap-[0-9a-f]*')"
 ```
 
-Decode it. The first command must print nothing. The others list how often each server port saw each length, in requests and in replies. Every length must be the size that you gave to that port. The requests also show the 4 of `ECHO`:
+Decode it. The first command must print nothing. The others list how often each server port saw each length, in requests and in replies. Every length must be the size that you gave to that port, plus what else the length of your protocol counts. The requests also show the 4 of `ECHO`:
 
 ```bash
 tshark -r run.pcap -d tcp.port==9001-9007,resp -Y '_ws.malformed || _ws.expert.severity == error'
