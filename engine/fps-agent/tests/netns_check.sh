@@ -203,7 +203,10 @@ else
   echo "--- skipped: this kernel has no VLAN driver"
 fi
 
-# IPv6 pools. Some kernels have no IPv6.
+# IPv6 pools. The harness turns IPv6 off, and some kernels have none.
+for key in all lo veth-c0; do
+  client sysctl -qw "net.ipv6.conf.${key}.disable_ipv6=0" 2>/dev/null || true
+done
 if client ip -6 addr add fd00:99::2/64 dev veth-c0 nodad 2>/dev/null; then
   run client "${OUT}/client6.json"
   echo "--- IPv6 without the routes"
