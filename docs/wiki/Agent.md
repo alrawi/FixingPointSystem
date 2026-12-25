@@ -200,9 +200,9 @@ The command runs the module check first and stops with its findings on an error.
 | Subject | What the command does |
 |---|---|
 | Parameter sets | The `vars` of the scenario, then each integer parameter alone at `minimum`, `minimum + 1`, `default`, and `maximum`. Without `minimum` the low end is 1, or the default when that is below 1. Without `maximum` the high end is ten times the default. A parameter with `enum` takes each value. When `*_min` passes `*_max`, the partner gets the same value |
-| Sessions | A set runs as many sessions as fit into 6 MiB of work, at most 4096 and, for the defaults, at least 32. 32 run at a time, fewer when they are large. Every session has its own id, so its random data differs |
+| Sessions | A set runs as many sessions as fit into 12 MiB of work, at most 4096 and, for the defaults, at least 32. 32 run at a time, fewer when they are large. Every session has its own id, so its random data differs |
 | Seed | Printed in the first line, set with `--seed`. The session ids depend on the names of the scenario and the set, so `--scenario` with the seed repeats a failure |
-| Limits | A value above 64 MiB is skipped and named. So is a set whose session moves more than 256 MiB or makes more than 200,000 sends |
+| Limits | A value above 4 MiB (4194304) is skipped and named. So is a set whose session moves more than 256 MiB or makes more than 200,000 sends |
 | Failure | Scenario, parameters, flow, side, action path as in the file, what the action waited for, the count of bytes that came, the first bytes escaped, and for an `expect` the usual cause when the session shows it. When the defaults fail, the other sets do not run |
 | Skipped | A scenario with a flow that has no server side, and a module without scenarios |
 

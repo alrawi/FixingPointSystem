@@ -61,8 +61,8 @@ use crate::tls::KeyTap;
 use net::{Engine, Env, Net};
 
 /// The largest parameter value that runs. Templates build a message in memory
-/// before they send it, so 32 sessions of a larger size would fill it.
-pub const VALUE_BOUND: i64 = 64 << 20;
+/// before they send it, and a session with messages of many MiB takes minutes.
+pub const VALUE_BOUND: i64 = 4 << 20;
 
 /// Sessions that run at the same time.
 const BATCH: u64 = 32;
@@ -72,7 +72,7 @@ const MAX_SESSIONS: u64 = 4096;
 
 /// The work of one parameter set, in bytes. A session counts its payload, 512
 /// bytes for each `send`, [`SESSION_COST`], and [`TLS_COST`] for a handshake.
-pub const CASE_COST: u64 = 6 << 20;
+pub const CASE_COST: u64 = 12 << 20;
 const SESSION_COST: u64 = 2 << 10;
 const TLS_COST: u64 = 96 << 10;
 
@@ -969,6 +969,7 @@ async fn one(
     let mut unread_bytes = Vec::new();
     let mut notes = BTreeSet::new();
     for set in &sets {
+        let dbg_t = std::time::Instant::now();
         let defaults = set.params.is_empty();
         let reference = format!("{}/{name}", report.module);
         let folded = with_params(&reference, scenario, &set.params).and_then(|s| {
@@ -1066,6 +1067,7 @@ async fn one(
                 continue;
             }
         }
+        eprintln!("DBG {name} {} {} {:.1}s", set.label, result.sessions, dbg_t.elapsed().as_secs_f64());
         summary.sets += 1;
         summary.sessions += result.sessions;
         if defaults && !result.payload.is_empty() {

@@ -48,6 +48,8 @@ const EXACT_TAIL: u64 = 1024;
 /// An exact session that moved this much reads in large pieces again, so a
 /// session with very many messages stays fast.
 const EXACT_LIMIT: u64 = 8 << 20;
+/// The most bytes of one read.
+const READ_ROOM: usize = 256 << 10;
 
 /// The most messages that one session may send before the test gives it up.
 const MAX_SENDS: u64 = 200_000;
@@ -257,7 +259,9 @@ impl<S: SessionIo> AsyncRead for Tap<S> {
                 _ => usize::MAX,
             }
         };
-        let room = limit.min(buf.remaining());
+        // The reader may offer a buffer of the size of a whole message, and
+        // the part that is handed on is zeroed first.
+        let room = limit.min(buf.remaining()).min(READ_ROOM);
         if room == 0 {
             return Poll::Ready(Ok(()));
         }
