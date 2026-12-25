@@ -54,7 +54,7 @@ use crate::args::Args;
 use crate::ber::Malformed;
 use crate::directory::{first_value, parse_attributes, Directory};
 use crate::filter::{escape, Filter};
-use crate::message::{Auth, Entry, LdapResult, Message, Op, SearchRequest, MAX_MESSAGE_ID};
+use crate::message::{code, Auth, Entry, LdapResult, Message, Op, SearchRequest, MAX_MESSAGE_ID};
 
 /// Name of the module that this crate implements.
 pub const MODULE_NAME: &str = "ldap";
@@ -346,6 +346,20 @@ impl Ldap {
     }
 }
 
+/// The search that the arguments of `count` and `expected_code` describe.
+fn request_of(f: &'static str, a: &Args<'_>) -> Result<SearchRequest, FnError> {
+    Ok(SearchRequest {
+        base: a.text("base")?.to_owned(),
+        scope: scope_of(f, a.text("scope")?)?,
+        deref: 0,
+        size_limit: non_negative(f, "size_limit", a.int("size_limit")?, i64::from(i32::MAX))?,
+        time_limit: 0,
+        types_only: false,
+        filter: Filter::parse(a.text("filter")?).map_err(|e| arg_err(f, e))?,
+        attributes: Vec::new(),
+    })
+}
+
 impl TemplateFn for Ldap {
     fn render(
         &mut self,
@@ -495,23 +509,27 @@ impl TemplateFn for Ldap {
             "count" => {
                 let a = args::bind(&c::COUNT, &call.args)?;
                 let d = directory_of(&a, "count")?;
-                let f = "count";
-                let req = SearchRequest {
-                    base: a.text("base")?.to_owned(),
-                    scope: scope_of(f, a.text("scope")?)?,
-                    deref: 0,
-                    size_limit: non_negative(
-                        f,
-                        "size_limit",
-                        a.int("size_limit")?,
-                        i64::from(i32::MAX),
-                    )?,
-                    time_limit: 0,
-                    types_only: false,
-                    filter: Filter::parse(a.text("filter")?).map_err(|e| arg_err(f, e))?,
-                    attributes: Vec::new(),
-                };
+                let req = request_of("count", &a)?;
                 push_num(out, d.search(&req).entries.len() as i64);
+            }
+            "expected_code" => {
+                let f = "expected_code";
+                let a = args::bind(&c::EXPECTED_CODE, &call.args)?;
+                let d = directory_of(&a, f)?;
+                let req = request_of(f, &a)?;
+                let done_code = non_negative(f, "done_code", a.int("done_code")?, i64::MAX)?;
+                // 0 expects success, or sizeLimitExceeded when the limit cuts
+                // the listing. Every other outcome has to be named.
+                push_num(
+                    out,
+                    if done_code != 0 {
+                        done_code
+                    } else if d.search(&req).result.code == code::SIZE_LIMIT_EXCEEDED {
+                        code::SIZE_LIMIT_EXCEEDED
+                    } else {
+                        code::SUCCESS
+                    },
+                );
             }
             "bind_answer" => {
                 let a = args::bind(&c::BIND_ANSWER, &call.args)?;
@@ -556,7 +574,9 @@ impl TemplateFn for Ldap {
                 encode("search_next", &m, out)?;
             }
             "search_end" => {
-                args::bind(&c::SEARCH_END, &call.args)?;
+                let a = args::bind(&c::SEARCH_END, &call.args)?;
+                let result_code =
+                    non_negative("search_end", "result_code", a.int("result_code")?, i64::MAX)?;
                 let unsent = self
                     .pending
                     .as_ref()
@@ -573,7 +593,14 @@ impl TemplateFn for Ldap {
                 };
                 let m = Message {
                     id: p.id,
-                    op: Op::SearchDone(p.result),
+                    op: Op::SearchDone(if result_code == 0 {
+                        p.result
+                    } else {
+                        LdapResult {
+                            code: result_code,
+                            ..p.result
+                        }
+                    }),
                 };
                 encode("search_end", &m, out)?;
             }

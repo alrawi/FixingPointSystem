@@ -42,7 +42,7 @@ A nested call has the type `bytes`, which a `text` parameter does not accept, so
 |---|---|
 | `size`, `recv`, `field` | The two halves of a receive, and a field of the message that `recv` kept |
 | `bind_request`, `bind_response`, `search_request`, `search_entry`, `search_done`, `unbind_request` | One encoded message each |
-| `filter_eq`, `account`, `count` | An equality filter with the escaping of RFC 4515, an account of the directory picked by a number, and the number of entries that a search finds |
+| `filter_eq`, `account`, `count`, `expected_code` | An equality filter with the escaping of RFC 4515, an account of the directory picked by a number, the number of entries that a search finds, and the result code that the client expects at its end |
 | `bind_answer`, `matches`, `search_next`, `search_end` | The server side: the answer to the bind that `recv` kept, the search that `recv` kept, the next entry of that search, and its done message |
 
 The manifest lists the parameters of every function.

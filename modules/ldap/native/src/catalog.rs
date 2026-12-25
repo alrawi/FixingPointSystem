@@ -202,6 +202,24 @@ spec!(
     ]
 );
 spec!(
+    /// `ldap.expected_code`, the result code that a client expects at the end
+    /// of a search.
+    EXPECTED_CODE,
+    "expected_code",
+    [
+        req("directory", ValueType::Text),
+        req("base", ValueType::Text),
+        opt("scope", ValueType::Text, DefaultValue::Text("sub")),
+        opt(
+            "filter",
+            ValueType::Text,
+            DefaultValue::Text("(objectClass=*)")
+        ),
+        opt("size_limit", ValueType::Int, DefaultValue::Int(0)),
+        opt("done_code", ValueType::Int, DefaultValue::Int(0)),
+    ]
+);
+spec!(
     /// `ldap.bind_answer`, the response to the bind request that `recv` kept.
     BIND_ANSWER,
     "bind_answer",
@@ -223,7 +241,7 @@ spec!(
     /// `ldap.search_end`, the `SearchResultDone` of the search that `matches` ran.
     SEARCH_END,
     "search_end",
-    []
+    [opt("result_code", ValueType::Int, DefaultValue::Int(0))]
 );
 
 /// Every template function of the module, in the order of the manifest.
@@ -240,6 +258,7 @@ pub const FUNCTIONS: &[FunctionSpec] = &[
     FILTER_EQ,
     ACCOUNT,
     COUNT,
+    EXPECTED_CODE,
     BIND_ANSWER,
     MATCHES,
     SEARCH_NEXT,
