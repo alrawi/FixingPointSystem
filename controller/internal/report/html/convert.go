@@ -118,6 +118,13 @@ func FromReport(r report.Report, o Options) Page {
 		Realism:      slices.Clone(o.Realism),
 	}
 	p.Backends = backends(run)
+	p.BackendNote = report.PlannedFallbackNote(run)
+	if r.Arrival != nil {
+		p.Arrival = r.Arrival
+		for _, a := range run.AgentPlans {
+			p.Roles = append(p.Roles, KV{a.Agent, string(a.Role)})
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(run.ModuleVersions)) {
 		p.Modules = append(p.Modules, KV{name, run.ModuleVersions[name]})
 	}

@@ -127,6 +127,17 @@ func TestSplitRunRecordsRolesAndCountsEachSessionOnce(t *testing.T) {
 			if end.Totals["sessions.attempted"] != 100 || end.Totals["sessions.succeeded"] != 100 {
 				t.Errorf("%s clocks=%t: totals %v, want 100 sessions", name, clocks, end.Totals)
 			}
+			sum := runs.ToAPI(end).Summary
+			// A run total without labels says no side, so only the labeled
+			// counters of the real agent reach the server side counts.
+			arrived := 60
+			if name == "unlabeled" {
+				arrived = 0
+			}
+			if sum == nil || sum.ServerSessionsArrived == nil || *sum.ServerSessionsArrived != arrived ||
+				sum.ServerSessionsFinished == nil || *sum.ServerSessionsFinished != arrived {
+				t.Errorf("%s clocks=%t: summary %+v, want %d at the servers", name, clocks, sum, arrived)
+			}
 			if ids := order.seen(); len(ids) == 0 || ids[len(ids)-1] != "agent-b" {
 				t.Errorf("%s clocks=%t: stop order %v, want agent-b last", name, clocks, ids)
 			}
@@ -163,5 +174,28 @@ func TestSplitRunWithNothingArrivingFails(t *testing.T) {
 	}
 	if !strings.Contains(end.Reason, "sessions.failed_ratio") {
 		t.Errorf("reason %q does not name the criterion", end.Reason)
+	}
+}
+
+// TestOneAgentRunHasRoleBoth covers CON-42: a run on one agent gets the role
+// both and both server side counters, zero when the servers have no series.
+func TestOneAgentRunHasRoleBoth(t *testing.T) {
+	h := newHarness(t, nil)
+	a, err := fakeagent.Start(testContext(t), fakeagent.Options{ID: "agent-a", Dial: h.dial, RunBackend: agentpb.Backend_BACKEND_KERNEL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	run := h.start(t, a)
+	report(t, a, sided("sessions.attempted", "client", 3))
+	if err := a.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	out := runs.ToAPI(h.wait(t, run.ID))
+	if out.Agents == nil || len(*out.Agents) != 1 || (*out.Agents)[0].Role == nil || *(*out.Agents)[0].Role != "both" {
+		t.Fatalf("agents %+v, want one of role both", out.Agents)
+	}
+	if s := out.Summary; s == nil || s.ServerSessionsArrived == nil || *s.ServerSessionsArrived != 0 || s.ServerSessionsFinished == nil {
+		t.Fatalf("summary %+v, want both server counters", s)
 	}
 }

@@ -231,13 +231,23 @@ type AgentRun struct {
 	SelectedBackend string
 	// Ports has one entry for each port of the plan, in plan order.
 	Ports []AgentRunPort
+	// Role and Split are those of the AgentPlan of the agent.
+	Role  multiagent.Role
+	Split bool
+}
+
+// PlannedFallback reports an agent that selected AF_XDP and ran the kernel
+// backend because its plan is split between agents, which only the kernel
+// backend can run.
+func (a AgentRun) PlannedFallback() bool {
+	return a.Split && a.SelectedBackend == "af_xdp" && a.Backend == "kernel"
 }
 
 // Mismatch reports a run that did not measure the backend that the inventory
 // promised: both backends are known and they differ. It is false while the
 // inventory backend is unknown, because nothing then says what was promised.
 func (a AgentRun) Mismatch() bool {
-	return a.Backend != "" && a.SelectedBackend != "" && a.Backend != a.SelectedBackend
+	return a.Backend != "" && a.SelectedBackend != "" && a.Backend != a.SelectedBackend && !a.PlannedFallback()
 }
 
 // AgentRunPort is the XDP mode that one port of a plan bound in.
@@ -800,9 +810,11 @@ func (r *run) copy() Run {
 		if a == nil || a.runBackend == "" {
 			continue
 		}
-		out.AgentRuns = append(out.AgentRuns, AgentRun{
-			Agent: id, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts),
-		})
+		run := AgentRun{Agent: id, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts)}
+		if i := slices.IndexFunc(r.AgentPlans, func(p AgentPlan) bool { return p.Agent == id }); i >= 0 {
+			run.Role, run.Split = r.AgentPlans[i].Role, r.AgentPlans[i].Split
+		}
+		out.AgentRuns = append(out.AgentRuns, run)
 	}
 	out.Totals = maps.Clone(r.Totals)
 	out.Series = slices.Clone(r.Series)
