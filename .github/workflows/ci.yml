@@ -94,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Lint shell scripts
-        run: shellcheck spikes/s1-engine/run-bench.sh spikes/s3-afxdp/host/*.sh spikes/s3-afxdp/guest/*.sh tools/ci/*.sh tools/swarm/*.sh tools/wiki/*.sh
+        run: shellcheck spikes/s1-engine/run-bench.sh spikes/s3-afxdp/host/*.sh spikes/s3-afxdp/guest/*.sh tools/ci/*.sh tools/swarm/*.sh tools/wiki/*.sh tools/release/*.sh
       - name: Test the apt helper with stubs
         timeout-minutes: 5
         run: tools/ci/test_apt_install.sh

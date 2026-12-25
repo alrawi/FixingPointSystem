@@ -348,15 +348,23 @@ jobs:
         with:
           path: parts
           merge-multiple: true
-      - name: SHA256SUMS
+      - name: The bundle and SHA256SUMS
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p release
           cp parts/* release/
+          # The one file that a user downloads, under two names (OPS-10).
+          tools/release/bundle.sh parts "$VERSION" release "$(git log -1 --format=%ct)"
           cd release
           sha256sum -- * | sort -k2 > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
+      - name: Use the bundle as a person does
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: tools/release/test_bundle.sh release/fixingpoint-linux-x86_64.tar.gz "$VERSION"
       - name: Release notes
         env:
           VERSION: ${{ needs.meta.outputs.version }}

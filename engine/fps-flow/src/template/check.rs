@@ -106,6 +106,7 @@ fn arg_type(
 impl Checker<'_, '_> {
     fn node(&mut self, e: &Expr) -> Result<ValueType, CheckError> {
         Ok(match e {
+            Expr::Number(e, _) => self.node(e)?,
             Expr::Const(c) => c.value_type(),
             Expr::Var(name) => *self
                 .scope
