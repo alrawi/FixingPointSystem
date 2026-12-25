@@ -204,6 +204,7 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	if *port != 0 && (*port < 1024 || *port > 65533) {
 		return usagef("--port must be between 1024 and 65533")
 	}
+	defer keepOnAfterBrokenPipe()()
 	s := &installer{a: a, h: a.host(), dry: *dry, port: *port}
 	if !s.dry && a.env.Geteuid() != 0 {
 		return errors.New("fps setup installs for the whole computer and needs root: run sudo ./fps setup. Without root, use: ./fps up")

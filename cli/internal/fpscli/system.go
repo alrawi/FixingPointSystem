@@ -16,10 +16,12 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -279,6 +281,15 @@ func (a *app) uploadSystemModule(ctx context.Context, r *record, archive []byte)
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// keepOnAfterBrokenPipe lets setup and uninstall go on when the one who reads
+// their output is gone, for example an ssh session without a terminal: a write
+// then fails and does not kill the process half way. It returns the undo.
+func keepOnAfterBrokenPipe() func() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGPIPE)
+	return func() { signal.Stop(c) }
 }
 
 // ourUnit reports whether the unit of this name is one that setup wrote.

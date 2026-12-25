@@ -105,6 +105,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 			return errors.New("another fps setup or fps uninstall is at work, try again when it ends")
 		}
 	}
+	defer keepOnAfterBrokenPipe()()
 	rec, damaged := a.readRecord()
 	// Without a record that can be read, what setup wrote is known only by the
 	// fixed names.
