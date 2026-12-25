@@ -51,3 +51,30 @@ jobs:
           working-directory: cli
       - name: go test -race
         run: make -C .. test-cli
+
+  # fps up, demo and down with real programs (CLI-04). The agent is the file of
+  # the release v1.0.0, held by its checksum, so this job builds no Rust.
+  local-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      FPS_E2E_AGENT: /tmp/fps-agent
+      FPS_REQUIRE_AGENT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: controller/go.sum
+      - name: Get the agent of v1.0.0
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/fps-agent \
+            https://github.com/alrawi/FixingPointSystem/releases/download/v1.0.0/fps-agent-1.0.0-linux-x86_64
+          echo "2d0096e04aaa7ab0b1486020c72baa424c1f9d5fd4c7d9c8e564008878b5ecd9  /tmp/fps-agent" | sha256sum -c -
+          chmod +x /tmp/fps-agent
+      - name: up, demo, down
+        working-directory: cli
+        run: go test -count=1 -v -run '^Test(LocalInstall|Up)' ./e2e/
