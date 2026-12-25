@@ -4,7 +4,7 @@
 
 Gate 4 (v1.1 release). Fresh agents without knowledge of the project install the release and write a correct module with the published files alone (QA-18), and the shipped agent still meets the tier T1 targets. The extensions that the specification calls Phase 4 come later.
 
-This page lists 20 work packages. Packages marked critical path gate the phase.
+This page lists 21 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -24,6 +24,7 @@ flowchart LR
   MOD_33["MOD-33<br/>The module guide for agents of other developers"]
   QA_18["QA-18<br/>The two blind trials again"]
   CON_41["CON-41<br/>A server slice of count 0 names a pool that other agents serve"]
+  CON_42["CON-42<br/>The role of an agent and the sessions that reached the servers"]
   CTL_62["CTL-62<br/>The compiler puts clients and servers on different agents"]
   CTL_63["CTL-63<br/>One run and one set of results for a test on two machines"]
   AGT_39["AGT-39<br/>The agent runs a plan whose servers are on another agent"]
@@ -43,8 +44,10 @@ flowchart LR
   OPS_10 --> QA_18
   UI_10 --> QA_18
   CLI_05 --> QA_18
+  CON_41 --> CON_42
   CON_41 --> CTL_62
   CTL_62 --> CTL_63
+  CON_42 --> CTL_63
   CON_41 --> AGT_39
   AGT_36 --> AGT_39
   AGT_39 --> AGT_40
@@ -74,8 +77,9 @@ flowchart LR
 | [MOD-33](#mod-33-the-module-guide-for-agents-of-other-developers) | The module guide for agents of other developers | M | CLI-06 |  |
 | [QA-18](#qa-18-the-two-blind-trials-again) | The two blind trials again | M | MOD-33, OPS-10, UI-10, CLI-05 |  |
 | [CON-41](#con-41-a-server-slice-of-count-0-names-a-pool-that-other-agents-serve) | A server slice of count 0 names a pool that other agents serve | S | none |  |
+| [CON-42](#con-42-the-role-of-an-agent-and-the-sessions-that-reached-the-servers) | The role of an agent and the sessions that reached the servers | S | CON-41 |  |
 | [CTL-62](#ctl-62-the-compiler-puts-clients-and-servers-on-different-agents) | The compiler puts clients and servers on different agents | M | CON-41 |  |
-| [CTL-63](#ctl-63-one-run-and-one-set-of-results-for-a-test-on-two-machines) | One run and one set of results for a test on two machines | S | CTL-62 |  |
+| [CTL-63](#ctl-63-one-run-and-one-set-of-results-for-a-test-on-two-machines) | One run and one set of results for a test on two machines | S | CTL-62, CON-42 |  |
 | [AGT-39](#agt-39-the-agent-runs-a-plan-whose-servers-are-on-another-agent) | The agent runs a plan whose servers are on another agent | M | CON-41, AGT-36 |  |
 | [AGT-40](#agt-40-the-agent-says-which-address-or-route-is-missing-before-a-run) | The agent says which address or route is missing before a run | S | AGT-39 |  |
 | [CLI-07](#cli-07-fps-preflight-tells-a-blocked-path-from-a-missing-setup) | fps preflight tells a blocked path from a missing setup | S | CTL-63, AGT-40, CLI-06 |  |
@@ -119,6 +123,23 @@ Acceptance.
 
 - [ ] check_plans.py passes both examples and the plan of the second agent of #910, and fails count 0 on a client slice and count 0 with a worker range.
 - [ ] Every plan of v1.0.0 stays valid, and the generated code differs in comments only.
+
+### CON-42 The role of an agent and the sessions that reached the servers
+
+Phase 4 · size S · workstream CON
+
+- **Depends on.** CON-41
+- **Paths.** `contracts/`, `tools/contracts/`
+
+REST 0.15.0 with three optional response properties: the role of each agent of a run, and the sessions that arrived at the servers and that finished there. The controller decides once what arrived means, and the text report, fps preflight and the web UI read it. Two counters, because a firewall can pass the handshake and drop the data. Vetted under D13 on 2026-12-25.
+
+Deliverables.
+
+- The properties, contracts/changes/CON-42.md, and the generated code of the controller, the SDK and the web UI.
+
+Acceptance.
+
+- [ ] The check for breaking changes of the REST contract finds none, and validate.py passes.
 
 ## OPS Repository and swarm tooling
 
@@ -319,7 +340,7 @@ Acceptance.
 
 Phase 4 · size S · workstream CTL
 
-- **Depends on.** CTL-62
+- **Depends on.** CTL-62, CON-42
 - **Paths.** `controller/internal/multiagent/`, `controller/internal/runs/`, `controller/internal/report/`
 
 Agents without clients start half a lead earlier, and clients stop before servers. The totals of a run count each session once, on the client side. The report lists the role of each agent, and says how many of the sessions that were started arrived at the servers. A device that blocks everything gives a failed verdict and not an error, because it can be the wanted result. The limit of 10 ms between the clocks becomes a setting.
