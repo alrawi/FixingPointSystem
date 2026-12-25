@@ -50,6 +50,9 @@ jobs:
             "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
             "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
             make e2e-agt
+      - name: Two agents in the namespace harness as root
+        timeout-minutes: 8
+        run: sudo engine/fps-agent/tests/netns_split.sh "$PWD/target/debug/fps-agent"
       - name: Return the build directory to the runner user for the cache
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" target
