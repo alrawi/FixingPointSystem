@@ -104,7 +104,10 @@ As installed, the controller listens to its own computer only. Open the two port
 sudo sed -i -e 's/^grpc_listen:.*/grpc_listen: "0.0.0.0:8444"/' -e 's/^enroll_listen:.*/enroll_listen: "0.0.0.0:8445"/' /etc/fps/controller.yaml
 echo 'tls_names: [localhost, 127.0.0.1, 10.10.0.1]' | sudo tee -a /etc/fps/controller.yaml
 sudo systemctl restart fps-controller
+until sudo curl -s -o /dev/null --unix-socket /var/lib/fps/pki/admin.sock http://localhost/; do sleep 1; done
 ```
+
+The last line waits until the restarted controller answers. If it still waits after a minute, press Ctrl-C and look at `sudo systemctl status fps-controller`.
 
 Both ports demand a certificate or a one time token. The web page and the API stay closed to other computers. If computer A runs its own firewall, allow TCP 8444 and 8445 from 10.10.0.2.
 
@@ -286,7 +289,7 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 | `ntp/kod_rate`, `ntp/symmetric_peer` | about 64 seconds | `{ poll_interval_ms: 1000 }` |
 | `ntp/poll_cycle` | about 3 minutes | `{ poll_interval_ms: 1000, poll_interval_long_ms: 2000 }` |
 
-- **One scenario fails sometimes:** `hls/vod_segments` can end with one failed session although the firewall blocked nothing, mostly with many sessions at once. This is under investigation. Run it again, and look whether the same happens with the firewall open.
+- **One scenario fails sometimes:** `hls/vod_segments` can end with one failed session although the firewall blocked nothing, mostly with many sessions at once. This is a known fault of the program. Run it again, and look whether the same happens with the firewall open.
 - **One scenario does not work:** `strike/conn_churn` fails, on two computers and on one. It is not part of the download.
 - Every other scenario of the modules of this release passes on two computers, including FTP transfers and voice calls (SIP and RTP), with a small load and an open path.
 - The test of QA-19 uses IPv4. IPv6 on two computers is not tested.

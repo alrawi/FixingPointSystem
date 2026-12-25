@@ -132,7 +132,7 @@ fw sysctl -qw net.ipv4.ip_forward=1
 # a NAME runs a block on computer A, b NAME on computer B, in the download.
 a() {
   log "computer A: $1"
-  (cd "${A_DIR}" && bash -euo pipefail "${BLOCKS}/$1.sh")
+  (cd "${A_DIR}" && timeout 300 bash -euo pipefail "${BLOCKS}/$1.sh")
 }
 b() {
   log "computer B: $1"
