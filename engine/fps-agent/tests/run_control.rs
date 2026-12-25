@@ -1226,3 +1226,80 @@ async fn a_capture_with_a_port_skips_the_sessions_of_other_ports() {
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The example plan of the server agent of a split test (AGT-39) on loopback,
+/// with one second of load.
+fn servers_only_plan() -> pb::Plan {
+    let text = std::fs::read_to_string(contracts().join("examples/plans/split_server.json"))
+        .expect("example plan");
+    let mut plan: Json = serde_json::from_str(&text).expect("example plan JSON");
+    for sc in plan["scenarios"].as_array_mut().expect("scenarios") {
+        let src = sc["source"]
+            .as_str()
+            .expect("source")
+            .replace("server_port: 8080", "server_port: 18911")
+            .replace("server_port: 53", "server_port: 18912");
+        sc["digest"] = sha256_digest(src.as_bytes()).into();
+        sc["source"] = src.into();
+    }
+    plan["hostPools"][0]["ipv4Prefix"] = "127.105.0.0/24".into();
+    plan["load"]["phases"] = serde_json::json!([{ "name": "steady", "duration": "1s",
+        "shape": "PHASE_SHAPE_HOLD", "startFraction": 1, "endFraction": 1 }]);
+    plan["warmup"] = "0s".into();
+    plan_to_pb(&Plan::parse(&plan.to_string()).expect("server plan"))
+}
+
+/// An agent with servers only outlives the linger of the other runs, which
+/// stands for the slow sessions of clients elsewhere, ends on a stop command,
+/// and ends by itself, as stopped and not as failed, at its own bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_with_servers_only_waits_for_the_stop_command() {
+    assert_eq!(
+        Config::new(String::new(), String::new(), PathBuf::new()).servers_only_linger,
+        Duration::from_secs(35)
+    );
+    let dir = scratch("servers-only");
+    let plan = servers_only_plan();
+    let mut h = Harness::start_with("agent-b", &dir, |cfg| {
+        cfg.linger = Duration::from_millis(100);
+        cfg.servers_only_linger = Duration::from_secs(3);
+    })
+    .await;
+
+    h.wait_state(AgentState::Idle).await;
+    // A stop command ends it at once.
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    let began = Instant::now();
+    h.wait_state(AgentState::Running).await;
+    let r = h
+        .command(stop(&plan.plan_id, pb::StopMode::RampDown, 1))
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "the stop ended it"
+    );
+
+    // Without one it runs to the load end plus its bound.
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    let began = Instant::now();
+    h.heartbeats.clear();
+    let ended = loop {
+        assert!(began.elapsed() < WAIT, "the agent did not end by itself");
+        let (_, body) = h.recv().await;
+        if let session_request::Body::Heartbeat(hb) = body {
+            if hb.state != AgentState::Running as i32 && began.elapsed() > Duration::from_secs(1) {
+                break hb;
+            }
+        }
+    };
+    assert_eq!(ended.state, AgentState::Stopped as i32, "{}", ended.message);
+    assert!(
+        began.elapsed() >= Duration::from_millis(3900),
+        "it ended after {:?}",
+        began.elapsed()
+    );
+    h.shutdown().await;
+}

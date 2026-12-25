@@ -16,6 +16,12 @@
 //! plan worker and mix index. A server worker listens on every address of the
 //! worker's range of the server pool at the port of the scenario's `accept`.
 //!
+//! Which sides an agent runs follows from its plan: a client for every rate,
+//! and a server for every host range of a server pool. A test with its servers
+//! on another agent (CON-41) has a server slice of `count` 0 in the plan of the
+//! clients, whose workers dial the whole pool, and no rate in the plan of the
+//! servers.
+//!
 //! A scenario with several flows runs as a scenario instance (ENG-23): the
 //! workers drive the entry flow, which is the first flow of the scenario, and
 //! the flows that it spawns or that follow it through `after` run inside the
@@ -429,12 +435,25 @@ pub fn assemble(
         }
     }
     if !out.has_clients() && !out.has_servers() {
-        return Err(RunError::rule(format!(
+        let none = format!(
             "the plan gives this agent no worker for sides {sides:?} in topology {:?}",
             plan.topology
-        )));
+        );
+        return Err(RunError::rule(match sides {
+            Sides::Both => none,
+            Sides::Client => contradiction("client", &none),
+            Sides::Server => contradiction("server", &none),
+        }));
     }
     Ok(out)
+}
+
+/// The text for a `--side` that leaves the agent nothing to run.
+fn contradiction(side: &str, none: &str) -> String {
+    format!(
+        "--side {side} contradicts the plan: {none}. The side follows from the plan, so leave \
+         --side out"
+    )
 }
 
 /// Tells whether the UDP workers of this crate run the scenario. They run a
@@ -504,8 +523,12 @@ fn client_worker(
         (external.to_vec(), external_port)
     } else {
         let (sslice, spool) = pools.get(&entry.server_pool, HostRole::Server)?;
-        let srange =
-            Pools::range(w, sslice).unwrap_or_else(|| HostRange::new(sslice.offset, sslice.count));
+        // A slice of count 0 names a pool that other agents serve, and the
+        // clients dial all of it (plan rule 5).
+        let srange = Pools::range(w, sslice).unwrap_or_else(|| match sslice.count {
+            0 => HostRange::new(0, sslice.pool_count),
+            count => HostRange::new(sslice.offset, count),
+        });
         (Pools::addresses(spool, srange)?, None)
     };
     let objective = match (rate.sessions_per_second, rate.concurrent_sessions) {

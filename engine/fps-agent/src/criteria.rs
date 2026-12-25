@@ -21,7 +21,7 @@
 //! catalog divide their counters as the catalog formula says. A comparison
 //! with an undefined value, such as a ratio over zero sessions, fails.
 
-use fps_stats::{metric, MetricId, MetricKind, SeriesKey, SeriesValue, Side, Snapshot};
+use fps_stats::{metric, MetricDef, MetricId, MetricKind, SeriesKey, SeriesValue, Side, Snapshot};
 
 use crate::plan::{Criterion, CriterionOp};
 use crate::run::RunError;
@@ -57,6 +57,26 @@ const RATIOS: [(MetricId, MetricId, MetricId); 2] = [
 ];
 
 const STATS: [&str; 8] = ["p50", "p90", "p99", "p999", "min", "max", "mean", "count"];
+
+/// Returns true when the criterion counts the sessions of the client side: its
+/// metric has the `side` label, and the criterion does not name the server
+/// side. An agent with servers only has no such number (AGT-39). A metric
+/// without the label, or one that the catalog lacks, is not one.
+pub fn counts_client(c: &Criterion) -> bool {
+    definition(&c.metric).is_some_and(|d| d.labels.contains(&"side"))
+        && c.labels.get("side").is_none_or(|s| s != "server")
+}
+
+/// The catalog entry of a metric reference, with or without a histogram
+/// statistic.
+fn definition(name: &str) -> Option<&'static MetricDef> {
+    MetricId::from_name(name)
+        .or_else(|| {
+            name.rsplit_once('.')
+                .and_then(|(base, _)| MetricId::from_name(base))
+        })
+        .map(|m| m.def())
+}
 
 /// Evaluates every criterion over `last` minus `base`, counting the client
 /// side.
@@ -107,13 +127,7 @@ impl Filter {
     /// Reads the labels of `c` and checks them against the catalog entry of
     /// its metric.
     fn of(c: &Criterion, default_side: Side) -> Result<Self, RunError> {
-        let def = MetricId::from_name(&c.metric)
-            .or_else(|| {
-                c.metric
-                    .rsplit_once('.')
-                    .and_then(|(base, _)| MetricId::from_name(base))
-            })
-            .map(|m| m.def());
+        let def = definition(&c.metric);
         let mut side = default_side;
         let mut labels = Vec::new();
         for (k, v) in &c.labels {
