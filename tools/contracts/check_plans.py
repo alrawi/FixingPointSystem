@@ -279,7 +279,30 @@ def check_plan(
             pool.get("poolCount", 0),
         )
         if count == 0:
-            report.error(file, where + "/count", "count must be at least 1")
+            # Rule 5 of the plan (agent protocol 0.2.9): a server slice of count 0
+            # names a pool whose hosts run on other agents. The clients of this plan
+            # dial the indices 0 to poolCount - 1.
+            if pool.get("role") != "HOST_ROLE_SERVER":
+                report.error(
+                    file,
+                    where + "/count",
+                    f"host pool '{name}': count must be at least 1, because only "
+                    "a server slice may have count 0",
+                )
+            else:
+                if offset != 0:
+                    report.error(
+                        file,
+                        where + "/offset",
+                        f"host pool '{name}': a slice of count 0 needs offset 0",
+                    )
+                if total == 0:
+                    report.error(
+                        file,
+                        where + "/poolCount",
+                        f"host pool '{name}': a slice of count 0 needs a poolCount "
+                        "of at least 1",
+                    )
         if offset + count > total:
             report.error(
                 file, where, f"slice {offset}+{count} exceeds poolCount {total}"
@@ -322,14 +345,21 @@ def check_plan(
 
     roles = {p.get("role") for p in pools.values()}
     topology = d.get("topology")
-    if (
-        topology == "TOPOLOGY_APP_SIM"
-        and not {"HOST_ROLE_CLIENT", "HOST_ROLE_SERVER"} <= roles
+    # An agent that only runs servers holds no client pool slice (bug #910). Such
+    # a plan has no rate, and it runs at least one server host itself.
+    servers_only = not any(w.get("rates") for w in d.get("workers", [])) and any(
+        p.get("role") == "HOST_ROLE_SERVER" and p.get("count", 0) > 0
+        for p in pools.values()
+    )
+    if topology == "TOPOLOGY_APP_SIM" and not (
+        "HOST_ROLE_SERVER" in roles and ("HOST_ROLE_CLIENT" in roles or servers_only)
     ):
         report.error(
             file,
             "/hostPools",
-            "app_sim needs a client pool slice and a server pool slice",
+            "app_sim needs a client pool slice and a server pool slice; only a plan "
+            "with no rate and with server hosts of its own may leave out the client "
+            "pool slice",
         )
     if topology == "TOPOLOGY_CLIENT_SIM" and not d.get("externalServers"):
         report.error(file, "/externalServers", "client_sim needs externalServers")
@@ -391,6 +421,14 @@ def check_plan(
                 )
                 continue
             lo, n = rng.get("offset", 0), rng.get("count", 0)
+            if pool.get("count", 0) == 0:
+                report.error(
+                    file,
+                    where + f"/hosts/{j}",
+                    f"host pool '{rng.get('pool')}' has count 0, so a worker has "
+                    "no host range in it",
+                )
+                continue
             if (
                 n == 0
                 or lo < pool.get("offset", 0)
