@@ -400,7 +400,7 @@ func TestSetupAndUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	out = f.must(b, "1.1.0", "uninstall")
-	wantAll(t, out, "The data is kept", "keep "+modulesDir)
+	wantAll(t, out, "The data is kept", "keep "+modulesDir+", which holds files that setup did not write: mine\n")
 	for _, p := range []string{recordPath, tokenPath, configPath, caPath, linkPath, currentDir, optDir + "/1.1.0", unitDir + "/" + agentUnit, etcDir} {
 		if _, err := os.Lstat(filepath.Join(f.root, p)); err == nil {
 			t.Errorf("uninstall left %s", p)

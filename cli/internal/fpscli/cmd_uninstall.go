@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -350,7 +351,7 @@ func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool
 		switch {
 		case errors.Is(err, syscall.ENOTEMPTY):
 			// Somebody added files, for example a module of their own.
-			a.printf("  keep %s, which holds files that setup did not write\n", d)
+			a.printf("  keep %s, which holds files that setup did not write%s\n", d, a.names(d))
 		case err != nil:
 			u.left = append(u.left, fmt.Sprintf("could not remove %s: %v", d, err))
 		}
@@ -373,6 +374,24 @@ func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool
 		return err
 	})
 	return keptConfig
+}
+
+// names lists what a directory that is kept still holds, so that the person
+// knows which module of their own stays. It is empty when it cannot be read.
+func (a *app) names(dir string) string {
+	entries, err := os.ReadDir(a.at(dir))
+	if err != nil || len(entries) == 0 {
+		return ""
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		// A name with a control character is quoted: it goes to a terminal.
+		names[i] = e.Name()
+		if q := strconv.Quote(e.Name()); q != `"`+e.Name()+`"` {
+			names[i] = q
+		}
+	}
+	return ": " + strings.Join(names, ", ")
 }
 
 // leftovers removes the temporary names that a setup that was killed leaves.
