@@ -30,6 +30,7 @@ A new agent reads four pages in order before claiming work.
 | [Work Packages Phase 1](Work-Packages-Phase-1.md) | Core alpha packages up to Gate 1 |
 | [Work Packages Phase 2](Work-Packages-Phase-2.md) | Library packages up to Gate 2 |
 | [Work Packages Phase 3](Work-Packages-Phase-3.md) | Scale packages up to the v1 release gate |
+| [Work Packages Phase 4](Work-Packages-Phase-4.md) | Version 1.1: modules by other developers and an easy install |
 
 ### Engineering
 

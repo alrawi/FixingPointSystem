@@ -38,6 +38,12 @@ phases:
       Gate 3 (v1 release). One 16 vCPU agent meets the tier T1 targets on KVM, multi agent
       runs aggregate correctly, every image format boots, and the web UI passes its end to
       end suite.
+  - number: 4
+    name: Version 1.1
+    gate: >-
+      Gate 4 (v1.1 release). Fresh agents without knowledge of the project install the release and
+      write a correct module with the published files alone (QA-18), and the shipped agent still
+      meets the tier T1 targets. The extensions that the specification calls Phase 4 come later.
 
 workstreams:
   - id: SPK
@@ -6252,3 +6258,227 @@ work_packages:
       - reservedModuleNames holds all eight reserved names, and checkTree refuses an expected_bytes key that names no scenario of the manifest, with the Gaps section of Module Development updated in the Shared page notes.
     acceptance:
       - Installs of a module named dist and of a manifest with a misspelled expected_bytes key fail with named findings, and the test that compares the validator with the Go source still passes.
+
+  # ---- Version 1.1 (phase 4 of this catalog). Vetted on 2026-12-25, see docs/wiki/log/. ----
+  - id: CON-38
+    title: The contracts say what set and pattern do
+    phase: 4
+    workstream: CON
+    size: S
+    depends_on: []
+    paths: [contracts/]
+    summary: >-
+      Three documents say that set parses its result as a command line override, and none says that expect.pattern
+      is literal text. A blind trial of the documents lost a run to each. The package states the rule of ENG-32 for
+      set, adds a description to pattern, and removes the false sentence that the registry accepts a module named
+      all. Only descriptions change in the schema.
+    deliverables:
+      - "The rule of set in contracts/README.md and contracts/extension/README.md, a description on pattern in the scenario schema, and the change entry contracts/changes/CON-38.md."
+    acceptance:
+      - "validate.py reports 0 errors, every example validates unchanged, and the diff of the schema shows description keys only."
+      - "The owner agreed that set keeps the text (issue #947) before the sentence on set merges."
+
+  - id: ENG-32
+    title: set keeps the bytes that it rendered
+    phase: 4
+    workstream: ENG
+    size: S
+    depends_on: [CON-38]
+    paths: [engine/fps-flow/, engine/fps-interp/, engine/fps-runtime/]
+    summary: >-
+      Op::Set turns its result into a number, so a stored 03 is sent as 3, and bytes that are not UTF-8 are replaced
+      (engine/fps-interp/src/session.rs). A result becomes a number only when the number prints back to the same
+      text. Other text stays text, and other bytes stay bytes. Text still reads as an integer where one is asked
+      for. Command line overrides keep their rule.
+    deliverables:
+      - "The rule in fps-flow, a bytes variant of Value, and a property test."
+    acceptance:
+      - "Property test: for any byte string, set and then send renders the same bytes."
+      - "Every transcript and scenario test of the modules passes with no file below testdata/ changed and without UPDATE_GOLDEN."
+      - "The test for a canonical integer allocates nothing, shown with a counting allocator, and engine_api is unchanged, because the template pins a range that a bump would leave."
+
+  - id: ENG-33
+    title: A failed session side says where it failed
+    phase: 4
+    workstream: ENG
+    size: S
+    depends_on: [ENG-32]
+    paths: [engine/fps-interp/]
+    summary: >-
+      SideRecord carries only a reason, so nobody can tell which action failed or what arrived. The record gains an
+      optional detail with the index of the action, what it waited for, and the first 64 bytes received. It is
+      filled only after a failure, and for a bounded number of failures of each worker.
+    deliverables:
+      - "The type of the detail, the bound, and tests for a timeout, a peer that closes, and an overflow of a pattern."
+    acceptance:
+      - "A test with a wrong pattern reports the side, the index of that expect, and the received bytes."
+      - "A session that passes runs no new code, and a run in which every session fails costs what it costs today (engine bench within noise)."
+
+  - id: AGT-35
+    title: fps-agent module check finds the mistakes that pass every check today
+    phase: 4
+    workstream: AGT
+    size: M
+    depends_on: [AGT-34]
+    paths: [engine/fps-agent/]
+    summary: >-
+      A module that the validator and the registry accept can fail every session. The command loads and compiles a
+      module directory with the loader of a run, without a plan, a controller or Python, and applies rules with
+      stable identifiers and one line that says what to do instead. The rules live only here, so that no second
+      copy drifts. version_of reads the version of the manifest as YAML, so that a comment on its line no longer
+      refuses a run.
+    deliverables:
+      - "Rules: a placeholder in a pattern, a parameter that names no variable, a server that reads a variable which only the client binds, a scenario without expected_bytes, a listed scenario file that is missing."
+      - "The options --rules and --json, and a target in mk/ that checks the first party modules (coordinator)."
+    acceptance:
+      - "One failing and one passing module for each rule. The exit code is 1 for an error and 0 for warnings."
+      - "All first party modules and the template give 0 errors."
+      - "The command starts no process and opens no socket, shown with strace in CI."
+
+  - id: AGT-36
+    title: fps-agent module test runs a module without a controller
+    phase: 4
+    workstream: AGT
+    size: M
+    depends_on: [AGT-35, ENG-33]
+    paths: [engine/fps-agent/]
+    summary: >-
+      An author cannot run a module before its upload, and a run gives no cause for a failure. The command runs
+      every scenario, client against server, in memory, once and 32 concurrent, with each integer parameter at its
+      smallest, default and largest value. On a failure it prints the side, the index of the action, what it
+      expected and what came. It measures expected_bytes, and it says that both sides have one author, so that a
+      pass does not prove the protocol.
+    deliverables:
+      - "--transcript DIR writes the bytes of each direction, and --write-expected-bytes changes the manifest only when asked."
+      - "A warning when the measured bytes differ from the manifest by more than 5 percent."
+    acceptance:
+      - "The redis module of the trial with its echo of a stored value fails at a value size of 2 before ENG-32 and passes after it."
+      - "A manifest with 5 where 274 is right gives the warning with both figures."
+      - "All first party modules pass, or are named as skipped with the reason. No root, no socket, and under 60 s for http1 on 2 CPUs."
+
+  - id: CLI-04
+    title: fps up, down, status and demo without root
+    phase: 4
+    workstream: CLI
+    size: M
+    depends_on: []
+    paths: [cli/]
+    summary: >-
+      The first test takes about 19 commands, and both programs die with the terminal. fps up starts a controller and
+      one agent below the state directory of the user, detached, installs the modules beside the binary, writes the
+      token file and the settings of the command line tool, and prints the address of the web UI. fps demo runs the
+      sample test and writes the HTML report. Errors say what to do.
+    deliverables:
+      - "The commands up, down, status and demo, and a check of the kernel, the ports 8443 to 8445 and the free space before the start."
+      - "Errors: a busy port with its owner, an answer from a server that is not ours, http against https with the address to use, and an agent that is offline with the path of its log. No silent fall back from https to http."
+    acceptance:
+      - "End to end from an unpacked bundle directory: up, demo and down are three commands with exit code 0, and a report exists. The processes outlive the shell that started them, and down stops both."
+      - "The token file has mode 0600, the controller listens on loopback only, and the token is on no command line and in no log."
+      - "up as root refuses and names fps setup."
+
+  - id: CLI-05
+    title: fps setup and uninstall for a permanent install
+    phase: 4
+    workstream: CLI
+    size: M
+    depends_on: [CLI-04]
+    paths: [cli/]
+    summary: >-
+      The release has no units and no way to start at boot. fps setup, as root, creates the user and group fps,
+      installs the bundle after it checked SHA256SUMS, writes units for a host with the hardening of the image
+      units, enrolls one local agent, and starts both. It fetches nothing from the network and touches no firewall,
+      no sysctl and no other unit. fps uninstall removes what setup recorded, and --purge also removes the data.
+    deliverables:
+      - "setup with --dry-run and --operator USER, uninstall with --purge, and the units inside the binary."
+    acceptance:
+      - "On a hosted runner: setup, demo, a restart of both units, demo again, and systemd-analyze verify is clean. No job runs on fat-nuc."
+      - "/etc/fps/admin.token is root:fps 0640, only a user named by --operator joins the group fps, and the modules directory is not writable by others."
+      - "A second setup changes nothing, and uninstall leaves no file of the record."
+
+  - id: CLI-06
+    title: fps module new, check, test, pack and install
+    phase: 4
+    workstream: CLI
+    size: S
+    depends_on: [AGT-36, CLI-05]
+    paths: [cli/]
+    summary: >-
+      Every edit of a module costs seven steps by hand. new writes the template, check and test call the fps-agent
+      beside fps, pack builds the archive with the manifest at its root, and install checks, uploads, says what to do
+      when the version exists, and places the tree for a local agent or prints the copy step for others.
+    deliverables:
+      - "The five commands, with the template embedded from modules/_template and a check in CI that the copy is not stale."
+    acceptance:
+      - "End to end: new, check, test, install and a run of the new module pass with no file edited."
+      - "install of a module with an error of the check exits non zero without an upload, unless --force is given."
+
+  - id: UI-10
+    title: The starter configuration of the web UI runs unedited
+    phase: 4
+    workstream: UI
+    size: S
+    depends_on: []
+    paths: [ui/]
+    summary: >-
+      New configuration fills in an agent, an interface, pools and a scenario that do not exist, and the page reports
+      that it passes the check. The text is made from the agents that are online and the modules that are installed,
+      with loopback pools. With none, the page says what is missing.
+    deliverables:
+      - "The generated starter text and the state without an agent or a module."
+    acceptance:
+      - "End to end against the real controller: New configuration, save, run, and the verdict is passed with no edit."
+      - "Without an agent the page names the missing part and offers no run."
+
+  - id: OPS-10
+    title: One file to download
+    phase: 4
+    workstream: OPS
+    size: M
+    depends_on: [AGT-34]
+    paths: [.github/]
+    summary: >-
+      A user downloads 25 files, and the front page starts with a build from source. release.yml adds
+      fixingpoint-<version>-linux-x86_64.tar.gz and the same file under a name without a version, with the three
+      programs, the modules, the notices, the sample test and SHA256SUMS. The existing files stay. README names the
+      bundle only in the preparation of the release, because its address does not exist before.
+    deliverables:
+      - "The bundle in the draft, docs/release/v1.1.0.md, a README whose first screen installs from the bundle, and the build from source in CONTRIBUTING.md (coordinator)."
+      - "Operations.md: a test between two machines with the option --side, until one test can span two agents."
+    acceptance:
+      - "A dry run holds both names with equal content and every file name of v1.0.0, and docs/release/v1.0.0.md is unchanged."
+
+  - id: MOD-33
+    title: The module guide for agents of other developers
+    phase: 4
+    workstream: MOD
+    size: M
+    depends_on: [CLI-06]
+    paths: [modules/AGENTS.md, modules/_template/]
+    summary: >-
+      The only guide has 14,246 words, no link from the README, and no step that runs a module. modules/AGENTS.md
+      gives the loop of new, check, test, install and run, the rules that no tool decides (no arithmetic, a pattern
+      is literal, fill() holds LF and no CR, a pass is no proof), and one line protocol with lengths.
+      Module-Development.md becomes the reference, with a table from the identifier of a rule to its section.
+    deliverables:
+      - "modules/AGENTS.md of at most 1,500 words, whose first lines name its reader and send agents of the swarm to the root file."
+      - "A second scenario of the template with a length prefix, with expected_bytes and mod-template.yml in step."
+    acceptance:
+      - "Every command of the guide runs in CI, and CI compares the table of rules with fps-agent module check --rules."
+      - "The anchors of Module-Development.md that other pages use still resolve."
+
+  - id: QA-18
+    title: The two blind trials again
+    phase: 4
+    workstream: QA
+    size: M
+    depends_on: [MOD-33, OPS-10, UI-10, CLI-05]
+    paths: [tests/gates/gate4/]
+    summary: >-
+      On 2026-12-25 two agents without knowledge of the project tried v1.0.0: one wrote a module, one installed the
+      release as three kinds of user. Fresh agents repeat both with the new files. The trial of the module uses
+      another protocol than redis. The results are committed as those of the other gates.
+    deliverables:
+      - "Both logs, and a count of the commands and the words read."
+    acceptance:
+      - "Module: correct by tshark on a capture of a real run for sizes from 1 byte to 1 MiB, with no source of the engine read and at most 5,000 words read."
+      - "Install: a network engineer who does not program reaches a report in at most 5 commands, and an administrator has both services back after a restart."
