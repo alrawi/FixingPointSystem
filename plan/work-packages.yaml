@@ -6556,6 +6556,22 @@ work_packages:
       - "With 100 attempts of the client side and 60 of the server side, the total is 100, and the report says 60 of 100."
       - "With none at the servers, the run ends failed by its criterion, with degraded false."
 
+  - id: AGT-41
+    title: Two more rules for the module check
+    phase: 4
+    workstream: AGT
+    size: S
+    depends_on: [AGT-36]
+    paths: [engine/fps-agent/, docs/wiki/Module-Development.md]
+    summary: >-
+      The author of the module guide met two faults that every tool accepts. A run uses the value under vars and never
+      the default of the manifest, so two different values mislead. Single quotes in YAML send a backslash and a
+      letter where CR LF was meant. The check warns about both, and the guide then needs no rule for them.
+    deliverables:
+      - "The rules with a failing and a passing fixture each, and their rows in the table of rules of the guide."
+    acceptance:
+      - "First party modules and the template give no finding, or the module is corrected."
+
   - id: AGT-39
     title: The agent runs a plan whose servers are on another agent
     phase: 4
