@@ -366,9 +366,10 @@ func (f fakeLister) List() []agents.Agent { return f }
 
 func TestInventoryAdaptsAgents(t *testing.T) {
 	caps := &agentpb.Capabilities{
-		Cores:    4,
-		Backends: []agentpb.Backend{agentpb.Backend_BACKEND_UNSPECIFIED, agentpb.Backend_BACKEND_AF_XDP, agentpb.Backend_BACKEND_KERNEL},
-		Ports:    []*agentpb.PortInfo{{Name: "eth1"}, {Name: "eth2"}},
+		EngineApi: "0.2.9",
+		Cores:     4,
+		Backends:  []agentpb.Backend{agentpb.Backend_BACKEND_UNSPECIFIED, agentpb.Backend_BACKEND_AF_XDP, agentpb.Backend_BACKEND_KERNEL},
+		Ports:     []*agentpb.PortInfo{{Name: "eth1"}, {Name: "eth2"}},
 	}
 	inv := Inventory{Agents: fakeLister{
 		{ID: "a", State: api.AgentStateOnline, Capabilities: caps},
@@ -383,7 +384,7 @@ func TestInventoryAdaptsAgents(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
 		t.Fatalf("AvailableAgents = %+v, want agents a and b", got)
 	}
-	if a := got[0]; a.Cores != 4 || a.Backend != "af_xdp" || !slices.Equal(a.Interfaces, []string{"eth1", "eth2"}) {
+	if a := got[0]; a.Cores != 4 || a.Backend != "af_xdp" || a.EngineAPI != caps.EngineApi || !slices.Equal(a.Interfaces, []string{"eth1", "eth2"}) {
 		t.Errorf("agent a = %+v", a)
 	}
 

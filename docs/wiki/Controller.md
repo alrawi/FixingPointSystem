@@ -279,13 +279,45 @@ The agent protocol does not report that a backend was forced, so the controller 
 
 A plan lists the mix entries that its agent takes part in, with their shares of the whole mix. An agent that takes no part in some entry of a test with several entries therefore has weights that sum to less than 1, which `check_plans.py` refuses. The agent does not use the weights. This is as in v1.0.0 for pinned ports.
 
+### The run of a split test
+
+CTL-63 gives a test on two machines one run and one set of results. The role of an agent comes from its plan (`multiagent.PlanRole`). An agent runs `clients` when a worker has a rate or it emulates client hosts, `servers` when it emulates server hosts, and `both` otherwise. A test on one agent gives `both`.
+
+The order of start and stop follows the roles, when some agent only serves and another one starts sessions.
+
+- An agent that only serves gets a start instant half of the start lead earlier, so that it listens when the clients dial. Without a clock source, the run starts these agents before the others.
+- A graceful stop goes to the clients first, waits until they have drained, and then goes to the servers. An error of one agent stops none of the others. An abort goes to all at once.
+- The servers listen until a stop command. The run therefore stops them as soon as every other agent has finished or failed.
+
+**Each session counts once.** The totals of a run count the client side. The agents of this release label every session counter with `side`, so their totals were already right. A counter without labels has no side, and `runs.totals` added it from every agent, so an agent that only serves and reported `sessions.attempted` without labels was counted twice (60 and 100 gave 160). The controller now drops the values without labels that such an agent reports for a metric with the label `side`. Its other values, such as the port counters, still add up.
+
+**What arrived.** A run whose plans run servers carries `server_sessions_arrived` and `server_sessions_finished` in its summary (CON-42), and 0 when the servers have no series. Arrived is `sessions.attempted` with `side: server`. A server counts it at once, when it accepts the TCP connection of the entry flow, before any TLS handshake, or at the first UDP datagram. So a firewall that lets the TCP handshake pass and drops the data gives arrived sessions and none that finished. A firewall that drops everything gives none of either. For UDP a session arrives only with a datagram, so a device that drops the datagrams gives 0 arrived, and one that drops only the answers gives finished sessions on the servers that fail on the clients, when the server side needs no further datagram. Finished is `sessions.succeeded` with `side: server`. `sessions.established` would not serve, because it is written only when a session ends. A connection of another program to a server port counts too, and a connection that still waits in the listen backlog at the stop never counts.
+
+`AgentRun.role` carries the role in the JSON. An agent has an `AgentRun` entry only after its first heartbeat with `run_backend`, so an agent that fails earlier shows no role there.
+
+The HTML and CSV reports of a split run list the role of every agent, show `Arrived at the servers: 60 of 100 sessions` and the finished sessions, and draw one conclusion for a run that has ended. The counts are those of the whole run, also of mix entries that are not split.
+
+| Counts | Conclusion |
+|---|---|
+| An agent that runs servers failed | The counts at the servers may be too low |
+| Nothing arrived | The traffic is dropped on the way, or there is no route |
+| Sessions arrived and none finished on the servers | The handshake passed and the data was dropped |
+| More finished on the servers than succeeded on the clients | The answers did not come back |
+| Fewer arrived than were started | How many did not arrive |
+
+A device that blocks everything gives a `failed` run through the criteria of the test, with `degraded` false, because it can be the wanted result. When no criterion fails, the report still says that nothing arrived.
+
+**Backend.** An agent that selected AF_XDP runs a split plan on the kernel backend, which is planned. The reports say so in one sentence and show no mismatch, and the run is not degraded.
+
+**Captures.** `POST /v1/runs/{id}/captures` asks only the agents whose plan holds the named port. When no plan holds it, every agent is asked and answers with its own error.
+
 ### Criterion labels
 
 A criterion with a `where` filter becomes a plan criterion with `labels` (CTL-36, CON-15): `Criterion.Labels` is a copy of the filter, and `where: {application: dns, side: server}` gives `"labels": {"application": "dns", "side": "server"}` in every plan. A criterion without a filter carries no labels. The controller still applies the filter to the series that it aggregates, as the report does, and the agent applies the labels as protocol 0.2.3 describes.
 
 An agent below engine_api 0.2.3 skips `labels`, counts every series of the metric, and gives another verdict, so the controller never sends it such a plan and never drops the labels without a word. Two checks refuse the plan:
 
-- `compiler.Compile` fails with `compiler.ErrAgentTooOld` when an agent of `Request.Agents` has an `EngineAPI` that is older than 0.2.3 or does not parse. The message names the criterion, the agent, and its version, and says to remove the filter or upgrade the agent. The run orchestrator fills `EngineAPI` from the registration of each reserved agent, so `POST /v1/runs` fails at once, with the 422 of an invalid request and before the run starts. An empty `EngineAPI` means unknown and passes this check, which keeps the inventory that validates a configuration (`wiring.Inventory`) free of versions, because the agents of a validation need not be the agents of the run.
+- `compiler.Compile` fails with `compiler.ErrAgentTooOld` when an agent of `Request.Agents` has an `EngineAPI` that is older than 0.2.3 or does not parse. The message names the criterion, the agent, and its version, and says to remove the filter or upgrade the agent. The run orchestrator fills `EngineAPI` from the registration of each reserved agent, so `POST /v1/runs` fails at once, with the 422 of an invalid request and before the run starts. An empty `EngineAPI` means unknown and passes this check. The check of a test fills the version too (CTL-63), so that a person sees an agent that is too old while fixing the test. It judges the agents that the ports of the test name, and for a port without an agent name every agent that has the interface.
 - `agents.Manager.Prepare` fails with `agents.ErrPlanUnsupported`, without sending, when the plan has a criterion with labels and the agent reports an engine_api below 0.2.3. It covers an agent whose version changed after the compile and a caller that builds a plan itself.
 
 The Rust agent applies the labels since AGT-14 (at least `side`), so a test configuration with `where` runs on the real agent. That is the safe behavior, because a skipped label would measure another rule.
@@ -807,6 +839,7 @@ The configuration file gained six keys, and the binary gained two flags. Every e
 ```yaml
 data_dir: /var/lib/fps          # module registry in data_dir/modules, stores in data_dir/configs.db and runs.db
 kept_runs: 100                  # finished runs kept in data_dir/runs.db
+max_clock_offset: 10ms          # largest clock offset for a run on two or more agents
 store_path: /var/lib/fps/db/configs.db   # optional, overrides the store file, or ":memory:"
 grpc_listen: localhost:8444     # host:port of the agent gRPC service, mutual TLS (CTL-27)
 agent_auto_enroll: false        # admit a certificate holder that the inventory does not list
@@ -819,6 +852,7 @@ tokens:
 |---|---|---|
 | `data_dir`, `-data-dir dir` | none | Directory of the module registry, the configuration store, and the [stored runs](#stored-runs). Without it the store lives in memory and the registry in a temporary directory, so every configuration, module, and run ends with the process, and the controller logs a warning |
 | `kept_runs`, `-kept-runs number` | `100` | How many finished runs the controller keeps. The run that ended first is deleted first, with its metrics and realism report. It must be positive, and it has no effect without `data_dir` (bug #945) |
+| `max_clock_offset`, `-max-clock-offset duration` | `10ms` | Largest difference between the clock of an agent and the clock of the controller with which a run on two or more agents starts, as a Go duration. It must be positive. Run NTP or chrony on the machines before you raise it (CTL-63) |
 | `store_path` | `data_dir/configs.db`, or `:memory:` without `data_dir` | SQLite file of the configuration store. The controller creates its directory |
 | `grpc_listen`, `-grpc-listen address` | `localhost:8444` | TCP address of `ControllerService`, which agents dial. It requires mutual TLS unless `insecure_plain_grpc` is set |
 | `agent_auto_enroll` | false | Admits an agent whose identity the inventory does not list. With mutual TLS the identity comes from the client certificate, see [agent_auto_enroll](#agent_auto_enroll-with-certificates) |
@@ -1327,7 +1361,7 @@ CTL-16 added the package `internal/multiagent/`. A `Coordinator` starts one test
 
 `Coordinator.Start` works in a fixed order, so that a refusal leaves no trace on any agent.
 
-1. It reads the clock offset of every agent from a `ClockSource` and refuses with `ErrClockOffset` when the absolute offset of any agent is above 10 ms (`MaxClockOffset`). An offset of exactly 10 ms passes. The error is a `*ClockError` that lists every offender. An agent without a measurement is refused with `ErrNoClockOffset`, because the run does not start on a guess.
+1. It reads the clock offset of every agent from a `ClockSource` and refuses with `ErrClockOffset` when the absolute offset of any agent is above the limit, which is the setting `max_clock_offset` (10 ms by default, `MaxClockOffset`). An offset equal to the limit passes. The error is a `*ClockError` that lists every offender with its offset, names the limit and the setting, and says to run NTP or chrony. An agent without a measurement is refused with `ErrNoClockOffset`, because the run does not start on a guess.
 2. It reads the capabilities of the agents and splits the test with the compiler. `Split` checks that every agent has exactly one plan, that no plan names a stranger, and that all plans share the run id and one nonzero seed, and fails with `ErrSplit` otherwise.
 3. It reserves the agents for the run id, prepares all of them in parallel, and sends every agent the same start instant, which is the controller time after the last prepare plus `StartLead` (two seconds by default). Each `StartCommand.start_at` is that instant plus the measured offset of the agent, so it names the same moment on the clock of each agent.
 
@@ -1339,7 +1373,7 @@ The `Collector` takes snapshots through `Run.Observe`, which the caller wires in
 
 CTL-51 added the production `ClockSource`. The agent manager records `Heartbeat.agent_time` minus the controller time at which the heartbeat arrived, per open session, and `Agent.ClockOffset` and `Agent.HasClockOffset` expose it. `multiagent.HeartbeatClocks{Agents: mgr}` adapts the manager to `ClockSource`, and it lives in `multiagent` because that package imports `agents`. An offline or unknown agent, and an agent that has sent no `agent_time` in its open session, have no measurement, so the run is refused with `ErrNoClockOffset`. The offset resets when a session opens, so a stale value never survives a reconnection.
 
-The estimate includes the one way delay of the heartbeat. It is the true offset minus that delay, so an agent with a true offset of zero reports about minus the delay. On a lab network the delay is far below the limit, and a caller that needs a tighter bound lowers `Config.MaxClockOffset`.
+The estimate includes the one way delay of the heartbeat. It is the true offset minus that delay, so an agent with a true offset of zero reports about minus the delay. On a lab network the delay is far below the limit, and an operator who needs a tighter or a wider bound sets `max_clock_offset`.
 
 `fakeagent.Options.ClockSkew` is added to every time that a fake agent reports, and `Options.Clock` replaces its wall clock. Both default to the old behavior (no skew, wall clock), which cli/e2e and the browser tests rely on. A test that gives the manager and the agent one fixed clock measures the skew exactly. CTL-52 wires `HeartbeatClocks` into the run orchestrator.
 
@@ -1347,7 +1381,7 @@ The limit applies to each agent against the controller. Two agents at +10 ms and
 
 ### Multi agent runs in the run orchestrator
 
-CTL-52 sends every run on two or more agents through `multiagent.Coordinator`. The controller wiring sets `runs.Config.Clocks` to `multiagent.HeartbeatClocks{Agents: mgr}`. A run on one agent stays on the old path, which prepares and starts the agent without a start instant and without a clock check, and so does an orchestrator whose `Config.Clocks` is nil. `Config.MaxClockOffset` and `Config.StartLead` pass to the coordinator, with its defaults of 10 ms and two seconds.
+CTL-52 sends every run on two or more agents through `multiagent.Coordinator`. The controller wiring sets `runs.Config.Clocks` to `multiagent.HeartbeatClocks{Agents: mgr}`. A run on one agent stays on the old path, which prepares and starts the agent without a start instant and without a clock check, and so does an orchestrator whose `Config.Clocks` is nil. `Config.MaxClockOffset` and `Config.StartLead` pass to the coordinator, with its defaults of 10 ms and two seconds. The binary sets the first from `max_clock_offset`.
 
 `POST /v1/runs` checks the clocks in `Create`, after it has reserved the agents and compiled the plans and before it creates the run. A refusal releases the reservations, restores the reservation of an operator, creates no run, and sends no command. The problem has status 409, the status that the same endpoint already gives for an agent that is offline, reserved, or busy: the clock of an agent is part of its state, and a request for an agent in the wrong state conflicts with it. Its detail names every offender with its offset, for example `agent-b 15ms`, and an agent without a measurement gives 409 as well. The contract needs no change, because `startRun` answers every problem through its `default` response.
 

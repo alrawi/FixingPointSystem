@@ -2,6 +2,8 @@
 
 package html
 
+import "github.com/alrawi/FixingPointSystem/controller/internal/report"
+
 // ContentType is the media type of the page.
 const ContentType = "text/html; charset=utf-8"
 
@@ -41,6 +43,14 @@ type Page struct {
 	// Backends names the backend that each agent ran, and is empty while no
 	// agent reported one.
 	Backends []Backend
+	// BackendNote says why an agent ran another backend than it selected, when
+	// that is planned, or is empty.
+	BackendNote string
+	// Roles holds the role of each agent, and Arrival the sessions that
+	// reached the servers. Both are empty unless clients and servers are on
+	// different agents.
+	Roles   []KV
+	Arrival *report.Arrival
 	// Verdict is VerdictPass, VerdictFail, or VerdictNotEvaluated.
 	Verdict string
 

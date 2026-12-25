@@ -59,13 +59,17 @@ type ClockError struct {
 	Offenders []Offset
 }
 
-// Error names every offender with its offset.
+// ClockSetting is the configuration key of the controller that sets the limit.
+const ClockSetting = "max_clock_offset"
+
+// Error names every offender with its offset, the limit, and what to do.
 func (e *ClockError) Error() string {
 	parts := make([]string, len(e.Offenders))
 	for i, o := range e.Offenders {
 		parts[i] = fmt.Sprintf("%s %s", o.AgentID, o.Offset)
 	}
-	return fmt.Sprintf("%s (limit %s): %s", ErrClockOffset, e.Limit, strings.Join(parts, ", "))
+	return fmt.Sprintf("%s (limit %s): %s; synchronize the clocks of the agent machines and of the controller with NTP or chrony, or raise the controller setting %s",
+		ErrClockOffset, e.Limit, strings.Join(parts, ", "), ClockSetting)
 }
 
 // Is makes errors.Is(err, ErrClockOffset) hold.

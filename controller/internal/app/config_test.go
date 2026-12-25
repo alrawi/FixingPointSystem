@@ -58,6 +58,8 @@ func TestParseConfigRejectsBadInput(t *testing.T) {
 		{"zero capture retention", "capture_retention: 0s\n", "capture_retention", true},
 		{"negative capture retention", "capture_retention: -1h\n", "capture_retention", true},
 		{"zero kept runs", "kept_runs: 0\n", "kept_runs", true},
+		{"zero clock offset", "max_clock_offset: 0s\n", "max_clock_offset", true},
+		{"negative clock offset", "max_clock_offset: -5ms\n", "max_clock_offset", true},
 		{"negative kept runs", "kept_runs: -1\n", "kept_runs", true},
 		{"capture retention in days", "capture_retention: 7d\n", "unknown unit", false},
 		{"list instead of mapping", "- a\n", "cannot unmarshal", false},
@@ -110,6 +112,7 @@ func TestLoadConfigFileReadsExample(t *testing.T) {
 		AgentAutoEnroll:   true,
 		CaptureRetention:  Duration(DefaultCaptureRetention),
 		KeptRuns:          7,
+		MaxClockOffset:    Duration(DefaultMaxClockOffset),
 		Tokens: []Token{
 			{Name: "ci", Scope: "run", Token: "example-run-token-0123456789"},
 			{Name: "ops", Scope: "admin", TokenFile: "/etc/fps/admin.token"}, //nolint:gosec // G101: a file path from testdata/controller.yaml, not a credential
