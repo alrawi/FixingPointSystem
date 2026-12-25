@@ -6,8 +6,8 @@ The new configuration page offers One machine or Two machines when two agents ca
 
 none
 
+The check of the controller names an agent that is too old since CTL-63, so the page judges no version. `fps-fakeagent` reports `engine_api` 0.2.9 and takes `-engine-api` for an older one. Agents that selected AF_XDP can take a side of a test on two machines.
+
 ## Findings for the coordinator
 
-- The `Agent` of the REST API has no `engine_api`, so the UI cannot learn that an agent is too old. An additive contract change (`Agent.engine_api`) and one line in `controller/internal/agents/rest.go` would switch the message of the page on.
-- The dry run of `validateConfig` builds its inventory without `engine_api` (`controller/internal/wiring/adapters.go`), so validation accepts a split test that `startRun` refuses for an old agent.
-- `fps-fakeagent` reports `engine_api` 0.2.0 (`api.EngineAPIVersion`), so a run of a split test on two fake agents is refused.
+- The line about arrived sessions shows when one agent of a run has the role `clients` and another `servers`. A run in which every agent is `both` through opposite entries shows none.
