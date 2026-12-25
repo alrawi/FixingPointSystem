@@ -53,6 +53,9 @@ jobs:
       - name: Two agents in the namespace harness as root
         timeout-minutes: 8
         run: sudo engine/fps-agent/tests/netns_split.sh "$PWD/target/debug/fps-agent"
+      - name: The check of the host in the namespace harness as root
+        timeout-minutes: 5
+        run: sudo engine/fps-agent/tests/netns_check.sh "$PWD/target/debug/fps-agent"
       - name: Return the build directory to the runner user for the cache
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" target

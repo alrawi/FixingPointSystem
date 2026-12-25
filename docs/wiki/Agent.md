@@ -143,6 +143,32 @@ A test with the clients on one machine and the servers on another gives each age
 
 **What the hosts need.** Each agent binds the addresses of its own pool, and the path between them routes each pool to its machine. `tests/netns_split.sh` shows the commands (`ip route add local <pool> dev lo`).
 
+### The check of the host
+
+The kernel backend uses the addresses and routes of the host, and the agent changes neither. Before a run starts, at `prepare` and in `fps-agent run`, it looks at what the plan needs (`fps_agent::hostcheck`, AGT-40). A fault fails `prepare` with `FAILED_PRECONDITION` and ends `fps-agent run` with exit code 2. The AF_XDP backend has addresses of its own and is not checked. An agent that falls back to the kernel backend is.
+
+| What is looked at | Fault | Command in the message |
+|---|---|---|
+| The first and last address of each pool that this process serves or dials from | Not local | `sudo ip route add local <prefix> dev lo` |
+| The same, for an IPv6 pool | A socket cannot bind it | also `sudo sysctl -w net.ipv6.ip_nonlocal_bind=1` |
+| The route to the first and last address of a pool on another agent, from an address of the own pool | No route | `sudo ip route add <prefix> via <address of the device under test> dev <interface>` |
+| | The route leaves through another interface than the one of the plan port. The traffic would pass by the device under test, and nearly every computer has a default route that leads there | the same with `replace` |
+| | The addresses are local here, so the test would not leave the machine | `sudo ip route del local <prefix> dev lo` |
+| The interface of the plan port, for a pool on another agent | The host has no interface of that name | none |
+
+The answer has two lines, however many faults there are: the causes, and `run:` with the commands joined by `&&`.
+
+```
+host pool clients (198.18.1.0/24) of port client0 on veth-c0 is not on this host; no route to host pool servers (198.19.1.0/24) on another agent, which port client0 on veth-c0 has to reach
+run: sudo ip route add local 198.18.1.0/24 dev lo && sudo ip route add 198.19.1.0/24 via <address of the device under test> dev veth-c0
+```
+
+- **Local means local in the routing table.** A bind alone is not enough, because `net.ipv4.ip_nonlocal_bind=1` lets it pass for an address that nothing answers. The table is asked over rtnetlink, which costs as much as a bind. A transparent proxy setup that makes addresses local only for marked packets is reported as not local.
+- **Stacked interfaces.** A route through a VLAN, macvlan, or ipvlan interface on the port, or through a bond or bridge that holds it, counts as the port. A route through the untagged interface does not count when the plan port is the VLAN.
+- **Loopback.** 127.0.0.0/8 and ::1 are local anyway. A pool on another agent in that range is not looked up, so agents that share one host still run.
+- **The answers of a server only agent.** Its route to the clients is checked only when its plan holds the client pool. The plans of the compiler do not, so a missing way back shows in the run and not at `prepare`.
+- The work does not grow with the number of hosts. A look up that the host does not answer is not a fault. External servers of a client simulation are not looked up.
+
 ### Criteria
 
 A criterion has a metric, an operator, a threshold, and since AGT-14 `labels`, which select the series that it counts, as the `where` field of a test criterion does (CON-15 added the field to the wire criterion, and the controller copies `where` into it). A series counts when it carries every label of the filter with that value. Each key must be a label that the metric catalog lists for the metric, so a filter on `port` for `sessions.succeeded`, or a `side` that is neither `client` nor `server`, ends the run with a rule error that names the criterion. A histogram statistic such as `sessions.duration.p99` takes the labels of its histogram, and a derived ratio applies the filter to both of its counters.
@@ -285,6 +311,7 @@ Bug 754: at overload the agent grew until the kernel's OOM killer ended it, with
 | End to end | `tests/netns_smoke.sh`, `make e2e-agt` | The example plan, unchanged, runs in the QA-01 harness with the server side in the server namespace and the client side in the client namespace |
 | Component | `tests/split.rs` (AGT-39) | The split examples of CON-41: the destinations of the whole pool, the refusals of `--side` and of AF_XDP, the fallback, a client run and a server run over loopback with as many sessions on both sides, and the criteria of the servers. `tests/run_control.rs` holds the lifetime of a server agent under a controller. No root |
 | End to end | `tests/netns_split.sh` | `split_client.json` and `split_server.json`, unchanged and without `--side`, on two machines of the harness with a router between them, and a second run whose sessions are all open 10 seconds after the load and succeed, and a third run in both directions in which each agent serves the other. Root, about 2 minutes. CI job `standalone-netns` |
+| End to end | `tests/netns_check.sh` | Each message of the check of the host against its expected text, and the commands of each message run as printed, after which the fault is gone. Root, about 30 seconds. CI job `standalone-netns` |
 
 The end to end test routes the plan pools `16.0.0.0/24` and `48.0.0.0/24` through the routing namespace and adds a local route for each pool in its namespace. A local run with a debug build completed 38,107 sessions, 34,299 of `http1` and 3,808 of `dns`, on both sides without a failure, which matches the planned load. The workflow [`agt.yml`](https://github.com/alrawi/FixingPointSystem/blob/main/.github/workflows/agt.yml) runs it as root on `ubuntu-24.04`.
 

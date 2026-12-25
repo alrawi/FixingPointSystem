@@ -6,7 +6,7 @@
 | Branch | `wp/AGT-40` |
 | Pull request | none yet |
 | Status | in progress |
-| Progress | 0% (0 of 4 plan steps) |
+| Progress | 75% (3 of 4 plan steps) |
 | Current holder | see the lease on the card |
 | Last verified commit | 7f85c574 |
 
@@ -16,22 +16,24 @@ On the kernel backend, prepare (and `fps-agent run`) says which local address or
 
 ## Plan
 
-- [ ] 1. `src/hostcheck.rs` with unit tests, seen to fail first
-- [ ] 2. Netlink lookups, wired into the session and the standalone run
-- [ ] 3. `tests/netns_check.sh` as root, CI step, Agent page, log entry
+- [x] 1. `src/hostcheck.rs` with unit tests, seen to fail first
+- [x] 2. Netlink lookups, wired into the session and the standalone run
+- [x] 3. `tests/netns_check.sh` as root, CI step, Agent page, log entry
 - [ ] 4. Pull request, CI, review
 
 ## Done and verified
 
-Nothing yet.
+- `cargo test -p fps-agent --lib hostcheck` 14 passed, 10 of them seen to fail against a stub.
+- `tests/netns_check.sh`, `netns_split.sh`, and `netns_smoke.sh` passed as root. The sandbox skips the VLAN and IPv6 cases.
+- The test targets exit_codes, run_control, session, split, standalone, redial, tls, mtls, first_party, contract, select, extensions passed.
 
 ## Remaining
 
-All steps.
+Pull request, CI (it shows the VLAN and IPv6 cases), review.
 
 ## Next action
 
-Write the unit tests of `hostcheck`.
+Open the pull request and wait for CI.
 
 ## Blockers and open questions
 
@@ -39,7 +41,10 @@ none
 
 ## Decisions taken in this package
 
-none yet
+- Local is what the routing table says, and a bind is tried as well.
+- The check is called by the session and by `run`, not inside `prepare`, so that tests which only prepare a plan do not depend on the host.
+- A pool on another agent in the loopback range is not looked up.
+- A wrong interface gives `ip route replace`, because `add` fails when a route exists.
 
 ## Pitfalls
 
