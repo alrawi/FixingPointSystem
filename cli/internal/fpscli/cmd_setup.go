@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -407,6 +408,7 @@ func (a *app) readAccounts() (*accounts, error) {
 // preflight refuses, before the first change, what setup cannot do safely.
 func (s *installer) preflight(ctx context.Context) error {
 	a := s.a
+	asked := s.port
 	switch old := s.old; {
 	case old == nil:
 		if s.port == 0 {
@@ -421,6 +423,15 @@ func (s *installer) preflight(ctx context.Context) error {
 			return fmt.Errorf("the install uses port %d, and an upgrade keeps it", old.Port)
 		}
 		s.port = old.Port
+	}
+	// After the version checks, and with the port as the user gave it.
+	chosen := s.port
+	s.port = asked
+	if err := s.checkKeptConfig(); err != nil {
+		return err
+	}
+	if s.port == asked {
+		s.port = chosen
 	}
 	// The directories that others could use to swap files under root.
 	uids := []int{0}
@@ -509,6 +520,11 @@ func (s *installer) checkAccount(ctx context.Context, name string, acc *accounts
 	case err != nil:
 		return err
 	default:
+		if _, err := s.h.run(ctx, "getent", "group", name); errors.Is(err, errNoEntry) {
+			return fmt.Errorf("a user %q exists but no group of that name, which the service and the token need; create it with: sudo groupadd --system %s", name, name)
+		} else if err != nil {
+			return err
+		}
 		if acc != nil && slices.Contains(acc.Users, name) {
 			return nil
 		}
@@ -543,8 +559,18 @@ func (s *installer) ids(ctx context.Context, name string) (uid, gid int, err err
 	if len(f) < 4 {
 		return 0, 0, fmt.Errorf("unexpected answer of getent for the user %s", name)
 	}
+	// The group of the name, which the units and the token use; it need not be
+	// the first group of the user.
+	group, err := s.h.run(ctx, "getent", "group", name)
+	if err != nil {
+		return 0, 0, fmt.Errorf("the group %s: %w", name, err)
+	}
+	g := strings.Split(strings.TrimSpace(string(group)), ":")
+	if len(g) < 3 {
+		return 0, 0, fmt.Errorf("unexpected answer of getent for the group %s", name)
+	}
 	uid, err1 := strconv.Atoi(f[2])
-	gid, err2 := strconv.Atoi(f[3])
+	gid, err2 := strconv.Atoi(g[2])
 	if err := errors.Join(err1, err2); err != nil || uid <= 0 {
 		return 0, 0, fmt.Errorf("unexpected ids of the user %s", name)
 	}
@@ -563,6 +589,15 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 		}
 	}
 	s.rec.Schema, s.rec.Port, s.rec.Complete = 1, s.port, false
+
+	if !s.dry {
+		for _, p := range a.leftovers() {
+			a.printf("  remove %s, which an unfinished setup left\n", p)
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+	}
 
 	// The record comes first, and goes last on the way back.
 	if upgrade && !s.dry && !exists(a.at(setupData)) {
@@ -904,14 +939,65 @@ func (s *installer) writeSettings(ctx context.Context, ctlGID int) error {
 		}
 	}
 	cfg := []byte(controllerConfig(s.port))
-	if now, err := readSmall(a.at(configPath)); err == nil && (s.old == nil || sumOf(now) != s.old.ConfigSum) {
+	if now, err := readSmall(a.at(configPath)); err == nil && s.keeps(now) && sumOf(now) != sumOf(cfg) {
 		a.printf("  keep %s, which was changed by hand\n", configPath)
-		return nil
+		if s.dry {
+			return nil
+		}
+		// So that uninstall knows the file.
+		s.rec.addFile(configPath)
+		return s.saveRecord()
 	}
 	return s.do(ctx, "write "+configPath, func() error {
 		s.rec.ConfigSum = sumOf(cfg)
 		return s.put(configPath, cfg, 0o644, 0)
 	})
+}
+
+// keeps reports whether a configuration with this content stays as it is.
+func (s *installer) keeps(cfg []byte) bool {
+	return s.old == nil || sumOf(cfg) != s.old.ConfigSum
+}
+
+var listenLine = regexp.MustCompile(`(?m)^(listen|grpc_listen|enroll_listen):[ \t]*["']?([^"'\s#]*)`)
+
+// checkKeptConfig reads the ports of a configuration that stays, because the
+// units and the fps commands must use the same ones. A first setup takes its
+// port from it.
+func (s *installer) checkKeptConfig() error {
+	path := s.a.at(configPath)
+	cfg, err := readSmall(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !s.keeps(cfg) {
+		return nil
+	}
+	ports := map[string]int{}
+	for _, m := range listenLine.FindAllStringSubmatch(string(cfg), -1) {
+		host, port, err := net.SplitHostPort(m[2])
+		n, errPort := strconv.Atoi(port)
+		if err != nil || errPort != nil || !slices.Contains([]string{"127.0.0.1", "localhost", "0.0.0.0", "::", ""}, host) {
+			return fmt.Errorf("the kept %s has %s: %q, which the agent and the fps commands cannot reach on 127.0.0.1; correct it or move the file away", path, m[1], m[2])
+		}
+		ports[m[1]] = n
+	}
+	first := ports["listen"]
+	if first < 1024 || first > 65533 || ports["grpc_listen"] != first+1 || ports["enroll_listen"] != first+2 {
+		return fmt.Errorf("the kept %s must have listen, grpc_listen, and enroll_listen on three ports in a row, from 1024 up; correct it or move the file away", path)
+	}
+	want := s.port
+	if s.old != nil {
+		want = s.old.Port
+	}
+	if want != 0 && want != first {
+		return fmt.Errorf("the kept %s listens on port %d, and this setup uses port %d; correct the file or move it away, or leave out --port", path, first, want)
+	}
+	s.port = first
+	return nil
 }
 
 func (s *installer) writeLinksAndUnits(ctx context.Context) error {
@@ -1055,7 +1141,11 @@ func (s *installer) installModule(ctx context.Context, versionDir, name string) 
 	tree := modulesDir + "/" + name
 	dst := a.at(tree)
 	if !added && exists(dst) {
-		return nil
+		same, err := sameModule(src, dst)
+		if err == nil && !same {
+			a.printf("  keep the module %s as it is: the download has other files under the same version, and they are not installed\n", name)
+		}
+		return err
 	}
 	tmp, old := a.at(modulesDir+"/.new-"+name), a.at(modulesDir+"/.old-"+name)
 	if err := errors.Join(os.RemoveAll(tmp), os.RemoveAll(old), os.Mkdir(tmp, 0o755), os.Chmod(tmp, 0o755)); err != nil {

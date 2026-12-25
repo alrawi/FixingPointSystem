@@ -352,12 +352,8 @@ func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool
 
 // leftovers removes the temporary names that a setup that was killed leaves.
 func (u *uninstaller) leftovers() {
-	a := u.a
-	for _, pattern := range []string{optDir + "/*.new", modulesDir + "/.new-*", modulesDir + "/.old-*"} {
-		found, _ := filepath.Glob(a.at(pattern))
-		for _, p := range found {
-			u.do("remove "+p+", which an unfinished setup left", func() error { return os.RemoveAll(p) })
-		}
+	for _, p := range u.a.leftovers() {
+		u.do("remove "+p+", which an unfinished setup left", func() error { return os.RemoveAll(p) })
 	}
 }
 

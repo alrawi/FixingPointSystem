@@ -280,6 +280,33 @@ func (a *app) removeIfThere(p string) error {
 	return nil
 }
 
+// leftovers are the temporary names that a setup that was killed leaves. A
+// name in a directory that others use counts only when setup wrote it.
+func (a *app) leftovers() []string {
+	var out []string
+	for _, pattern := range []string{
+		optDir + "/*.new", modulesDir + "/.new-*", modulesDir + "/.old-*",
+		etcDir + "/.new-[0-9]*", setupData + "/.new-[0-9]*", unitDir + "/.new-[0-9]*", linkPath + ".new",
+	} {
+		found, _ := filepath.Glob(a.at(pattern))
+		for _, p := range found {
+			switch {
+			case strings.HasPrefix(pattern, unitDir):
+				data, err := readSmall(p)
+				if err != nil || !strings.HasPrefix(string(data), unitMark) && !strings.HasPrefix(unitMark, string(data)) {
+					continue
+				}
+			case strings.HasPrefix(pattern, linkPath):
+				if target, err := os.Readlink(p); err != nil || !strings.HasPrefix(target, optDir+"/") {
+					continue
+				}
+			}
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // replaceLink points the link at target in one step.
 func replaceLink(target, link string) error {
 	tmp := link + ".new"

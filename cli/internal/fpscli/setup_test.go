@@ -43,6 +43,7 @@ type fakeHost struct {
 	failAgent, failController string
 	busyPort                  int
 	enabled, active           map[string]bool
+	conflict                  bool // the controller has the module version already
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -204,7 +205,7 @@ func (f *fakeHost) ops() *hostOps {
 		},
 		upload: func(_ context.Context, _ *record, archive []byte) (bool, error) {
 			key := fmt.Sprintf("%x", sha256.Sum256(archive))
-			added := !f.modules[key]
+			added := !f.modules[key] && !f.conflict
 			f.modules[key] = true
 			return added, nil
 		},
@@ -1153,4 +1154,113 @@ func TestMessagesNameTheFullPathAfterSudo(t *testing.T) {
 	f := newFakeHost(t)
 	out := f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
 	wantAll(t, out, "sudo /usr/local/bin/fps token", "sudo /usr/local/bin/fps demo", "sudo /usr/local/bin/fps uninstall")
+}
+
+// A uninstall stops a service by its name also when its unit file is gone.
+func TestUninstallWithoutAUnitFile(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	if err := os.Remove(filepath.Join(f.root, unitDir, agentUnit)); err != nil {
+		t.Fatal(err)
+	}
+	f.must(b, "1.1.0", "uninstall")
+	if len(f.enabled)+len(f.active) != 0 {
+		t.Errorf("enabled %v, running %v", f.enabled, f.active)
+	}
+}
+
+// A kept controller.yaml decides the port, is in the record, and is refused
+// when it cannot work.
+func TestSetupReadsAKeptConfig(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup", "--port", "9100")
+	cfg := filepath.Join(f.root, configPath)
+	changed := f.read(configPath) + "# mine\n"
+	if err := os.WriteFile(cfg, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.must(b, "1.1.0", "uninstall")
+
+	code, out := f.exec(b, "1.1.0", "setup", "--port", "9200")
+	if code == ExitOK {
+		t.Fatalf("another port:\n%s", out)
+	}
+	wantAll(t, out, "listens on port 9100")
+	if err := os.WriteFile(cfg, []byte(strings.Replace(changed, "127.0.0.1:9101", "127.0.0.1:7000", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out = f.exec(b, "1.1.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("ports that do not fit:\n%s", out)
+	}
+	wantAll(t, out, "three ports in a row")
+	if err := os.WriteFile(cfg, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.must(b, "1.1.0", "setup")
+	rec, err := (&app{env: Env{root: f.root}}).readRecord()
+	if err != nil || rec.Port != 9100 || !slices.Contains(rec.Files, configPath) {
+		t.Fatalf("record %+v, %v", rec, err)
+	}
+	if f.read(configPath) != changed {
+		t.Error("the configuration changed")
+	}
+}
+
+// What a killed write leaves goes away; files of others stay.
+func TestSetupRemovesLeftovers(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	write := func(p, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(f.root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.root, p), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.must(b, "1.1.0", "setup")
+	ours := []string{etcDir + "/.new-123", unitDir + "/.new-456", linkPath + ".new"}
+	write(ours[0], "x")
+	write(ours[1], unitMark+" half")
+	if err := os.Symlink(currentDir+"/fps", filepath.Join(f.root, ours[2])); err != nil {
+		t.Fatal(err)
+	}
+	other := unitDir + "/.new-789"
+	write(other, "[Unit]\n")
+	out := f.must(b, "1.1.0", "uninstall")
+	wantAll(t, out, "which an unfinished setup left")
+	for _, p := range ours {
+		if _, err := os.Lstat(filepath.Join(f.root, p)); err == nil {
+			t.Errorf("%s is left", p)
+		}
+	}
+	if !exists(filepath.Join(f.root, other)) {
+		t.Error("a file of others is gone")
+	}
+}
+
+func TestSetupNamesAModuleThatItDoesNotReplace(t *testing.T) {
+	f := newFakeHost(t)
+	f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+	f.conflict = true
+	out := f.must(fakeBundle(t, "1.2.0"), "1.2.0", "setup")
+	wantAll(t, out, "keep the module http1 as it is")
+}
+
+// A user fps without a group fps gets a sentence, and the token the group of
+// that name.
+func TestSetupUserWithoutItsGroup(t *testing.T) {
+	f := newFakeHost(t)
+	f.users[ctlUser] = fakeUser{uid: 900, gid: 100, home: "/nonexistent", shell: "/usr/sbin/nologin"}
+	code, out := f.exec(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("exit 0:\n%s", out)
+	}
+	wantAll(t, out, "sudo groupadd --system fps")
+}
+
+func TestAgentUnitReadsItsBackend(t *testing.T) {
+	wantAll(t, agentUnitText(defaultPort), "Environment=FPS_AGENT_BACKEND=kernel\n",
+		"EnvironmentFile=-/etc/fps/agent.env\n", "--backend ${FPS_AGENT_BACKEND} ")
 }

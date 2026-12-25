@@ -72,7 +72,7 @@ func agentUnitText(port int) string {
 		"--enroll-address", loopback(port + 2),
 		"--agent-id", localAgentID,
 		"--modules", modulesDir,
-		"--backend", "kernel",
+		"--backend", "${FPS_AGENT_BACKEND}",
 		"--cert-dir", agentData + "/pki",
 		"--tls-ca", caPath,
 		"--enroll-token-file", enrollTokenPath,
@@ -85,6 +85,10 @@ Wants=network-online.target ` + controllerUnit + `
 Type=simple
 User=fps-agent
 Group=fps-agent
+# AF_XDP: set FPS_AGENT_BACKEND in ` + agentEnvPath + `, which needs
+# more capabilities too, see the wiki page CLI.
+Environment=FPS_AGENT_BACKEND=kernel
+EnvironmentFile=-` + agentEnvPath + `
 ExecStart=` + strings.Join(args, " ") + `
 StateDirectory=fps-agent
 StateDirectoryMode=0700

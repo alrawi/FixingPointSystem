@@ -28,17 +28,18 @@ import (
 // The paths of the permanent install. They are fixed, and uninstall removes
 // nothing outside them.
 const (
-	optDir     = "/opt/fixingpoint"
-	currentDir = optDir + "/current"
-	modulesDir = optDir + "/modules"
-	linkPath   = "/usr/local/bin/fps"
-	etcDir     = "/etc/fps"
-	recordPath = etcDir + "/install.json"
-	configPath = etcDir + "/controller.yaml"
-	tokenPath  = etcDir + "/admin.token"
-	caPath     = etcDir + "/ca.crt"
-	ctlData    = "/var/lib/fps"
-	agentData  = "/var/lib/fps-agent"
+	optDir       = "/opt/fixingpoint"
+	currentDir   = optDir + "/current"
+	modulesDir   = optDir + "/modules"
+	linkPath     = "/usr/local/bin/fps"
+	etcDir       = "/etc/fps"
+	recordPath   = etcDir + "/install.json"
+	configPath   = etcDir + "/controller.yaml"
+	agentEnvPath = etcDir + "/agent.env" // an administrator may write it
+	tokenPath    = etcDir + "/admin.token"
+	caPath       = etcDir + "/ca.crt"
+	ctlData      = "/var/lib/fps"
+	agentData    = "/var/lib/fps-agent"
 	// setupData belongs to root. It says that the data was made by setup, and
 	// holds the copy of the data during an upgrade.
 	setupData       = "/var/lib/fps-setup"
