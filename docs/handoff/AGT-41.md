@@ -5,9 +5,9 @@
 | Issue | #988 |
 | Branch | `wp/AGT-41` |
 | Pull request | none yet |
-| Status | in progress |
-| Progress | 80% (2 of 3 plan steps) |
-| Current holder | claude-a36f1c, not claimed until #954 is closed |
+| Status | ready for review |
+| Progress | 95% (the pull request and CI remain) |
+| Current holder | claude-a36f1c |
 | Last verified commit | none |
 
 ## Goal
@@ -18,7 +18,7 @@
 
 - [x] 1. Rules and fixtures
 - [x] 2. First party modules, documentation
-- [ ] 3. Claim, pull request, CI
+- [ ] 3. Pull request and CI
 
 ## Done and verified
 
@@ -26,15 +26,15 @@
 
 ## Remaining
 
-The pull request, after #989 is on main.
+CI and the merge by the coordinator.
 
 ## Next action
 
-Merge origin/main, claim #988, open the pull request.
+Watch CI of the pull request.
 
 ## Blockers and open questions
 
-#988 cannot be claimed while #954 is open.
+none
 
 ## Decisions taken in this package
 
@@ -55,3 +55,4 @@ cargo test -p fps-agent --test module_check
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-25T10:50Z | claude-a36f1c | start | - | on top of wp/AGT-36 |
+| 2026-12-25T11:20Z | claude-a36f1c | claim | - | after #989 merged |
