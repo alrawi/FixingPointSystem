@@ -339,7 +339,7 @@ pub fn load_with(
                 source,
             })?;
         warnings.extend(verdict);
-        if load_extension(m, &manifest, extension_bytes, &mut extensions)? {
+        if load_extension(&m.name, &manifest, extension_bytes, &mut extensions)? {
             extended.push(m.name.clone());
         }
         set.insert(manifest);
@@ -372,11 +372,11 @@ pub fn load_with(
     })
 }
 
-/// Compiles `bytes`, the `extension.wasm` that the digest of module `m`
+/// Compiles `bytes`, the `extension.wasm` that the digest of `module`
 /// covered, into `set` and creates the set at the first extension. Returns
 /// whether the module has an extension, that is, whether `bytes` is `Some`.
-fn load_extension(
-    m: &ModuleRef,
+pub(crate) fn load_extension(
+    module: &str,
     manifest: &Manifest,
     bytes: Option<Vec<u8>>,
     set: &mut Option<ExtensionSet>,
@@ -386,7 +386,7 @@ fn load_extension(
         return Ok(false);
     };
     let fail = |source| ModuleError::Extension {
-        module: m.name.clone(),
+        module: module.to_owned(),
         source,
     };
     if set.is_none() {
@@ -406,24 +406,57 @@ fn no_native_functions(name: &str) -> String {
     format!("module {name} has no native functions in this agent, so its template calls fail")
 }
 
-/// Reads the module tree of `m` once, parses the manifest from the bytes that
-/// the pass digested, checks its name and version against the plan and the
-/// digest against the plan, and returns the manifest with the bytes of the
-/// `extension.wasm` of the same pass, if the module has one.
+/// One module tree as the loader reads it, before anything of a plan is
+/// checked against it.
+pub(crate) struct ModuleSource {
+    /// The manifest, parsed from `manifest_text`.
+    pub manifest: Manifest,
+    /// The text of `manifest.yaml` that the digest covers.
+    pub manifest_text: String,
+    /// The top level `version` of the manifest, empty when it has none.
+    pub version: String,
+    /// The tree digest.
+    pub digest: String,
+    /// The `extension.wasm` of the same pass, if the module has one.
+    pub extension: Option<Vec<u8>>,
+}
+
+/// Reads the module tree `root` once and parses the manifest from the bytes
+/// that the pass digested. `label` names the module in errors.
+pub(crate) fn read_module(label: &str, root: &Path) -> Result<ModuleSource, ModuleError> {
+    let Tree { digest, kept } = read_tree(label, root, true)?;
+    let (manifest, version, manifest_text) =
+        parse_manifest(&root.join(MANIFEST_FILE), kept.manifest).map_err(|source| {
+            ModuleError::Manifest {
+                module: label.to_owned(),
+                source,
+            }
+        })?;
+    Ok(ModuleSource {
+        manifest,
+        manifest_text,
+        version,
+        digest,
+        extension: kept.extension,
+    })
+}
+
+/// Reads the module tree of `m`, checks the name and version of its manifest
+/// against the plan and its digest against the plan, and returns the manifest
+/// with the bytes of the `extension.wasm` of the same pass, if it has one.
 ///
 /// The manifest is part of the tree, so the digest covers it. Parsing the
 /// digested bytes means that a manifest swapped after the digest pass is never
 /// parsed, and that the catalog the agent compiles scenarios against is the
 /// one that the plan digest, and the signature over it, name.
 fn load_module(m: &ModuleRef, dir: &Path) -> Result<(Manifest, Option<Vec<u8>>), ModuleError> {
-    let root = dir.join(&m.name);
-    let Tree { digest, kept } = read_tree(&m.name, &root, true)?;
-    let path = root.join(MANIFEST_FILE);
-    let (manifest, version) =
-        parse_manifest(&path, kept.manifest).map_err(|source| ModuleError::Manifest {
-            module: m.name.clone(),
-            source,
-        })?;
+    let ModuleSource {
+        manifest,
+        version,
+        digest,
+        extension,
+        ..
+    } = read_module(&m.name, &dir.join(&m.name))?;
     if manifest.name != m.name {
         return Err(ModuleError::Mismatch {
             module: m.name.clone(),
@@ -447,17 +480,18 @@ fn load_module(m: &ModuleRef, dir: &Path) -> Result<(Manifest, Option<Vec<u8>>),
             want: m.digest.clone(),
         });
     }
-    Ok((manifest, kept.extension))
+    Ok((manifest, extension))
 }
 
 /// Parses the manifest from `bytes`, the content of the file `path` as the
-/// digest pass read it, and returns it with its top level `version`. A tree
+/// digest pass read it, and returns it with its top level `version` and the
+/// text. A tree
 /// without the file gives the error of a failed read, as `Manifest::load`
 /// does.
 fn parse_manifest(
     path: &Path,
     bytes: Option<Vec<u8>>,
-) -> Result<(Manifest, String), fps_flow::ManifestError> {
+) -> Result<(Manifest, String, String), fps_flow::ManifestError> {
     use fps_flow::ManifestError;
     let read = |source| ManifestError::Read {
         path: path.to_path_buf(),
@@ -477,7 +511,8 @@ fn parse_manifest(
         },
         other => other,
     })?;
-    Ok((manifest, version_of(&text).unwrap_or_default()))
+    let version = version_of(&text).unwrap_or_default();
+    Ok((manifest, version, text))
 }
 
 /// Lists the modules installed under `dir`, one per subdirectory that holds a
@@ -499,7 +534,7 @@ pub fn installed(dir: &Path) -> Vec<ModuleRef> {
         let Ok(Tree { digest, kept }) = read_tree(&label, &root, true) else {
             continue;
         };
-        let Ok((manifest, version)) = parse_manifest(&root.join(MANIFEST_FILE), kept.manifest)
+        let Ok((manifest, version, _)) = parse_manifest(&root.join(MANIFEST_FILE), kept.manifest)
         else {
             continue;
         };
@@ -516,12 +551,17 @@ pub fn installed(dir: &Path) -> Vec<ModuleRef> {
 }
 
 /// Returns the top level `version` of manifest text, which the `fps-flow`
-/// manifest reader leaves out.
+/// manifest reader leaves out, or `None` when the manifest has none.
+///
+/// The text is YAML, so a comment or quotes are no part of the version. A
+/// version that YAML would type as a number, such as `1.10`, keeps the text
+/// of the file, because the field is read as a string.
 fn version_of(text: &str) -> Option<String> {
-    text.lines().find_map(|l| {
-        let v = l.strip_prefix("version:")?.trim();
-        Some(v.trim_matches(|c| c == '"' || c == '\'').to_owned())
-    })
+    #[derive(serde::Deserialize)]
+    struct Head {
+        version: Option<String>,
+    }
+    serde_norway::from_str::<Head>(text).ok()?.version
 }
 
 fn compile(s: &ScenarioSource, set: &ModuleSet) -> Result<Scenario, ModuleError> {
@@ -533,19 +573,29 @@ fn compile(s: &ScenarioSource, set: &ModuleSet) -> Result<Scenario, ModuleError>
             want: s.digest.clone(),
         });
     }
-    let ctx = set.context(&s.module);
+    compile_source(&s.r#ref, &s.module, &s.source, set)
+}
+
+/// Compiles the scenario `source` that `reference` names, in the call scope of
+/// `module`, as a run does after the digest of the source matched.
+pub(crate) fn compile_source(
+    reference: &str,
+    module: &str,
+    source: &str,
+    set: &ModuleSet,
+) -> Result<Scenario, ModuleError> {
+    let ctx = set.context(module);
     // A scenario instance runner accepts the spawned flows and the `spawn`
     // action that the single flow loader refuses.
-    let scenario = Scenario::parse_instance(&s.source, ctx.as_ref()).map_err(|source| {
-        ModuleError::Scenario {
-            scenario: s.r#ref.clone(),
+    let scenario =
+        Scenario::parse_instance(source, ctx.as_ref()).map_err(|source| ModuleError::Scenario {
+            scenario: reference.to_owned(),
             source,
-        }
-    })?;
-    let want = s.r#ref.split_once('/').map_or("", |(_, n)| n);
+        })?;
+    let want = reference.split_once('/').map_or("", |(_, n)| n);
     if scenario.name != want {
         return Err(ModuleError::ScenarioName {
-            scenario: s.r#ref.clone(),
+            scenario: reference.to_owned(),
             name: scenario.name,
         });
     }

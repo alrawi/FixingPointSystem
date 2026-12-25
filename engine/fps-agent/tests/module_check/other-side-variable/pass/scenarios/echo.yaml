@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+scenario: echo
+vars:
+  port: 9000
+  size: 4
+  key_id: 0
+flows:
+  - id: exchange
+    module: m
+    client:
+      - connect: { port: "{{ vars.port }}" }
+      - set: { key_id: "{{ rand_int(1, 9) }}" }
+      - send: "{{ vars.key_id }}\r\n"
+      - expect: { pattern: "\r\n" }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.port }}" }
+      - expect: { pattern: "\r\n" }
+      - set: { key_id: "{{ last }}" }
+      - send: "seen={{ vars.key_id }}{{ vars.size }}\r\n"
+      - close: fin

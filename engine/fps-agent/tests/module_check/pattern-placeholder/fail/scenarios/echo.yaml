@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+scenario: echo
+vars:
+  port: 9000
+  size: 4
+flows:
+  - id: exchange
+    module: m
+    client:
+      - connect: { port: "{{ vars.port }}" }
+      - send: "{{ fill(vars.size) }}\r\n"
+      - loop:
+          count: 1
+          do:
+            - expect: { pattern: "${{ vars.size }}\r\n" }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.port }}" }
+      - expect: { pattern: "\r\n" }
+      - send: "ok\r\n"
+      - close: fin
