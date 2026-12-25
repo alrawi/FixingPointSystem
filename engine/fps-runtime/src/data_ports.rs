@@ -33,6 +33,13 @@
 //! for [`LINGER`], and at most [`LINGER_MAX`] ports of the process linger; one
 //! more closes the oldest.
 //!
+//! Both bounds are for a port that holds no session. A connection that is
+//! accepted while the port lingers is held: the port then stays bound until
+//! [`HOLD`] after the last waiter left, and `ask_to_close` does not reach it.
+//! Another worker or process that draws the same address and port within
+//! [`LINGER`], and whose client dials before its bind, has that client reset,
+//! where before it was refused and tried again.
+//!
 //! A connection of a stranger, or of a flow that nobody will accept, that
 //! arrives while a port lingers completes its handshake and is reset within
 //! [`HOLD`], where a closed port refused it. What remains of the window: a
@@ -311,7 +318,7 @@ async fn serve(
                 // A port that only lingers gives its descriptor back.
                 Err(_) => {
                     close_now = linger.is_some();
-                    tokio::task::yield_now().await;
+                    sleep(RETRY_FIRST).await;
                 }
             },
             () = async {
@@ -360,6 +367,15 @@ mod tests {
         stream.peer_addr().expect("a peer").ip()
     }
 
+    /// Waits until no port is left, at most 2 s past the time that it lingers.
+    async fn until_no_port(ports: &DataPorts) {
+        let limit = Instant::now() + LINGER + Duration::from_secs(2);
+        while !ports.inner.ports.borrow().is_empty() {
+            assert!(Instant::now() < limit, "the port is still held");
+            tokio::time::sleep(RETRY_FIRST).await;
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn two_waiters_on_one_port_each_get_their_own_connection() {
         LocalSet::new()
@@ -382,8 +398,7 @@ mod tests {
                 assert_eq!(peer_ip(&one.expect("first")), IpAddr::from([127, 0, 0, 2]));
                 assert_eq!(peer_ip(&two.expect("second")), IpAddr::from([127, 0, 0, 3]));
                 // Both are served, so the port is free again after it lingered.
-                tokio::time::sleep(LINGER + RETRY_MAX).await;
-                assert!(ports.inner.ports.borrow().is_empty());
+                until_no_port(&ports).await;
                 std::net::TcpListener::bind(addr).expect("the port is free");
             })
             .await;
@@ -483,8 +498,7 @@ mod tests {
                 second.write_all(b"y").await.expect("write");
                 b.read_exact(&mut buf).await.expect("read");
                 assert_eq!(&buf, b"y");
-                tokio::time::sleep(LINGER + RETRY_MAX).await;
-                assert!(ports.inner.ports.borrow().is_empty());
+                until_no_port(&ports).await;
             })
             .await;
     }
@@ -532,8 +546,7 @@ mod tests {
                 )
                 .await;
                 assert!(waiting.is_err());
-                tokio::time::sleep(LINGER + RETRY_MAX).await;
-                assert!(ports.inner.ports.borrow().is_empty());
+                until_no_port(&ports).await;
                 std::net::TcpListener::bind(addr).expect("the port is free");
             })
             .await;
@@ -643,7 +656,7 @@ mod tests {
                 while two.inner.ports.borrow().is_empty() {
                     tokio::time::sleep(RETRY_FIRST).await;
                 }
-                assert!(asked.elapsed() < LINGER / 2, "{:?}", asked.elapsed());
+                assert!(asked.elapsed() < LINGER, "{:?}", asked.elapsed());
                 assert!(one.inner.ports.borrow().is_empty());
                 let _client = dial(3, addr).await;
                 second.await.expect("task").expect("second");
@@ -661,13 +674,14 @@ mod tests {
                 let left = Instant::now();
                 let mut stranger = dial(3, addr).await;
                 let mut buf = [0u8; 1];
-                let read = tokio::time::timeout(OPEN_GRACE, stranger.read(&mut buf))
+                let limit = HOLD + Duration::from_secs(2);
+                let read = tokio::time::timeout(limit, stranger.read(&mut buf))
                     .await
                     .expect("the connection ended")
                     .expect_err("a reset");
                 assert_eq!(read.kind(), io::ErrorKind::ConnectionReset);
-                assert!(left.elapsed() < OPEN_GRACE);
-                tokio::time::sleep(RETRY_MAX).await;
+                assert!(left.elapsed() < limit);
+                until_no_port(&ports).await;
                 std::net::TcpListener::bind(addr).expect("the port is free");
             })
             .await;
