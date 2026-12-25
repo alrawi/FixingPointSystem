@@ -1264,3 +1264,73 @@ func TestAgentUnitReadsItsBackend(t *testing.T) {
 	wantAll(t, agentUnitText(defaultPort), "Environment=FPS_AGENT_BACKEND=kernel\n",
 		"EnvironmentFile=-/etc/fps/agent.env\n", "--backend ${FPS_AGENT_BACKEND} ")
 }
+
+// TestKilledDuringRecovery kills the setup that brings back the version before,
+// after each of its steps, and then checks the same three ways forward.
+func TestKilledDuringRecovery(t *testing.T) {
+	// An upgrade that was killed after the new version wrote to the data.
+	killed := func(t *testing.T) (f *fakeHost, one, two string) {
+		f, one, two = withUserData(t)
+		ops := f.ops()
+		ops.step = func(what string) {
+			if strings.HasPrefix(what, "start "+controllerUnit) {
+				f.damageData()
+				panic(errKilled)
+			}
+		}
+		if _, out, ok := f.execWith(ops, two, "1.2.0", "setup"); !ok {
+			t.Fatalf("not killed:\n%s", out)
+		}
+		return f, one, two
+	}
+	f, _, two := killed(t)
+	var names []string
+	ops := f.ops()
+	ops.step = func(what string) { names = append(names, what) }
+	if code, out, _ := f.execWith(ops, two, "1.2.0", "setup"); code != ExitOK {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if !slices.Contains(names, "the data is cleared") {
+		t.Fatalf("the steps %v lack the recovery", names)
+	}
+	for k, name := range names {
+		for _, way := range []string{"again", "old", "uninstall"} {
+			t.Run(fmt.Sprintf("%02d %s/%s", k, name, way), func(t *testing.T) {
+				f, one, two := killed(t)
+				ops, n := f.ops(), 0
+				ops.step = func(string) {
+					if n == k {
+						panic(errKilled)
+					}
+					n++
+				}
+				if _, out, ok := f.execWith(ops, two, "1.2.0", "setup"); !ok {
+					t.Fatalf("not killed:\n%s", out)
+				}
+				f.wantNothingDangles("after the second kill")
+				rec, err := (&app{env: Env{root: f.root}}).readRecord()
+				if err != nil {
+					t.Fatal(err)
+				}
+				done := rec.Complete && rec.Version == "1.2.0"
+				switch {
+				case way == "again":
+					f.must(two, "1.2.0", "setup")
+					f.wantInstalled("1.2.0")
+				case way == "uninstall":
+					f.must(one, "1.1.0", "uninstall")
+				case !done:
+					f.must(one, "1.1.0", "setup")
+					f.wantInstalled("1.1.0")
+					f.wantData()
+				}
+				f.wantNothingDangles("at the end")
+				inPlace, _ := os.ReadFile(filepath.Join(f.root, ctlData, "runs.db"))
+				copied, _ := os.ReadFile(filepath.Join(f.root, pointData, "runs.db"))
+				if !done && string(inPlace) != userData && string(copied) != userData {
+					t.Errorf("the data of the user is lost: %q, copy %q", inPlace, copied)
+				}
+			})
+		}
+	}
+}

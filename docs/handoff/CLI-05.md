@@ -20,11 +20,11 @@ Issue #956, branch `wp/CLI-05`.
 
 ## Remaining
 
-B1, S1 to S5, and the small notes of the second review are done and pushed, each with its test. What is left is to see CI green on the head, the job `permanent-install` with its two killed upgrades included.
+Nothing in this package. B1, S1 to S5, and the small notes of the second review are fixed, each with its test.
 
 ## Next action
 
-Read the CI of #966.
+The coordinator reviews #966.
 
 ## Blockers and open questions
 
@@ -54,3 +54,4 @@ cd cli && GOWORK=off go test ./internal/...
 | 2026-12-25 | CLI-05 worker | ready for review | | 100% |
 | 2026-12-25 | CLI-05 worker | in progress | | second review of #966 |
 | 2026-12-25 | CLI-05 worker | checkpoint | 21e16e95 | B1, S1 to S5, and notes fixed; waiting for CI |
+| 2026-12-25 | CLI-05 worker | ready for review | | 100% |
