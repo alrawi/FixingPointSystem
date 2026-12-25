@@ -172,11 +172,22 @@ pub(crate) fn opener_path(side: Side) -> Vec<Step> {
 /// Returns the path of the action that the op at `pc` belongs to.
 ///
 /// The compiled program holds no opening action, so the top level starts at
-/// index 1. A `LoopEnd` belongs to its loop.
+/// index 1. A `LoopEnd` belongs to its loop. A failure of the handshake of the
+/// flow keyword `transport` is `transport` at the opening action.
 pub(crate) fn path(ops: &[Op], pc: usize) -> Vec<Step> {
+    let first = implicit_ops(ops);
+    if pc < first {
+        return vec![step(0, "transport")];
+    }
     let mut steps = Vec::new();
-    descend(ops, 0, ops.len(), 1, pc, &mut steps);
+    descend(ops, first, ops.len(), 1, pc, &mut steps);
     steps
+}
+
+/// The number of leading ops that the loader added and the author did not
+/// write.
+pub(crate) fn implicit_ops(ops: &[Op]) -> usize {
+    usize::from(matches!(ops.first(), Some(Op::UpgradeTls(u)) if u.from_transport))
 }
 
 /// Appends the steps to `pc` within the action list `ops[at..end]`, whose

@@ -155,7 +155,7 @@ func (inv Inventory) AvailableAgents(context.Context) ([]compiler.Agent, error) 
 			continue
 		}
 		c := ag.Capabilities
-		ca := compiler.Agent{ID: ag.ID, Cores: c.GetCores()}
+		ca := compiler.Agent{ID: ag.ID, Cores: c.GetCores(), EngineAPI: c.GetEngineApi()}
 		if b := agents.ToAPI(ag).Backend; b != nil {
 			ca.Backend = string(*b)
 		}

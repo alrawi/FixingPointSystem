@@ -15,9 +15,9 @@ use fps_flow::program::Flow;
 use fps_flow::template::Filler;
 use fps_flow::{Scenario, TemplateError, TemplateFn};
 use fps_interp::{
-    session_rng, Cause, DatagramOpener, DetailBudget, Failure, FailureDetail, FlowEnv,
+    session_rng, BoxedIo, Cause, DatagramOpener, DetailBudget, Failure, FailureDetail, FlowEnv,
     InstanceConfig, Limits, OpenRequest, Reason, ScenarioInstance, Session, SessionCtx, Side,
-    Sides, Waited,
+    Sides, TlsUpgrader, UpgradeFuture, UpgradeRequest, Waited,
 };
 use fps_io::memory::{datagram_pair, duplex, MemoryDatagram, MemoryIo};
 
@@ -478,5 +478,63 @@ async fn the_record_of_a_failed_side_carries_the_detail() {
         assert!(server.detail.is_none());
         assert_eq!(budget.remaining(), left);
         println!("{detail:?}");
+    }
+}
+
+/// An upgrader that hands the transport back as it is.
+struct PassThrough;
+
+impl TlsUpgrader for PassThrough {
+    fn upgrade<'io>(&self, io: BoxedIo<'io>, _: UpgradeRequest<'_>) -> UpgradeFuture<'io> {
+        Box::pin(std::future::ready(Ok(io)))
+    }
+}
+
+/// The flow keyword `transport` stands for an action that the author did not
+/// write, so it takes no index of its own.
+#[tokio::test(start_paused = true)]
+async fn the_index_under_transport_is_the_one_in_the_file() {
+    let s = Scenario::parse(
+        r#"
+scenario: t
+flows:
+  - id: f
+    module: m
+    transport: { module: tls, profile: p }
+    client: [ { connect: { port: 1 } }, { send: "a" }, { expect: { bytes: 2, timeout_ms: 100 } } ]
+"#,
+    )
+    .expect("scenario");
+    let (filler, budget) = (Filler::new(1), DetailBudget::new(2));
+    let program = &s.flows[0].client;
+    for upgrader in [Some(&PassThrough as &dyn TlsUpgrader), None] {
+        let mut none = NoFunctions;
+        let mut session = Session::new(SessionCtx {
+            vars: &s.vars,
+            filler: &filler,
+            flow: "f",
+            side: Side::Client,
+            session_id: 1,
+            rng: session_rng(1, 1, Side::Client),
+            functions: &mut none,
+            limits: Limits::default(),
+        });
+        session.set_detail_budget(&budget);
+        if let Some(upgrader) = upgrader {
+            session.set_tls_upgrader(upgrader);
+        }
+        let (near, _far) = duplex(64);
+        let failure = session
+            .run_program(&mut OneShot::new(near), program, std::future::pending())
+            .await
+            .expect_err("nothing answers");
+        let detail = session.take_detail().expect("a detail");
+        // With no upgrader the handshake of `transport` itself fails.
+        let (index, at) = match upgrader {
+            Some(_) => (2, "flow 'f': client: action 3"),
+            None => (0, "flow 'f': client: action 1"),
+        };
+        assert_eq!(failure.action_index, index, "{failure}");
+        assert_eq!(detail.location().to_string(), at);
     }
 }

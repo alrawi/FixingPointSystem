@@ -117,6 +117,20 @@ Without a usable agent or module the page names what is missing and what to do, 
 
 The page cannot see the module directory of an agent. An agent that lacks the module of the scenario fails the run.
 
+### One machine or two
+
+With two agents that can take a side, the new configuration page shows the choice One machine or Two machines above the YAML view (`ui/src/pages/StarterChoice.tsx`, UI-11). With one agent nothing changes. An agent can take a side when it is not offline, selected the kernel or the AF_XDP backend, and reports a port. One machine still needs a kernel agent. When there is none and two agents can take a side, the page starts on two machines and says why one machine is off.
+
+| Part | Rule |
+|---|---|
+| Preset | One machine. Two machines starts with the first two agents, in the order of the starter, and the first port of each. A port `lo` is offered only when the agent reports no other |
+| Text | The two locations, the benchmarking pools `198.18.0.0/24` (clients) and `198.19.0.0/24` (servers) of RFC 2544, and the same scenario and load as on one machine |
+| Edited text | A choice replaces only a text that the page wrote. After an edit, a button asks for the replacement |
+| AF_XDP agent | When a chosen agent selected AF_XDP, one sentence says that the test runs on the kernel backend there, and that an agent started with `--backend af_xdp` refuses it |
+| Old agent | The page does not judge the version, because the REST `Agent` has none. The check of the controller (Validate on controller) names an agent below `engine_api` 0.2.9 and says what to do |
+
+Below the choice the page lists what each machine needs, as root: the local route of the pool of its side (`ip route add local PREFIX dev lo`), and the route to the other pool, either `via REPLACE_WITH_GATEWAY` through a firewall or router, or directly on the port when both machines share a network. A device between them needs a route to each pool through the machine of that side. The clocks must agree within 10 ms, unless the controller sets another limit. A device that blocks the traffic gives a failed verdict.
+
 ### Round trip definition
 
 The catalog says that every example test round trips through the editor without changes. We define that as follows.
@@ -188,6 +202,10 @@ The mock serves `listRuns`, `startRun`, `getRun`, `stopRun`, `getRunMetrics`, an
 ### Limits
 
 The charts read the `application` view only. The views `port`, `tcp`, `tls`, and `realism` are not drawn yet, and the server side of the sessions (`side=server`) has no switch. A run that outlives the ring shows its newest ten minutes.
+
+### Agents of a run
+
+The run view lists each agent of `Run.agents` with its `role` (`clients`, `servers`, or `both`, REST 0.15.0). When one agent has the role `clients` and another `servers`, a line gives `server_sessions_arrived` of `sessions_attempted`, and `server_sessions_finished`. A controller that sends none of these properties changes nothing on the page. The mock takes the roles from the port locations of the configuration and counts every session that did not fail as arrived.
 
 ## Reports and run comparison
 

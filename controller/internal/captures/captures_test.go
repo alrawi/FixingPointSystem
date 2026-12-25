@@ -515,3 +515,21 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestCaptureAsksOnlyTheAgentsThatHoldThePort covers a run whose ports are on
+// different agents (CTL-63): an agent without the port reports no start error.
+func TestCaptureAsksOnlyTheAgentsThatHoldThePort(t *testing.T) {
+	r := newRig(t, []string{"agent-a", "agent-b"}, rigOptions{})
+	run, _ := r.runs.Get("run-1")
+	run.AgentPlans = []runs.AgentPlan{{Agent: "agent-a", Ports: []string{"eth1"}}, {Agent: "agent-b", Ports: []string{"server0"}}}
+	r.runs.set(run)
+	c := r.start(`{"port":"eth1"}`)
+	if c.Files == nil || len(*c.Files) != 1 || (*c.Files)[0].Agent != "agent-a" {
+		t.Fatalf("files %+v, want agent-a alone", c.Files)
+	}
+	for _, cmd := range r.agents["agent-b"].Commands() {
+		if cmd.GetStartCapture() != nil {
+			t.Fatal("agent-b was asked to capture a port that it does not hold")
+		}
+	}
+}

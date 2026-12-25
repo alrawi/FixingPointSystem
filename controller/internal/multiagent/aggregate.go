@@ -62,6 +62,22 @@ type Collector struct {
 	sources map[string]*source
 	// final records the agents whose final snapshot arrived.
 	final map[string]bool
+	// servers names the agents whose values without labels of a metric with
+	// the label side are left out of the sums.
+	servers map[string]bool
+}
+
+// ServersOnly names the agents of the run that only serve. Their values without
+// labels of a metric that has the label side count the server side, and a total
+// over both sides counts each session twice, so Add drops them. Their labeled
+// series say the side themselves and stay. Call it before the first Add.
+func (c *Collector) ServersOnly(ids ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.servers = map[string]bool{}
+	for _, id := range ids {
+		c.servers[id] = true
+	}
 }
 
 // NewCollector returns a Collector. planOf names the plan id that each agent
@@ -102,6 +118,9 @@ func (c *Collector) Add(agentID string, snap *agentpb.CounterSnapshot) bool {
 		labels := maps.Clone(v.GetLabels())
 		if labels == nil {
 			labels = map[string]string{}
+		}
+		if len(labels) == 0 && c.servers[agentID] && HasSide(v.GetMetric()) {
+			continue
 		}
 		s := Series{Metric: v.GetMetric(), Labels: labels}
 		switch x := v.GetValue().(type) {

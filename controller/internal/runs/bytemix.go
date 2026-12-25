@@ -66,7 +66,7 @@ func newByteMix(tuning mixcontrol.Config, plans []compiler.Plan, scenarios []com
 	}
 	tuning.Preserve = mixcontrol.PreserveBytes
 	tuning.Entries = nil
-	for _, m := range plans[0].Mix {
+	for _, m := range wholeMix(plans) {
 		bytes, ok := estimate[m.Scenario]
 		if !ok {
 			return mixcontrol.State{}, fmt.Errorf("mix entry %s: scenario %s is not in the catalog", m.ID, m.Scenario)

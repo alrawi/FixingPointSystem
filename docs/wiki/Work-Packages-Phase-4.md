@@ -4,7 +4,7 @@
 
 Gate 4 (v1.1 release). Fresh agents without knowledge of the project install the release and write a correct module with the published files alone (QA-18), and the shipped agent still meets the tier T1 targets. The extensions that the specification calls Phase 4 come later.
 
-This page lists 21 work packages. Packages marked critical path gate the phase.
+This page lists 22 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -27,6 +27,7 @@ flowchart LR
   CON_42["CON-42<br/>The role of an agent and the sessions that reached the servers"]
   CTL_62["CTL-62<br/>The compiler puts clients and servers on different agents"]
   CTL_63["CTL-63<br/>One run and one set of results for a test on two machines"]
+  AGT_41["AGT-41<br/>Two more rules for the module check"]
   AGT_39["AGT-39<br/>The agent runs a plan whose servers are on another agent"]
   AGT_40["AGT-40<br/>The agent says which address or route is missing before a run"]
   CLI_07["CLI-07<br/>fps preflight tells a blocked path from a missing setup"]
@@ -48,6 +49,7 @@ flowchart LR
   CON_41 --> CTL_62
   CTL_62 --> CTL_63
   CON_42 --> CTL_63
+  AGT_36 --> AGT_41
   CON_41 --> AGT_39
   AGT_36 --> AGT_39
   AGT_39 --> AGT_40
@@ -80,6 +82,7 @@ flowchart LR
 | [CON-42](#con-42-the-role-of-an-agent-and-the-sessions-that-reached-the-servers) | The role of an agent and the sessions that reached the servers | S | CON-41 |  |
 | [CTL-62](#ctl-62-the-compiler-puts-clients-and-servers-on-different-agents) | The compiler puts clients and servers on different agents | M | CON-41 |  |
 | [CTL-63](#ctl-63-one-run-and-one-set-of-results-for-a-test-on-two-machines) | One run and one set of results for a test on two machines | S | CTL-62, CON-42 |  |
+| [AGT-41](#agt-41-two-more-rules-for-the-module-check) | Two more rules for the module check | S | AGT-36 |  |
 | [AGT-39](#agt-39-the-agent-runs-a-plan-whose-servers-are-on-another-agent) | The agent runs a plan whose servers are on another agent | M | CON-41, AGT-36 |  |
 | [AGT-40](#agt-40-the-agent-says-which-address-or-route-is-missing-before-a-run) | The agent says which address or route is missing before a run | S | AGT-39 |  |
 | [CLI-07](#cli-07-fps-preflight-tells-a-blocked-path-from-a-missing-setup) | fps preflight tells a blocked path from a missing setup | S | CTL-63, AGT-40, CLI-06 |  |
@@ -279,6 +282,23 @@ Acceptance.
 - [ ] The redis module of the trial with its echo of a stored value fails at a value size of 2 before ENG-32 and passes after it.
 - [ ] A manifest with 5 where 274 is right gives the warning with both figures.
 - [ ] All first party modules pass, or are named as skipped with the reason. No root, no socket, and under 60 s for http1 on 2 CPUs.
+
+### AGT-41 Two more rules for the module check
+
+Phase 4 · size S · workstream AGT
+
+- **Depends on.** AGT-36
+- **Paths.** `engine/fps-agent/`
+
+The author of the module guide met two faults that every tool accepts. A run uses the value under vars and never the default of the manifest, so two different values mislead. Single quotes in YAML send a backslash and a letter where CR LF was meant. The check warns about both, and the guide then needs no rule for them.
+
+Deliverables.
+
+- The rules with a failing and a passing fixture each, and their rows for the table of rules of the guide in the Shared page notes.
+
+Acceptance.
+
+- [ ] First party modules and the template give no finding, or the module is corrected.
 
 ### AGT-39 The agent runs a plan whose servers are on another agent
 

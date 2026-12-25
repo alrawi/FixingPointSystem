@@ -35,13 +35,23 @@ export interface Missing {
 // An online agent comes before one that is reserved or busy with a test.
 const PREFERENCE: readonly Agent["state"][] = ["online", "reserved", "busy"];
 
-/** An agent that is online, uses the kernel backend, and reports a port. */
-export function pickTarget(agents: readonly Agent[]): StarterTarget | Missing {
-  const connected = agents
+/** The agents that are connected: an online one first, then in the order of their ids. */
+export function connectedAgents(agents: readonly Agent[]): Agent[] {
+  return agents
     .filter((agent) => agent.state !== "offline")
     .toSorted(
       (a, b) => PREFERENCE.indexOf(a.state) - PREFERENCE.indexOf(b.state) || (a.id < b.id ? -1 : 1),
     );
+}
+
+/** An older controller names no backend. Its agents then count as kernel agents. */
+export function usesKernel(agent: Agent): boolean {
+  return (agent.backend ?? "kernel") === "kernel";
+}
+
+/** An agent that is online, uses the kernel backend, and reports a port. */
+export function pickTarget(agents: readonly Agent[]): StarterTarget | Missing {
+  const connected = connectedAgents(agents);
   if (connected.length === 0) {
     return {
       what: "No agent is online. An agent is the program that makes the test traffic.",
@@ -49,8 +59,7 @@ export function pickTarget(agents: readonly Agent[]): StarterTarget | Missing {
       page: "/agents",
     };
   }
-  // An older controller names no backend. Its agents then count as kernel agents.
-  const kernel = connected.filter((agent) => (agent.backend ?? "kernel") === "kernel");
+  const kernel = connected.filter(usesKernel);
   if (kernel.length === 0) {
     return {
       what: "No online agent uses the kernel backend. The starter test runs inside one computer, which needs it.",
@@ -122,10 +131,16 @@ export async function pickScenario(
   return NO_SIMPLE_MODULE;
 }
 
-function configText(
+/** Where the two ports of a test are, and the address pool behind each of them. */
+export interface Layout {
+  clients: { location: string; prefix: string };
+  servers: { location: string; prefix: string };
+}
+
+export function configText(
   comment: string,
   description: string,
-  location: string,
+  { clients, servers }: Layout,
   scenario: string,
 ): string {
   return `${comment}
@@ -137,11 +152,11 @@ metadata:
 topology: app_sim
 network:
   ports:
-    - { name: client0, location: ${location} }
-    - { name: server0, location: ${location} }
+    - { name: client0, location: ${clients.location} }
+    - { name: server0, location: ${servers.location} }
   host_pools:
-    - { name: clients, port: client0, role: client, ipv4: 127.91.0.0/24, count: 16 }
-    - { name: servers, port: server0, role: server, ipv4: 127.92.0.0/24, count: 1 }
+    - { name: clients, port: client0, role: client, ipv4: ${clients.prefix}, count: 16 }
+    - { name: servers, port: server0, role: server, ipv4: ${servers.prefix}, count: 1 }
 profile:
   basis: sessions
   mix:
@@ -156,13 +171,25 @@ criteria:
 `;
 }
 
+/** The loopback ranges of a test inside one computer, or what a hand written test starts with. */
+function loopback(location: string): Layout {
+  return {
+    clients: { location, prefix: "127.91.0.0/24" },
+    servers: { location, prefix: "127.92.0.0/24" },
+  };
+}
+
+export function describeLoad(scenario: string): string {
+  return `100 sessions a second of ${scenario} for 20 seconds.`;
+}
+
 /** The starter test for the target and the scenario. It can be saved and run as it is. */
 export function starterText(target: StarterTarget, scenario: string): string {
   return configText(
     `# A starter test, made from what this system has. You can save and run it as it is.
 # Its traffic stays inside the computer of the agent ${target.agent} (loopback addresses).`,
-    `100 sessions a second of ${scenario} for 20 seconds.`,
-    `${target.agent}/${target.port}`,
+    describeLoad(scenario),
+    loopback(`${target.agent}/${target.port}`),
     scenario,
   );
 }
@@ -171,6 +198,6 @@ export function starterText(target: StarterTarget, scenario: string): string {
 export const BLANK_TEXT = configText(
   "# A new test. Fill in the empty fields: the port locations (agent/interface) and the scenario.",
   "Describe what the test shows.",
-  '""',
+  loopback('""'),
   '""',
 );
