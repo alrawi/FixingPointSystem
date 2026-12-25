@@ -281,10 +281,20 @@ func (a *app) uploadSystemModule(ctx context.Context, r *record, archive []byte)
 	return err == nil, err
 }
 
+// ourUnit reports whether the unit of this name is one that setup wrote.
+func (a *app) ourUnit(unit string) bool {
+	data, err := readSmall(a.at(unitDir + "/" + unit))
+	return err == nil && strings.HasPrefix(string(data), unitMark)
+}
+
 // unfinished returns the reason when a setup of the permanent install did not
 // finish.
 func (a *app) unfinished() error {
-	if r, err := a.readRecord(); err == nil && r != nil && !r.Complete {
+	r, err := a.readRecord()
+	if err != nil {
+		return fmt.Errorf("%w; remove the install, which keeps the data, with: sudo ./fps uninstall (from the unpacked download), then set up again", err)
+	}
+	if r != nil && !r.Complete {
 		return errors.New("a setup of the permanent install did not finish: run sudo ./fps setup again, in the unpacked download")
 	}
 	return nil

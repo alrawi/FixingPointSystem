@@ -17,7 +17,11 @@ const (
 	agentUnit      = "fps-agent.service"
 )
 
-const unitHeader = `# Written by fps setup. An upgrade replaces this file: put your changes in a
+// unitMark starts every unit that setup writes, and tells them from the units
+// of the VM image, which have the same names.
+const unitMark = "# Written by fps setup."
+
+const unitHeader = unitMark + ` An upgrade replaces this file: put your changes in a
 # drop-in, which you edit with: sudo systemctl edit %s
 [Unit]
 Description=FixingPointSystem %s

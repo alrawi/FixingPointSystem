@@ -253,7 +253,10 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 		}
 	}
 	if err := s.readOld(); err != nil {
-		return err
+		return a.unfinished() // says that the record is damaged, and the way out
+	}
+	if s.old == nil && (a.ourUnit(controllerUnit) || a.ourUnit(agentUnit)) {
+		return fmt.Errorf("an install is here, but its record %s is gone; remove it, which keeps the data, with: sudo ./fps uninstall, then set up again", a.at(recordPath))
 	}
 	if err := s.recoverFirst(ctx); err != nil {
 		return err

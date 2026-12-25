@@ -1056,3 +1056,67 @@ func (f *fakeHost) wantInstalled(version string) {
 		}
 	}
 }
+
+// Without a record that can be read, uninstall still stops the services and
+// removes the install, and never deletes data below a running service.
+func TestUninstallWithoutARecord(t *testing.T) {
+	for name, spoil := range map[string]func(path string) error{
+		"damaged": func(p string) error { return os.WriteFile(p, []byte(`{"schema":`), 0o644) },
+		"gone":    os.Remove,
+	} {
+		for _, purge := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s purge=%v", name, purge), func(t *testing.T) {
+				f, one, _ := withUserData(t)
+				if err := spoil(filepath.Join(f.root, recordPath)); err != nil {
+					t.Fatal(err)
+				}
+				// Both ways say what to do, and change nothing.
+				before := f.tree()
+				code, out := f.exec(one, "1.1.0", "setup")
+				if code == ExitOK || !strings.Contains(out, "uninstall") {
+					t.Fatalf("exit %d\n%s", code, out)
+				}
+				wantSame(t, "a setup without a record", before, f.tree())
+				args := []string{"uninstall"}
+				if purge {
+					args = append(args, "--purge")
+				}
+				out = f.must(one, "1.1.0", args...)
+				wantAll(t, out, "fixed names")
+				if len(f.enabled)+len(f.active) != 0 {
+					t.Errorf("enabled %v, running %v", f.enabled, f.active)
+				}
+				for _, p := range []string{unitDir + "/" + controllerUnit, unitDir + "/" + agentUnit, linkPath, tokenPath, optDir + "/1.1.0", recordPath} {
+					if _, err := os.Lstat(filepath.Join(f.root, p)); err == nil {
+						t.Errorf("%s is left", p)
+					}
+				}
+				if purge {
+					if exists(filepath.Join(f.root, ctlData)) {
+						t.Error("--purge left the data")
+					}
+					return
+				}
+				f.wantData()
+				f.must(one, "1.1.0", "setup")
+				f.wantData()
+				f.wantInstalled("1.1.0")
+			})
+		}
+	}
+}
+
+// The units of the VM image have the same names and are left alone.
+func TestUninstallLeavesUnitsOfOthers(t *testing.T) {
+	f := newFakeHost(t)
+	p := filepath.Join(f.root, unitDir, controllerUnit)
+	if err := os.WriteFile(p, []byte("[Unit]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.active[controllerUnit] = true
+	out := f.must(fakeBundle(t, "1.1.0"), "1.1.0", "uninstall", "--purge")
+	wantAll(t, out, "no permanent install")
+	if !f.active[controllerUnit] || !exists(p) {
+		t.Error("uninstall touched a unit that is not ours")
+	}
+}

@@ -105,10 +105,10 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 			return errors.New("another fps setup or fps uninstall is at work, try again when it ends")
 		}
 	}
-	rec, err := a.readRecord()
-	if err != nil {
-		return err
-	}
+	rec, damaged := a.readRecord()
+	// Without a record that can be read, what setup wrote is known only by the
+	// fixed names.
+	blind := damaged != nil || (rec == nil && (a.ourUnit(controllerUnit) || a.ourUnit(agentUnit)))
 	acc, err := a.readAccounts()
 	if err != nil {
 		return err
@@ -116,6 +116,17 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	u := &uninstaller{a: a, dry: *dry}
 	kept := ""
 	switch {
+	case blind:
+		why := "is gone"
+		if damaged != nil {
+			why = "cannot be read (" + damaged.Error() + ")"
+		}
+		a.printf("The record of the install, %s, %s. Removing by the fixed names of what setup writes: both services, the units, the programs, the token, and the certificate. A changed %s stays without --purge, and so do modules of your own. The data stays without --purge.\n",
+			a.at(recordPath), why, configPath)
+		if err := u.stop(ctx, true); err != nil {
+			return err
+		}
+		u.removeBlind(ctx, acc, *purge)
 	case rec == nil && acc == nil:
 		a.printf("There is no permanent install here, so there is nothing to remove.\nAn install of ./fps up stops with ./fps down.\n")
 		return nil
@@ -123,7 +134,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		a.printf("FixingPointSystem is not installed. Its data is still in %s and %s; delete it with: sudo ./fps uninstall --purge\n", ctlData, agentData)
 		return nil
 	case rec != nil:
-		if err := u.stop(ctx); err != nil {
+		if err := u.stop(ctx, true); err != nil {
 			return err
 		}
 		// After a complete setup a copy of the data is of no more use, and
@@ -152,6 +163,12 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		}
 	}
 	if *purge {
+		if rec == nil && !blind {
+			// Nothing is deleted below a service that runs.
+			if err := u.stop(ctx, false); err != nil {
+				return err
+			}
+		}
 		u.purge(ctx, acc)
 		// A configuration that an earlier uninstall kept.
 		if rec == nil && exists(a.at(configPath)) {
@@ -163,7 +180,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 			})
 		}
 	}
-	if rec != nil && len(u.left) == 0 {
+	if (rec != nil || blind) && len(u.left) == 0 {
 		// The record goes last, so that a second try still knows what to do.
 		u.do("remove the record "+recordPath, func() error {
 			if err := a.removePath(recordPath); err != nil {
@@ -190,21 +207,96 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	return nil
 }
 
-// stop ends both services. Nothing is removed while they run.
-func (u *uninstaller) stop(ctx context.Context) error {
+// stop ends both services. Nothing is removed while they run. A unit file is
+// stopped when it is ours; with the record or without the file, the name is
+// enough.
+func (u *uninstaller) stop(ctx context.Context, installed bool) error {
+	a := u.a
 	for _, unit := range []string{agentUnit, controllerUnit} {
-		if !exists(u.a.at(unitDir + "/" + unit)) {
-			continue
+		there := exists(a.at(unitDir + "/" + unit))
+		if there && !installed && !a.ourUnit(unit) {
+			continue // for example of the VM image
 		}
 		u.do("stop "+unit+" and do not start it at boot", func() error {
-			_, err := u.a.host().run(ctx, "systemctl", "disable", "--now", unit)
-			return err
+			_, err := a.host().run(ctx, "systemctl", "disable", "--now", unit)
+			if err == nil || there {
+				return err
+			}
+			// systemd may know a service whose file is gone, or none at all.
+			_, _ = a.host().run(ctx, "systemctl", "stop", unit)
+			if _, err := a.host().run(ctx, "systemctl", "is-active", "--quiet", unit); err == nil {
+				return errors.New("it still runs")
+			}
+			return nil
 		})
 	}
 	if len(u.left) > 0 {
 		return fmt.Errorf("a service does not stop, so nothing was removed:\n  %s", strings.Join(u.left, "\n  "))
 	}
 	return nil
+}
+
+// removeBlind removes the install without its record, by the fixed names.
+func (u *uninstaller) removeBlind(ctx context.Context, acc *accounts, purge bool) {
+	a := u.a
+	current, _ := os.Readlink(a.at(currentDir))
+	// The version of the data, for a later setup.
+	if acc != nil && !exists(a.at(backupDir)) && versionPattern.MatchString(current) {
+		u.do("note the version of the data", func() error {
+			acc.Version = current
+			data, err := json.Marshal(acc)
+			if err != nil {
+				return err
+			}
+			return a.writeFile(a.at(accountsPath), data, 0o644, 0, 0)
+		})
+	}
+	files := []string{tokenPath, caPath}
+	for _, unit := range []string{agentUnit, controllerUnit} {
+		if a.ourUnit(unit) {
+			files = append(files, unitDir+"/"+unit)
+		}
+	}
+	if target, err := os.Readlink(a.at(linkPath)); err == nil && strings.HasPrefix(target, optDir+"/") {
+		files = append(files, linkPath)
+	}
+	if purge {
+		files = append(files, configPath)
+	}
+	files = append(files, currentDir)
+	for _, f := range files {
+		if _, err := os.Lstat(a.at(f)); err == nil {
+			u.do("remove "+f, func() error { return a.removePath(f) })
+		}
+	}
+	u.leftovers()
+	// The directories of the versions. Setup checked that only root can write
+	// to the parent.
+	entries, err := os.ReadDir(a.at(optDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		u.left = append(u.left, err.Error())
+	}
+	for _, e := range entries {
+		if e.IsDir() && e.Name() != modulesName && versionPattern.MatchString(e.Name()) {
+			dir := optDir + "/" + e.Name()
+			u.do("remove "+dir, func() error { return os.RemoveAll(a.at(dir)) })
+		}
+	}
+	for _, d := range []string{modulesDir, optDir} {
+		if exists(a.at(d)) {
+			u.do("remove the directory "+d+" if it is empty", func() error {
+				if err := a.removePath(d); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
+					return err
+				}
+				return nil
+			})
+		}
+	}
+	u.do("forget an unfinished upgrade", func() error { return a.removeIfThere(previousPath) })
+	u.do("run systemctl daemon-reload", func() error {
+		_, err := a.host().run(ctx, "systemctl", "daemon-reload")
+		return err
+	})
 }
 
 func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool) (keptConfig bool) {
