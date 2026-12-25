@@ -128,6 +128,27 @@ func (e AgentRunPortsXdpMode) Valid() bool {
 	}
 }
 
+// Defines values for AgentRunRole.
+const (
+	AgentRunRoleBoth    AgentRunRole = "both"
+	AgentRunRoleClients AgentRunRole = "clients"
+	AgentRunRoleServers AgentRunRole = "servers"
+)
+
+// Valid indicates whether the value is a known member of the AgentRunRole enum.
+func (e AgentRunRole) Valid() bool {
+	switch e {
+	case AgentRunRoleBoth:
+		return true
+	case AgentRunRoleClients:
+		return true
+	case AgentRunRoleServers:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentRunSelectedBackend.
 const (
 	AgentRunSelectedBackendAfXdp  AgentRunSelectedBackend = "af_xdp"
@@ -427,6 +448,9 @@ type AgentRun struct {
 		XdpMode *AgentRunPortsXdpMode `json:"xdp_mode,omitempty"`
 	} `json:"ports,omitempty"`
 
+	// Role Which sides of the sessions the plan of the agent runs: `clients` when it only starts sessions, `servers` when it only accepts them, and `both` otherwise. The controller takes it from the plan. A controller older than 0.15.0 does not send it.
+	Role *AgentRunRole `json:"role,omitempty"`
+
 	// SelectedBackend The backend that the agent inventory listed (`Agent.backend`) when the run started. A `backend` that differs from it is a run that did not measure the backend that the inventory promised. Absent when the controller did not hold the selection.
 	SelectedBackend *AgentRunSelectedBackend `json:"selected_backend,omitempty"`
 }
@@ -436,6 +460,9 @@ type AgentRunBackend string
 
 // AgentRunPortsXdpMode The XDP mode that the sockets of the port really bound in, with the meaning of `Agent.ports[].xdp_driver_mode`, and the slowest of its queues when they differ. Unlike that property, it is what the run measured and not a hint of the driver table. Absent unless `backend` is `af_xdp`.
 type AgentRunPortsXdpMode string
+
+// AgentRunRole Which sides of the sessions the plan of the agent runs: `clients` when it only starts sessions, `servers` when it only accepts them, and `both` otherwise. The controller takes it from the plan. A controller older than 0.15.0 does not send it.
+type AgentRunRole string
 
 // AgentRunSelectedBackend The backend that the agent inventory listed (`Agent.backend`) when the run started. A `backend` that differs from it is a run that did not measure the backend that the inventory promised. Absent when the controller did not hold the selection.
 type AgentRunSelectedBackend string
@@ -696,14 +723,20 @@ type RunState string
 
 // RunSummary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric.
 type RunSummary struct {
-	BytesRx            *int     `json:"bytes_rx,omitempty"`
-	BytesTx            *int     `json:"bytes_tx,omitempty"`
-	ConcurrentSessions *int     `json:"concurrent_sessions,omitempty"`
-	SessionsAttempted  *int     `json:"sessions_attempted,omitempty"`
-	SessionsFailed     *int     `json:"sessions_failed,omitempty"`
-	SessionsPerSecond  *float32 `json:"sessions_per_second,omitempty"`
-	SessionsSucceeded  *int     `json:"sessions_succeeded,omitempty"`
-	ThroughputBps      *float32 `json:"throughput_bps,omitempty"`
+	BytesRx            *int `json:"bytes_rx,omitempty"`
+	BytesTx            *int `json:"bytes_tx,omitempty"`
+	ConcurrentSessions *int `json:"concurrent_sessions,omitempty"`
+
+	// ServerSessionsArrived Sessions that reached the servers, which is `sessions.attempted` with `side: server`. A server counts a session when it accepts the TCP connection of the entry flow, before any TLS handshake, or when it receives the first UDP datagram. Compare it with `sessions_attempted`, which counts the client side. A connection from another program counts too. 0 when an agent of the run serves and nothing arrived. Absent when no agent of the run runs servers, and from a controller older than 0.15.0.
+	ServerSessionsArrived *int `json:"server_sessions_arrived,omitempty"`
+
+	// ServerSessionsFinished Sessions in which the server side finished every action, which is `sessions.succeeded` with `side: server`. A device that lets the handshake pass and drops the data gives arrived sessions and none that finished. Present and absent as `server_sessions_arrived`.
+	ServerSessionsFinished *int     `json:"server_sessions_finished,omitempty"`
+	SessionsAttempted      *int     `json:"sessions_attempted,omitempty"`
+	SessionsFailed         *int     `json:"sessions_failed,omitempty"`
+	SessionsPerSecond      *float32 `json:"sessions_per_second,omitempty"`
+	SessionsSucceeded      *int     `json:"sessions_succeeded,omitempty"`
+	ThroughputBps          *float32 `json:"throughput_bps,omitempty"`
 }
 
 // RunVerdict Outcome of the pass and fail criteria of the test configuration.

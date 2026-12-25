@@ -122,6 +122,22 @@ def test_openapi_covers_required_operations():
     assert not report.errors, messages(report)
 
 
+def test_run_reports_roles_and_the_sessions_that_reached_the_servers():
+    """CON-42: optional, and each counter names its catalog metric and the server side."""
+    schemas = yaml.safe_load(v.OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert schemas["AgentRun"]["properties"]["role"]["enum"] == ["clients", "servers", "both"]
+    assert "role" not in schemas["AgentRun"]["required"]
+    summary = schemas["RunSummary"]
+    assert "required" not in summary
+    for name, metric in (
+        ("server_sessions_arrived", "sessions.attempted"),
+        ("server_sessions_finished", "sessions.succeeded"),
+    ):
+        body = summary["properties"][name]
+        assert (body["type"], body["minimum"], body["x-fps-metric"]) == ("integer", 0, metric)
+        assert "`side: server`" in body["description"]
+
+
 def test_run_reports_the_backend_that_ran_and_the_bound_mode_of_each_port():
     """CON-35: the REST mirror of Heartbeat.run_backend and Heartbeat.run_ports."""
     schemas = yaml.safe_load(v.OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]
