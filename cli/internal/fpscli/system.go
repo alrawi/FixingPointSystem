@@ -281,6 +281,15 @@ func (a *app) uploadSystemModule(ctx context.Context, r *record, archive []byte)
 	return err == nil, err
 }
 
+// unfinished returns the reason when a setup of the permanent install did not
+// finish.
+func (a *app) unfinished() error {
+	if r, err := a.readRecord(); err == nil && r != nil && !r.Complete {
+		return errors.New("a setup of the permanent install did not finish: run sudo ./fps setup again, in the unpacked download")
+	}
+	return nil
+}
+
 // noTokenHint says what a user who cannot read the token can do.
 func noTokenHint() string {
 	return "this computer has a permanent install, and you may not read its token " + tokenPath +

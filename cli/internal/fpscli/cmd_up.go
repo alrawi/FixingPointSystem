@@ -88,6 +88,9 @@ func (a *app) upCmd(ctx context.Context, args []string) error {
 	if a.env.Geteuid() == 0 {
 		return errors.New("fps up does not run as root: run it as your own user, without sudo. For a permanent install as root use: fps setup")
 	}
+	if err := a.unfinished(); err != nil {
+		a.eprintf("fps: note: %v\n", err)
+	}
 	release, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	if err := checkPlatform(runtime.GOOS, runtime.GOARCH, string(release)); err != nil {
 		return err

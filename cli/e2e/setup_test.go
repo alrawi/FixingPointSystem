@@ -11,6 +11,7 @@ package e2e
 // the agent binary.
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -173,6 +174,39 @@ func demo(t *testing.T, fps string) {
 	}
 }
 
+// killSetup runs the setup of a bundle and kills it with SIGKILL when it names
+// the step.
+func killSetup(t *testing.T, bundle, step string) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(bundle, "fps"), "setup")
+	cmd.Dir, cmd.WaitDelay = bundle, 10*time.Second
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	killed := false
+	lines := bufio.NewScanner(out)
+	for lines.Scan() {
+		said.WriteString(lines.Text() + "\n")
+		if !killed && strings.Contains(lines.Text(), step) {
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			killed = true
+		}
+	}
+	err = cmd.Wait()
+	t.Logf("fps setup, killed at %q: %v\n%s", step, err, said.String())
+	if !killed {
+		t.Fatalf("setup did not reach the step %q", step)
+	}
+}
+
 func TestPermanentInstall(t *testing.T) {
 	if os.Getenv("FPS_ALLOW_SETUP_TEST") != "1" {
 		t.Skip("installs for the whole machine; set FPS_ALLOW_SETUP_TEST=1 on a machine that may be thrown away")
@@ -302,6 +336,25 @@ func TestPermanentInstall(t *testing.T) {
 
 	runs := okay(t, "/", fps, "run", "list")
 	firstRun := strings.Fields(strings.Split(runs, "\n")[1])[0]
+	// An upgrade that is killed in the middle, then the version before from
+	// its download: the data is that from before.
+	killSetup(t, two, "start "+sysUnits[0]+" and wait")
+	out, code = sh(t, "/", fps, "status")
+	t.Logf("fps status after the kill: exit %d\n%s", code, out)
+	if code == 0 || !strings.Contains(out, "did not finish") {
+		t.Errorf("status after a killed upgrade: exit %d %s", code, out)
+	}
+	back1 := setup(one)
+	if target, err := os.Readlink("/opt/fixingpoint/current"); err != nil || target != "1.1.0" {
+		t.Errorf("current is %q, %v\n%s", target, err, back1)
+	}
+	if list := okay(t, "/", fps, "run", "list"); !strings.Contains(list, firstRun) {
+		t.Errorf("the run %s is gone after the killed upgrade", firstRun)
+	}
+	demo(t, fps)
+
+	// Killed again, and then the same upgrade again.
+	killSetup(t, two, "start "+sysUnits[0]+" and wait")
 	upgraded := setup(two)
 	if target, err := os.Readlink("/opt/fixingpoint/current"); err != nil || target != "1.2.0" {
 		t.Errorf("current is %q, %v\n%s", target, err, upgraded)
@@ -320,6 +373,10 @@ func TestPermanentInstall(t *testing.T) {
 	}
 	kept()
 	demo(t, fps)
+
+	for _, u := range sysUnits {
+		okay(t, "/", "systemctl", "is-enabled", u)
+	}
 
 	// An upgrade that does not come up goes back.
 	back, code := sh(t, three, filepath.Join(three, "fps"), "setup")

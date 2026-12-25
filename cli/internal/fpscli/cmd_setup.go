@@ -59,6 +59,7 @@ type installer struct {
 	port    int
 	version string
 	undo    []undoStep
+	also    []undoStep // see onFailAlso
 }
 
 // do says what comes next and does it, unless this is a dry run.
@@ -74,10 +75,21 @@ func (s *installer) do(ctx context.Context, what string, fn func() error) error 
 	if err := fn(); err != nil {
 		return fmt.Errorf("could not %s: %w", what, err)
 	}
+	s.step(what)
+	return nil
+}
+
+func (s *installer) step(what string) {
 	if s.h.step != nil {
 		s.h.step(what)
 	}
-	return nil
+}
+
+// onFailAlso keeps a way back that a failed upgrade runs too, beside the
+// return to the version before.
+func (s *installer) onFailAlso(what string, fn func(ctx context.Context) error) {
+	s.also = append(s.also, undoStep{what, fn})
+	s.onFail(what, fn)
 }
 
 // onFail keeps a way back. The steps run in the reverse of their order.
@@ -90,6 +102,24 @@ func (s *installer) onFail(what string, fn func(ctx context.Context) error) {
 // rollback takes every step back and returns those that did not work.
 func (s *installer) rollback(ctx context.Context) []string {
 	var left []string
+	if s.upgrading() {
+		prev, data, err := s.a.readPrevious()
+		if err == nil && prev == nil {
+			return nil // nothing was changed yet
+		}
+		if err == nil {
+			err = s.putBack(ctx, prev, data)
+		}
+		if err != nil {
+			return []string{"the version before (" + err.Error() + ")"}
+		}
+		for _, u := range s.also {
+			if err := u.fn(ctx); err != nil {
+				left = append(left, u.what+" ("+err.Error()+")")
+			}
+		}
+		return left
+	}
 	for i := len(s.undo) - 1; i >= 0; i-- {
 		u := s.undo[i]
 		if u.what == "" && len(left) > 0 {
@@ -101,6 +131,9 @@ func (s *installer) rollback(ctx context.Context) []string {
 	}
 	return left
 }
+
+// upgrading is true when the setup starts from a complete install.
+func (s *installer) upgrading() bool { return s.old != nil && s.old.Complete }
 
 func (s *installer) systemctl(ctx context.Context, args ...string) error {
 	_, err := s.h.run(ctx, "systemctl", args...)
@@ -222,6 +255,9 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	if err := s.readOld(); err != nil {
 		return err
 	}
+	if err := s.recoverFirst(ctx); err != nil {
+		return err
+	}
 	if s.old != nil && s.old.Complete && s.old.Version == s.version && s.old.Sums == s.set.id {
 		return s.alreadyThere(ctx, operators)
 	}
@@ -241,14 +277,14 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	a.eprintf("fps: taking the changes back\n")
 	back := context.WithoutCancel(ctx)
 	left := s.rollback(back)
-	upgrade := s.old != nil && s.old.Complete
+	upgrade := s.upgrading()
 	switch {
 	case len(left) > 0 && (upgrade || exists(a.at(backupDir))):
 		return fmt.Errorf("setup failed, and this is left over:\n  %s\n%s", strings.Join(left, "\n  "), a.safeData())
 	case len(left) > 0:
 		return fmt.Errorf("setup failed, and this is left over:\n  %s\nRemove it with: sudo ./fps uninstall", strings.Join(left, "\n  "))
 	case upgrade:
-		if err := errors.Join(s.h.waitController(back, s.old), s.h.waitAgent(back, s.old)); err != nil {
+		if err := s.comeUp(back, s.old); err != nil {
 			return fmt.Errorf("the upgrade failed; version %s is back in place but does not come up: %w", s.old.Version, err)
 		}
 		return fmt.Errorf("the upgrade to %s failed; version %s is installed and runs again, with its data", s.version, s.old.Version)
@@ -285,6 +321,20 @@ func (s *installer) alreadyThere(ctx context.Context, operators []string) error 
 		}
 	}
 	s.rec = *s.old
+	if !s.dry {
+		// A setup that was killed after its last check left this undone.
+		if _, err := s.h.run(ctx, "systemctl", "is-enabled", "--quiet", controllerUnit, agentUnit); err != nil {
+			err := s.do(ctx, "start both services at every boot, and now", func() error {
+				return errors.Join(s.systemctl(ctx, "enable", controllerUnit, agentUnit), s.comeUp(ctx, s.old))
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if err := errors.Join(a.removeIfThere(previousPath), a.dropPoint()); err != nil {
+			return err
+		}
+	}
 	if err := s.addOperators(ctx, operators); err != nil {
 		return err
 	}
@@ -499,7 +549,7 @@ func (s *installer) ids(ctx context.Context, name string) (uid, gid int, err err
 
 func (s *installer) install(ctx context.Context, operators []string) error {
 	a := s.a
-	upgrade := s.old != nil
+	upgrade := s.upgrading()
 	if s.old != nil {
 		s.rec = *s.old
 		s.rec.Files, s.rec.Dirs = slices.Clone(s.old.Files), slices.Clone(s.old.Dirs)
@@ -511,6 +561,11 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 	s.rec.Schema, s.rec.Port, s.rec.Complete = 1, s.port, false
 
 	// The record comes first, and goes last on the way back.
+	if upgrade && !s.dry && !exists(a.at(setupData)) {
+		if err := errors.Join(os.MkdirAll(a.at(setupData), 0o755), os.Chmod(a.at(setupData), 0o755)); err != nil {
+			return err
+		}
+	}
 	err := s.do(ctx, "write the record of what is installed, "+recordPath, func() error {
 		hadDir := exists(a.at(etcDir))
 		if !hadDir {
@@ -529,7 +584,18 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 			}
 			return err
 		})
-		return errors.Join(os.Chmod(a.at(etcDir), 0o755), s.saveRecord())
+		if err := os.Chmod(a.at(etcDir), 0o755); err != nil {
+			return err
+		}
+		// The last complete record stays on the disk until the upgrade ends.
+		if upgrade {
+			if err := a.writeFile(a.at(previousPath), s.oldData, 0o644, 0, 0); err != nil {
+				return err
+			}
+		} else if err := a.removeIfThere(previousPath); err != nil {
+			return err
+		}
+		return s.saveRecord()
 	})
 	if err != nil {
 		return err
@@ -572,7 +638,7 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 		return err
 	}
 	if upgrade || hadData || exists(a.at(backupDir)) {
-		if err := s.saveData(ctx, upgrade); err != nil {
+		if err := s.saveData(ctx); err != nil {
 			return err
 		}
 	}
@@ -746,16 +812,23 @@ func (s *installer) copyBundle(versionDir string) error {
 	return nil
 }
 
-// saveData copies the data before it can change. A copy that is there while
-// the record is not complete is the truth: it is restored and not copied anew.
-func (s *installer) saveData(ctx context.Context, upgrade bool) error {
+// saveData makes the restore point before the data or an installed version
+// changes. A copy that is there while the record is not complete is the truth:
+// it is restored and not copied anew.
+func (s *installer) saveData(ctx context.Context) error {
 	a := s.a
-	if upgrade {
-		s.onFail("the services, which may not run", func(ctx context.Context) error {
-			if !s.old.Complete || exists(a.at(backupDir)) {
-				return nil // no start on data that was not restored
+	if s.upgrading() {
+		if err := s.do(ctx, "stop "+agentUnit+" and "+controllerUnit, func() error { return s.stopUnits(ctx) }); err != nil {
+			return err
+		}
+		if err := s.do(ctx, "not start them at boot until the new version runs", func() error { return s.disableUnits(ctx) }); err != nil {
+			return err
+		}
+		return s.do(ctx, "copy the data, settings, and modules to "+backupDir+" until the new version runs", func() error {
+			if err := a.dropPoint(); err != nil { // of a setup that ended well
+				return err
 			}
-			return errors.Join(s.startUnit(ctx, controllerUnit), s.startUnit(ctx, agentUnit))
+			return s.makePoint(true)
 		})
 	}
 	undo := func(ctx context.Context) error {
@@ -764,8 +837,7 @@ func (s *installer) saveData(ctx context.Context, upgrade bool) error {
 		}
 		return a.dropPoint()
 	}
-	complete := s.old != nil && s.old.Complete
-	if !complete && exists(a.at(backupDir)) {
+	if exists(a.at(backupDir)) {
 		s.onFail("the data, whose copy is in "+a.at(backupDir), undo)
 		return s.do(ctx, "put back the data from before the setup that did not finish", func() error { return s.restoreData(ctx) })
 	}
@@ -773,10 +845,7 @@ func (s *installer) saveData(ctx context.Context, upgrade bool) error {
 		return err
 	}
 	return s.do(ctx, "copy the data to "+backupDir+" until the new version runs", func() error {
-		if err := a.dropPoint(); err != nil { // of a setup that ended well
-			return err
-		}
-		if err := s.makePoint(); err != nil {
+		if err := s.makePoint(false); err != nil {
 			return err
 		}
 		s.onFail("the data, whose copy is in "+a.at(backupDir), undo)
@@ -953,14 +1022,7 @@ func (s *installer) start(ctx context.Context, versionDir string, ctlUID, ctlGID
 	if err != nil {
 		return err
 	}
-	return s.do(ctx, "start both services at every boot", func() error {
-		if s.old == nil {
-			s.onFail("the units, which still start at boot", func(ctx context.Context) error {
-				return s.systemctl(ctx, "disable", controllerUnit, agentUnit)
-			})
-		}
-		return s.systemctl(ctx, "enable", controllerUnit, agentUnit)
-	})
+	return nil
 }
 
 // installModule gives the controller the module and the agent its tree. The
@@ -1044,7 +1106,7 @@ func (s *installer) addOperators(ctx context.Context, operators []string) error 
 			if _, err := s.h.run(ctx, "usermod", "-a", "-G", ctlUser, u); err != nil {
 				return err
 			}
-			s.onFail("the user "+u+" in the group "+ctlUser, func(ctx context.Context) error {
+			s.onFailAlso("the user "+u+" in the group "+ctlUser, func(ctx context.Context) error {
 				_, err := s.h.run(ctx, "gpasswd", "-d", u, ctlUser)
 				return err
 			})
@@ -1064,6 +1126,17 @@ func (s *installer) finish(ctx context.Context, versionDir string) error {
 	err := s.do(ctx, "mark the install as complete", func() error {
 		s.rec.Version, s.rec.Sums, s.rec.Complete = s.version, s.set.id, true
 		return s.saveRecord()
+	})
+	if err != nil {
+		return err
+	}
+	err = s.do(ctx, "start both services at every boot", func() error {
+		if !s.upgrading() {
+			s.onFail("the units, which still start at boot", func(ctx context.Context) error {
+				return s.systemctl(ctx, "disable", controllerUnit, agentUnit)
+			})
+		}
+		return s.systemctl(ctx, "enable", controllerUnit, agentUnit)
 	})
 	if err != nil || s.dry {
 		return err
@@ -1107,8 +1180,8 @@ func (s *installer) finish(ctx context.Context, versionDir string) error {
 	}
 	isGone := func(p string) bool { return gone[p] }
 	s.rec.Files, s.rec.Dirs = slices.DeleteFunc(s.rec.Files, isGone), slices.DeleteFunc(s.rec.Dirs, isGone)
-	if err := a.dropPoint(); err != nil {
-		a.eprintf("fps: left %s: %v\n", a.at(backupDir), err)
+	if err := errors.Join(a.removeIfThere(previousPath), a.dropPoint()); err != nil {
+		a.eprintf("fps: could not tidy up: %v\n", err)
 	}
 	left, _ := filepath.Glob(a.at(modulesDir + "/.old-*"))
 	for _, p := range left {

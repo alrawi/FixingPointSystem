@@ -42,6 +42,7 @@ type fakeHost struct {
 	// failAgent and failController make that wait fail for a version.
 	failAgent, failController string
 	busyPort                  int
+	enabled, active           map[string]bool
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -59,7 +60,8 @@ func newFakeHost(t *testing.T) *fakeHost {
 		groups:  map[string][]string{"root": nil, "alice": nil, "tester": nil},
 		gids:    map[string]int{"root": 0, "alice": 1000, "tester": os.Getgid()},
 		modules: map[string]bool{},
-		calls:   []string{fmt.Sprint("uid ", me)},
+		enabled: map[string]bool{}, active: map[string]bool{},
+		calls: []string{fmt.Sprint("uid ", me)},
 	}
 }
 
@@ -115,10 +117,46 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 		f.groups[args[2]] = append(f.groups[args[2]], args[3])
 	case "gpasswd":
 		f.groups[args[2]] = slices.DeleteFunc(f.groups[args[2]], func(m string) bool { return m == args[1] })
+	case "systemctl":
+		return nil, f.systemctl(args)
 	case controllerName:
 		return []byte("fps-enroll-SECRET\n"), nil
 	}
 	return nil, nil
+}
+
+func (f *fakeHost) systemctl(args []string) error {
+	verb, rest := args[0], slices.DeleteFunc(slices.Clone(args[1:]), func(a string) bool { return strings.HasPrefix(a, "-") })
+	for _, unit := range rest {
+		there := exists(filepath.Join(f.root, unitDir, unit))
+		switch verb {
+		case "enable", "start", "restart":
+			if !there {
+				return fmt.Errorf("unit %s does not exist", unit)
+			}
+			if verb == "enable" {
+				f.enabled[unit] = true
+			} else {
+				f.active[unit] = true
+			}
+		case "disable":
+			delete(f.enabled, unit)
+			if slices.Contains(args, "--now") {
+				delete(f.active, unit)
+			}
+		case "stop":
+			delete(f.active, unit)
+		case "is-enabled":
+			if !f.enabled[unit] {
+				return errors.New("disabled")
+			}
+		case "is-active":
+			if !f.active[unit] {
+				return errors.New("inactive")
+			}
+		}
+	}
+	return nil
 }
 
 func (f *fakeHost) ops() *hostOps {
@@ -864,5 +902,157 @@ func TestFailedRestoreThenSetup(t *testing.T) {
 func (f *fakeHost) damageData() {
 	if err := os.WriteFile(filepath.Join(f.root, ctlData, "runs.db"), []byte("migrated\n"), 0o600); err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+// wantNothingDangles fails when a service that starts at boot, or runs, points
+// at something that is gone.
+func (f *fakeHost) wantNothingDangles(when string) {
+	f.t.Helper()
+	for _, m := range []map[string]bool{f.enabled, f.active} {
+		for unit := range m {
+			program := map[string]string{controllerUnit: controllerName, agentUnit: agentName}[unit]
+			if !exists(filepath.Join(f.root, unitDir, unit)) {
+				f.t.Errorf("%s: %s is enabled or runs without its file", when, unit)
+			}
+			if _, err := os.Stat(filepath.Join(f.root, optDir, f.current(), program)); err != nil {
+				f.t.Errorf("%s: %s points at %q, which lacks %s", when, unit, f.current(), program)
+			}
+		}
+	}
+}
+
+// steps runs setup and returns how many steps it has, and their names.
+func steps(t *testing.T, prepare func(t *testing.T) (*fakeHost, string, string)) []string {
+	t.Helper()
+	f, bundle, version := prepare(t)
+	var names []string
+	ops := f.ops()
+	ops.step = func(what string) { names = append(names, what) }
+	if code, out, _ := f.execWith(ops, bundle, version, "setup", "--operator", "alice"); code != ExitOK {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	return names
+}
+
+// TestKilledAfterEveryStep kills a setup after each of its steps and then
+// checks three ways forward: setup again, setup of the version before, and
+// uninstall. The data of the user is never lost, and no service points at
+// something that is gone.
+func TestKilledAfterEveryStep(t *testing.T) {
+	// The bundle of 1.1.0 that the host was set up from, or would be.
+	var old string
+	upgrade := func(t *testing.T) (*fakeHost, string, string) {
+		f, one, two := withUserData(t)
+		old = one
+		return f, two, "1.2.0"
+	}
+	fresh := func(t *testing.T) (*fakeHost, string, string) {
+		old = fakeBundle(t, "1.1.0")
+		return newFakeHost(t), fakeBundle(t, "1.2.0"), "1.2.0"
+	}
+	// Set up again over data that uninstall kept.
+	again := func(t *testing.T) (*fakeHost, string, string) {
+		f, one, two := withUserData(t)
+		old = one
+		f.must(one, "1.1.0", "uninstall")
+		return f, two, "1.2.0"
+	}
+	for _, sc := range []struct {
+		name    string
+		prepare func(t *testing.T) (*fakeHost, string, string)
+		data    bool
+		back    bool // whether 1.1.0 was installed before
+	}{{"upgrade", upgrade, true, true}, {"first", fresh, false, false}, {"over kept data", again, true, false}} {
+		names := steps(t, sc.prepare)
+		if len(names) < 10 {
+			t.Fatalf("%s: only the steps %v", sc.name, names)
+		}
+		for k, name := range names {
+			for _, way := range []string{"again", "old", "uninstall"} {
+				t.Run(fmt.Sprintf("%s/%02d %s/%s", sc.name, k, name, way), func(t *testing.T) {
+					f, bundle, version := sc.prepare(t)
+					ops, n := f.ops(), 0
+					ops.step = func(what string) {
+						if n == k {
+							if sc.data && strings.HasPrefix(what, "start "+controllerUnit) {
+								f.damageData() // the new version wrote
+							}
+							panic(errKilled)
+						}
+						n++
+					}
+					if _, out, killed := f.execWith(ops, bundle, version, "setup", "--operator", "alice"); !killed {
+						t.Fatalf("not killed:\n%s", out)
+					}
+					f.wantNothingDangles("after the kill")
+					rec, err := (&app{env: Env{root: f.root}}).readRecord()
+					if err != nil {
+						t.Fatal(err)
+					}
+					done := rec != nil && rec.Complete && rec.Version == "1.2.0"
+					switch way {
+					case "again":
+						f.must(bundle, version, "setup")
+						f.wantInstalled("1.2.0")
+					case "old":
+						code, out := f.exec(old, "1.1.0", "setup")
+						// Never over a version that was fully there, or whose
+						// data is there.
+						if done {
+							if code == ExitOK {
+								t.Fatalf("an older version over a newer one:\n%s", out)
+							}
+							break
+						}
+						if code != ExitOK {
+							t.Fatalf("exit %d\n%s", code, out)
+						}
+						f.wantInstalled("1.1.0")
+					case "uninstall":
+						f.must(old, "1.1.0", "uninstall")
+						if len(f.enabled)+len(f.active) != 0 {
+							t.Errorf("enabled %v, running %v", f.enabled, f.active)
+						}
+					}
+					f.wantNothingDangles("at the end")
+					if !sc.data {
+						return
+					}
+					// The data of the user is where it was, or in the copy.
+					inPlace, errPlace := os.ReadFile(filepath.Join(f.root, ctlData, "runs.db"))
+					copied, errCopy := os.ReadFile(filepath.Join(f.root, pointData, "runs.db"))
+					intact := errPlace == nil && string(inPlace) == userData
+					saved := errCopy == nil && string(copied) == userData
+					// The new version may change the data for good once it is
+					// installed; before that, never.
+					migrated := errPlace == nil && string(inPlace) != userData && !saved
+					if !intact && !saved && (!done || !migrated) {
+						t.Errorf("the data of the user is lost: %q %v, copy %q %v", inPlace, errPlace, copied, errCopy)
+					}
+					if way == "old" && !done && !intact {
+						t.Errorf("the old version does not have the data: %q", inPlace)
+					}
+				})
+			}
+		}
+	}
+}
+
+func (f *fakeHost) wantInstalled(version string) {
+	f.t.Helper()
+	rec, err := (&app{env: Env{root: f.root}}).readRecord()
+	if err != nil || rec == nil || !rec.Complete || rec.Version != version || f.current() != version {
+		f.t.Fatalf("want %s installed, have %+v, current %q, %v", version, rec, f.current(), err)
+	}
+	for _, u := range []string{controllerUnit, agentUnit} {
+		if !f.enabled[u] || !f.active[u] {
+			f.t.Errorf("%s: enabled %v, running %v", u, f.enabled[u], f.active[u])
+		}
+	}
+	for _, p := range []string{previousPath, backupDir} {
+		if exists(filepath.Join(f.root, p)) {
+			f.t.Errorf("%s is left", p)
+		}
 	}
 }

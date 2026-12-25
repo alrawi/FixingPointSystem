@@ -55,8 +55,11 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 	}
 	s, d := a.localInstall()
 	var sys *record
-	if p := a.permanent(); p != nil {
-		if running, _ := a.runningInstall(); running == nil {
+	if running, _ := a.runningInstall(); running == nil {
+		if err := a.unfinished(); err != nil {
+			return err
+		}
+		if p := a.permanent(); p != nil {
 			sys, s = p, &localState{Port: p.Port}
 		}
 	}

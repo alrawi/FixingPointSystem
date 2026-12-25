@@ -121,8 +121,11 @@ func (a *app) statusCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	s, d := a.localInstall()
-	if p := a.permanent(); p != nil {
-		if running, _ := a.runningInstall(); running == nil {
+	if running, _ := a.runningInstall(); running == nil {
+		if err := a.unfinished(); err != nil {
+			return err
+		}
+		if p := a.permanent(); p != nil {
 			return a.systemStatusCmd(ctx, p)
 		}
 	}
@@ -201,8 +204,11 @@ func (a *app) tokenCmd(args []string) error {
 	}
 	s, d := a.localInstall()
 	file := d.token()
-	if p := a.permanent(); p != nil {
-		if running, _ := a.runningInstall(); running == nil {
+	if running, _ := a.runningInstall(); running == nil {
+		if err := a.unfinished(); err != nil {
+			return err
+		}
+		if p := a.permanent(); p != nil {
 			if !canRead(a.at(tokenPath)) {
 				return errors.New(noTokenHint())
 			}

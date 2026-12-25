@@ -272,6 +272,14 @@ func (a *app) writeFile(path string, data []byte, mode os.FileMode, uid, gid int
 	return os.Rename(f.Name(), path)
 }
 
+// removeIfThere removes the file at the logical path p, if there is one.
+func (a *app) removeIfThere(p string) error {
+	if err := os.Remove(a.at(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // replaceLink points the link at target in one step.
 func replaceLink(target, link string) error {
 	tmp := link + ".new"

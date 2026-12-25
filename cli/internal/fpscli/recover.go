@@ -1,40 +1,118 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//nolint:gosec // G301: the copy of the data is below a directory of root only.
+//nolint:gosec // G301, G302: modules are for every user to read; the copy of the data is root only.
 package fpscli
 
-// The copy of the data of the controller that setup keeps while it works, in
-// /var/lib/fps-setup/backup/data. While the record is absent or not complete,
-// that copy is the truth: it is restored before anything else, no path
-// removes or overwrites it, and only a complete setup, or a restore that
-// ended well, drops it. A kill at any point leaves it in place.
+// The way back of an upgrade, and of a setup that was killed. Before a setup
+// changes data or an installed version, it puts a restore point on the disk:
+//
+//	/var/lib/fps-setup/previous.json  the last complete record (upgrade only)
+//	/var/lib/fps-setup/backup/data    the data of the controller
+//	/var/lib/fps-setup/backup/files   the settings and units (upgrade only)
+//	/var/lib/fps-setup/backup/modules the modules of the agent (upgrade only)
+//
+// While the record is absent or not complete, the copy of the data is the
+// truth: it is restored before anything else, and only a complete setup, or a
+// complete way back, removes it. A kill at any point leaves it in place.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 )
 
-const pointData = backupDir + "/data"
+const (
+	previousPath = setupData + "/previous.json"
+	pointData    = backupDir + "/data"
+	pointFiles   = backupDir + "/files"
+	pointModules = backupDir + "/modules"
+)
 
-// makePoint copies the data of the controller. The copy gets its name only
-// when it is whole.
-func (s *installer) makePoint() error {
+// restored lists the files outside the version directory that an upgrade
+// changes.
+var restored = []string{configPath, caPath, unitDir + "/" + controllerUnit, unitDir + "/" + agentUnit}
+
+// readPrevious returns the record of the last complete install, when an
+// upgrade from it did not end.
+func (a *app) readPrevious() (*record, []byte, error) {
+	data, err := os.ReadFile(a.at(previousPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var r record
+	if err := json.Unmarshal(data, &r); err != nil || !r.Complete {
+		return nil, nil, fmt.Errorf("the file %s is damaged; the copy of the data is in %s", a.at(previousPath), a.at(backupDir))
+	}
+	return &r, data, nil
+}
+
+func (s *installer) disableUnits(ctx context.Context) error {
+	for _, u := range []string{controllerUnit, agentUnit} {
+		if exists(s.a.at(unitDir + "/" + u)) {
+			if err := s.systemctl(ctx, "disable", u); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// makePoint copies the data of the controller, and for an upgrade also the
+// settings, units, and modules. The copy gets its name only when it is whole.
+func (s *installer) makePoint(whole bool) error {
 	a := s.a
 	part := a.at(backupDir + ".part")
-	if err := errors.Join(os.RemoveAll(part), os.Mkdir(part, 0o700), os.Mkdir(filepath.Join(part, "data"), 0o700)); err != nil {
+	mkdir := func(dirs ...string) error {
+		for _, d := range dirs {
+			if err := os.Mkdir(filepath.Join(part, d), 0o700); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := errors.Join(os.RemoveAll(part), os.Mkdir(part, 0o700), mkdir("data")); err != nil {
 		return err
 	}
 	if err := a.copyData(a.at(ctlData), filepath.Join(part, "data"), "captures"); err != nil {
 		return errors.Join(err, os.RemoveAll(part))
 	}
+	if whole {
+		if err := mkdir("files", "modules"); err != nil {
+			return err
+		}
+		for _, f := range restored {
+			data, err := readSmall(a.at(f))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err == nil {
+				err = a.writeFile(filepath.Join(part, "files", filepath.Base(f)), data, 0o600, 0, 0)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if exists(a.at(modulesDir)) {
+			if err := a.copyData(a.at(modulesDir), filepath.Join(part, "modules")); err != nil {
+				return err
+			}
+		}
+	}
 	return os.Rename(part, a.at(backupDir))
 }
 
-// dropPoint removes the copy. The name goes first and in one step, so that a
-// kill never leaves half a copy that looks whole.
+// dropPoint removes the restore point. The name goes first and in one step, so
+// that a kill never leaves half a copy that looks whole.
 func (a *app) dropPoint() error {
 	done := a.at(backupDir + ".done")
 	if err := os.RemoveAll(done); err != nil {
@@ -46,8 +124,8 @@ func (a *app) dropPoint() error {
 	return os.RemoveAll(done)
 }
 
-// restoreData puts the copy of the data back. The copy stays, so that a
-// restore that fails can be done again.
+// restoreData puts the data of the restore point back. The point stays, so
+// that a restore that fails can be done again.
 func (s *installer) restoreData(ctx context.Context) error {
 	a := s.a
 	if err := s.stopUnits(ctx); err != nil {
@@ -56,7 +134,153 @@ func (s *installer) restoreData(ctx context.Context) error {
 	if err := clearDir(a.at(ctlData), "captures"); err != nil {
 		return err
 	}
+	s.step("the data is cleared")
 	return a.copyData(a.at(pointData), a.at(ctlData))
+}
+
+// restoreModules puts the module trees of the restore point back.
+func (s *installer) restoreModules() error {
+	a := s.a
+	entries, err := os.ReadDir(a.at(pointModules))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The working directories of a module that was being installed.
+	for _, pattern := range []string{"/.new-*", "/.old-*"} {
+		left, _ := filepath.Glob(a.at(modulesDir + pattern))
+		for _, p := range left {
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+	}
+	for _, e := range entries {
+		from, to := filepath.Join(a.at(pointModules), e.Name()), filepath.Join(a.at(modulesDir), e.Name())
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if err := errors.Join(os.RemoveAll(to), os.Mkdir(to, 0o755), os.Chmod(to, 0o755), a.copyData(from, to)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// putBack goes back to the last complete install, from what is on the disk. It
+// is the way back of a failed upgrade and of one that was killed, and it can be
+// repeated when it stops half way. The services are left to the caller to
+// start.
+func (s *installer) putBack(ctx context.Context, prev *record, prevData []byte) error {
+	a := s.a
+	cur, err := a.readRecord()
+	if err != nil {
+		return err
+	}
+	// Without the point, no file of the old version and no data was changed.
+	if exists(a.at(backupDir)) {
+		if err := errors.Join(s.stopUnits(ctx), s.disableUnits(ctx)); err != nil {
+			return err
+		}
+		if err := replaceLink(prev.Version, a.at(currentDir)); err != nil {
+			return err
+		}
+		for _, f := range restored {
+			data, err := readSmall(a.at(pointFiles + "/" + filepath.Base(f)))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err == nil {
+				err = a.writeFile(a.at(f), data, 0o644, 0, 0)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		s.step("the settings and units are back")
+		if err := s.restoreModules(); err != nil {
+			return err
+		}
+		if err := s.restoreData(ctx); err != nil {
+			return err
+		}
+		s.step("the data is back")
+	}
+	// The token with which the agent of the new version was to enroll.
+	if err := a.removeIfThere(enrollTokenPath); err != nil {
+		return err
+	}
+	if cur != nil {
+		for _, f := range cur.Files {
+			if !slices.Contains(prev.Files, f) {
+				if err := a.removePath(f); err != nil {
+					return err
+				}
+			}
+		}
+		for _, d := range deepestFirst(cur.Dirs) {
+			if !slices.Contains(prev.Dirs, d) {
+				if err := a.removePath(d); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
+					return err
+				}
+			}
+		}
+	}
+	if err := s.systemctl(ctx, "daemon-reload"); err != nil {
+		return err
+	}
+	if err := a.writeFile(a.at(recordPath), prevData, 0o644, 0, 0); err != nil {
+		return err
+	}
+	s.step("the record is back")
+	if err := s.systemctl(ctx, "enable", controllerUnit, agentUnit); err != nil {
+		return err
+	}
+	if err := os.Remove(a.at(previousPath)); err != nil {
+		return err
+	}
+	return a.dropPoint()
+}
+
+// comeUp starts both services and waits for them.
+func (s *installer) comeUp(ctx context.Context, r *record) error {
+	if err := s.systemctl(ctx, "start", controllerUnit); err != nil {
+		return err
+	}
+	if err := s.h.waitController(ctx, r); err != nil {
+		return err
+	}
+	if err := s.systemctl(ctx, "start", agentUnit); err != nil {
+		return err
+	}
+	return s.h.waitAgent(ctx, r)
+}
+
+// recoverFirst goes back to the last complete install before anything else,
+// when an upgrade from it was killed.
+func (s *installer) recoverFirst(ctx context.Context) error {
+	if s.old == nil || s.old.Complete {
+		return nil
+	}
+	prev, data, err := s.a.readPrevious()
+	if err != nil || prev == nil {
+		return err
+	}
+	if s.dry {
+		s.a.printf("would put version %s back first, because an upgrade from it did not finish\n", prev.Version)
+		s.old, s.oldData = prev, data
+		return nil
+	}
+	s.a.printf("An upgrade from version %s did not finish. Putting that version and its data back first.\n", prev.Version)
+	if err := s.putBack(ctx, prev, data); err != nil {
+		return fmt.Errorf("version %s could not be put back: %w\n%s", prev.Version, err, s.a.safeData())
+	}
+	if err := s.comeUp(ctx, prev); err != nil {
+		s.a.eprintf("fps: version %s is back but does not come up: %v\n", prev.Version, err)
+	}
+	return s.readOld()
 }
 
 // safeData says what to do when the way back did not work. It never names
