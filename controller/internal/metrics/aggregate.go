@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
 )
@@ -26,7 +27,14 @@ type Series struct {
 	Gauge float64
 	// Hist is the distribution of a histogram.
 	Hist Hist
+	// Mean is the load mean of a rate that the controller derives from the
+	// counters, see RunValue.
+	Mean float64
 
+	// hasMean reports that Mean holds a value, and derived that the
+	// controller computed the series, so its Gauge is the value of the last
+	// sample interval only.
+	hasMean, derived bool
 	// n counts the gauge values that a non additive gauge averages.
 	n int
 	// key is seriesKey of the metric and labels.
@@ -60,6 +68,20 @@ func (s *Series) Value() float64 {
 	return s.Gauge
 }
 
+// RunValue returns the value of a counter or gauge over the whole run, which
+// totals, reports, and criteria use. For a derived rate it is the load mean,
+// and false when the run gave fewer than two snapshots to compute one from.
+// For every other series it is Value.
+func (s *Series) RunValue() (float64, bool) {
+	if s.hasMean {
+		return s.Mean, true
+	}
+	if s.derived {
+		return 0, false
+	}
+	return s.Value(), true
+}
+
 func seriesKey(metric string, labels []Label) string {
 	var b strings.Builder
 	b.WriteString(metric)
@@ -89,6 +111,10 @@ func sortedLabels(m *Metric, labels map[string]string) ([]Label, bool) {
 // combine adds the value of o to s. Counters and additive gauges add, non
 // additive gauges average, and histograms merge.
 func (s *Series) combine(o *Series) {
+	if o.hasMean {
+		s.Mean, s.hasMean = s.Mean+o.Mean, true
+	}
+	s.derived = s.derived || o.derived
 	switch s.Metric.Kind {
 	case Counter:
 		s.Count = satAdd(s.Count, o.Count)
@@ -208,13 +234,16 @@ type source struct {
 	perWorker bool
 	seq       uint64
 	series    map[string]*Series
+	// tracks holds what the derived rates need of each rate series.
+	tracks map[string]*track
 }
 
 // absorb takes the series of snap, which is newer than every earlier
 // snapshot of the source. A series that snap leaves out keeps its value,
-// since the values are cumulative. It returns the number of entries that it
+// since the values are cumulative. It then derives the rates of the source,
+// on the clock of the agent, or at when the snapshot has no time. It returns the number of entries that it
 // dropped because the catalog does not admit them.
-func (src *source) absorb(c *Catalog, snap *agentpb.CounterSnapshot, room int) (dropped int, added int) {
+func (src *source) absorb(c *Catalog, snap *agentpb.CounterSnapshot, at time.Time, room int) (dropped int, added int) {
 	src.seq = snap.GetSequence()
 	put := func(s *Series) {
 		if _, ok := src.series[s.key]; !ok {
@@ -275,6 +304,10 @@ func (src *source) absorb(c *Catalog, snap *agentpb.CounterSnapshot, room int) (
 		}
 		put(&Series{Metric: m, Labels: labels, Hist: h, key: seriesKey(m.Name, labels)})
 	}
+	if ts := snap.GetTime(); ts != nil {
+		at = ts.AsTime()
+	}
+	src.derive(c, at, snap.GetPhase() != "", put)
 	return dropped, added
 }
 

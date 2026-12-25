@@ -416,11 +416,20 @@ func (e *Evaluator) seriesValue(series []*metrics.Series, m *metrics.Metric, sta
 		return sum, true
 	case metrics.Gauge:
 		var sum float64
+		n := 0
 		for _, s := range sel {
-			sum += s.Gauge
+			// A derived rate counts with its load mean, and not at all
+			// when it has none.
+			if v, ok := s.RunValue(); ok {
+				sum += v
+				n++
+			}
+		}
+		if n == 0 {
+			return 0, false
 		}
 		if !additive(m) {
-			sum /= float64(len(sel))
+			sum /= float64(n)
 		}
 		return sum, true
 	case metrics.Histogram:

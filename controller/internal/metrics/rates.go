@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package metrics
+
+import "time"
+
+// The agents send no rates. The controller derives sessions.rate and
+// throughput.bps from the cumulative counters of each source, on the clock of
+// the agent, so that the delay of the network and a difference between two
+// clocks do not change them. A sample holds the rate of the last interval, and
+// the run holds the load mean: what the counter gained up to the newest
+// snapshot inside a load phase, divided by the time since the first snapshot.
+const (
+	metricAttempted  = "sessions.attempted"
+	metricBytesTx    = "bytes.tx"
+	metricBytesRx    = "bytes.rx"
+	metricRate       = "sessions.rate"
+	metricThroughput = "throughput.bps"
+)
+
+// reading is a counter value at an agent time.
+type reading struct {
+	count uint64
+	at    time.Time
+}
+
+// track follows the counter behind one rate series of a source.
+type track struct {
+	first, prev, load reading
+	rate              float64
+	sampled, loaded   bool
+}
+
+// derive updates the rate series of the source after a snapshot at the agent
+// time at. inLoad is true when the snapshot names a load phase. A rate series
+// appears with the second snapshot, because one reading gives no rate.
+func (src *source) derive(c *Catalog, at time.Time, inLoad bool, put func(*Series)) {
+	rate, throughput := c.Lookup(metricRate), c.Lookup(metricThroughput)
+	type input struct {
+		metric *Metric
+		labels []Label
+		count  uint64
+		scale  float64
+	}
+	inputs := map[string]*input{}
+	collect := func(out *Metric, s *Series, scale float64) {
+		if out == nil {
+			return
+		}
+		key := seriesKey(out.Name, s.Labels)
+		if in := inputs[key]; in != nil {
+			in.count = satAdd(in.count, s.Count)
+			return
+		}
+		inputs[key] = &input{metric: out, labels: s.Labels, count: s.Count, scale: scale}
+	}
+	for _, s := range src.series {
+		switch s.Metric.Name {
+		case metricAttempted:
+			collect(rate, s, 1)
+		case metricBytesTx, metricBytesRx:
+			collect(throughput, s, 8)
+		}
+	}
+	for key, in := range inputs {
+		now := reading{count: in.count, at: at}
+		t := src.tracks[key]
+		if t == nil {
+			if src.tracks == nil {
+				src.tracks = map[string]*track{}
+			}
+			src.tracks[key] = &track{first: now, prev: now}
+			continue
+		}
+		dt := at.Sub(t.prev.at).Seconds()
+		grew := now.count >= t.prev.count
+		if dt > 0 && grew {
+			t.rate, t.sampled = in.scale*float64(now.count-t.prev.count)/dt, true
+		}
+		if inLoad && dt > 0 && grew && now.count >= t.first.count {
+			t.load, t.loaded = now, true
+		}
+		t.prev = now
+		if !t.sampled {
+			continue
+		}
+		s := &Series{Metric: in.metric, Labels: in.labels, Gauge: t.rate, n: 1, derived: true, key: key}
+		if d := t.load.at.Sub(t.first.at).Seconds(); t.loaded && d > 0 {
+			s.Mean, s.hasMean = in.scale*float64(t.load.count-t.first.count)/d, true
+		}
+		put(s)
+	}
+}

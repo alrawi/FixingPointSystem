@@ -211,6 +211,7 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 		Agents:    c.Agents,
 		Catalog:   catalog,
 		Evaluator: c.Evaluator.RunEvaluator(),
+		Means:     c.Evaluator.RunMeans(),
 		// A run on two or more agents refuses a clock that differs from the
 		// controller clock by more than max_clock_offset, as measured from
 		// heartbeats.

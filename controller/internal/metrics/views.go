@@ -139,14 +139,25 @@ func computeView(c *Catalog, merged []*Series, v api.MetricView, side string, ts
 	return out
 }
 
-// totals aggregates the merged series of a run over every label.
+// totals aggregates the merged series of a run over every label. A derived
+// rate counts with its load mean.
 func totals(c *Catalog, merged []*Series) map[string]float64 {
 	gr := &group{key: RunKey, series: map[string]*Series{}}
 	g := &grouping{order: []string{RunKey}, groups: map[string]*group{RunKey: gr}}
 	for _, s := range merged {
-		if s.Metric.formula == nil {
-			g.add(RunKey, s, nil)
+		if s.Metric.formula != nil {
+			continue
 		}
+		if s.derived {
+			v, ok := s.RunValue()
+			if !ok {
+				continue
+			}
+			c := *s
+			c.Gauge, c.hasMean, c.derived = v, false, false
+			s = &c
+		}
+		g.add(RunKey, s, nil)
 	}
 	gr.derive(c, func(*Metric) bool { return true }, nil)
 	return gr.values()

@@ -21,6 +21,8 @@ const (
 	MetricSessionsFailedRatio = "sessions.failed_ratio"
 	MetricBytesTx             = "bytes.tx"
 	MetricBytesRx             = "bytes.rx"
+	MetricSessionsRate        = "sessions.rate"
+	MetricThroughput          = "throughput.bps"
 )
 
 // Label names and values of the catalog that the orchestrator reads. The
