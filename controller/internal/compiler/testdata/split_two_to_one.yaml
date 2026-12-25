@@ -1,0 +1,24 @@
+# Two client agents and one server agent (CTL-62). The client port spreads over
+# the agents that have eth3, and the server port is pinned to agent-c.
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Test
+metadata:
+  name: split_two_to_one
+topology: app_sim
+network:
+  ports:
+    - { name: client0, location: eth3, mtu: 1500 }
+    - { name: server0, location: agent-c/eth1 }
+  host_pools:
+    - { name: clients, port: client0, role: client, ipv4: 10.0.0.0/22, count: 600, gateway: 10.0.0.1 }
+    - { name: servers, port: server0, role: server, ipv4: 172.16.0.0/24, count: 6, gateway: 172.16.0.1, mac_base: "02:aa:00:00:00:00" }
+profile:
+  basis: sessions
+  mix:
+    - { scenario: web_get, weight: 3 }
+    - { scenario: dns/lookup, weight: 1 }
+load:
+  objective: { type: sessions_per_second, value: 1200 }
+  phases:
+    - { name: steady, duration_s: 30, shape: hold }
+timeline: { seed: 42 }
