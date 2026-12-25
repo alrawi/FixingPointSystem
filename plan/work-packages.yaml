@@ -6482,3 +6482,144 @@ work_packages:
     acceptance:
       - "Module: correct by tshark on a capture of a real run for sizes from 1 byte to 1 MiB, with no source of the engine read and at most 5,000 words read."
       - "Install: a network engineer who does not program reaches a report in at most 5 commands, and an administrator has both services back after a restart."
+
+  # ---- One test with the clients on one agent and the servers on another. The owner took it into 1.1 on
+  # ---- 2026-12-25. Designed under D13, see docs/wiki/log/. Kernel backend only in 1.1. ----
+  - id: CON-41
+    title: A server slice of count 0 names a pool that other agents serve
+    phase: 4
+    workstream: CON
+    size: S
+    depends_on: []
+    paths: [contracts/, tools/contracts/]
+    summary: >-
+      Agent protocol 0.2.9, with no new field. A server HostPoolSlice of count 0 means that the hosts of the pool run
+      on other agents, and that clients dial the indices 0 to pool_count - 1. The checker of plans allows it on a
+      server slice without a worker range, and allows an app_sim plan without a client slice when no worker has a
+      rate, which closes #910 with unchanged plans.
+    deliverables:
+      - "The rule in contracts/README.md and agent.proto, contracts/changes/CON-41.md, and the examples split_client.json and split_server.json."
+    acceptance:
+      - "check_plans.py passes both examples and the plan of the second agent of #910, and fails count 0 on a client slice and count 0 with a worker range."
+      - "Every plan of v1.0.0 stays valid, and the generated code differs in comments only."
+
+  - id: CTL-62
+    title: The compiler puts clients and servers on different agents
+    phase: 4
+    workstream: CTL
+    size: M
+    depends_on: [CON-41]
+    paths: [controller/internal/compiler/]
+    summary: >-
+      A user writes only the two locations, for example agent-a/eth1 and agent-b/eth1. For each mix entry with no
+      agent on both sides, each client agent gets a server slice of count 0 with the whole pool. Agents that overlap
+      without one side holding the other stay refused, with a text that says what to write. A client port on one
+      agent and servers on every agent keeps its behaviour of v1.0.0, which the wiki explains.
+    deliverables:
+      - "Golden files for one and for two client agents with one server agent, and the refusals for an agent with an engine_api below 0.2.9 and for one that is forced to af_xdp."
+    acceptance:
+      - "The configuration of #904 compiles, and both plans pass check_plans.py. No golden file that exists changes."
+      - "Each refusal names the agent, the port and what to do."
+
+  - id: CTL-63
+    title: One run and one set of results for a test on two machines
+    phase: 4
+    workstream: CTL
+    size: S
+    depends_on: [CTL-62]
+    paths: [controller/internal/multiagent/, controller/internal/runs/, controller/internal/report/]
+    summary: >-
+      Agents without clients start half a lead earlier, and clients stop before servers. The totals of a run count
+      each session once, on the client side. The report lists the role of each agent, and says how many of the
+      sessions that were started arrived at the servers. A device that blocks everything gives a failed verdict and
+      not an error, because it can be the wanted result. The limit of 10 ms between the clocks becomes a setting.
+    deliverables:
+      - "Tests with fake agents, and the line in the HTML and the text report."
+    acceptance:
+      - "With 100 attempts of the client side and 60 of the server side, the total is 100, and the report says 60 of 100."
+      - "With none at the servers, the run ends failed by its criterion, with degraded false."
+
+  - id: AGT-39
+    title: The agent runs a plan whose servers are on another agent
+    phase: 4
+    workstream: AGT
+    size: M
+    depends_on: [CON-41, AGT-36]
+    paths: [engine/fps-agent/]
+    summary: >-
+      Clients dial the whole pool of a slice of count 0. The AF_XDP backend needs both sides in one process, so it
+      refuses such a plan, and an agent that is not forced falls back to the kernel backend and reports it. An agent
+      with servers only lives until the stop command, and at most 35 s after the end of the load, so that slow
+      sessions of the clients still finish. The side follows from the plan, and --side stays for old uses.
+    deliverables:
+      - "engine_api 0.2.9, and a smoke test in network namespaces that runs the two examples of CON-41 without --side."
+    acceptance:
+      - "The smoke test has successful sessions on both sides, and a session that is open 10 s after the end of the load still succeeds."
+      - "A forced AF_XDP agent refuses with a text that says why. Plans of v1.0.0 run as before."
+
+  - id: AGT-40
+    title: The agent says which address or route is missing before a run
+    phase: 4
+    workstream: AGT
+    size: S
+    depends_on: [AGT-39]
+    paths: [engine/fps-agent/]
+    summary: >-
+      On the kernel backend a missing address shows only at the start, as an internal error. Prepare tries to bind
+      the first and the last address of each pool of its side, looks up the route to a pool on another agent, and
+      fails with the command that repairs it. The agent changes nothing on the host.
+    deliverables:
+      - "Both messages, with the prefix, the interface and the command."
+    acceptance:
+      - "In a namespace without the local route Prepare fails, and the text holds ip route add local and the prefix. With the route it passes."
+      - "A route through another interface than the one of the port is named."
+
+  - id: CLI-07
+    title: fps preflight tells a blocked path from a missing setup
+    phase: 4
+    workstream: CLI
+    size: S
+    depends_on: [CTL-63, AGT-40, CLI-06]
+    paths: [cli/]
+    summary: >-
+      A person who tests a firewall must know whether it blocks or whether an address, a route or a clock is wrong.
+      The command runs the test for 5 s at one session a second for each entry of the mix, and says one of: all
+      arrives, nothing arrives (this can be the wanted result), the host refuses, requests arrive and answers do
+      not, an address or route is missing, the clocks are apart.
+    deliverables:
+      - "The command, and a test for each finding."
+    acceptance:
+      - "Each finding has its text and its exit code: 0 for all arrives, 1 for blocked, 2 for a missing setup."
+
+  - id: QA-19
+    title: A test on two machines through a real kernel firewall
+    phase: 4
+    workstream: QA
+    size: M
+    depends_on: [CTL-63, AGT-40, CLI-07]
+    paths: [tests/gates/split/]
+    summary: >-
+      Network namespaces on a hosted runner stand for the two machines and the firewall between them, which uses
+      nftables. One controller runs one test over both agents: open, one port dropped, everything dropped, and
+      source address translation. Every scenario of the first party modules runs once in this form, because flows
+      whose server learns a value from the client, FTP data and SIP media may not work across two machines.
+    deliverables:
+      - "The script, its workflow (coordinator), the list of scenarios that the compiler refuses in this form, and the page Two-Machines of the wiki, whose commands the test runs."
+    acceptance:
+      - "Open: passed, and all sessions arrive. One port dropped: that module fails, the other passes, the verdict is failed and not degraded. Everything dropped: the text of the preflight. Address translation: passed. A forced AF_XDP agent: the refusal."
+      - "Each scenario passes or is on the list with its reason."
+
+  - id: UI-11
+    title: The starter of the web UI offers a test on two machines
+    phase: 4
+    workstream: UI
+    size: S
+    depends_on: [CTL-62]
+    paths: [ui/]
+    summary: >-
+      With two agents online, the starter configuration can put the clients on the first and the servers on the
+      second, and says which addresses the two machines need. The person chooses between one and two machines.
+    deliverables:
+      - "The choice in the starter, and its test."
+    acceptance:
+      - "The text passes the check of the controller unedited with two fake agents."

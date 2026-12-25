@@ -4,7 +4,7 @@
 
 Gate 4 (v1.1 release). Fresh agents without knowledge of the project install the release and write a correct module with the published files alone (QA-18), and the shipped agent still meets the tier T1 targets. The extensions that the specification calls Phase 4 come later.
 
-This page lists 12 work packages. Packages marked critical path gate the phase.
+This page lists 20 work packages. Packages marked critical path gate the phase.
 Read [Swarm Protocol](Swarm-Protocol.md) before claiming one.
 
 ## Dependency graph
@@ -23,6 +23,14 @@ flowchart LR
   OPS_10["OPS-10<br/>One file to download"]
   MOD_33["MOD-33<br/>The module guide for agents of other developers"]
   QA_18["QA-18<br/>The two blind trials again"]
+  CON_41["CON-41<br/>A server slice of count 0 names a pool that other agents serve"]
+  CTL_62["CTL-62<br/>The compiler puts clients and servers on different agents"]
+  CTL_63["CTL-63<br/>One run and one set of results for a test on two machines"]
+  AGT_39["AGT-39<br/>The agent runs a plan whose servers are on another agent"]
+  AGT_40["AGT-40<br/>The agent says which address or route is missing before a run"]
+  CLI_07["CLI-07<br/>fps preflight tells a blocked path from a missing setup"]
+  QA_19["QA-19<br/>A test on two machines through a real kernel firewall"]
+  UI_11["UI-11<br/>The starter of the web UI offers a test on two machines"]
   CON_38 --> ENG_32
   ENG_32 --> ENG_33
   AGT_35 --> AGT_36
@@ -35,6 +43,18 @@ flowchart LR
   OPS_10 --> QA_18
   UI_10 --> QA_18
   CLI_05 --> QA_18
+  CON_41 --> CTL_62
+  CTL_62 --> CTL_63
+  CON_41 --> AGT_39
+  AGT_36 --> AGT_39
+  AGT_39 --> AGT_40
+  CTL_63 --> CLI_07
+  AGT_40 --> CLI_07
+  CLI_06 --> CLI_07
+  CTL_63 --> QA_19
+  AGT_40 --> QA_19
+  CLI_07 --> QA_19
+  CTL_62 --> UI_11
 ```
 
 ## Summary
@@ -53,6 +73,14 @@ flowchart LR
 | [OPS-10](#ops-10-one-file-to-download) | One file to download | M | AGT-34 |  |
 | [MOD-33](#mod-33-the-module-guide-for-agents-of-other-developers) | The module guide for agents of other developers | M | CLI-06 |  |
 | [QA-18](#qa-18-the-two-blind-trials-again) | The two blind trials again | M | MOD-33, OPS-10, UI-10, CLI-05 |  |
+| [CON-41](#con-41-a-server-slice-of-count-0-names-a-pool-that-other-agents-serve) | A server slice of count 0 names a pool that other agents serve | S | none |  |
+| [CTL-62](#ctl-62-the-compiler-puts-clients-and-servers-on-different-agents) | The compiler puts clients and servers on different agents | M | CON-41 |  |
+| [CTL-63](#ctl-63-one-run-and-one-set-of-results-for-a-test-on-two-machines) | One run and one set of results for a test on two machines | S | CTL-62 |  |
+| [AGT-39](#agt-39-the-agent-runs-a-plan-whose-servers-are-on-another-agent) | The agent runs a plan whose servers are on another agent | M | CON-41, AGT-36 |  |
+| [AGT-40](#agt-40-the-agent-says-which-address-or-route-is-missing-before-a-run) | The agent says which address or route is missing before a run | S | AGT-39 |  |
+| [CLI-07](#cli-07-fps-preflight-tells-a-blocked-path-from-a-missing-setup) | fps preflight tells a blocked path from a missing setup | S | CTL-63, AGT-40, CLI-06 |  |
+| [QA-19](#qa-19-a-test-on-two-machines-through-a-real-kernel-firewall) | A test on two machines through a real kernel firewall | M | CTL-63, AGT-40, CLI-07 |  |
+| [UI-11](#ui-11-the-starter-of-the-web-ui-offers-a-test-on-two-machines) | The starter of the web UI offers a test on two machines | S | CTL-62 |  |
 
 ## CON Contracts
 
@@ -73,6 +101,24 @@ Acceptance.
 
 - [ ] validate.py reports 0 errors, every example validates unchanged, and the diff of the schema shows description keys only.
 - [ ] The owner agreed that set keeps the text (issue #947) before the sentence on set merges.
+
+### CON-41 A server slice of count 0 names a pool that other agents serve
+
+Phase 4 · size S · workstream CON
+
+- **Depends on.** none
+- **Paths.** `contracts/`, `tools/contracts/`
+
+Agent protocol 0.2.9, with no new field. A server HostPoolSlice of count 0 means that the hosts of the pool run on other agents, and that clients dial the indices 0 to pool_count - 1. The checker of plans allows it on a server slice without a worker range, and allows an app_sim plan without a client slice when no worker has a rate, which closes #910 with unchanged plans.
+
+Deliverables.
+
+- The rule in contracts/README.md and agent.proto, contracts/changes/CON-41.md, and the examples split_client.json and split_server.json.
+
+Acceptance.
+
+- [ ] check_plans.py passes both examples and the plan of the second agent of #910, and fails count 0 on a client slice and count 0 with a worker range.
+- [ ] Every plan of v1.0.0 stays valid, and the generated code differs in comments only.
 
 ## OPS Repository and swarm tooling
 
@@ -113,6 +159,24 @@ Acceptance.
 
 - [ ] Module: correct by tshark on a capture of a real run for sizes from 1 byte to 1 MiB, with no source of the engine read and at most 5,000 words read.
 - [ ] Install: a network engineer who does not program reaches a report in at most 5 commands, and an administrator has both services back after a restart.
+
+### QA-19 A test on two machines through a real kernel firewall
+
+Phase 4 · size M · workstream QA
+
+- **Depends on.** CTL-63, AGT-40, CLI-07
+- **Paths.** `tests/gates/split/`
+
+Network namespaces on a hosted runner stand for the two machines and the firewall between them, which uses nftables. One controller runs one test over both agents: open, one port dropped, everything dropped, and source address translation. Every scenario of the first party modules runs once in this form, because flows whose server learns a value from the client, FTP data and SIP media may not work across two machines.
+
+Deliverables.
+
+- The script, its workflow (coordinator), the list of scenarios that the compiler refuses in this form, and the page Two-Machines of the wiki, whose commands the test runs.
+
+Acceptance.
+
+- [ ] Open: passed, and all sessions arrive. One port dropped: that module fails, the other passes, the verdict is failed and not degraded. Everything dropped: the text of the preflight. Address translation: passed. A forced AF_XDP agent: the refusal.
+- [ ] Each scenario passes or is on the list with its reason.
 
 ## ENG Agent engine
 
@@ -195,6 +259,80 @@ Acceptance.
 - [ ] A manifest with 5 where 274 is right gives the warning with both figures.
 - [ ] All first party modules pass, or are named as skipped with the reason. No root, no socket, and under 60 s for http1 on 2 CPUs.
 
+### AGT-39 The agent runs a plan whose servers are on another agent
+
+Phase 4 · size M · workstream AGT
+
+- **Depends on.** CON-41, AGT-36
+- **Paths.** `engine/fps-agent/`
+
+Clients dial the whole pool of a slice of count 0. The AF_XDP backend needs both sides in one process, so it refuses such a plan, and an agent that is not forced falls back to the kernel backend and reports it. An agent with servers only lives until the stop command, and at most 35 s after the end of the load, so that slow sessions of the clients still finish. The side follows from the plan, and --side stays for old uses.
+
+Deliverables.
+
+- engine_api 0.2.9, and a smoke test in network namespaces that runs the two examples of CON-41 without --side.
+
+Acceptance.
+
+- [ ] The smoke test has successful sessions on both sides, and a session that is open 10 s after the end of the load still succeeds.
+- [ ] A forced AF_XDP agent refuses with a text that says why. Plans of v1.0.0 run as before.
+
+### AGT-40 The agent says which address or route is missing before a run
+
+Phase 4 · size S · workstream AGT
+
+- **Depends on.** AGT-39
+- **Paths.** `engine/fps-agent/`
+
+On the kernel backend a missing address shows only at the start, as an internal error. Prepare tries to bind the first and the last address of each pool of its side, looks up the route to a pool on another agent, and fails with the command that repairs it. The agent changes nothing on the host.
+
+Deliverables.
+
+- Both messages, with the prefix, the interface and the command.
+
+Acceptance.
+
+- [ ] In a namespace without the local route Prepare fails, and the text holds ip route add local and the prefix. With the route it passes.
+- [ ] A route through another interface than the one of the port is named.
+
+## CTL Controller
+
+### CTL-62 The compiler puts clients and servers on different agents
+
+Phase 4 · size M · workstream CTL
+
+- **Depends on.** CON-41
+- **Paths.** `controller/internal/compiler/`
+
+A user writes only the two locations, for example agent-a/eth1 and agent-b/eth1. For each mix entry with no agent on both sides, each client agent gets a server slice of count 0 with the whole pool. Agents that overlap without one side holding the other stay refused, with a text that says what to write. A client port on one agent and servers on every agent keeps its behaviour of v1.0.0, which the wiki explains.
+
+Deliverables.
+
+- Golden files for one and for two client agents with one server agent, and the refusals for an agent with an engine_api below 0.2.9 and for one that is forced to af_xdp.
+
+Acceptance.
+
+- [ ] The configuration of #904 compiles, and both plans pass check_plans.py. No golden file that exists changes.
+- [ ] Each refusal names the agent, the port and what to do.
+
+### CTL-63 One run and one set of results for a test on two machines
+
+Phase 4 · size S · workstream CTL
+
+- **Depends on.** CTL-62
+- **Paths.** `controller/internal/multiagent/`, `controller/internal/runs/`, `controller/internal/report/`
+
+Agents without clients start half a lead earlier, and clients stop before servers. The totals of a run count each session once, on the client side. The report lists the role of each agent, and says how many of the sessions that were started arrived at the servers. A device that blocks everything gives a failed verdict and not an error, because it can be the wanted result. The limit of 10 ms between the clocks becomes a setting.
+
+Deliverables.
+
+- Tests with fake agents, and the line in the HTML and the text report.
+
+Acceptance.
+
+- [ ] With 100 attempts of the client side and 60 of the server side, the total is 100, and the report says 60 of 100.
+- [ ] With none at the servers, the run ends failed by its criterion, with degraded false.
+
 ## CLI Python SDK and command line client
 
 ### CLI-04 fps up, down, status and demo without root
@@ -254,6 +392,23 @@ Acceptance.
 - [ ] End to end: new, check, test, install and a run of the new module pass with no file edited.
 - [ ] install of a module with an error of the check exits non zero without an upload, unless --force is given.
 
+### CLI-07 fps preflight tells a blocked path from a missing setup
+
+Phase 4 · size S · workstream CLI
+
+- **Depends on.** CTL-63, AGT-40, CLI-06
+- **Paths.** `cli/`
+
+A person who tests a firewall must know whether it blocks or whether an address, a route or a clock is wrong. The command runs the test for 5 s at one session a second for each entry of the mix, and says one of: all arrives, nothing arrives (this can be the wanted result), the host refuses, requests arrive and answers do not, an address or route is missing, the clocks are apart.
+
+Deliverables.
+
+- The command, and a test for each finding.
+
+Acceptance.
+
+- [ ] Each finding has its text and its exit code: 0 for all arrives, 1 for blocked, 2 for a missing setup.
+
 ## MOD Application and content modules
 
 ### MOD-33 The module guide for agents of other developers
@@ -294,3 +449,20 @@ Acceptance.
 
 - [ ] End to end against the real controller: New configuration, save, run, and the verdict is passed with no edit.
 - [ ] Without an agent the page names the missing part and offers no run.
+
+### UI-11 The starter of the web UI offers a test on two machines
+
+Phase 4 · size S · workstream UI
+
+- **Depends on.** CTL-62
+- **Paths.** `ui/`
+
+With two agents online, the starter configuration can put the clients on the first and the servers on the second, and says which addresses the two machines need. The person chooses between one and two machines.
+
+Deliverables.
+
+- The choice in the starter, and its test.
+
+Acceptance.
+
+- [ ] The text passes the check of the controller unedited with two fake agents.
