@@ -227,7 +227,9 @@ pub struct Config {
     pub linger: Duration,
     /// How long after the load phases an agent whose plan has servers only
     /// ([`Plan::serves_only`](crate::plan::Plan::serves_only)) waits for the
-    /// stop command before it ends the run by itself (AGT-39).
+    /// stop command before it ends the run by itself (AGT-39). It also bounds
+    /// the wait of an agent of both directions
+    /// ([`Plan::serves_remote`](crate::plan::Plan::serves_remote)).
     pub servers_only_linger: Duration,
     /// Where `StartCapture` writes its files and how large a capture ring
     /// grows.
@@ -1404,7 +1406,14 @@ impl Shared {
         }
         self.emit(Event::StateChanged);
         let mut active = match prepared.start_on(started, params.interval, self.captures.cell()) {
-            Ok(a) => a,
+            Ok(mut a) => {
+                // The same bound for the servers of an agent of both directions.
+                a.set_remote_bound(self.cfg.servers_only_linger);
+                if a.plan().serves_remote() {
+                    tracing::info!(plan_id = %plan_id, "the run also serves clients of another agent and waits for their sessions");
+                }
+                a
+            }
             Err(e) => {
                 self.failed(generation, format!("start the workers: {}", chain(&e)));
                 return;

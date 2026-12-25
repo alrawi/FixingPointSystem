@@ -616,6 +616,21 @@ impl Plan {
         self.topology == Topology::AppSim && self.workers.iter().all(|w| w.rates.is_empty())
     }
 
+    /// Returns true for the plan of an agent that starts sessions of its own
+    /// and also keeps a mix entry only for its servers, whose clients run on
+    /// another agent: an application simulation with a rate, and an entry that
+    /// names no client pool and that no worker has a rate for. Roles are per
+    /// entry, so a test in both directions gives each agent such a plan.
+    pub fn serves_remote(&self) -> bool {
+        let rates = || self.workers.iter().flat_map(|w| &w.rates);
+        self.topology == Topology::AppSim
+            && rates().next().is_some()
+            && self
+                .mix
+                .iter()
+                .any(|e| e.client_pool.is_empty() && rates().all(|r| r.mix_entry != e.id))
+    }
+
     /// Returns true for the plan of an agent that only dials: an application
     /// simulation in which every server slice has a `count` of 0, so all the
     /// servers run on other agents (plan rule 5).

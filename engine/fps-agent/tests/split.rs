@@ -274,3 +274,25 @@ fn the_agent_of_the_clients_holds_one_descriptor_for_a_session() {
         2000 + HEADROOM
     );
 }
+
+#[test]
+fn only_a_plan_of_both_directions_serves_clients_elsewhere() {
+    for file in ["split_client.json", "split_server.json"] {
+        assert!(!parse(&example(file)).serves_remote(), "{file}");
+    }
+    assert!(!parse(&served_plan()).serves_remote());
+    // Clients of one entry, and the servers of an entry without a client pool
+    // and without a rate.
+    let mut plan = served_plan();
+    let mut served = plan["mix"][0].clone();
+    served["id"] = "elsewhere".into();
+    served["clientPool"] = "".into();
+    plan["mix"].as_array_mut().expect("mix").push(served);
+    assert!(parse(&plan).serves_remote());
+    // An empty name with a rate is the default client pool, not a remote one.
+    plan["workers"][0]["rates"]
+        .as_array_mut()
+        .expect("rates")
+        .push(json!({ "mixEntry": "elsewhere", "sessionsPerSecond": 1 }));
+    assert!(!parse(&plan).serves_remote());
+}

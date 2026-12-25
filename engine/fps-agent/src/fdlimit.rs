@@ -154,6 +154,11 @@ pub fn ensure(plan: &Plan, sides: Sides, backend: BackendKind) -> Result<(), Run
         raise_to_hard();
         return Ok(());
     }
+    // A plan of both directions also serves sessions that its rates do not
+    // count, so it starts from every descriptor that the process may have.
+    if backend == BackendKind::Kernel && plan.serves_remote() {
+        raise_to_hard();
+    }
     let need = needed(plan, sides, backend);
     if need == 0 {
         return Ok(());
