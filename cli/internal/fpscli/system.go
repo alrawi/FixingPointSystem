@@ -140,6 +140,8 @@ type hostOps struct {
 	// test reads the order of the two.
 	sync   func(f *os.File) error
 	rename func(oldpath, newpath string) error
+	// free is the space that is left below dir.
+	free func(dir string) (uint64, error)
 	// step is for tests: it is called after each step of a setup.
 	step func(what string)
 }
@@ -170,6 +172,7 @@ func (a *app) host() *hostOps {
 		controllerHolds: controllerHolds,
 		sync:            func(f *os.File) error { return f.Sync() },
 		rename:          os.Rename,
+		free:            freeBytes,
 	}
 }
 

@@ -469,6 +469,16 @@ func (s *installer) preflight(ctx context.Context) error {
 	if fi, err := os.Stat(a.at(bin)); err == nil && fi.Mode().Perm()&0o002 != 0 {
 		a.eprintf("fps: warning: every user of this computer can write to %s, so any of them can replace the command fps that you run with sudo; take that away with: sudo chmod o-w %s\n", bin, bin)
 	}
+	// The copy of the data, before anything changes.
+	if !exists(a.at(backupDir)) && !emptyOrAbsent(a.at(ctlData)) {
+		need, err := a.copyNeeds()
+		if err != nil {
+			return err
+		}
+		if free, err := s.h.free(a.at("/var/lib")); err == nil && free < need {
+			return fmt.Errorf("the copy of the data before the upgrade needs room below /var/lib: %d bytes are needed and only %d are free; delete files, for example old captures in %s, and try again", need, free, ctlData+"/captures")
+		}
+	}
 	if s.old != nil {
 		return nil
 	}
@@ -515,7 +525,7 @@ func (s *installer) preflight(ctx context.Context) error {
 			return fmt.Errorf("port %d is in use by %s; stop that program (a trial started with ./fps up stops with ./fps down, as the same user), or choose other ports with: sudo ./fps setup --port N", p, who)
 		}
 	}
-	if free, err := freeBytes(a.at("/var/lib")); err == nil && free < minFree {
+	if free, err := s.h.free(a.at("/var/lib")); err == nil && free < minFree {
 		return fmt.Errorf("only %d MB are free below /var/lib and at least %d MB are needed", free>>20, minFree>>20)
 	}
 	return nil

@@ -44,6 +44,7 @@ type fakeHost struct {
 	busyPort                  int
 	enabled, active           map[string]bool
 	conflict                  bool // the controller has the module version already
+	free                      uint64
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -214,6 +215,12 @@ func (f *fakeHost) ops() *hostOps {
 		// own test.
 		sync:   func(*os.File) error { return nil },
 		rename: os.Rename,
+		free: func(string) (uint64, error) {
+			if f.free > 0 {
+				return f.free, nil
+			}
+			return 1 << 40, nil
+		},
 	}
 }
 
@@ -473,7 +480,10 @@ func TestSetupFailedUpgradeGoesBack(t *testing.T) {
 			}
 			wantAll(t, out, "version 1.1.0 is installed and runs again")
 			// The data is that of the old version again.
-			after := f.tree()
+			// Only what the restore replaced is kept beside it.
+			after := slices.DeleteFunc(f.tree(), func(line string) bool {
+				return strings.HasPrefix(line, setupData+"/replaced-")
+			})
 			wantSame(t, "a failed upgrade", before, after)
 		})
 	}
@@ -1294,7 +1304,7 @@ func TestKilledDuringRecovery(t *testing.T) {
 	if code, out, _ := f.execWith(ops, two, "1.2.0", "setup"); code != ExitOK {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	if !slices.Contains(names, "the data is cleared") {
+	if !slices.Contains(names, "the data is moved aside") {
 		t.Fatalf("the steps %v lack the recovery", names)
 	}
 	for k, name := range names {
@@ -1571,4 +1581,44 @@ func TestCopyOfANewerVersionIsNotForAnOlderOne(t *testing.T) {
 	wantSame(t, "a refused older version", before, f.tree())
 	f.must(two, "1.2.0", "setup")
 	f.wantData()
+}
+
+// A restore moves the data that it replaces aside, names the place, and only
+// --purge deletes it.
+func TestRestoreMovesTheDataAside(t *testing.T) {
+	f, one, two := withUserData(t)
+	killAtStart(t, f, two, "1.2.0")
+	f.damageData()
+	out := f.must(one, "1.1.0", "setup")
+	f.wantData()
+	found, err := filepath.Glob(filepath.Join(f.root, setupData, "replaced-*"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("moved aside: %v %v\n%s", found, err, out)
+	}
+	wantAll(t, out, found[0])
+	if got, err := os.ReadFile(filepath.Join(found[0], "runs.db")); err != nil || string(got) != "migrated\n" {
+		t.Errorf("the data that was replaced is %q, %v", got, err)
+	}
+	out = f.must(one, "1.1.0", "uninstall")
+	wantAll(t, out, found[0])
+	if !exists(found[0]) {
+		t.Fatal("uninstall without --purge deleted it")
+	}
+	out = f.must(one, "1.1.0", "uninstall", "--purge")
+	wantAll(t, out, found[0])
+	if exists(found[0]) {
+		t.Error("--purge left it")
+	}
+}
+
+func TestUpgradeChecksTheFreeSpace(t *testing.T) {
+	f, _, two := withUserData(t)
+	f.free = 1000
+	before := f.tree()
+	code, out := f.exec(two, "1.2.0", "setup")
+	if code == ExitOK {
+		t.Fatalf("exit 0:\n%s", out)
+	}
+	wantAll(t, out, "bytes are needed", "only 1000 are free")
+	wantSame(t, "a refused upgrade", before, f.tree())
 }

@@ -485,22 +485,3 @@ func (a *app) copyEntry(from, to *os.File, name string) error {
 	}
 	return a.host().sync(out)
 }
-
-// clearDir removes what dir holds, without the entries that keep names. A link
-// is removed and not followed.
-func clearDir(dir string, keep ...string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, e := range entries {
-		if !slices.Contains(keep, e.Name()) {
-			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
-		}
-	}
-	return errors.Join(errs...)
-}

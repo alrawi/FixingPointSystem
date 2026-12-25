@@ -163,12 +163,18 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 			kept += "A setup did not finish. The data from before it, of version " + a.dataVersion(acc) + ", is in " + a.at(backupDir) + ": keep it, the next sudo ./fps setup restores it.\n"
 		}
 	}
+	if asides := a.asides(); len(asides) > 0 && !*purge {
+		kept += "Data that a restore replaced is kept too, in " + strings.Join(asides, ", ") + "; --purge deletes it.\n"
+	}
 	if *purge {
 		if rec == nil && !blind {
 			// Nothing is deleted below a service that runs.
 			if err := u.stop(ctx, false); err != nil {
 				return err
 			}
+		}
+		for _, dir := range a.asides() {
+			u.do("delete "+dir+", the data that a restore replaced", func() error { return os.RemoveAll(dir) })
 		}
 		u.purge(ctx, acc)
 		// A configuration that an earlier uninstall kept.

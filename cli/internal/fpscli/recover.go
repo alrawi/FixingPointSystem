@@ -201,6 +201,101 @@ func (a *app) checkPoint(whole bool) error {
 	return nil
 }
 
+// asideData matches the directories that hold what restores replaced.
+const asideData = setupData + "/replaced-*"
+
+func (a *app) asides() []string {
+	found, _ := filepath.Glob(a.at(asideData))
+	return found
+}
+
+// moveAside moves the data of the controller, without the captures, into a new
+// directory beside the copy, which only root can read. It returns the directory,
+// or "" when there was nothing to move. The directory of the data stays, as it
+// may be a mount point.
+func (a *app) moveAside() (string, error) {
+	from, err := openDir(a.at(ctlData))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = from.Close() }()
+	names, err := from.Readdirnames(-1)
+	if err != nil {
+		return "", err
+	}
+	names = slices.DeleteFunc(names, func(n string) bool { return n == "captures" })
+	if len(names) == 0 {
+		return "", nil
+	}
+	base := a.at(setupData + "/replaced-" + a.env.Now().UTC().Format("20060102T150405Z"))
+	aside := base
+	for n := 2; ; n++ {
+		if err = os.Mkdir(aside, 0o700); !errors.Is(err, fs.ErrExist) {
+			break
+		}
+		aside = fmt.Sprintf("%s-%d", base, n)
+	}
+	if err := errors.Join(err, a.syncDir(filepath.Dir(aside))); err != nil {
+		return "", err
+	}
+	to, err := openDir(aside)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = to.Close() }()
+	for _, name := range names {
+		old := filepath.Join(a.at(ctlData), name)
+		err := a.rename(old, filepath.Join(aside, name))
+		if errors.Is(err, syscall.EXDEV) {
+			// The data is on a file system of its own.
+			err = errors.Join(a.copyEntry(from, to, name), a.host().sync(to))
+			if err == nil {
+				err = os.RemoveAll(old)
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return aside, nil
+}
+
+// copyNeeds is the space that an upgrade needs for the copy of the data and
+// for a restore from it, which keeps what it replaces.
+func (a *app) copyNeeds() (uint64, error) {
+	var sum uint64
+	for _, dir := range []string{ctlData, modulesDir} {
+		err := filepath.WalkDir(a.at(dir), func(p string, e fs.DirEntry, err error) error {
+			switch {
+			case errors.Is(err, fs.ErrNotExist): // the controller still runs
+				return nil
+			case err != nil:
+				return err
+			case e.IsDir() && p == a.at(ctlData+"/captures"):
+				return fs.SkipDir
+			case !e.Type().IsRegular():
+				return nil
+			}
+			info, err := e.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			sum += uint64(info.Size()) //nolint:gosec // G115: a size is not negative
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return 2*sum + 64<<20, nil
+}
+
 // restoreData puts the data of the restore point back. The point stays, so
 // that a restore that fails can be done again.
 func (s *installer) restoreData(ctx context.Context) error {
@@ -211,10 +306,14 @@ func (s *installer) restoreData(ctx context.Context) error {
 	if err := s.stopUnits(ctx); err != nil {
 		return err
 	}
-	if err := clearDir(a.at(ctlData), "captures"); err != nil {
+	aside, err := a.moveAside()
+	if err != nil {
 		return err
 	}
-	s.step("the data is cleared")
+	if aside != "" {
+		a.printf("  the data as it was before the restore is in %s\n", aside)
+	}
+	s.step("the data is moved aside")
 	return a.copyData(a.at(pointData), a.at(ctlData))
 }
 
