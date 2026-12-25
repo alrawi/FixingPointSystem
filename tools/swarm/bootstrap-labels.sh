@@ -29,6 +29,7 @@ labels=(
   "phase:1|f1e05a|Phase 1 core alpha"
   "phase:2|f1e05a|Phase 2 library"
   "phase:3|f1e05a|Phase 3 scale"
+  "phase:4|5319e7|Phase 4 version 1.1"
   "size:S|e6e6e6|Up to two hours"
   "size:M|d4d4d4|Up to five hours"
   "size:L|bdbdbd|Epic"
