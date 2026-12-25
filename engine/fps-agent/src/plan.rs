@@ -231,6 +231,15 @@ pub struct HostPoolSlice {
     pub dhcp4: Option<Dhcp4>,
 }
 
+impl HostPoolSlice {
+    /// Returns true for a client slice of count 0: the hosts of the pool run on
+    /// other agents and dial servers of this plan (plan rule 5). It gives this
+    /// agent no address and no session.
+    pub fn clients_elsewhere(&self) -> bool {
+        self.role == HostRole::Client && self.count == 0
+    }
+}
+
 /// Mirrors `fps.agent.v1.Dhcp4`. It has no field yet.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -531,6 +540,16 @@ impl Plan {
         if pools.len() != self.host_pools.len() {
             return rule("duplicate host pool".into());
         }
+        if let Some(p) = self
+            .host_pools
+            .iter()
+            .find(|p| p.clients_elsewhere() && p.dhcp4.is_some())
+        {
+            return rule(format!(
+                "host pool '{}': a slice of count 0 takes no dhcp4",
+                p.name
+            ));
+        }
         let mut mix = HashSet::new();
         for e in &self.mix {
             if !mix.insert(e.id.as_str()) {
@@ -555,6 +574,13 @@ impl Plan {
                         return rule(format!(
                             "mix entry '{}': pool '{pool}' has role {:?}",
                             e.id, p.role
+                        ))
+                    }
+                    Some(p) if p.clients_elsewhere() => {
+                        return rule(format!(
+                            "mix entry '{}': pool '{pool}' has count 0, so its clients run on \
+                             other agents",
+                            e.id
                         ))
                     }
                     Some(_) => {}
@@ -650,11 +676,20 @@ impl Plan {
         self.load.phases.iter().map(|p| p.duration).sum()
     }
 
+    /// Returns true when the plan holds a client pool with hosts.
+    pub fn has_client_hosts(&self) -> bool {
+        self.host_pools
+            .iter()
+            .any(|p| p.role == HostRole::Client && !p.clients_elsewhere())
+    }
+
     /// Returns the pool that `name` names, or the first pool of `role` when
-    /// `name` is empty.
+    /// `name` is empty. A client slice of count 0 is never that first pool.
     pub fn pool(&self, name: &str, role: HostRole) -> Result<&HostPoolSlice, RunError> {
         let found = if name.is_empty() {
-            self.host_pools.iter().find(|p| p.role == role)
+            self.host_pools
+                .iter()
+                .find(|p| p.role == role && !p.clients_elsewhere())
         } else {
             self.host_pools.iter().find(|p| p.name == name)
         };
@@ -759,7 +794,7 @@ mod tests {
             r#""planId":"p","workers":[{}],"load":{"phases":[{"name":"a","duration":"1s"}]}"#;
         let pool = |dhcp4: &str| {
             format!(
-                r#"{{{base},"hostPools":[{{"name":"c","role":"HOST_ROLE_CLIENT","dhcp4":{dhcp4}}}]}}"#
+                r#"{{{base},"hostPools":[{{"name":"c","role":"HOST_ROLE_CLIENT","count":1,"dhcp4":{dhcp4}}}]}}"#
             )
         };
         let p = Plan::parse(&pool("{}")).unwrap();
@@ -796,5 +831,50 @@ mod tests {
         assert!(CriterionOp::Lt.holds(0.0, 0.001));
         assert!(!CriterionOp::Lt.holds(0.001, 0.001));
         assert!(CriterionOp::Ne.holds(2.0, 1.0));
+    }
+
+    /// The example plan of the servers' agent, which holds the client pool as a
+    /// slice of count 0 (plan rule 5, bug #1006).
+    fn split_server(change: impl FnOnce(&mut serde_json::Value)) -> Result<Plan, PlanError> {
+        let text = include_str!("../../../contracts/examples/plans/split_server.json");
+        let mut v: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        change(&mut v);
+        Plan::parse(&v.to_string())
+    }
+
+    #[test]
+    fn an_empty_client_pool_never_reads_as_a_slice_of_count_0() {
+        let p = split_server(|_| {}).expect("the example");
+        assert_eq!(p.host_pools[1].role, HostRole::Client);
+        assert!(p.pool("", HostRole::Client).is_err());
+        assert_eq!(
+            p.pool("", HostRole::Server).expect("servers").name,
+            "servers"
+        );
+        // A client pool with hosts after it is the first one.
+        let both = split_server(|v| {
+            let mut own = v["hostPools"][1].clone();
+            own["name"] = "own".into();
+            own["count"] = 1.into();
+            v["hostPools"].as_array_mut().expect("pools").push(own);
+        })
+        .expect("two client pools");
+        assert_eq!(both.pool("", HostRole::Client).expect("hosts").name, "own");
+    }
+
+    #[test]
+    fn a_client_slice_of_count_0_is_named_by_no_entry_and_takes_no_dhcp4() {
+        let named = split_server(|v| v["mix"][0]["clientPool"] = "clients".into());
+        let text = named.expect_err("an entry names it").to_string();
+        assert!(text.contains("pool 'clients' has count 0"), "{text}");
+        let leased = split_server(|v| {
+            v["hostPools"][1]["dhcp4"] = serde_json::json!({});
+            v["hostPools"][1]["ipv4Prefix"] = "".into();
+        });
+        let text = leased.expect_err("dhcp4").to_string();
+        assert!(
+            text.contains("'clients'") && text.contains("dhcp4"),
+            "{text}"
+        );
     }
 }

@@ -145,6 +145,19 @@ fn a_forced_agent_refuses_a_split_plan_and_says_why() {
 }
 
 #[test]
+fn a_client_slice_of_count_0_gives_af_xdp_no_clients() {
+    // The plan of the servers holds the client pool that dials them, without a
+    // host, so AF_XDP still refuses it for the side that it lacks (bug #1006).
+    let e = prepare(&on_af_xdp(example("split_server.json")), Sides::Both, true)
+        .expect_err("a forced agent refuses")
+        .to_string();
+    assert!(
+        e.contains("because the clients run on another agent"),
+        "{e}"
+    );
+}
+
+#[test]
 fn an_unforced_agent_runs_a_split_plan_on_the_kernel_backend() {
     for file in ["split_client.json", "split_server.json"] {
         let p = prepare(&on_af_xdp(example(file)), Sides::Both, false)

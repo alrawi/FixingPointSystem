@@ -3,7 +3,7 @@
   "runId": "run-0002",
   "agentId": "agent-b",
   "testName": "http_dns_split",
-  "engineApi": "0.2.9",
+  "engineApi": "0.2.10",
   "seed": "7",
   "topology": "TOPOLOGY_APP_SIM",
   "backend": "BACKEND_KERNEL",
@@ -67,6 +67,14 @@
       "poolCount": 2,
       "count": 2,
       "macBase": "02:00:30:00:00:01"
+    },
+    {
+      "name": "clients",
+      "port": "server0",
+      "role": "HOST_ROLE_CLIENT",
+      "ipv4Prefix": "198.18.1.0/24",
+      "poolCount": 100,
+      "macBase": "02:00:10:00:00:01"
     }
   ],
   "workers": [

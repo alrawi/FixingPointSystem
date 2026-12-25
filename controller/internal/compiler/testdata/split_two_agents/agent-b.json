@@ -55,6 +55,14 @@
   ],
   "hostPools": [
     {
+      "name": "clients",
+      "port": "server0",
+      "role": "HOST_ROLE_CLIENT",
+      "ipv4Prefix": "198.18.1.0/24",
+      "poolCount": 100,
+      "macBase": "02:00:00:00:00:00"
+    },
+    {
       "name": "servers",
       "port": "server0",
       "role": "HOST_ROLE_SERVER",
