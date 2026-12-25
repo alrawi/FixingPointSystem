@@ -1133,3 +1133,24 @@ func TestUpgradeWithABusyPort(t *testing.T) {
 	wantAll(t, out, fmt.Sprintf("port %d is in use by", defaultPort+1), "version 1.1.0 is installed and runs again")
 	f.wantData()
 }
+
+// secure_path of sudo lacks /usr/local/bin on some systems, so no message
+// says "sudo fps".
+func TestMessagesNameTheFullPathAfterSudo(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(name, "_test.go") && strings.Contains(string(data), "sudo fps ") {
+			t.Errorf("%s says sudo fps; write sudo %s", name, linkPath)
+		}
+	}
+	f := newFakeHost(t)
+	out := f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+	wantAll(t, out, "sudo /usr/local/bin/fps token", "sudo /usr/local/bin/fps demo", "sudo /usr/local/bin/fps uninstall")
+}

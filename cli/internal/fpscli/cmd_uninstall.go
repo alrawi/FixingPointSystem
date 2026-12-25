@@ -93,7 +93,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	if !*dry && a.env.Geteuid() != 0 {
-		return errors.New("fps uninstall needs root: run sudo fps uninstall. An install of ./fps up stops with ./fps down")
+		return errors.New("fps uninstall needs root: run sudo /usr/local/bin/fps uninstall. An install of ./fps up stops with ./fps down")
 	}
 	if !*dry {
 		lock, err := os.OpenFile(a.at(lockPath), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: a fixed path

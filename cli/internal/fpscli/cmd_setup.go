@@ -314,14 +314,14 @@ func (s *installer) readOld() error {
 func (s *installer) alreadyThere(ctx context.Context, operators []string) error {
 	a := s.a
 	if s.port != 0 && s.port != s.old.Port {
-		return fmt.Errorf("the install uses port %d; to change it, run sudo fps uninstall (the data stays) and set up again", s.old.Port)
+		return fmt.Errorf("the install uses port %d; to change it, run sudo /usr/local/bin/fps uninstall (the data stays) and set up again", s.old.Port)
 	}
 	for _, f := range s.old.Files {
 		if strings.HasPrefix(f, modulesDir+"/") {
 			continue // modules are replaced by later installs
 		}
 		if _, err := os.Lstat(a.at(f)); err != nil {
-			return fmt.Errorf("version %s is installed, but %s is gone; to repair, run sudo fps uninstall (the data stays) and then sudo ./fps setup", s.version, f)
+			return fmt.Errorf("version %s is installed, but %s is gone; to repair, run sudo /usr/local/bin/fps uninstall (the data stays) and then sudo ./fps setup", s.version, f)
 		}
 	}
 	s.rec = *s.old
@@ -413,7 +413,7 @@ func (s *installer) preflight(ctx context.Context) error {
 			s.port = defaultPort
 		}
 	case old.Complete && old.Version == s.version:
-		return fmt.Errorf("another build of version %s is installed; run sudo fps uninstall (the data stays) and then sudo ./fps setup", s.version)
+		return fmt.Errorf("another build of version %s is installed; run sudo /usr/local/bin/fps uninstall (the data stays) and then sudo ./fps setup", s.version)
 	case olderVersion(s.version, old.Version):
 		return fmt.Errorf("version %s is installed and this is the older %s; setup does not go back, because the data of the newer version may not be readable", old.Version, s.version)
 	default:
@@ -1231,11 +1231,11 @@ FixingPointSystem %s is installed and running, and it starts with the computer.
 
   Web UI:         %s/
   From elsewhere: ssh -L %d:127.0.0.1:%d <user>@<this computer>, then open the same address
-  Password:       sudo fps token
-  First test:     sudo fps demo
+  Password:       sudo /usr/local/bin/fps token
+  First test:     sudo /usr/local/bin/fps demo
   Services:       systemctl status %s %s
   Logs:           journalctl -u %s -u %s
-  Remove:         sudo fps uninstall    (add --purge to delete the data too)
+  Remove:         sudo /usr/local/bin/fps uninstall    (add --purge to delete the data too)
 
 `, s.version, s.rec.url(), s.port, s.port, controllerUnit, agentUnit, controllerUnit, agentUnit)
 	s.printAccess(ctx)
