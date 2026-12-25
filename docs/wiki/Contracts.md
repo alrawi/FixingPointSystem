@@ -6,7 +6,7 @@ The contracts in [`contracts/`](https://github.com/alrawi/FixingPointSystem/tree
 
 | File | Contract |
 |---|---|
-| `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.14.0 |
+| `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.15.0 |
 | `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.8, unreleased |
 | `schemas/` | Module manifest, scenario, and test configuration schemas, scenario contract v0.6, test configuration v0.4, module manifest v0.5 |
 | `extension/fps-extension.wit` | Extension interface `fps:extension@0.1.0` |
@@ -408,3 +408,19 @@ CON-37 moves the agent protocol from 0.2.7 to 0.2.8 with one field, `Plan.agent_
 ## Two mix entries on one server port
 
 Two mix entries of a test configuration cannot accept on the same transport and port of one server pool, and an agent refuses such a plan. The controller assigns no ports, so give one entry its own `server_port` in `params`, as `enterprise_mix_10g.yaml` and `port_locations.yaml` do for `web_browse` (bug #692), or its own `server_pool`. `tools/contracts/validate.py` reports the clash when the first flow of each scenario accepts on a literal port or on a single `{{ vars.<name> }}`, such as `server_port` or `sip_port`, whose value is the entry's param of that name or else the scenario var default (bug #705).
+
+## The role of an agent and the sessions that reached the servers
+
+CON-42 moves the controller API from 0.14.0 to 0.15.0 with three optional response properties, for a test with the clients on one agent and the servers on another. `contracts/changes/CON-42.md` records the rationale and the consumers.
+
+| Property | Meaning |
+|---|---|
+| `AgentRun.role` | `clients`, `servers` or `both`, taken from the plan of the agent |
+| `RunSummary.server_sessions_arrived` | Sessions that a server accepted (TCP, before any TLS handshake) or from which it received the first datagram (UDP) |
+| `RunSummary.server_sessions_finished` | Sessions in which the server side finished every action |
+
+| Arrived | Finished | What happened |
+|---|---|---|
+| 0 | 0 | Everything was dropped, or no route leads to the servers |
+| as many as attempted | 0 | The handshake passed and the data was dropped |
+| as many as attempted | as many as attempted | The traffic passed. When clients still fail, the answers do not come back |
