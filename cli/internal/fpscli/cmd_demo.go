@@ -63,7 +63,7 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		}
 	}
 	if sys == nil && (s == nil || !s.Controller.alive(d) || !holdsPort(s.Controller.PID, s.Port)) {
-		return errors.New("FixingPointSystem is not running; start it with: ./fps up")
+		return errors.New("FixingPointSystem is not running" + startWith(s))
 	}
 	if a.g.URL != "" && !isLocalURL(a.g.URL, s) {
 		return usagef("fps demo runs on the install of this computer, and --url or FPS_URL names %s; unset it", a.g.URL)
@@ -100,10 +100,16 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 	}
 	iface := ""
 	for _, ag := range list {
-		if ag.ID != localAgentID || !usable(ag) || (sys == nil && !s.Agent.alive(d)) {
+		if ag.ID != localAgentID || ag.State == "offline" || (sys == nil && !s.Agent.alive(d)) {
 			continue
 		}
-		iface = loopbackPort(ag)
+		if usable(ag) {
+			iface = loopbackPort(ag)
+		} else {
+			// A computer with no network card: the agent reports no
+			// interface, and the controller then accepts any.
+			iface = loopbackName()
+		}
 	}
 	if iface == "" {
 		return fmt.Errorf("the local agent is not ready, see fps status\n%s", agentLog())
@@ -175,6 +181,21 @@ func loopbackPort(ag apiAgent) string {
 		}
 	}
 	return ag.Ports[0].Name
+}
+
+// loopbackName is the name of the loopback interface of this computer, or ""
+// when it has none.
+func loopbackName() string {
+	list, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, i := range list {
+		if i.Flags&net.FlagLoopback != 0 {
+			return i.Name
+		}
+	}
+	return ""
 }
 
 // follow waits for the end of a run and says every two seconds that it still

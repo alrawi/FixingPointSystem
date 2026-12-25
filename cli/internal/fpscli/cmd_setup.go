@@ -62,6 +62,8 @@ type installer struct {
 	undo    []undoStep
 	also    []undoStep // see onFailAlso
 	stuck   bool       // running setup again cannot bring the version back
+	// reused is true when a new install takes the data of an earlier one.
+	reused bool
 }
 
 // do says what comes next and does it, unless this is a dry run.
@@ -730,6 +732,7 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 	}
 	s.rec.ControllerUID = ctlUID
 	hadData := !emptyOrAbsent(a.at(ctlData))
+	s.reused = s.old == nil && hadData
 	for _, d := range []struct {
 		path     string
 		mode     os.FileMode
@@ -1443,4 +1446,7 @@ FixingPointSystem %s is installed and running, and it starts with the computer.
 
 `, s.version, s.rec.url(), s.port, s.port, controllerUnit, agentUnit, controllerUnit, agentUnit)
 	s.printAccess(ctx)
+	if s.reused {
+		a.printf("This install uses the data of an earlier one. Whoever had access then and is not named above must be added again: sudo %s setup --operator NAME\n", linkPath)
+	}
 }

@@ -147,6 +147,11 @@ func (a *app) upCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	a.printUp(s, already && !restarted)
+	// The note on another version already says how to change over.
+	versionNoted := already && !restarted && s.Controller.Version != versionName(a.env.Version)
+	if !versionNoted {
+		a.printChanged(s, d)
+	}
 	return nil
 }
 
@@ -373,6 +378,27 @@ func (a *app) printUp(s *localState, already bool) {
   Next:         ./fps demo
   Stop:         ./fps down
 `, s.url(), s.Port, s.Port)
+	// Every command above starts with ./fps, which only works in one directory.
+	exe := a.env.Executable
+	if p, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = p
+	}
+	a.printf("  New terminal: cd %s\n", shellWord(filepath.Dir(exe)))
+	sys := a.permanent()
+	if s.Port != defaultPort {
+		a.printf("  Port:         %d, which later ./fps up uses again.", s.Port)
+		if sys == nil || defaultPort < sys.Port || defaultPort > sys.Port+2 {
+			a.printf(" Back to %d: ./fps down, then ./fps up --port %d", defaultPort, defaultPort)
+		}
+		a.printf("\n")
+	}
+	if sys != nil {
+		has := "this computer also has a permanent install"
+		if _, err := a.host().run(context.Background(), "systemctl", "is-active", "--quiet", controllerUnit); err == nil {
+			has = "a permanent install runs on this computer too"
+		}
+		a.printf("\nNote: %s, and this is a second copy of your own. To use the permanent one instead: ./fps down, then sudo %s demo\n", has, linkPath)
+	}
 	if v := a.env.Getenv("FPS_URL"); v != "" && !isLocalURL(v, s) {
 		a.printf("\nNote: FPS_URL is set, so other commands talk to %s. Unset it to use this install.\n", v)
 	}
