@@ -401,7 +401,7 @@ func (in *moduleInstaller) placeSystem() error {
 		dirMode: 0o755, fileMode: 0o644, rename: a.rename,
 		write: func(path string, data []byte, mode os.FileMode) error { return a.writeFile(path, data, mode, 0, 0) },
 	}
-	if err := w.place(parent, in.tree); err != nil {
+	if err := errors.Join(w.place(parent, in.tree), a.syncDir(parent)); err != nil {
 		return fmt.Errorf("give the module to the agent: %w", err)
 	}
 	in.say("the agent reads it from %s\n", filepath.Join(parent, in.tree.name))
@@ -449,7 +449,7 @@ func (in *moduleInstaller) askRoot() error {
 		words = append(words, "--force")
 	}
 	command := strings.Join(append(words, shellWord(dir)), " ")
-	test, err := in.writeTest(a.system.url(), nil)
+	test, err := in.writeTest(nil)
 	if err != nil {
 		a.eprintf("fps: warning: %v\n", err)
 	}
@@ -640,7 +640,7 @@ criteria:
 
 // writeTest writes the test file beside the module, unless there is one, and
 // returns its path.
-func (in *moduleInstaller) writeTest(controller string, list []apiAgent) (string, error) {
+func (in *moduleInstaller) writeTest(list []apiAgent) (string, error) {
 	dir, err := filepath.Abs(in.dir)
 	if err != nil {
 		return "", err
@@ -662,7 +662,7 @@ func (in *moduleInstaller) writeTest(controller string, list []apiAgent) (string
 	text := testText(in.tree.name, id+"/"+port, scenarios, in.a.system != nil)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G302, G304: a test file of the user
 	if err != nil {
-		return "", fmt.Errorf("write the test file of %s: %w", controller, err)
+		return "", fmt.Errorf("write the test file: %w", err)
 	}
 	_, err = f.WriteString(text)
 	// Under sudo the file belongs to the user, not to root.
@@ -687,7 +687,7 @@ func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 	if err != nil {
 		a.eprintf("fps: warning: could not list the agents: %v\n", err)
 	}
-	test, err := in.writeTest(c.base.String(), list)
+	test, err := in.writeTest(list)
 	next := ""
 	if test != "" {
 		id, _ := in.testAgent(list)
@@ -706,6 +706,10 @@ func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 		a.printf("Next: write a test that uses the module, then: %s run start \"$(%s config upload TEST.yaml)\" --watch\n", a.self(), a.self())
 		return nil
 	}
-	a.printf("installed %s %s\nThe test of this module is %s; run it with:\nNext: %s\n", in.tree.name, in.tree.version, test, next)
+	done, when := "installed", ""
+	if !a.local {
+		done, when = "uploaded", " after the copy,"
+	}
+	a.printf("%s %s %s\nThe test of this module is %s;%s run it with:\nNext: %s\n", done, in.tree.name, in.tree.version, test, when, next)
 	return nil
 }
