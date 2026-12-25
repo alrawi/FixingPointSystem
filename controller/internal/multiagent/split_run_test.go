@@ -22,7 +22,7 @@ func splitPlans(ids ...string) []compiler.Plan {
 	rate := 10.0
 	for i, id := range ids {
 		p := plan(id)
-		p.AgentIndex = uint32(i)
+		p.AgentIndex = uint32(i) //nolint:gosec // G115: three agents
 		if strings.HasPrefix(id, "server") {
 			p.HostPools = []compiler.HostPoolSlice{{Name: "servers", Role: "HOST_ROLE_SERVER", Count: 2}}
 		} else {
