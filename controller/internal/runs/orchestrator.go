@@ -380,7 +380,7 @@ type run struct {
 	agents   map[string]*runAgent
 	// serversOnly names the agents of agents that only serve.
 	serversOnly map[string]bool
-	stop     stopRequest
+	stop        stopRequest
 	// cal is the throughput calibration, or nil for another objective.
 	cal *calibrator
 	// cfg and scenarios are what the plans were compiled from, and multi is

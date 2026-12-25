@@ -152,7 +152,7 @@ func newCalibrator(cfg CalibrationConfig, plans []compiler.Plan, scenarios []com
 	tuned.ObjectiveBps = objective
 	tuned.Entries = nil
 	c := &calibrator{window: cfg.Window, scenarios: map[string]bool{}, last: map[string]calTotals{}}
-	for _, m := range plans[0].Mix {
+	for _, m := range wholeMix(plans) {
 		bytes, ok := estimate[m.Scenario]
 		if !ok {
 			return nil, fmt.Errorf("mix entry %s: scenario %s is not in the catalog", m.ID, m.Scenario)
@@ -168,6 +168,24 @@ func newCalibrator(cfg CalibrationConfig, plans []compiler.Plan, scenarios []com
 	}
 	c.state = state
 	return c, nil
+}
+
+// wholeMix returns every mix entry of the plans once, in the order in which the
+// plans first name it. A plan lists only the entries that its agent takes part
+// in, so one plan need not hold them all. The weight of an entry is its share
+// of the whole mix in every plan.
+func wholeMix(plans []compiler.Plan) []compiler.MixEntry {
+	seen := map[string]bool{}
+	var out []compiler.MixEntry
+	for _, p := range plans {
+		for _, m := range p.Mix {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 // sample turns the cumulative client side totals into the samples of the
