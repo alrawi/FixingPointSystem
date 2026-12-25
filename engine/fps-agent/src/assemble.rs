@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use fps_backend_afxdp::BackendKind;
 use fps_backend_kernel::{ConnectConfig, ListenConfig};
-use fps_flow::program::L4;
+use fps_flow::program::{Program, L4};
 use fps_flow::Scenario;
 use fps_hosts::{HostPool, HostRange, HostSelector, PoolSpec, Selection};
 use fps_runtime::{ClientConfig, FlowRef, Role, ServerConfig, SourceHosts, WorkerConfig};
@@ -376,17 +376,12 @@ pub fn assemble(
                 let Some(server) = scenario.flows[0].server.as_ref() else {
                     continue;
                 };
-                let port = server
-                    .port
-                    .as_static()
-                    .and_then(|b| std::str::from_utf8(b).ok())
-                    .and_then(|s| s.trim().parse::<u16>().ok())
-                    .ok_or_else(|| {
-                        RunError::Unimplemented(format!(
-                            "mix entry {}: the accept port is not a constant port",
-                            e.id
-                        ))
-                    })?;
+                let port = constant_port(server).ok_or_else(|| {
+                    RunError::Unimplemented(format!(
+                        "mix entry {}: the accept port is not a constant port",
+                        e.id
+                    ))
+                })?;
                 let listen: Vec<SocketAddr> = Pools::addresses(pool, range)?
                     .into_iter()
                     .map(|ip| SocketAddr::new(ip, port))
@@ -396,9 +391,7 @@ pub fn assemble(
                         .server
                         .as_ref()
                         .filter(|_| flow.l4 == L4::Tcp)
-                        .and_then(|s| s.port.as_static())
-                        .and_then(|b| std::str::from_utf8(b).ok())
-                        .and_then(|s| s.trim().parse::<u16>().ok());
+                        .and_then(constant_port);
                     if let Some(p) = spawned_port {
                         if !out.spawned_tcp_ports.contains(&p) {
                             out.spawned_tcp_ports.push(p);
@@ -451,10 +444,20 @@ fn udp_worker(s: &Scenario) -> bool {
     s.flows.len() == 1 && s.flows[0].l4 == L4::Udp
 }
 
+/// Returns the port of a program when it is a constant port, which a server
+/// needs after the parameters are folded in.
+pub(crate) fn constant_port(program: &Program) -> Option<u16> {
+    program
+        .port
+        .as_static()
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(|s| s.trim().parse::<u16>().ok())
+}
+
 /// Refuses the scenarios that the workers cannot run: one whose entry flow is
 /// spawned, because no client can start it. Datagram flows among several are
 /// allowed, since the instance runner of the runtime opens them (ENG-26).
-fn check_flows(reference: &str, s: &Scenario) -> Result<(), RunError> {
+pub(crate) fn check_flows(reference: &str, s: &Scenario) -> Result<(), RunError> {
     let Some(entry) = s.flows.first() else {
         return Err(RunError::rule(format!("scenario {reference} has no flow")));
     };

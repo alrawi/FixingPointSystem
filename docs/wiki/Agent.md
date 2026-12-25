@@ -23,7 +23,7 @@ fps-agent run --plan contracts/examples/plans/http_dns_smoke.json \
 The run takes eight steps.
 
 1. Read the plan in the canonical JSON mapping of `fps.agent.v1.Plan` from `contracts/README.md`. The reader rejects unknown fields, reads `seed` as a string or a number, reads durations such as `"30s"`, and checks the references between modules, scenarios, mix entries, pools, and workers.
-2. Load every module of the plan from `DIR/<name>`. The manifest must carry the plan's name and version, and the tree digest of the directory must equal the plan digest. The digest follows the rule of `contracts/README.md`, so a symbolic link fails the run.
+2. Load every module of the plan from `DIR/<name>`. The manifest must carry the plan's name and version (read as YAML since AGT-35, so a comment or quotes on the version line are no part of it), and the tree digest of the directory must equal the plan digest. The digest follows the rule of `contracts/README.md`, so a symbolic link fails the run.
 3. Check the digest of every scenario source, compile it in the call scope of its module with `Scenario::parse_instance` of `fps-flow` (AGT-16, which also accepts `spawned` flows and the `spawn` action), apply the mix parameters as variable overrides, and fold constants. An integral JSON number binds as an integer.
 4. Register the native template functions of decision D10. A module gets the functions of its crate, `fps-module-http1` or `fps-module-dns`, only when its manifest catalog equals the crate catalog in names, parameter order, types, and required parameters. The run reports every module without native functions on stderr, and calls into such a module fail the session. A module that ships `extension.wasm` is served by its extension instead, see [WebAssembly extensions](#webassembly-extensions).
 5. Turn every plan worker into engine workers, as the next section describes.
@@ -160,6 +160,32 @@ A scenario upgrades a connection with `tls_upgrade`, which names a profile (ENG-
 `tests/tls.rs` decrypts the captured https sessions with the lines of the file alone, using a decrypter that is built on `ring` and shares no code with the TLS module, checks that the lines stand ahead of the first packet and that wrong digits decrypt nothing, and checks that a capture without `export_tls_keys` has no secrets block. No tshark is needed. The controller e2e job of CI installs no tshark either.
 
 **Limits.** The runtime records the `tls.*` series since ENG-24, so `tls.resumption_ratio` has its inputs, with the `port` label that `FlowRef::port` carries. A capture through the REST API of the controller works since AGT-12, and `tests/controller_e2e.sh` downloads one with the TLS key log in it. UDP flows with `tls_upgrade` are refused by the flow loader (ENG-22).
+
+## Module check
+
+`fps-agent module check` tells the author of a module what a run would refuse, and what a run would accept and still get wrong, with no controller, plan, or Python (AGT-35).
+
+```bash
+fps-agent module check DIR [--modules DIR] [--json]
+fps-agent module check --rules [--json]
+```
+
+A required module is read from `<modules>/<name>`, and `--modules` defaults to the directory that holds `DIR`. The command reads the tree, parses the manifest, loads the WebAssembly extension, registers the native functions, compiles every scenario that the manifest lists, applies the variables, and checks the flows, the server port, and the TLS profiles. It does these with the functions that a run uses (`modules.rs`, `assemble.rs`, `tls.rs`), so a change of the loader changes the check with it. It differs from a run in two points. It needs no plan, so it checks no digest and no signature. It also checks the calls into a required module against that module's manifest, which a run does only when its plan lists the module. It starts no process and opens no socket.
+
+| Rule | Level | What it finds |
+|---|---|---|
+| `load-error` | error | Anything that the loader of a run refuses, and a listed scenario name that two files share |
+| `missing-module` | error | A module of `requires` that is not under `--modules` |
+| `missing-scenario-file` | error | A file of `scenarios` that does not exist |
+| `pattern-placeholder` | error | `{{ }}` in `expect.pattern`, which is literal text |
+| `unknown-parameter` | error | A property of `parameters` that names no `vars` entry of any scenario |
+| `function-not-run` | error | A call of a module function that neither the agent nor the `extension.wasm` of the module serves |
+| `other-side-variable` | warning | A side that reads a variable which only the `set` actions of the other side bind |
+| `missing-expected-bytes` | warning | A scenario without an entry in `expected_bytes` |
+
+The rules live in `check.rs` only, and `--rules --json` prints them with their sentence and advice, so a guide can be compared with the program. A finding names the file, the flow, the side, the action, and the line. In the JSON report `action` counts from 0, as `pointer` does, and the text for people counts from 1. The exit code is 0 for a clean module or for warnings, 1 for an error, and 2 for a wrong command line.
+
+The check does not run the module. It finds no wrong length, no reply that the peer does not expect, and no wrong `expected_bytes` value. It also reports nothing about the license, the module name, or the manifest schema, which the registry checks at install.
 
 ## Allocator
 

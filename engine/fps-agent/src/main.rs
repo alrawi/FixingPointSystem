@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The `fps-agent` binary.
 //!
-//! The binary has two commands.
+//! The binary runs these commands.
 //!
 //! - `fps-agent capabilities [--root DIR]` detects the host capabilities and
 //!   prints them, one fact per line.
@@ -23,6 +23,11 @@
 //!   that the host cannot run ends the process with [`EXIT_ERROR`] before the
 //!   agent dials, and the agent never falls back to the other backend
 //!   (AGT-22, see [`fps_agent::select`]).
+//! - `fps-agent module check DIR [--modules DIR] [--json]` tells the author of
+//!   a module what a run would refuse or get wrong, and `fps-agent module
+//!   check --rules [--json]` prints its rules (AGT-35, see [`fps_agent::check`]).
+//!   It exits with [`EXIT_PASS`] for a clean module or warnings, [`EXIT_FAIL`]
+//!   for an error, and [`EXIT_ERROR`] for a wrong command line.
 //!
 //! On x86_64 Linux the binary allocates with jemalloc, with the decay times that
 //! `.cargo/config.toml` fixes at build time, and on other targets with the
@@ -34,12 +39,14 @@
 #![warn(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use fps_agent::assemble::Sides;
 use fps_agent::capabilities::{AfXdpSupport, HostCapabilities};
+use fps_agent::check;
 use fps_agent::identity::{parse_fingerprint, TlsConfig, TokenSource, DEFAULT_ENROLL_PORT};
 use fps_agent::session::Config;
 use fps_agent::session::SessionError;
@@ -53,7 +60,11 @@ use fps_backend_afxdp::BackendKind;
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+const CHECK_USAGE: &str = "usage: fps-agent module check DIR [--modules DIR] [--json]
+       fps-agent module check --rules [--json]";
+
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
+       fps-agent module check DIR [--modules DIR] [--json] | module check --rules [--json]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
                       [--lane-spin-passes N] [--lane-idle-sleep-us N] [--lane-timer-slack-ns N] [--tcp-backlog N] [--tcp-rto-ms N] [--lanes N]   (settings for measurement, AF_XDP only)
        fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] [--memory-limit auto|off|SIZE]
@@ -73,6 +84,9 @@ const EXIT_REDIAL: u8 = 3;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("module") {
+        return module(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("run") {
         return run(&args[1..]);
     }
@@ -96,6 +110,79 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `fps-agent module check`.
+fn module(args: &[String]) -> ExitCode {
+    match module_check(args) {
+        Ok((text, failed)) => {
+            // A reader that closes the pipe early, such as `head`, is no
+            // failure of the check.
+            let _ = std::io::stdout().write_all(text.as_bytes());
+            ExitCode::from(if failed { EXIT_FAIL } else { EXIT_PASS })
+        }
+        Err(message) => {
+            eprintln!("{message}\n{CHECK_USAGE}");
+            ExitCode::from(EXIT_ERROR)
+        }
+    }
+}
+
+/// Returns the output of `module check` and whether it found an error. An
+/// `Err` is a wrong command line.
+fn module_check(args: &[String]) -> Result<(String, bool), String> {
+    let mut args = args.iter();
+    if args.next().map(String::as_str) != Some("check") {
+        return Err("fps-agent module takes the command check".to_owned());
+    }
+    let (mut dir, mut modules, mut rules, mut json) = (None, None, false, false);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--rules" => rules = true,
+            "--json" => json = true,
+            "--modules" => {
+                let value = args.next().ok_or("--modules needs a directory")?;
+                modules = Some(PathBuf::from(value));
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option {other}")),
+            other if dir.is_none() => dir = Some(PathBuf::from(other)),
+            other => return Err(format!("one module at a time: unexpected {other}")),
+        }
+    }
+    if rules {
+        if dir.is_some() || modules.is_some() {
+            return Err("--rules takes no directory".to_owned());
+        }
+        let text = if json {
+            format!("{:#}\n", check::rules_json())
+        } else {
+            check::rules_text()
+        };
+        return Ok((text, false));
+    }
+    let dir = dir.ok_or("fps-agent module check needs the directory of a module")?;
+    for d in std::iter::once(&dir).chain(modules.as_ref()) {
+        if !d.is_dir() {
+            return Err(format!("{} is not a directory", d.display()));
+        }
+    }
+    // The other modules lie beside the module by default.
+    let modules = match modules {
+        Some(m) => m,
+        None => {
+            let real = dir
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            real.parent().map_or(real.clone(), Path::to_path_buf)
+        }
+    };
+    let report = check::check_module(&dir, &modules);
+    let text = if json {
+        format!("{:#}\n", report.json())
+    } else {
+        report.text()
+    };
+    Ok((text, report.failed()))
 }
 
 /// The start line that names the allocator and the settings that it runs with,

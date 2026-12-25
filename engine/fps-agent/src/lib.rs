@@ -24,12 +24,16 @@
 //!    stream with the run path of the standalone mode. [`pb`] holds the
 //!    generated messages and stubs, and [`convert`] maps them to the types
 //!    of the run path.
+//!
+//! [`check`] is apart from the three: it tells the author of a module what a
+//! run would refuse, with no plan and no controller (AGT-35).
 #![forbid(unsafe_code)]
 #![warn(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod assemble;
 pub mod backend;
 pub mod capabilities;
+pub mod check;
 pub mod control;
 pub mod convert;
 pub mod criteria;
