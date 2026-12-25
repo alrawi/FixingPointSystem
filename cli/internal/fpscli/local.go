@@ -268,12 +268,43 @@ func isLocalURL(raw string, s *localState) bool {
 		(u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") && u.Port() == strconv.Itoa(s.Port)
 }
 
+// runningInstall returns the install of fps up when a part of it runs.
+func (a *app) runningInstall() (*localState, localDirs) {
+	s, d := a.localInstall()
+	if s == nil || (!s.Controller.alive(d) && !s.Agent.alive(d)) {
+		return nil, d
+	}
+	return s, d
+}
+
 // resolveURL sets the controller URL of a command that has no --url and no
-// FPS_URL, which is the local install if there is one. A command for the local
-// install also gets its token when no flag and no variable names one.
+// FPS_URL. The install of fps up of this user comes first while it runs, then
+// the permanent install of the host, then a stopped install of fps up. A
+// command for one of them also gets its token when no flag and no variable
+// names one.
 func (a *app) resolveURL() error {
 	s, d := a.localInstall()
 	explicit := a.g.URL != ""
+	named := firstNonEmpty(a.g.TokenFile, a.env.Getenv("FPS_TOKEN_FILE"), a.env.Getenv("FPS_TOKEN")) != ""
+	if p := a.permanent(); p != nil {
+		running, _ := a.runningInstall()
+		mine := explicit && isLocalURL(a.g.URL, &localState{Port: p.Port}) && (running == nil || running.Port != p.Port)
+		if mine || (!explicit && running == nil) {
+			switch {
+			case named:
+				a.g.URL, a.local, a.system = p.url(), true, p
+				return nil
+			case canRead(a.at(tokenPath)):
+				if !a.host().controllerHolds(p) {
+					return &NetError{Err: errors.New("the controller of the permanent install does not run; start it with: sudo systemctl start " + controllerUnit + " " + agentUnit)}
+				}
+				a.g.URL, a.local, a.system, a.localToken = p.url(), true, p, a.at(tokenPath)
+				return nil
+			case s == nil:
+				return &NetError{Err: errors.New(noTokenHint())}
+			}
+		}
+	}
 	if s == nil || (explicit && !isLocalURL(a.g.URL, s)) {
 		if !explicit {
 			a.g.URL = defaultURL
@@ -282,7 +313,7 @@ func (a *app) resolveURL() error {
 	}
 	a.g.URL = s.url()
 	a.local = true
-	if firstNonEmpty(a.g.TokenFile, a.env.Getenv("FPS_TOKEN_FILE"), a.env.Getenv("FPS_TOKEN")) != "" {
+	if named {
 		return nil
 	}
 	if s.Controller.alive(d) && holdsPort(s.Controller.PID, s.Port) {
@@ -297,6 +328,9 @@ func (a *app) resolveURL() error {
 
 // agentHint says where to look when the local agent cannot take a run.
 func (a *app) agentHint() string {
+	if a.system != nil {
+		return "name the local agent with --agent " + localAgentID + ", and see its log with: journalctl -u " + agentUnit
+	}
 	s, d := a.localInstall()
 	if s == nil || !a.local {
 		return "look at the log of the agent on its host"

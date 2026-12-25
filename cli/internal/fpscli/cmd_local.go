@@ -61,6 +61,12 @@ func (a *app) downCmd(_ context.Context, args []string) error {
 		return err
 	}
 	s, d := a.localInstall()
+	if p := a.permanent(); p != nil {
+		if running, _ := a.runningInstall(); running == nil {
+			a.printf("Nothing of ./fps up is running. The permanent install keeps running; stop it with:\n  sudo systemctl stop %s %s\n", agentUnit, controllerUnit)
+			return nil
+		}
+	}
 	if s == nil {
 		a.printf("Nothing is running.\n")
 		return nil
@@ -115,6 +121,11 @@ func (a *app) statusCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	s, d := a.localInstall()
+	if p := a.permanent(); p != nil {
+		if running, _ := a.runningInstall(); running == nil {
+			return a.systemStatusCmd(ctx, p)
+		}
+	}
 	if s == nil {
 		return &outcomeError{msg: "nothing runs, FixingPointSystem was not started yet; start it with: ./fps up"}
 	}
@@ -189,10 +200,19 @@ func (a *app) tokenCmd(args []string) error {
 		return err
 	}
 	s, d := a.localInstall()
+	file := d.token()
+	if p := a.permanent(); p != nil {
+		if running, _ := a.runningInstall(); running == nil {
+			if !canRead(a.at(tokenPath)) {
+				return errors.New(noTokenHint())
+			}
+			s, file = &localState{Port: p.Port}, a.at(tokenPath)
+		}
+	}
 	if s == nil {
 		return errors.New("there is no token yet; start FixingPointSystem with: ./fps up")
 	}
-	data, err := os.ReadFile(d.token())
+	data, err := os.ReadFile(file) //nolint:gosec // G304: the token of an install
 	if err != nil {
 		return fmt.Errorf("read the token: %w; run ./fps up", err)
 	}

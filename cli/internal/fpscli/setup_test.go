@@ -1,0 +1,590 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//go:build linux
+
+//nolint:gosec // G301, G302, G304, G306: the test trees are made to be read.
+package fpscli
+
+// fps setup and uninstall against a directory that stands for "/", with fakes
+// of the programs of the system. Nothing here needs root or changes the host.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type fakeUser struct {
+	uid, gid    int
+	home, shell string
+}
+
+type fakeHost struct {
+	t       *testing.T
+	root    string
+	users   map[string]fakeUser
+	groups  map[string][]string // members
+	gids    map[string]int
+	modules map[string]bool // archives that the controller has
+	calls   []string
+	// failAgent and failController make that wait fail for a version.
+	failAgent, failController string
+	busyPort                  int
+}
+
+func newFakeHost(t *testing.T) *fakeHost {
+	t.Helper()
+	root := t.TempDir()
+	for _, d := range []string{"run/systemd/system", "var/lib", "etc/systemd/system", "usr/local/bin", "opt"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	me := os.Getuid()
+	return &fakeHost{
+		t: t, root: root,
+		users:   map[string]fakeUser{"root": {0, 0, "/root", "/bin/bash"}, "alice": {1000, 1000, "/home/alice", "/bin/bash"}},
+		groups:  map[string][]string{"root": nil, "alice": nil, "tester": nil},
+		gids:    map[string]int{"root": 0, "alice": 1000, "tester": os.Getgid()},
+		modules: map[string]bool{},
+		calls:   []string{fmt.Sprint("uid ", me)},
+	}
+}
+
+func (f *fakeHost) passwdLine(name string) string {
+	u := f.users[name]
+	return fmt.Sprintf("%s:x:%d:%d::%s:%s\n", name, u.uid, u.gid, u.home, u.shell)
+}
+
+// current is the version that the link "current" of the fake root names.
+func (f *fakeHost) current() string {
+	v, _ := os.Readlink(filepath.Join(f.root, currentDir))
+	return v
+}
+
+func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, filepath.Base(name)+" "+strings.Join(args, " "))
+	switch filepath.Base(name) {
+	case "getent":
+		if args[0] == "passwd" {
+			if len(args) == 1 {
+				var all strings.Builder
+				for n := range f.users {
+					all.WriteString(f.passwdLine(n))
+				}
+				return []byte(all.String()), nil
+			}
+			for n, u := range f.users {
+				if n == args[1] || strconv.Itoa(u.uid) == args[1] {
+					return []byte(f.passwdLine(n)), nil
+				}
+			}
+			if args[1] == strconv.Itoa(os.Getuid()) {
+				return []byte(fmt.Sprintf("tester:x:%d:%d::/h:/bin/sh\n", os.Getuid(), os.Getgid())), nil
+			}
+			return nil, errNoEntry
+		}
+		for n, m := range f.groups {
+			if n == args[1] || strconv.Itoa(f.gids[n]) == args[1] {
+				return []byte(fmt.Sprintf("%s:x:%d:%s\n", n, f.gids[n], strings.Join(m, ","))), nil
+			}
+		}
+		return nil, errNoEntry
+	case "useradd":
+		n := args[len(args)-1]
+		id := 900 + len(f.users)
+		f.users[n], f.groups[n], f.gids[n] = fakeUser{id, id, "/x", "/usr/sbin/nologin"}, nil, id
+	case "userdel":
+		delete(f.users, args[0])
+		delete(f.groups, args[0])
+	case "groupdel":
+		delete(f.groups, args[0])
+	case "usermod":
+		f.groups[args[2]] = append(f.groups[args[2]], args[3])
+	case "gpasswd":
+		f.groups[args[2]] = slices.DeleteFunc(f.groups[args[2]], func(m string) bool { return m == args[1] })
+	case controllerName:
+		return []byte("fps-enroll-SECRET\n"), nil
+	}
+	return nil, nil
+}
+
+func (f *fakeHost) ops() *hostOps {
+	return &hostOps{
+		run:   f.run,
+		chown: func(string, int, int) error { return nil },
+		busy: func(p int) string {
+			if p == f.busyPort {
+				return "the program \"other\""
+			}
+			return ""
+		},
+		waitController: func(context.Context, *record) error {
+			// A new version may change the data.
+			pki := filepath.Join(f.root, ctlData, "pki")
+			if err := os.MkdirAll(pki, 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(pki, "ca.crt"), []byte("-----BEGIN CERTIFICATE-----\n"), 0o644); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(f.root, ctlData, "configs.db"), []byte("written by "+f.current()), 0o644); err != nil {
+				return err
+			}
+			if f.current() == f.failController {
+				return errors.New("the controller is not ready")
+			}
+			return nil
+		},
+		waitAgent: func(context.Context, *record) error {
+			if f.current() == f.failAgent {
+				return errors.New("the agent is not online")
+			}
+			return nil
+		},
+		upload: func(_ context.Context, _ *record, archive []byte) (bool, error) {
+			key := fmt.Sprintf("%x", sha256.Sum256(archive))
+			added := !f.modules[key]
+			f.modules[key] = true
+			return added, nil
+		},
+		controllerHolds: func(*record) bool { return true },
+	}
+}
+
+// fakeBundle makes an unpacked download.
+func fakeBundle(t *testing.T, version string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "bundle")
+	files := map[string]string{
+		"fps": "client " + version, controllerName: "controller " + version, agentName: "agent " + version,
+		"modules/http1/manifest.yaml": "name: http1\nversion: " + version + "\n",
+		"modules/http1/scen/a.yaml":   "a " + version,
+	}
+	var sums strings.Builder
+	for name, content := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(content))
+		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sumsName), []byte(sums.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func (f *fakeHost) exec(bundle, version string, args ...string) (int, string) {
+	var out bytes.Buffer
+	code := Execute(f.t.Context(), args, Env{
+		Stdout: &out, Stderr: &out, Version: version,
+		Executable: filepath.Join(bundle, "fps"),
+		Geteuid:    func() int { return 0 },
+		Getenv: func(k string) string {
+			if k == "SUDO_UID" {
+				return strconv.Itoa(os.Getuid())
+			}
+			return ""
+		},
+		root: f.root, host: f.ops(),
+	})
+	return code, out.String()
+}
+
+func (f *fakeHost) must(bundle, version string, args ...string) string {
+	f.t.Helper()
+	code, out := f.exec(bundle, version, args...)
+	if code != ExitOK {
+		f.t.Fatalf("fps %v: exit %d\n%s", args, code, out)
+	}
+	return out
+}
+
+// tree lists what the fake root holds, without the lock of /run.
+func (f *fakeHost) tree() []string {
+	f.t.Helper()
+	var out []string
+	err := filepath.WalkDir(f.root, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || p == filepath.Join(f.root, lockPath) {
+			return err
+		}
+		line := strings.TrimPrefix(p, f.root)
+		switch {
+		case e.Type()&fs.ModeSymlink != 0:
+			t, _ := os.Readlink(p)
+			line += " -> " + t
+		case e.Type().IsRegular():
+			data, _ := os.ReadFile(p)
+			st, _ := os.Stat(p)
+			line += fmt.Sprintf(" %o %x", st.Mode().Perm(), sha256.Sum256(data))
+		}
+		out = append(out, line)
+		return nil
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func (f *fakeHost) read(p string) string {
+	data, err := os.ReadFile(filepath.Join(f.root, p))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (f *fakeHost) mode(p string) os.FileMode {
+	st, err := os.Stat(filepath.Join(f.root, p))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return st.Mode().Perm()
+}
+
+func wantSame(t *testing.T, what string, before, after []string) {
+	t.Helper()
+	if !slices.Equal(before, after) {
+		t.Errorf("%s:\nbefore:\n%s\nafter:\n%s", what, strings.Join(before, "\n"), strings.Join(after, "\n"))
+	}
+}
+
+func wantAll(t *testing.T, out string, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if !strings.Contains(out, p) {
+			t.Errorf("the output lacks %q:\n%s", p, out)
+		}
+	}
+}
+
+func TestSetupDryRun(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	before := f.tree()
+	out := f.must(b, "1.1.0", "setup", "--dry-run", "--operator", "alice")
+	wantSame(t, "a dry run changed something", before, f.tree())
+	wantAll(t, out, "would create the system user and group fps", "would write the units", "would add the user alice", "nothing was changed")
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "user") || strings.HasPrefix(c, "systemctl") {
+			t.Errorf("a dry run ran %s", c)
+		}
+	}
+}
+
+func TestSetupAndUninstall(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	clean := f.tree()
+	out := f.must(b, "1.1.0", "setup")
+	wantAll(t, out, "installed and running", "root only")
+	token := strings.TrimSpace(f.read(tokenPath))
+	if len(token) != 64 || strings.Contains(out, token) || strings.Contains(out, "SECRET") {
+		t.Errorf("token %d characters, or a secret in the output:\n%s", len(token), out)
+	}
+	for p, want := range map[string]os.FileMode{
+		tokenPath: 0o640, configPath: 0o644, recordPath: 0o644,
+		modulesDir: 0o755, modulesDir + "/http1/manifest.yaml": 0o644,
+		optDir + "/1.1.0/fps": 0o755, ctlData: 0o750, agentData: 0o700,
+	} {
+		if got := f.mode(p); got != want {
+			t.Errorf("%s has mode %o, want %o", p, got, want)
+		}
+	}
+	if len(f.groups[ctlUser]) != 0 {
+		t.Errorf("the group fps has members without --operator: %v", f.groups[ctlUser])
+	}
+	if exists(filepath.Join(f.root, enrollTokenPath)) || exists(filepath.Join(f.root, backupDir)) {
+		t.Error("the enrollment token or a copy of the data is left")
+	}
+	for _, u := range []string{controllerUnit, agentUnit} {
+		text := f.read(unitDir + "/" + u)
+		if strings.Contains(text, token) || !strings.Contains(text, "Restart=on-failure") ||
+			!strings.Contains(text, "After=network-online.target") || strings.Contains(text, "/run/fps") {
+			t.Errorf("%s:\n%s", u, text)
+		}
+	}
+
+	before := f.tree()
+	wantAll(t, f.must(b, "1.1.0", "setup"), "already installed; nothing else was changed")
+	wantSame(t, "a second setup changed something", before, f.tree())
+
+	wantAll(t, f.must(b, "1.1.0", "setup", "--operator", "alice"), "root and alice")
+	if !slices.Equal(f.groups[ctlUser], []string{"alice"}) {
+		t.Errorf("members %v", f.groups[ctlUser])
+	}
+	if got := f.must(b, "1.1.0", "token"); !strings.Contains(got, token) {
+		t.Errorf("fps token does not find the permanent install:\n%s", got)
+	}
+
+	// A file that setup did not write stays.
+	own := filepath.Join(f.root, modulesDir, "mine")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out = f.must(b, "1.1.0", "uninstall")
+	wantAll(t, out, "The data is kept", "keep "+modulesDir)
+	for _, p := range []string{recordPath, tokenPath, configPath, caPath, linkPath, currentDir, optDir + "/1.1.0", unitDir + "/" + agentUnit, etcDir} {
+		if _, err := os.Lstat(filepath.Join(f.root, p)); err == nil {
+			t.Errorf("uninstall left %s", p)
+		}
+	}
+	if !exists(filepath.Join(f.root, ctlData, "configs.db")) || f.users[ctlUser].uid == 0 || len(f.groups[ctlUser]) != 0 || !exists(own) {
+		t.Errorf("data, user, or own module gone, or an operator left: %v", f.groups[ctlUser])
+	}
+
+	// Set up again over the kept data, then remove everything.
+	f.must(b, "1.1.0", "setup")
+	if err := os.RemoveAll(own); err != nil {
+		t.Fatal(err)
+	}
+	f.must(b, "1.1.0", "uninstall", "--purge")
+	wantSame(t, "uninstall --purge left something", clean, f.tree())
+	if _, ok := f.users[ctlUser]; ok {
+		t.Error("--purge left the user fps")
+	}
+	if _, ok := f.users[agentUser]; ok {
+		t.Error("--purge left the user fps-agent")
+	}
+}
+
+func TestSetupKeepsAChangedConfig(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	cfg := f.read(configPath) + "log_level: debug\n"
+	if err := os.WriteFile(filepath.Join(f.root, configPath), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.must(fakeBundle(t, "1.2.0"), "1.2.0", "setup")
+	if f.read(configPath) != cfg {
+		t.Error("the upgrade lost the change of the configuration")
+	}
+	wantAll(t, f.must(b, "1.1.0", "uninstall"), "keep "+configPath)
+	f.must(b, "1.1.0", "uninstall", "--purge")
+	if exists(filepath.Join(f.root, etcDir)) {
+		t.Error("--purge left /etc/fps")
+	}
+}
+
+func TestSetupUpgrade(t *testing.T) {
+	f, old, next := newFakeHost(t), fakeBundle(t, "1.1.0"), fakeBundle(t, "1.2.0")
+	f.must(old, "1.1.0", "setup")
+	token := f.read(tokenPath)
+	f.must(next, "1.2.0", "setup")
+	if f.current() != "1.2.0" || f.read(tokenPath) != token || exists(filepath.Join(f.root, optDir, "1.1.0")) ||
+		!strings.Contains(f.read(modulesDir+"/http1/manifest.yaml"), "1.2.0") {
+		t.Errorf("after the upgrade:\n%s", strings.Join(f.tree(), "\n"))
+	}
+	code, out := f.exec(old, "1.1.0", "setup")
+	if code == ExitOK || !strings.Contains(out, "older") {
+		t.Errorf("a downgrade: exit %d\n%s", code, out)
+	}
+	f.must(next, "1.2.0", "uninstall")
+	// The older version must not take over the data of the newer one.
+	code, out = f.exec(old, "1.1.0", "setup")
+	if code == ExitOK || !strings.Contains(out, "older") {
+		t.Errorf("a downgrade over kept data: exit %d\n%s", code, out)
+	}
+}
+
+func TestSetupFailedUpgradeGoesBack(t *testing.T) {
+	for _, part := range []string{"controller", "agent"} {
+		t.Run(part, func(t *testing.T) {
+			f := newFakeHost(t)
+			f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+			before := f.tree()
+			if part == "agent" {
+				f.failAgent = "1.2.0"
+			} else {
+				f.failController = "1.2.0"
+			}
+			code, out := f.exec(fakeBundle(t, "1.2.0"), "1.2.0", "setup")
+			if code != ExitFailed {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			wantAll(t, out, "version 1.1.0 is installed and runs again")
+			// The data is that of the old version again.
+			after := f.tree()
+			wantSame(t, "a failed upgrade", before, after)
+		})
+	}
+}
+
+func TestSetupFailureLeavesNothing(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	before := f.tree()
+	f.failAgent = "1.1.0"
+	code, out := f.exec(b, "1.1.0", "setup", "--operator", "alice")
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantAll(t, out, "as it was before", "agent is not online")
+	wantSame(t, "a failed setup", before, f.tree())
+	if len(f.users) != 2 {
+		t.Errorf("users left: %v", f.users)
+	}
+}
+
+func TestSetupInterrupted(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	before := f.tree()
+	ctx, cancel := context.WithCancel(t.Context())
+	ops := f.ops()
+	ops.waitController = func(context.Context, *record) error { cancel(); return context.Canceled }
+	var out bytes.Buffer
+	code := Execute(ctx, []string{"setup"}, Env{
+		Stdout: &out, Stderr: &out, Version: "1.1.0", Executable: filepath.Join(b, "fps"),
+		Geteuid: func() int { return 0 }, Getenv: func(string) string { return strconv.Itoa(os.Getuid()) },
+		root: f.root, host: ops,
+	})
+	if code == ExitOK {
+		t.Fatalf("exit %d\n%s", code, out.String())
+	}
+	wantSame(t, "an interrupted setup", before, f.tree())
+}
+
+func TestSetupRefusals(t *testing.T) {
+	write := func(t *testing.T, p, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod := func(t *testing.T, p string, m os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(p, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, f *fakeHost, b string)
+		want  []string
+	}{
+		{"no SHA256SUMS", func(t *testing.T, _ *fakeHost, b string) {
+			if err := os.Remove(filepath.Join(b, sumsName)); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"has no " + sumsName}},
+		{"a changed file", func(t *testing.T, _ *fakeHost, b string) {
+			write(t, filepath.Join(b, "modules/http1/manifest.yaml"), "changed")
+		}, []string{"damaged"}},
+		{"a file that is not listed", func(t *testing.T, _ *fakeHost, b string) {
+			write(t, filepath.Join(b, "modules/http1/extra"), "x")
+		}, []string{"not listed"}},
+		{"a directory that all can write", func(t *testing.T, _ *fakeHost, b string) {
+			chmod(t, b, 0o777)
+		}, []string{"every user", "chmod o-w"}},
+		{"a file that all can write", func(t *testing.T, _ *fakeHost, b string) {
+			chmod(t, filepath.Join(b, agentName), 0o757)
+		}, []string{"every user"}},
+		{"a parent that all can write", func(t *testing.T, _ *fakeHost, b string) {
+			chmod(t, filepath.Dir(b), 0o777)
+		}, []string{"every user", "home directory"}},
+		{"a link in the bundle", func(t *testing.T, _ *fakeHost, b string) {
+			p := filepath.Join(b, agentName)
+			if err := os.Rename(p, p+".real"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(p+".real", p); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"link"}},
+		{"a unit of somebody else", func(t *testing.T, f *fakeHost, _ string) {
+			write(t, filepath.Join(f.root, "usr/lib/systemd/system", agentUnit), "[Service]\n")
+		}, []string{"was not written by fps setup"}},
+		{"data of somebody else", func(t *testing.T, f *fakeHost, _ string) {
+			write(t, filepath.Join(f.root, ctlData, "x"), "x")
+		}, []string{"did not make"}},
+		{"a person called fps", func(_ *testing.T, f *fakeHost, _ string) {
+			f.users[ctlUser], f.groups[ctlUser], f.gids[ctlUser] = fakeUser{1001, 1001, "/home/fps", "/bin/bash"}, nil, 1001
+		}, []string{"not a system account"}},
+		{"a group fps with members", func(_ *testing.T, f *fakeHost, _ string) {
+			f.groups[ctlUser], f.gids[ctlUser] = []string{"alice"}, 950
+		}, []string{"could then read the token"}},
+		{"a busy port", func(_ *testing.T, f *fakeHost, _ string) { f.busyPort = 8444 }, []string{"port 8444 is in use", "--port"}},
+		{"no systemd", func(t *testing.T, f *fakeHost, _ string) {
+			if err := os.Remove(filepath.Join(f.root, "run/systemd/system")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"does not run systemd", "./fps up"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+			tc.spoil(t, f, b)
+			before := f.tree()
+			code, out := f.exec(b, "1.1.0", "setup")
+			if code != ExitFailed {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			wantAll(t, out, tc.want...)
+			wantSame(t, "a refused setup", before, f.tree())
+		})
+	}
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	for _, name := range []string{"root", "nobody-here", "-x"} {
+		if code, out := f.exec(b, "1.1.0", "setup", "--operator", name); code == ExitOK {
+			t.Errorf("--operator %s: %s", name, out)
+		}
+	}
+}
+
+func TestUninstallFollowsNoLink(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	outside := t.TempDir()
+	for _, name := range []string{"manifest.yaml", "keep", "a.yaml"} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte("mine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A module directory and the data become links to another place.
+	for _, p := range []string{modulesDir + "/http1", agentData} {
+		if err := os.RemoveAll(filepath.Join(f.root, p)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(f.root, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out := f.exec(b, "1.1.0", "uninstall", "--purge")
+	if code != ExitFailed {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	wantAll(t, out, "left over", "not a directory", "a link or a file")
+	if e, err := os.ReadDir(outside); err != nil || len(e) != 3 {
+		t.Errorf("files outside the install are gone: %v %v", e, err)
+	}
+	if !exists(filepath.Join(f.root, recordPath)) {
+		t.Error("the record is gone although something is left")
+	}
+}
+
+func TestOwnPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		optDir + "/1.0.0/fps": true, linkPath: true, tokenPath: true, unitDir + "/" + agentUnit: true,
+		"/etc/passwd": false, etcDir + "/../passwd": false, "/opt/other": false, "/usr/local/bin/other": false,
+		unitDir + "/sshd.service": false, "/": false,
+	} {
+		if ownPath(p) != want {
+			t.Errorf("ownPath(%q) = %v", p, !want)
+		}
+	}
+}

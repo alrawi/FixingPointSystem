@@ -26,6 +26,28 @@ func freeBytes(dir string) (uint64, error) {
 	return st.Bavail * uint64(st.Bsize), nil //nolint:gosec // G115: a block size is positive
 }
 
+// openNoFollow opens a file for reading and fails when path is a link. It does
+// not wait on a pipe.
+func openNoFollow(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the callers choose the path
+}
+
+// owner returns the user and the group of a file.
+func owner(fi os.FileInfo) (uid, gid int, ok bool) {
+	sys, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, false
+	}
+	return int(sys.Uid), int(sys.Gid), true
+}
+
+// hasACL reports whether path has an access list, which can let more users
+// write than its mode shows.
+func hasACL(path string) bool {
+	n, err := syscall.Getxattr(path, "system.posix_acl_access", nil)
+	return err == nil && n > 0
+}
+
 // checkPrivateDir fails unless dir is a directory of this user that no other
 // user can open.
 func checkPrivateDir(dir string) error {

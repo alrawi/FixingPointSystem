@@ -54,11 +54,26 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	s, d := a.localInstall()
-	if s == nil || !s.Controller.alive(d) || !holdsPort(s.Controller.PID, s.Port) {
+	var sys *record
+	if p := a.permanent(); p != nil {
+		if running, _ := a.runningInstall(); running == nil {
+			sys, s = p, &localState{Port: p.Port}
+		}
+	}
+	if sys == nil && (s == nil || !s.Controller.alive(d) || !holdsPort(s.Controller.PID, s.Port)) {
 		return errors.New("FixingPointSystem is not running; start it with: ./fps up")
 	}
 	if a.g.URL != "" && !isLocalURL(a.g.URL, s) {
-		return usagef("fps demo runs on the install of fps up, and --url or FPS_URL names %s; unset it", a.g.URL)
+		return usagef("fps demo runs on the install of this computer, and --url or FPS_URL names %s; unset it", a.g.URL)
+	}
+	if sys != nil && !canRead(a.at(tokenPath)) {
+		return errors.New(noTokenHint())
+	}
+	agentLog := func() string {
+		if sys != nil {
+			return "the log of the agent: journalctl -u " + agentUnit
+		}
+		return logHint("the agent", d.agentLog())
 	}
 	// Refuse before the run, not after it, when the report has no place.
 	probe, err := os.CreateTemp(".", ".report-*")
@@ -68,7 +83,12 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 	_ = probe.Close()
 	_ = os.Remove(probe.Name())
 
-	c, err := a.localClient(s, d)
+	var c *Client
+	if sys != nil {
+		c, err = a.systemClient(sys)
+	} else {
+		c, err = a.localClient(s, d)
+	}
 	if err != nil {
 		return err
 	}
@@ -78,7 +98,7 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 	}
 	iface := ""
 	for _, ag := range list {
-		if ag.ID != localAgentID || ag.State == "offline" || !s.Agent.alive(d) || len(ag.Ports) == 0 {
+		if ag.ID != localAgentID || ag.State == "offline" || (sys == nil && !s.Agent.alive(d)) || len(ag.Ports) == 0 {
 			continue
 		}
 		// Loopback traffic ignores the interface, but the test must name one
@@ -93,7 +113,7 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		}
 	}
 	if iface == "" {
-		return fmt.Errorf("the local agent is not ready; run ./fps up and try again\n%s", logHint("the agent", d.agentLog()))
+		return fmt.Errorf("the local agent is not ready, see fps status\n%s", agentLog())
 	}
 	if l, err := net.Listen("tcp4", demoServer); err != nil {
 		return fmt.Errorf("the sample test needs %s, and %s uses it; stop that program and try again", demoServer, portOwner(8080))
@@ -101,10 +121,13 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	test := fmt.Appendf(nil, demoTest, localAgentID+"/"+iface)
-	if err := writePrivate(d.path("demo.yaml"), test); err != nil {
-		return err
+	a.printf("Sample test: 100 HTTP fetches a second for 10 seconds, on this computer only.\n")
+	if sys == nil {
+		if err := writePrivate(d.path("demo.yaml"), test); err != nil {
+			return err
+		}
+		a.printf("The test is in %s\n", d.path("demo.yaml"))
 	}
-	a.printf("Sample test: 100 HTTP fetches a second for 10 seconds, on this computer only.\nThe test is in %s\n", d.path("demo.yaml"))
 	ref, _, err := a.upload(ctx, c, test, "application/yaml", "demo.yaml")
 	if err != nil {
 		return err
@@ -140,7 +163,7 @@ func (a *app) demoCmd(ctx context.Context, args []string) error {
 		run.Summary["sessions_succeeded"], run.Summary["sessions_failed"], verdict, path)
 	a.printf("Open the report in a web browser, or see the run in the web UI at %s/\n", s.url())
 	if outcome != nil {
-		a.eprintf("fps: %s\n", logHint("the agent", d.agentLog()))
+		a.eprintf("fps: %s\n", agentLog())
 	}
 	return outcome
 }

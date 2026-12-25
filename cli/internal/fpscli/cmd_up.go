@@ -125,6 +125,9 @@ func (a *app) upCmd(ctx context.Context, args []string) error {
 	if !ctlUp {
 		for _, p := range []int{s.Port, s.Port + 1, s.Port + 2} {
 			if portBusy(p) {
+				if sys := a.permanent(); sys != nil && p >= sys.Port && p <= sys.Port+2 {
+					return fmt.Errorf("this computer has a permanent install, which uses port %d; use it (sudo ./fps demo), or run a second one of your own with: ./fps up --port N", p)
+				}
 				return fmt.Errorf("port %d is in use by %s; stop that program, or choose other ports with: ./fps up --port N", p, portOwner(p))
 			}
 		}

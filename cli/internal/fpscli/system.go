@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package fpscli
+
+// The permanent install is what fps setup makes: the programs below
+// /opt/fixingpoint, two systemd units, and a record of everything that was
+// written. This file holds its paths, the record, what setup asks of the host,
+// and how the other commands find the install.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The paths of the permanent install. They are fixed, and uninstall removes
+// nothing outside them.
+const (
+	optDir     = "/opt/fixingpoint"
+	currentDir = optDir + "/current"
+	modulesDir = optDir + "/modules"
+	linkPath   = "/usr/local/bin/fps"
+	etcDir     = "/etc/fps"
+	recordPath = etcDir + "/install.json"
+	configPath = etcDir + "/controller.yaml"
+	tokenPath  = etcDir + "/admin.token"
+	caPath     = etcDir + "/ca.crt"
+	ctlData    = "/var/lib/fps"
+	agentData  = "/var/lib/fps-agent"
+	// setupData belongs to root. It says that the data was made by setup, and
+	// holds the copy of the data during an upgrade.
+	setupData       = "/var/lib/fps-setup"
+	accountsPath    = setupData + "/accounts.json"
+	backupDir       = setupData + "/backup"
+	enrollTokenPath = agentData + "/enroll.token"
+	unitDir         = "/etc/systemd/system"
+	lockPath        = "/run/fps-setup.lock"
+)
+
+const (
+	ctlUser   = "fps"
+	agentUser = "fps-agent"
+)
+
+// record is the file install.json: what setup wrote.
+type record struct {
+	Schema  int    `json:"schema"`
+	Version string `json:"version"`
+	// Sums identifies the bundle by the checksum of its SHA256SUMS.
+	Sums          string `json:"sums"`
+	Port          int    `json:"port"`
+	ControllerUID int    `json:"controller_uid"`
+	// Complete is false while setup is at work, and after it was killed.
+	Complete bool `json:"complete"`
+	// Files are the files and links, and Dirs the directories that setup made.
+	Files     []string `json:"files"`
+	Dirs      []string `json:"dirs"`
+	Operators []string `json:"operators,omitempty"`
+	// ConfigSum is the checksum of the configuration as setup wrote it.
+	ConfigSum string `json:"config_sum,omitempty"`
+}
+
+func (r *record) addFile(p string) {
+	if !slices.Contains(r.Files, p) {
+		r.Files = append(r.Files, p)
+	}
+}
+
+func (r *record) addDir(p string) {
+	if !slices.Contains(r.Dirs, p) {
+		r.Dirs = append(r.Dirs, p)
+	}
+}
+
+// at returns where the logical path p is. Only tests set a root.
+func (a *app) at(p string) string {
+	if a.env.root == "" {
+		return p
+	}
+	return filepath.Join(a.env.root, p)
+}
+
+// readRecord returns the record of the permanent install, or nil.
+func (a *app) readRecord() (*record, error) {
+	data, err := os.ReadFile(a.at(recordPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the record of the install: %w", err)
+	}
+	var r record
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, fmt.Errorf("the record %s is damaged: %w", a.at(recordPath), err)
+	}
+	return &r, nil
+}
+
+// permanent returns the finished permanent install of this host, or nil.
+func (a *app) permanent() *record {
+	r, err := a.readRecord()
+	if err != nil || r == nil || !r.Complete || r.Port == 0 {
+		return nil
+	}
+	return r
+}
+
+func (r *record) url() string { return "http://127.0.0.1:" + strconv.Itoa(r.Port) }
+
+// hostOps is what setup and uninstall ask of the host beyond files. Tests
+// replace it.
+type hostOps struct {
+	// run runs a program and returns its standard output. A getent that finds
+	// nothing gives errNoEntry.
+	run   func(ctx context.Context, name string, args ...string) ([]byte, error)
+	chown func(path string, uid, gid int) error
+	// busy returns who holds the loopback port, or "" when it is free.
+	busy            func(port int) string
+	waitController  func(ctx context.Context, r *record) error
+	waitAgent       func(ctx context.Context, r *record) error
+	upload          func(ctx context.Context, r *record, archive []byte) (added bool, err error)
+	controllerHolds func(r *record) bool
+}
+
+var errNoEntry = errors.New("no such entry")
+
+func (a *app) host() *hostOps {
+	if a.env.host != nil {
+		return a.env.host
+	}
+	return &hostOps{
+		run:   runProgram,
+		chown: os.Lchown,
+		busy: func(port int) string {
+			if !portBusy(port) {
+				return ""
+			}
+			return portOwner(port)
+		},
+		waitController:  a.waitSystemController,
+		waitAgent:       a.waitSystemAgent,
+		upload:          a.uploadSystemModule,
+		controllerHolds: controllerHolds,
+	}
+}
+
+// runProgram runs a program of the system by its name, with no shell.
+func runProgram(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- fixed programs and checked arguments
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if filepath.Base(name) == "getent" && exit.ExitCode() == 2 {
+			return nil, errNoEntry
+		}
+		msg := strings.TrimSpace(string(exit.Stderr))
+		return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, msg)
+	}
+	if err != nil {
+		return out, fmt.Errorf("%s: %w", name, err)
+	}
+	return out, nil
+}
+
+// controllerHolds reports whether every socket on the REST port belongs to the
+// user of the controller. A client sends the token only then, so no other user
+// of the host can collect it while the service is down.
+func controllerHolds(r *record) bool {
+	return portHeldBy(r.Port, r.ControllerUID)
+}
+
+func portHeldBy(port, uid int) bool {
+	ls := listeners(port)
+	for _, l := range ls {
+		if l.uid != strconv.Itoa(uid) {
+			return false
+		}
+	}
+	return len(ls) > 0
+}
+
+// systemClient makes a client of the permanent install with its token.
+func (a *app) systemClient(r *record) (*Client, error) {
+	if !a.host().controllerHolds(r) {
+		return nil, &NetError{Err: errors.New("the controller of the permanent install does not run; start it with: sudo systemctl start " + controllerUnit + " " + agentUnit)}
+	}
+	a.g.URL, a.g.TokenFile, a.g.CAFile = r.url(), a.at(tokenPath), ""
+	a.local, a.localToken, a.system = true, a.at(tokenPath), r
+	return a.newClient()
+}
+
+func (a *app) waitSystemController(ctx context.Context, r *record) error {
+	deadline := time.Now().Add(startWait)
+	for {
+		if portHeldBy(r.Port, r.ControllerUID) && portHeldBy(r.Port+1, r.ControllerUID) &&
+			portHeldBy(r.Port+2, r.ControllerUID) && healthy(ctx, &localState{Port: r.Port}) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the controller is not ready after %s; its log: journalctl -u %s", startWait, controllerUnit)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func (a *app) waitSystemAgent(ctx context.Context, r *record) error {
+	c, err := a.systemClient(r)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(startWait)
+	for {
+		list, err := agents(ctx, c)
+		if err != nil {
+			return err
+		}
+		_, active := a.host().run(ctx, "systemctl", "is-active", "--quiet", agentUnit)
+		for _, ag := range list {
+			if active == nil && ag.ID == localAgentID && ag.State != "offline" {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the agent is not online after %s; its log: journalctl -u %s", startWait, agentUnit)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// uploadSystemModule installs a module archive. added is false when the
+// controller already had that version.
+func (a *app) uploadSystemModule(ctx context.Context, r *record, archive []byte) (bool, error) {
+	c, err := a.systemClient(r)
+	if err != nil {
+		return false, err
+	}
+	_, err = c.fetch(ctx, request{method: http.MethodPost, path: "/modules", body: archive, ctype: "application/gzip"})
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// noTokenHint says what a user who cannot read the token can do.
+func noTokenHint() string {
+	return "this computer has a permanent install, and you may not read its token " + tokenPath +
+		"; run the command with sudo, or let an administrator add you with: sudo ./fps setup --operator YOUR_NAME (then log in again)"
+}
+
+// canRead reports whether this user can open the file.
+func canRead(path string) bool {
+	f, err := os.Open(path) //nolint:gosec // G304: a fixed path of the install
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+// systemStatus is what fps status reports for the permanent install.
+type systemStatus struct {
+	Controller   bool     `json:"controller_running"`
+	Agent        bool     `json:"agent_running"`
+	Address      string   `json:"address"`
+	Version      string   `json:"installed_version"`
+	AgentsOnline []string `json:"agents_online"`
+}
+
+func (a *app) systemStatusCmd(ctx context.Context, r *record) error {
+	active := func(unit string) bool {
+		_, err := a.host().run(ctx, "systemctl", "is-active", "--quiet", unit)
+		return err == nil
+	}
+	st := systemStatus{
+		Controller: active(controllerUnit), Agent: active(agentUnit),
+		Address: r.url() + "/", Version: r.Version, AgentsOnline: []string{},
+	}
+	var apiErr error
+	mayRead := canRead(a.at(tokenPath))
+	if st.Controller && mayRead {
+		c, err := a.systemClient(r)
+		if err != nil {
+			return err
+		}
+		list, err := agents(ctx, c)
+		apiErr = err
+		for _, ag := range list {
+			if ag.State != "offline" {
+				st.AgentsOnline = append(st.AgentsOnline, ag.ID)
+			}
+		}
+	}
+	if a.g.JSON {
+		if err := printValue(a.env.Stdout, st); err != nil {
+			return err
+		}
+	} else {
+		state := map[bool]string{true: "running", false: "not running"}
+		a.printf("permanent install, version %s\n", st.Version)
+		a.printf("controller  %s\nagent       %s\n", state[st.Controller], state[st.Agent])
+		if st.Controller && mayRead {
+			a.printf("online      %s\n", firstNonEmpty(strings.Join(st.AgentsOnline, ", "), "none"))
+		}
+		a.printf("web UI      %s\nlogs        journalctl -u %s -u %s\n", st.Address, controllerUnit, agentUnit)
+	}
+	switch {
+	case apiErr != nil:
+		return apiErr
+	case !st.Controller || !st.Agent || (mayRead && len(st.AgentsOnline) == 0):
+		return &outcomeError{msg: "a part is not working; restart it with: sudo systemctl restart " + controllerUnit + " " + agentUnit}
+	case !mayRead:
+		a.eprintf("fps: %s\n", noTokenHint())
+	}
+	return nil
+}
