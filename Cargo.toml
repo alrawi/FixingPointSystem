@@ -8,7 +8,7 @@ members = ["spikes/*", "engine/*", "modules/*/native", "tests/golden/rust"]
 exclude = ["spikes/s3-afxdp", "spikes/s4-trex-astf", "spikes/s5-smoltcp-flow-table"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/alrawi/FixingPointSystem"
