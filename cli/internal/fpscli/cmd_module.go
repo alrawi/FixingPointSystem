@@ -277,17 +277,14 @@ func (a *app) agentModule(ctx context.Context, sub string, args []string, stdout
 type agentHints struct {
 	w    io.Writer
 	self string
-	// quiet drops the next step of the check, which install does not take.
-	quiet bool
 }
 
 var checkNext = regexp.MustCompile(`\. Next: fps-agent module test [^\n]*`)
 
 func (h agentHints) Write(p []byte) (int, error) {
-	out := p
-	if h.quiet {
-		out = checkNext.ReplaceAll(out, nil)
-	}
+	// The next step of the check is dropped: fps names it itself, and in the
+	// middle of an install there is none.
+	out := checkNext.ReplaceAll(p, nil)
 	out = bytes.ReplaceAll(out, []byte("fps-agent module "), []byte(h.self+" module "))
 	if _, err := h.w.Write(out); err != nil {
 		return 0, err

@@ -203,6 +203,10 @@ func TestModuleHintsNameFps(t *testing.T) {
 	if strings.Contains(res.stdout, "fps-agent") || !strings.Contains(res.stdout, f.exe+" module test ./m --seed 1") {
 		t.Errorf("check: %s", res.stdout)
 	}
+	// The agent and fps both name the next step; it is printed once.
+	if strings.Count(res.stdout, "Next: ") != 1 || !strings.HasSuffix(res.stdout, "Next: "+f.exe+" module test ./m\n") {
+		t.Errorf("check names the next step: %s", res.stdout)
+	}
 	// JSON is passed as it is.
 	if res = f.run(t, "module", "check", "./m", "--json"); !strings.Contains(res.stdout, "fps-agent module test") {
 		t.Errorf("--json: %s", res.stdout)
