@@ -653,7 +653,7 @@ The agents send no rates. The controller derives `sessions.rate` and `throughput
 - A sample holds the rate of the last interval between two counter snapshots, so a chart falls to 0 while the sessions drain. Prometheus serves this live value.
 - The run summary, the report, and the criteria hold the load mean: the growth from the first snapshot to the newest snapshot inside a load phase, divided by the time between them. A run with fewer than two such snapshots has no value, and a criterion on the rate is then missing and does not fail. Archived runs of an older controller have no rates.
 
-Two limits follow. An agent counts the bytes of a session when the session ends, so the throughput lags behind for long sessions. The mean includes the ramp phases, so it reads low for a test with a `linear` phase. The catalog field `emitter` says who records each metric, and `none` means that no part of this version records it.
+Two limits follow. An agent counts the bytes of a session when the session ends, so the throughput lags behind for long sessions. The mean includes the ramp phases, so it reads low for a test with a `linear` phase. The agent gathers the counters of its workers with a short delay and reads them exactly in its final snapshot, so single samples scatter and the last one can read high when a run ends right after the load. The catalog field `emitter` says who records each metric, and `none` means that no part of this version records it.
 
 ### Reasons
 
