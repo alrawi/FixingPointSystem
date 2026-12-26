@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -141,6 +142,12 @@ type hostOps struct {
 	waitAgent       func(ctx context.Context, r *record) error
 	upload          func(ctx context.Context, r *record, archive []byte) (added bool, err error)
 	controllerHolds func(r *record) bool
+	// What fps agent add asks: the addresses of this computer, which agents
+	// are online and which run has not ended, and whether the controller
+	// answers an agent at an address.
+	localAddrs      func() ([]net.IP, error)
+	controllerState func(ctx context.Context, r *record) (online []string, run string, err error)
+	dialTLS         func(ctx context.Context, addr string, ca []byte) error
 	// sync puts an open file or directory on the disk, and rename renames: a
 	// test reads the order of the two.
 	sync   func(f *os.File) error
@@ -175,6 +182,9 @@ func (a *app) host() *hostOps {
 		waitAgent:       a.waitSystemAgent,
 		upload:          a.uploadSystemModule,
 		controllerHolds: controllerHolds,
+		localAddrs:      localAddresses,
+		controllerState: a.controllerState,
+		dialTLS:         dialController,
 		sync:            func(f *os.File) error { return f.Sync() },
 		rename:          os.Rename,
 		free:            freeBytes,

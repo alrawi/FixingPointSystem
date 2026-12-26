@@ -144,6 +144,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		if err := u.stop(ctx, true); err != nil {
 			return err
 		}
+		u.removeConfigCopy()
 		u.removeBlind(ctx, acc, *purge)
 	case rec == nil && acc == nil:
 		a.printf("There is no permanent install here, so there is nothing to remove.\nAn install of ./fps up stops with ./fps down.\n")
@@ -170,6 +171,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 				return a.writeFile(a.at(accountsPath), data, 0o644, 0, 0)
 			})
 		}
+		u.removeConfigCopy()
 		if u.removeInstall(ctx, rec, *purge) {
 			kept = "Your changed " + configPath + " is kept too.\n"
 		}
@@ -301,6 +303,15 @@ func (u *uninstaller) stop(ctx context.Context, installed bool) error {
 		return fmt.Errorf("a service does not stop, so nothing was removed:\n  %s", strings.Join(u.left, "\n  "))
 	}
 	return nil
+}
+
+// removeConfigCopy removes the copy that fps agent add made. It is not in the
+// record, so that removing it by hand does not make setup call the install
+// broken.
+func (u *uninstaller) removeConfigCopy() {
+	if exists(u.a.at(configBefore)) {
+		u.do("remove "+configBefore, func() error { return u.a.removePath(configBefore) })
+	}
 }
 
 // removeBlind removes the install without its record, by the fixed names.

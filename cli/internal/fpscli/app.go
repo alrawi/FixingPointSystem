@@ -271,6 +271,8 @@ Permanent install, as root, on a Linux with systemd:
   setup [--dry-run] [--operator USER]... [--port N]
                                        install from the unpacked download and start at boot
   uninstall [--dry-run] [--purge]      remove it; --purge also deletes the data
+  agent add NAME --address ADDR        write the file that joins a second computer
+  agent remove NAME                    end the certificate of that computer
 
 Commands:
   config validate [--id ID] [FILE|-]   upload a test configuration and validate it, or validate a stored one
@@ -344,6 +346,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.setupCmd(ctx, rest)
 	case "uninstall":
 		return a.uninstallCmd(ctx, rest)
+	case "agent":
+		return a.agentCmd(ctx, rest)
 	case "up":
 		return a.upCmd(ctx, rest)
 	case "down":

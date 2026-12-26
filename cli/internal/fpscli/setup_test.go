@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,12 @@ type fakeHost struct {
 	enabled, active           map[string]bool
 	conflict                  bool // the controller has the module version already
 	free                      uint64
+	// What fps agent add sees: the agents online, a run that has not ended,
+	// and whether the controller fails with the ports open or does not answer.
+	online             []string
+	activeRun          string
+	failOpen, failDial bool
+	revoked            string
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -123,6 +130,9 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 	case "systemctl":
 		return nil, f.systemctl(args)
 	case controllerName:
+		if args[0] == "revoke" {
+			return []byte(f.revoked), nil
+		}
 		return []byte("fps-enroll-SECRET\n"), nil
 	}
 	return nil, nil
@@ -178,7 +188,22 @@ func (f *fakeHost) ops() *hostOps {
 			}
 			return ""
 		},
+		localAddrs: func() ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("10.10.0.1"), net.ParseIP("10.20.0.1"), net.ParseIP("fe80::1")}, nil
+		},
+		controllerState: func(context.Context, *record) ([]string, string, error) {
+			return f.online, f.activeRun, nil
+		},
+		dialTLS: func(context.Context, string, []byte) error {
+			if f.failDial {
+				return errors.New("connection refused")
+			}
+			return nil
+		},
 		waitController: func(context.Context, *record) error {
+			if cfg, _ := os.ReadFile(filepath.Join(f.root, configPath)); f.failOpen && strings.Contains(string(cfg), "0.0.0.0") {
+				return errors.New("the controller is not ready")
+			}
 			// A new version may change the data.
 			pki := filepath.Join(f.root, ctlData, "pki")
 			if err := os.MkdirAll(pki, 0o755); err != nil {
