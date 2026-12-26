@@ -74,3 +74,15 @@ func TestReportCSVWithoutReportedBackendHasNoBackendRows(t *testing.T) {
 		t.Fatalf("csv names a backend that no agent reported:\n%s", out)
 	}
 }
+
+func TestReportCSVNamesTheAgentVersions(t *testing.T) {
+	run := fallbackRun()
+	run.AgentRuns[0].Version = "1.1.0"
+	out, err := Report{Run: run}.CSV()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "run,agent_version.agent-a,,,1.1.0,,\n") || strings.Contains(string(out), "agent_version.agent-b") {
+		t.Errorf("csv:\n%s", out)
+	}
+}

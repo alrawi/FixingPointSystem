@@ -188,3 +188,18 @@ func TestFromReportListsBackends(t *testing.T) {
 		t.Errorf("page lacks the mismatch or the unknown backend")
 	}
 }
+
+// The page names the version of each agent program and labels the other
+// version as that of the engine API (#943).
+func TestPageTellsAgentAndEngineAPIVersionsApart(t *testing.T) {
+	run := runs.Run{ID: "r", EngineVersion: "0.2.0", AgentRuns: []runs.AgentRun{{Agent: "local", Version: "1.1.0", Backend: "kernel"}}}
+	page, err := Render(FromReport(report.Report{Run: run}, Options{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"<dt>Agent version</dt><dd><code>local</code> 1.1.0</dd>", "<dt>Engine API version</dt><dd>0.2.0</dd>"} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}

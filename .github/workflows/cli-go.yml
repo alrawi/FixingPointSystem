@@ -88,7 +88,7 @@ jobs:
   permanent-install:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,8 +110,15 @@ jobs:
         run: |
           stat -c '%A %U:%G %n' / /opt /etc /etc/systemd/system /var/lib /usr/local/bin
           sudo chmod go-w /opt
+      # The released agent does not renew an expired certificate, so the test
+      # of an agent that was off (bug #1015) needs the agent of this tree.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the agent of this tree
+        run: cargo build --locked -p fps-agent
       - name: setup, demo, restart, upgrade, uninstall
         working-directory: cli
         run: >-
           sudo -E env "PATH=$PATH" FPS_ALLOW_SETUP_TEST=1 FPS_REQUIRE_AGENT=1 FPS_E2E_AGENT=/tmp/fps-agent
+          FPS_E2E_NEW_AGENT="$GITHUB_WORKSPACE/target/debug/fps-agent"
           go test -count=1 -v -timeout 15m -run '^TestPermanentInstall$' ./e2e/

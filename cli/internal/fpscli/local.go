@@ -332,7 +332,7 @@ func (a *app) resolveURL() error {
 	}
 	if s == nil || (explicit && !isLocalURL(a.g.URL, s)) {
 		if !explicit {
-			a.g.URL = defaultURL
+			a.g.URL, a.defaulted = defaultURL, true
 		}
 		return nil
 	}

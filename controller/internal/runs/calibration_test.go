@@ -363,3 +363,22 @@ func TestCalibrationNeedsARateUpdater(t *testing.T) {
 		t.Fatalf("run ended %s with %d steps", end.State, len(end.Calibration))
 	}
 }
+
+// TestCalibrationStopsWhenTheLoadEnds covers BUG-1007: the run stays running
+// while the open sessions drain, and no new session starts then, so the
+// calibration sends no more rates.
+func TestCalibrationStopsWhenTheLoadEnds(t *testing.T) {
+	// The window is long enough to move the clock past the 30 s of load
+	// before the first one ends.
+	const window = 200 * time.Millisecond
+	cal := fastCalibration()
+	cal.Window = window
+	h, _ := throughputHarness(t, throughputConfig, cal)
+	a := startAgent(t, h, "agent-a", "0.2.1")
+	h.startThroughputRun(t, a)
+	h.clock.Advance(31 * time.Second)
+	time.Sleep(3 * window)
+	if n := len(updateCommands(a)); n != 0 {
+		t.Fatalf("%d rate updates after the load ended", n)
+	}
+}

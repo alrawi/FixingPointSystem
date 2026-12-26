@@ -357,6 +357,11 @@ pub fn plan_from_pb(p: &pb::Plan) -> Result<Plan, PlanError> {
         warmup: duration("warmup", p.warmup.as_ref())?,
         criteria,
         agent_index: p.agent_index,
+        drain_timeout: p
+            .drain_timeout
+            .as_ref()
+            .map(|d| duration("drain_timeout", Some(d)))
+            .transpose()?,
     };
     out.check()?;
     Ok(out)
@@ -639,6 +644,8 @@ pub fn plan_to_pb(p: &Plan) -> pb::Plan {
             })
             .collect(),
         agent_index: p.agent_index,
+        // Zero is a value of its own here, so it is sent.
+        drain_timeout: p.drain_timeout.map(|d| pb_duration(d).unwrap_or_default()),
     }
 }
 
@@ -816,6 +823,26 @@ mod tests {
             plan_to_pb(&plan).criteria[0].labels,
             wire.criteria[0].labels
         );
+    }
+
+    #[test]
+    fn the_drain_timeout_means_the_same_in_a_plan_file_and_on_the_wire() {
+        for (json, want) in [
+            (r#"{}"#, None),
+            (r#"{"drainTimeout":"0s"}"#, Some(0)),
+            (r#"{"drainTimeout":"90s"}"#, Some(90)),
+        ] {
+            let read: Plan = serde_json::from_str(json).unwrap();
+            let want = want.map(Duration::from_secs);
+            assert_eq!(read.drain_timeout, want, "{json}");
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../contracts/examples/plans/http_dns_smoke.json");
+            let mut plan = Plan::load(&path).unwrap();
+            plan.drain_timeout = want;
+            let wire = plan_to_pb(&plan);
+            assert_eq!(wire.drain_timeout.is_some(), want.is_some(), "{json}");
+            assert_eq!(plan_from_pb(&wire).unwrap().drain_timeout, want, "{json}");
+        }
     }
 
     #[test]

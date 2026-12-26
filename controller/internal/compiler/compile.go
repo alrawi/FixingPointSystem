@@ -85,6 +85,17 @@ type Agent struct {
 // Criterion.labels (CON-15).
 const LabelsEngineAPI = "0.2.3"
 
+// DrainEngineAPI is the first engine_api version whose agents read
+// Plan.drainTimeout. An older agent skips the field and keeps DefaultDrainS.
+const DrainEngineAPI = "0.2.11"
+
+// DefaultDrainS is the seconds that an agent gives the sessions still open when
+// the load ends, and maxDrainS the largest value of load.drain_s.
+const (
+	DefaultDrainS = 30
+	maxDrainS     = 3600
+)
+
 // Scenario is one scenario that an installed module exports.
 type Scenario struct {
 	// Module pins the module that exports the scenario.
@@ -167,6 +178,8 @@ type compiled struct {
 	phases    []LoadPhase
 	warmup    Duration
 	criteria  []Criterion
+	// drain is nil unless the plans must carry Plan.drainTimeout.
+	drain *Duration
 }
 
 // Compile turns a test configuration and an agent inventory into one plan per
@@ -209,6 +222,9 @@ func compile(req Request) ([]Plan, error) {
 		return nil, err
 	}
 	if err := c.checkLabelSupport(agents); err != nil {
+		return nil, err
+	}
+	if err := c.checkDrainSupport(agents); err != nil {
 		return nil, err
 	}
 
@@ -295,7 +311,8 @@ func compile(req Request) ([]Plan, error) {
 			Criteria: c.criteria,
 			// agents is sorted by id, so the index does not depend on the
 			// order of the request.
-			AgentIndex: agentIndex,
+			AgentIndex:   agentIndex,
+			DrainTimeout: c.drain,
 		}
 		agentIndex++
 		for i, e := range c.mix {
@@ -937,6 +954,15 @@ func (c *compiled) loadAndCriteria(cfg Config) error {
 		fraction = phase.EndFraction
 		c.phases = append(c.phases, phase)
 	}
+	if s := cfg.Load.DrainS; s != nil {
+		if *s < 0 || *s > maxDrainS {
+			return invalid("load.drain_s", "drain_s %d is not between 0 and %d", *s, maxDrainS)
+		}
+		if *s != DefaultDrainS {
+			d := Duration(strconv.Itoa(*s) + "s")
+			c.drain = &d
+		}
+	}
 	warmup, err := durationFromSeconds(cfg.Timeline.WarmupS)
 	if err != nil {
 		return invalid("timeline.warmup_s", "%v", err)
@@ -979,6 +1005,24 @@ func (c *compiled) checkLabelSupport(agents []Agent) error {
 				return fmt.Errorf("%w: criteria[%d] filters %s by labels (where), which needs engine_api %s or later, and agent %s reports %s; remove the where filter or upgrade the agent",
 					ErrAgentTooOld, i, cr.Metric, LabelsEngineAPI, ag.ID, ag.EngineAPI)
 			}
+		}
+	}
+	return nil
+}
+
+// checkDrainSupport refuses a test with its own drain time when an agent of
+// the run reports an engine_api older than DrainEngineAPI, also one that only
+// serves. Such an agent would skip the field and cut the sessions off after
+// DefaultDrainS without a word. An agent that names no version passes, as in
+// the other version checks: the controller admits no agent without one.
+func (c *compiled) checkDrainSupport(agents []Agent) error {
+	if c.drain == nil {
+		return nil
+	}
+	for _, ag := range agents {
+		if ag.EngineAPI != "" && !engineAtLeast(ag.EngineAPI, DrainEngineAPI) {
+			return fmt.Errorf("%w: load.drain_s needs engine_api %s or later, and agent %s reports %s; remove load.drain_s or upgrade the agent",
+				ErrAgentTooOld, DrainEngineAPI, ag.ID, ag.EngineAPI)
 		}
 	}
 	return nil

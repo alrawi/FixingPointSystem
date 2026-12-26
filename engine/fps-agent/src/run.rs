@@ -53,12 +53,31 @@ pub const SERVER_RAMP_DOWN: Duration = Duration::from_secs(2);
 /// How long after the load phases an agent with servers only waits for the
 /// stop command of the controller. The clients of other agents start up to
 /// half a start lead later than it, and reset their sessions [`CLIENT_GRACE`]
-/// after their own load end, so this covers both.
+/// after their own load end, so this covers both. A plan with a
+/// `drainTimeout` of its own raises it, see [`servers_wait`].
 pub const SERVERS_ONLY_LINGER: Duration = Duration::from_secs(35);
 
 /// How long client sessions may stay open after the load phases end before
-/// the agent aborts them.
+/// the agent aborts them, for a plan without a `drainTimeout`.
 pub const CLIENT_GRACE: Duration = Duration::from_secs(30);
+
+/// How much longer servers wait than the drain time of a plan, which covers
+/// clients elsewhere that start a little later.
+const SERVERS_MARGIN: Duration = Duration::from_secs(5);
+
+/// Returns how long the client sessions of a plan with `drain` as its
+/// `drainTimeout` may stay open after the load phases.
+fn client_grace(drain: Option<Duration>) -> Duration {
+    drain.unwrap_or(CLIENT_GRACE)
+}
+
+/// Returns how long after the load phases servers wait for the clients of
+/// other agents: `set`, and at least [`SERVERS_MARGIN`] past the `drainTimeout`
+/// of a plan that names one, so that they do not leave before a long drain
+/// ends.
+fn servers_wait(set: Duration, drain: Option<Duration>) -> Duration {
+    drain.map_or(set, |d| set.max(d.saturating_add(SERVERS_MARGIN)))
+}
 
 /// The options of one run.
 #[derive(Debug, Clone)]
@@ -835,8 +854,9 @@ impl Active {
     /// session for `linger`, and at the latest [`SERVERS_ONLY_LINGER`] after
     /// the load phases, see [`Active::set_remote_bound`].
     pub fn is_done(&mut self, linger: Duration) -> bool {
+        let drain = self.plan.drain_timeout;
         if self.clients.is_empty() {
-            return self.start.elapsed() >= self.plan.load_duration() + linger;
+            return self.start.elapsed() >= self.plan.load_duration() + servers_wait(linger, drain);
         }
         if !self.plan.serves_remote() {
             return self.clients.is_finished();
@@ -852,7 +872,8 @@ impl Active {
         // The workers publish their counters once an interval, so a shorter
         // quiet time says nothing.
         let quiet = linger.max(self.interval.saturating_mul(2));
-        elapsed >= load + self.remote.bound || self.remote.busy.elapsed() >= quiet
+        elapsed >= load + servers_wait(self.remote.bound, drain)
+            || self.remote.busy.elapsed() >= quiet
     }
 
     /// Sets the longest wait after the load phases of a plan of both
@@ -894,19 +915,21 @@ impl Active {
         self.clients.is_finished()
     }
 
-    /// Resets client sessions that stay open [`CLIENT_GRACE`] after the load
-    /// phases, and returns a message the first time it does.
+    /// Resets client sessions that stay open for the `drainTimeout` of the
+    /// plan, or [`CLIENT_GRACE`], after the load phases, and returns a message
+    /// the first time it does.
     pub fn enforce_grace(&mut self) -> Option<String> {
+        let grace = client_grace(self.plan.drain_timeout);
         if self.clients.is_empty()
             || self.reset
-            || self.start.elapsed() < self.plan.load_duration() + CLIENT_GRACE
+            || self.start.elapsed() < self.plan.load_duration() + grace
         {
             return None;
         }
         self.clients.stop(Duration::ZERO);
         self.reset = true;
         Some(format!(
-            "client sessions still open {CLIENT_GRACE:?} after the load phases, resetting them"
+            "client sessions still open {grace:?} after the load phases, resetting them"
         ))
     }
 
@@ -1653,5 +1676,22 @@ mod tests {
             next_stack_after(t0, t0 + Duration::from_secs(1)),
             t0 + Duration::from_secs(1)
         );
+    }
+
+    /// BUG-1007: without a `drainTimeout` the agent does what it always did. A
+    /// session that needs 40 s after the load is reset without the field and
+    /// not with 60 s, and servers stay 5 s longer than the field.
+    #[test]
+    fn the_drain_timeout_moves_the_reset_of_the_clients_and_the_wait_of_the_servers() {
+        let s = Duration::from_secs;
+        assert_eq!(client_grace(None), s(30));
+        assert!(client_grace(None) < s(40));
+        assert!(client_grace(Some(s(60))) > s(40));
+        assert_eq!(client_grace(Some(Duration::ZERO)), Duration::ZERO);
+        assert_eq!(servers_wait(s(35), None), s(35));
+        assert_eq!(servers_wait(s(5), None), s(5));
+        assert_eq!(servers_wait(s(35), Some(s(90))), s(95));
+        assert_eq!(servers_wait(s(5), Some(s(90))), s(95));
+        assert_eq!(servers_wait(s(35), Some(Duration::ZERO)), s(35));
     }
 }

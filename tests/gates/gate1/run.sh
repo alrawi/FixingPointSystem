@@ -367,6 +367,7 @@ log "client run $client_run is $client_state and server run $server_run is $serv
 call GET "/v1/runs/$client_run/report" "$runner" >"$out/run-report.json"
 call GET "/v1/runs/$client_run/report?format=csv" "$runner" >"$out/run-report.csv"
 call GET "/v1/runs/$client_run/metrics?view=application" "$runner" >"$out/run-metrics.json"
+call GET "/v1/runs/$client_run/metrics?view=scenario" "$runner" >"$out/run-scenario-metrics.json"
 call GET "/v1/runs/$server_run/report" "$runner" >"$out/server-run-report.json"
 cp "$work/client.yaml" "$out/test-config.yaml"
 python3 -I -c 'import json, sys
@@ -375,5 +376,11 @@ json.dump(dict(zip(keys, sys.argv[1:])), open(sys.argv[-1] + "/context.json", "w
   "$client_run" "$server_run" "$server_state" "$rate" "$steady" "$parsers" "${dropped:-unknown}" \
   "$(git -c safe.directory="$root" -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)" "$out"
 
+# The metrics of a real run are the ones that the catalog says are emitted.
+names_rc=0
+python3 -I "$here/metric_names.py" "$root/contracts/metrics/catalog.yaml" \
+  "$out/run-scenario-metrics.json" || names_rc=$?
+
 # Under set -e a failed gate ends the script with the code of the report.
 score_and_report "$out"
+[[ $names_rc -eq 0 ]]

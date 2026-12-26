@@ -81,3 +81,12 @@ export function formatTimestamp(iso: string | undefined): string {
   const time = new Date(iso);
   return Number.isNaN(time.getTime()) ? iso : time.toISOString().replace("T", " ").slice(0, 19);
 }
+
+/** The version of each agent program of a run, or "" when none is known. */
+export function agentVersions(run: {
+  agents?: { agent: string; agent_version?: string }[];
+}): string {
+  return (run.agents ?? [])
+    .flatMap((a) => (a.agent_version ? [`${a.agent} ${a.agent_version}`] : []))
+    .join(", ");
+}
