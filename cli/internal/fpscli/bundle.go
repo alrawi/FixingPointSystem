@@ -30,6 +30,7 @@ const (
 	agentName      = "fps-agent"
 	modulesName    = "modules"
 	sumsName       = "SHA256SUMS"
+	noticesName    = "notices"
 	// minFree is the space that fps up wants in the state directory, for the
 	// programs' data, the logs, and a first capture.
 	minFree = 500 << 20

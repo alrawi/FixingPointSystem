@@ -123,6 +123,29 @@ LimitMEMLOCK=infinity
 
 **An agent that was off** comes back by itself from 1.1.1 on. Its certificate lasts 24 hours, and the controller renews an expired one for 30 days. After more than 30 days, run `sudo ./fps setup` from the download again: it enrolls the agent `local` again and keeps the data. An agent on another computer then needs a new token. A revoked agent stays out. Version 1.1.0 does not renew an expired certificate: there, `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` from the download enroll it again and keep the data.
 
+## A second computer
+
+These commands come with version 1.2. They are not in the 1.1 downloads (CLI-08, [#1021](https://github.com/alrawi/FixingPointSystem/issues/1021)).
+
+Computer A has the permanent install with the controller. On computer A:
+
+```bash
+sudo fps agent add agent-b --address 10.10.0.1   # the address under which computer B reaches A
+sudo fps agent remove agent-b                    # later, to end its access
+```
+
+`add` writes one file, `agent-b.fpsjoin`, and prints what to do with it: copy it to computer B, and run `sudo ./fps setup --join FILE` there, in the unpacked download of the same version. `setup --join` is the second part of #1021.
+
+**What `add` changes.** The controller has to listen for agents on other computers. `add` sets `grpc_listen` and `enroll_listen` in `/etc/fps/controller.yaml` to `0.0.0.0`, adds the addresses to `tls_names`, and restarts the controller. It does not touch `listen`: the web page and the REST API stay on loopback. The ports are then open on every network of computer A, not only on the address that you gave. With a firewall, open TCP 8444 and 8445 only towards computer B. An upgrade keeps the change.
+
+**When it refuses.** The address must be an IPv4 address of computer A. A run must not be active when the controller has to restart. No agent of that name may be online. `add` also leaves a configuration alone that it cannot change for sure, such as `tls_names` as a list over several lines, and prints the lines to write by hand.
+
+**When the controller does not come up** with the change, `add` puts the old file back and restarts. Until the change is checked, the old file is in `/etc/fps/controller.yaml.fps-before`. If `add` was killed in between, run it again: it uses the change if the controller works with it, and else puts the old file back. It does not do that during a run, or when you changed the file yourself since then: it then says what to do. `add` also refuses a controller with `insecure_plain_grpc` on. When the ports are open but the file for computer B could not be made, `add` says how to close them.
+
+**The join file** holds the certificate authority of the controller and a token that works once, for one hour (`--ttl`, up to 7 days). Whoever has it can enroll one agent under that name, and gets no access to the API. Only its owner can read it (mode 0600). `add` writes it only to a folder that only you and root can change, so not to `/tmp`. For a lost or expired file, run `add` again: it makes a new one and restarts nothing. `--dry-run` prints the steps and changes nothing.
+
+**`remove`** ends the certificate of the agent and its session, and the unused tokens of that name. The controller still lists the name, as offline, and the ports stay open.
+
 ## Modules
 
 An author of a module needs only the download of a release: no checkout, no Python, and no Rust (CLI-06). The loop is below, after `./fps up` or with the permanent install.
@@ -188,6 +211,7 @@ After the upload, `install` writes `NAME-test.yaml` beside the module directory,
 | `fps module guide\|new\|check\|test\|pack\|install` | `installModule`, `listAgents` | See [Modules](#modules) |
 | `fps up`, `down`, `status`, `demo`, `token` | several | See The local install |
 | `fps setup`, `uninstall` | several | See The permanent install |
+| `fps agent add NAME --address ADDR`, `agent remove NAME` | `listAgents`, `listRuns` | See [A second computer](#a-second-computer) |
 
 Flags and arguments mix freely, so `fps run stop r1 --force` and `fps run stop --force r1` both work. `fps help` prints the usage, and `fps <command> -h` prints the flags of one command.
 
