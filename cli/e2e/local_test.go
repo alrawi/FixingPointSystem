@@ -358,7 +358,7 @@ func TestLocalInstall(t *testing.T) {
 
 	// An agent that died.
 	config := strings.TrimSpace(in.fps(t, "config", "upload", filepath.Join(in.state(), "demo.yaml")).expect(t, "upload", 0).stdout)
-	contains(t, in.fps(t, "run", "start", config).expect(t, "start without --agent", 5), "no agents for the run", "--agent local", "agent.log")
+	contains(t, in.fps(t, "run", "start", config, "--watch").expect(t, "start without --agent", 0), "using the only online agent: local")
 	kill(t, in, "fps-agent")
 	o = in.fps(t, "run", "start", config, "--agent", "local").expect(t, "start with a dead agent", 5)
 	contains(t, o, "agent offline", "./fps up", filepath.Join(in.state(), "agent.log"))

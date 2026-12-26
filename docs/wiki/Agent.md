@@ -283,6 +283,8 @@ On x86_64 Linux the `fps-agent` binary allocates with jemalloc (`tikv-jemallocat
 
 `run` and `connect` write one line on standard error when they start, with the figures that jemalloc itself reports: `fps-agent: allocator jemalloc <version>, dirty decay 10000 ms, muzzy decay 0 ms`, or `fps-agent: allocator system`. The bytes that the guard budgets for a session side were measured before this change.
 
+The start line names the allocator that serves, not the one that is linked: it says `system` when a block of 8 MiB does not raise jemalloc's `pactive` (#927, `tests/allocator_system.rs`). `fps-agent --version` and `-V` print `fps-agent <version>`.
+
 ## Memory guard
 
 Bug 754: at overload the agent grew until the kernel's OOM killer ended it, with no verdict. A guard now sits between the TCP workers and their transport (`engine/fps-agent/src/memory.rs`, both backends). It counts the live TCP session sides of the process and refuses a new side when the sides would pass the ceiling, which is the budget divided by the cost of a side, or when the host's available memory is under a floor (checked every 10 ms).

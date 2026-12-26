@@ -44,3 +44,19 @@ fn the_start_line_names_the_allocator_and_the_settings_in_force() {
         assert_eq!(lines[0], "fps-agent: allocator system");
     }
 }
+
+#[test]
+fn version_prints_the_version_and_succeeds() {
+    for flag in ["--version", "-V"] {
+        let done = Command::new(env!("CARGO_BIN_EXE_fps-agent"))
+            .arg(flag)
+            .output()
+            .expect("the agent starts");
+        assert!(done.status.success(), "{flag}: {done:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&done.stdout),
+            format!("fps-agent {}\n", env!("CARGO_PKG_VERSION")),
+            "{flag}"
+        );
+    }
+}
