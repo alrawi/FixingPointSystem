@@ -390,7 +390,7 @@ func TestRotation(t *testing.T) {
 			t.Fatalf("= %v, want ErrInvalidCSR", err)
 		}
 	})
-	t.Run("expired certificate cannot renew", func(t *testing.T) {
+	t.Run("an expired certificate with a newer one cannot renew", func(t *testing.T) {
 		clk.Advance(10 * time.Hour)
 		if _, err := a.Renew(old, csr); !errors.Is(err, ErrCertificateInvalid) {
 			t.Fatalf("= %v, want ErrCertificateInvalid", err)

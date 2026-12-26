@@ -97,8 +97,9 @@ func TestRestartRebuildsInventoryFromPKIState(t *testing.T) {
 		}
 	}
 
-	// A certificate that expired before the restart does not seed the inventory.
-	pkiClock.Advance(2 * time.Hour)
+	// A certificate that expired longer ago than its renewal grace does not
+	// seed the inventory.
+	pkiClock.Advance(2*time.Hour + pki.DefaultRenewGrace)
 	late := open()
 	h2 := newHarness(t, nil)
 	if added := h2.mgr.Seed(late.ValidIdentities()); len(added) != 0 {

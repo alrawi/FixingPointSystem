@@ -105,7 +105,7 @@ LimitMEMLOCK=infinity
 
 **Root in the data of the service users.** An account `fps` or `fps-agent` that was taken over must not get root, or a file of root, when an administrator later runs setup or uninstall. setup copies and restores the data by opening every entry from the open handle of its directory, without following a link, leaves links, sockets, and pipes behind, refuses a file with a second name, and sets owners on the open file. It asks the controller for the enrollment token with the rights of the user `fps`.
 
-**A second setup** of the same bundle changes nothing and says so. It can add an operator with `--operator`, and so can the installed program: `sudo /usr/local/bin/fps setup --operator NAME`. An install over the data of an earlier one says that the users who had access must be added again. setup does not install an older version over a newer one, not even over data that `uninstall` kept.
+**A second setup** of the same bundle changes nothing and says so, unless the agent `local` is not online: then it waits for the agent and, if it stays offline, enrolls it again. It can add an operator with `--operator`, and so can the installed program: `sudo /usr/local/bin/fps setup --operator NAME`. An install over the data of an earlier one says that the users who had access must be added again. setup does not install an older version over a newer one, not even over data that `uninstall` kept.
 
 **An upgrade** is `sudo ./fps setup` in the newer bundle. It stops both services and does not start them at boot until the new version runs, copies the data of the controller without the captures, the units, the settings, and the modules to `/var/lib/fps-setup/backup`, switches the version, and starts them. When the new version does not come up, setup puts all of that back, starts it, and says so. A successful upgrade removes the old version and the copy. A `controller.yaml` that you changed is kept, and so are a drop-in and `agent.env`. setup reads the ports from a kept `controller.yaml` and refuses one that the agent and `fps` cannot reach. A module of the same version with other files is not replaced, and setup names it.
 
@@ -119,7 +119,7 @@ LimitMEMLOCK=infinity
 
 **A damaged or missing record.** `uninstall` then stops both services and removes the fixed paths of what setup writes, and says so. Of the directories below `/opt/fixingpoint` it removes those that setup marked with `.made-by-fps-setup` and names the others. The data stays without `--purge`. setup names this command when it meets such an install.
 
-**An agent that stays offline** after the host was off for more than 8 hours may have an expired certificate: it lasts 24 hours, and the agent renews it when 8 hours are left ([#1015](https://github.com/alrawi/FixingPointSystem/issues/1015)). `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` enroll it again and keep the data.
+**An agent that was off** comes back by itself from 1.1.1 on. Its certificate lasts 24 hours, and the controller renews an expired one for 30 days. After more than 30 days, run `sudo ./fps setup` from the download again: it enrolls the agent `local` again and keeps the data. An agent on another computer then needs a new token. A revoked agent stays out. Version 1.1.0 does not renew an expired certificate: there, `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` from the download enroll it again and keep the data.
 
 ## Modules
 

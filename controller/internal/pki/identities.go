@@ -5,20 +5,22 @@ package pki
 import "slices"
 
 // ValidIdentities returns the agent identities that hold at least one
-// certificate which the authority still accepts, sorted and without
+// certificate which the authority can still use, sorted and without
 // duplicates. A certificate counts when the CA issued it, Revoke did not end
-// its identity, and the clock of the authority is before its NotAfter time,
-// which is the rule that Authorize applies to the validity period. The
-// controller seeds the agent inventory with this list at start, because the
-// inventory lives in memory and the PKI state on disk. An identity with only
-// an unused enrollment token is not listed, because it holds no certificate.
+// its identity, and it is valid or inside its renewal grace. The controller
+// seeds the agent inventory with this list at start, because the inventory
+// lives in memory and the PKI state on disk. The grace counts so that an agent
+// that renews an expired certificate after a restart is still in the
+// inventory; until it has renewed, Authorize keeps refusing it. An identity
+// with only an unused enrollment token is not listed, because it holds no
+// certificate.
 func (a *Authority) ValidIdentities() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
 	seen := map[string]struct{}{}
 	for _, c := range a.certs {
-		if now.Before(c.NotAfter) {
+		if !now.After(c.NotAfter.Add(a.cfg.RenewGrace)) {
 			seen[c.AgentID] = struct{}{}
 		}
 	}

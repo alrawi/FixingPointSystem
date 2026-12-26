@@ -149,7 +149,11 @@ func (c *Controller) RunPKI(ctx context.Context, enroll, admin net.Listener) err
 		services = append(services, service{"enrollment", &http.Server{
 			Handler:           c.logEnroll(c.PKI.Handler()),
 			ReadHeaderTimeout: time.Duration(c.cfg.ReadHeaderTimeout),
-			ErrorLog:          slog.NewLogLogger(c.logger.Handler(), slog.LevelWarn),
+			// Anybody can connect here, and both requests are small.
+			ReadTimeout:  30 * time.Second,
+			WriteTimeout: 30 * time.Second,
+			IdleTimeout:  time.Minute,
+			ErrorLog:     slog.NewLogLogger(c.logger.Handler(), slog.LevelWarn),
 		}, tls.NewListener(enroll, c.enrollTLS)})
 		c.logger.Info("enrollment service listening", "addr", enroll.Addr().String(), "transport", "tls")
 	}
