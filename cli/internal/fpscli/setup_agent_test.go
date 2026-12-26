@@ -35,6 +35,7 @@ type computerB struct {
 	// not answer, and grpcDown a closed port of the agent.
 	refuse, grpcDown, failed bool
 	down                     string
+	log                      string // the log of the agent
 	ends                     time.Time
 	file                     string
 }
@@ -57,7 +58,7 @@ func (c *computerB) agentOps() *hostOps {
 			if c.refuse {
 				return []byte("fps-agent: error: the controller refused the enrollment token (HTTP 401)"), nil
 			}
-			return []byte("nothing"), nil
+			return []byte(c.log), nil
 		case name == "systemctl" && args[0] == "is-failed":
 			if c.failed {
 				return nil, nil
@@ -615,9 +616,27 @@ func TestSpentTokenAfterAKill(t *testing.T) {
 	if code != ExitFailed {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	wantAll(t, out, "Try without the file: sudo ./fps setup")
+	wantAll(t, out, "it has joined already. Run: sudo /usr/local/bin/fps status")
 	c.wantNothingDangles("after the refusal")
 	c.refuse = false
 	c.must(b, "1.2.0", "setup")
 	c.wantAgent("1.2.0", "10.10.0.1")
+}
+
+// A controller that restarted between agent add and the join refuses the new
+// agent: the second computer says what to do on the first.
+func TestAgentUnknownToComputerA(t *testing.T) {
+	c, b := newComputerB(t), fakeBundle(t, "1.2.0")
+	c.write(nil)
+	c.log = `session lost: "error":"status PermissionDenied: agent agent-b is not enrolled"`
+	hint := "On computer A, when no test runs: sudo systemctl restart " + controllerUnit
+	wantAll(t, c.must(b, "1.2.0", "setup", "--join", c.file), hint)
+	code, out := c.exec(b, "1.2.0", "status")
+	if code != ExitFailed || !strings.Contains(out, hint) {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	c.log = `"message":"session open"`
+	if out := c.must(b, "1.2.0", "status"); strings.Contains(out, hint) {
+		t.Error(out)
+	}
 }

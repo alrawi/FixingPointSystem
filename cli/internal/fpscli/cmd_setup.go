@@ -67,6 +67,8 @@ type installer struct {
 	// Of an agent install: restart is true once its service was touched, and
 	// joined once the controller took the token, which works only once.
 	restart, joined bool
+	// refused is true when the controller does not know the new agent.
+	refused bool
 }
 
 // do says what comes next and does it, unless this is a dry run.

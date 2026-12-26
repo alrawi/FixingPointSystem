@@ -25,6 +25,10 @@ import (
 
 const (
 	agentCertPath = agentData + "/pki/agent.crt"
+	// The controller keeps the agents that have no certificate yet in memory
+	// only, so one that restarted after fps agent add refuses the new agent
+	// until it restarts once more, which reads the certificate.
+	notKnown = "is not enrolled"
 	// renewGrace is how long after its end the controller still renews a
 	// certificate (pki.DefaultRenewGrace).
 	renewGrace = 30 * 24 * time.Hour
@@ -314,7 +318,11 @@ func (s *installer) installAgent(ctx context.Context, plan *joinPlan, same bool)
 	}
 	if err := s.join(ctx, plan, uid, gid); err != nil {
 		if plan != nil && s.old != nil && s.old.AgentID == plan.join.AgentID && exists(a.at(agentCertPath)) {
-			err = fmt.Errorf("%w\nIf this computer used this file before, it has joined already. Try without the file: sudo ./fps setup", err)
+			next := "sudo " + linkPath + " status"
+			if !s.old.Complete {
+				next = "sudo ./fps setup, without the file"
+			}
+			err = fmt.Errorf("%w\nIf this computer used this file before, it has joined already. Run: %s", err, next)
 		}
 		return err
 	}
@@ -339,9 +347,9 @@ func (s *installer) join(ctx context.Context, plan *joinPlan, uid, gid int) erro
 			return err
 		}
 	}
+	since := a.env.Now()
 	err := s.do(ctx, "start "+agentUnit+" and wait until it has its certificate", func() error {
 		s.restart = true
-		since := a.env.Now()
 		if err := s.startUnit(ctx, agentUnit); err != nil {
 			return err
 		}
@@ -353,8 +361,39 @@ func (s *installer) join(ctx context.Context, plan *joinPlan, uid, gid int) erro
 	if plan != nil && !s.dry {
 		// The token is used up: going back would leave no agent at all.
 		s.undo, s.joined = nil, true
+		s.refused = s.firstSession(ctx, since)
 	}
 	return nil
+}
+
+// firstSession watches the log of the new agent until it has a session, and
+// reports whether computer A does not know it.
+func (s *installer) firstSession(ctx context.Context, since time.Time) bool {
+	deadline := time.Now().Add(s.h.settle)
+	for {
+		log := s.a.agentLogSince(ctx, "--since", "@"+strconv.FormatInt(since.Unix(), 10))
+		switch {
+		case strings.Contains(log, "session open"):
+			return false
+		case strings.Contains(log, notKnown):
+			return true
+		case time.Now().After(deadline):
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// agentLogSince returns lines of the log of the agent, or "" for a user who
+// may not read it.
+func (a *app) agentLogSince(ctx context.Context, which ...string) string {
+	args := append([]string{"-u", agentUnit, "-o", "cat", "--no-pager"}, which...)
+	log, _ := a.host().run(ctx, "journalctl", args...)
+	return string(log)
 }
 
 // waitJoined waits until the agent has used its token, has a certificate, and
@@ -371,8 +410,8 @@ func (s *installer) waitJoined(ctx context.Context, since time.Time) error {
 		}
 		_, notFailed := s.h.run(ctx, "systemctl", "is-failed", "--quiet", agentUnit)
 		if notFailed == nil || time.Now().After(deadline) {
-			log, _ := s.h.run(ctx, "journalctl", "-u", agentUnit, "--since", "@"+strconv.FormatInt(since.Unix(), 10), "-o", "cat", "--no-pager")
-			if strings.Contains(string(log), "refused the enrollment token") {
+			log := a.agentLogSince(ctx, "--since", "@"+strconv.FormatInt(since.Unix(), 10))
+			if strings.Contains(log, "refused the enrollment token") {
 				id := s.rec.AgentID
 				return fmt.Errorf("computer A refused the token: it was used already, or it is too old. If you did not use this file before, somebody else did: on computer A run sudo %s agent remove %s. In both cases make a new file there with: sudo %s agent add %s --address ADDRESS", linkPath, id, linkPath, id)
 			}
@@ -446,6 +485,9 @@ FixingPointSystem %s is %s. The agent %s runs, and it starts with the computer.
   Logs:    journalctl -u %s
   Remove:  sudo %s uninstall
 `, s.version, what, s.rec.AgentID, linkPath, linkPath, agentUnit, linkPath)
+	if s.refused {
+		s.a.printf("\nOne more step: computer A does not know this agent yet, because its controller restarted after the file was made.\nOn computer A, when no test runs: sudo systemctl restart %s\n", controllerUnit)
+	}
 }
 
 // agentStatus is what fps status reports on a second computer.
@@ -455,6 +497,8 @@ type agentStatus struct {
 	Agent      bool   `json:"agent_running"`
 	Controller string `json:"controller"`
 	Reachable  bool   `json:"controller_reachable"`
+	// Unknown is true when the controller does not know this agent.
+	Unknown bool `json:"controller_does_not_know_the_agent,omitempty"`
 	// CertificateEnds is empty for a user who cannot read it.
 	CertificateEnds string `json:"certificate_ends,omitempty"`
 }
@@ -485,6 +529,8 @@ func (a *app) agentStatusCmd(ctx context.Context, r *record) error {
 		Version: r.Version, AgentID: r.AgentID, Agent: inactive == nil,
 		Controller: at, Reachable: h.dialTCP(ctx, at) == nil,
 	}
+	// The newest line: an older refusal is over once a session is open.
+	st.Unknown = strings.Contains(a.agentLogSince(ctx, "-n", "1"), notKnown)
 	end, errEnd := a.certificateEnd()
 	if errEnd == nil {
 		st.CertificateEnds = end.UTC().Format(time.RFC3339)
@@ -512,6 +558,9 @@ func (a *app) agentStatusCmd(ctx context.Context, r *record) error {
 			a.printf("certificate  ends %s; the agent renews it by itself\n", end.Local().Format(form))
 		}
 		a.printf("logs         journalctl -u %s\n", agentUnit)
+		if st.Unknown {
+			a.printf("computer A does not know this agent. On computer A, when no test runs: sudo systemctl restart %s\n", controllerUnit)
+		}
 	}
 	host, _, _ := net.SplitHostPort(at)
 	again := fmt.Sprintf("on computer A run: sudo %s agent add %s --address %s\nCopy the file here. In the unpacked download, run: sudo ./fps setup --join FILE", linkPath, r.AgentID, host)
@@ -524,6 +573,8 @@ func (a *app) agentStatusCmd(ctx context.Context, r *record) error {
 		return &outcomeError{msg: "the agent does not run. Start it with: sudo systemctl restart " + agentUnit + "\nIf it stops again and its log says that computer A refused it, " + again}
 	case !st.Reachable:
 		return &outcomeError{msg: "computer A cannot be reached. Check that it is on, and the network between the two. The agent connects again by itself"}
+	case st.Unknown:
+		return &outcomeError{}
 	}
 	return nil
 }
