@@ -279,15 +279,13 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 ## Limits
 
 - **The kernel backend only.** An agent that was started with `--backend af_xdp` refuses a test on two computers.
-- **A full run cuts long sessions off.** When the load ends, the sessions that are still open have 30 seconds to finish. Those that are not done then count as failed. You cannot change the wait. These scenarios last longer as they are, on one computer too. Make them shorter with `params` in the mix, for example `- { scenario: hls/vod_segments, weight: 1, params: { segment_ms: 250 } }`:
+- **A full run cuts long sessions off.** When the load ends, sessions that are still open get 30 seconds to finish. Those that are not done then count as failed (`aborted`), and the report says so. Give them more time in the test, for example `drain_s: 90` under `load`. The run gets longer by at most that much. It needs version 1.1.1 on both computers. Some scenarios need it as they are, on one computer too:
 
-| Scenario | Length of a session as it is | `params` that pass |
-|---|---|---|
-| `hls/vod_segments`, `hls/vod_ladder` | about 72 seconds | `{ segment_ms: 250 }` |
-| `hls/live_refresh` | about 48 seconds | `{ segment_ms: 250 }` |
-| `mqtt/keepalive` | about 3 minutes | `{ keepalive: 2, pings: 2 }` |
-| `ntp/kod_rate`, `ntp/symmetric_peer` | about 64 seconds | `{ poll_interval_ms: 1000 }` |
-| `ntp/poll_cycle` | about 3 minutes | `{ poll_interval_ms: 1000, poll_interval_long_ms: 2000 }` |
+| Scenario | `drain_s` that passes |
+|---|---|
+| `hls/live_refresh` | 60 |
+| `hls/vod_segments`, `hls/vod_ladder`, `ntp/kod_rate`, `ntp/symmetric_peer` | 90 |
+| `mqtt/keepalive`, `ntp/poll_cycle` | 210 |
 
 - **One scenario does not work:** `strike/conn_churn` fails, on two computers and on one. It is not part of the download.
 - Every other scenario of the modules of this release passes on two computers, including FTP transfers and voice calls (SIP and RTP), with a small load and an open path.
