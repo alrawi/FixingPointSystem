@@ -364,6 +364,26 @@ async fn long_sessions_are_truncated_at_the_limit() {
     assert_eq!(conn.fins, 2, "a truncated session still closes");
 }
 
+/// Bug #986. A cut session closes like a whole one, so the file must say that
+/// it was cut, and by how much. The limit counts both directions together.
+#[tokio::test]
+async fn a_cut_session_says_so_in_the_file() {
+    let dir = fresh_dir("cut-says-so");
+    let mut cfg = config(&dir, SamplePolicy::Rate(1.0));
+    cfg.max_session_bytes = 1_000;
+    let capture = start(cfg);
+    exchange(&capture, 1, v4(40_000, 80), REQUEST, &body(5_000, 3)).await;
+    let files = capture.flush();
+    capture.stop();
+    let file = std::fs::read(&files[0]).unwrap();
+    let missing = REQUEST.len() + 5_000 - 1_000;
+    let note = format!("fps: cut, {missing} bytes of this session are not in this file");
+    assert!(
+        file.windows(note.len()).any(|w| w == note.as_bytes()),
+        "the file does not say: {note}"
+    );
+}
+
 #[tokio::test]
 async fn key_log_modes_place_the_keys() {
     for (mode, embedded, sidecar) in [
