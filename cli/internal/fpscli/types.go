@@ -192,7 +192,7 @@ func writeRun(w io.Writer, r *Run) {
 		}
 	}
 	row("Agent version", strings.Join(versions, ", "))
-	row("Engine API", r.EngineVersion)
+	row("Engine API version", r.EngineVersion)
 	if r.Verdict != nil && r.Verdict.Passed != nil {
 		row("Verdict", verdictWord(r.Verdict))
 	}

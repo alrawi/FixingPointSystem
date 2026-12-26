@@ -86,7 +86,7 @@ func TestRunShowTellsTheVersionsApart(t *testing.T) {
 	})
 	r := cli(t, srv.URL, "", "run", "show", "r1")
 	out := strings.Join(strings.Fields(r.stdout), " ")
-	for _, want := range []string{"Agent version: local 1.1.0", "Engine API: 0.2.0"} {
+	for _, want := range []string{"Agent version: local 1.1.0", "Engine API version: 0.2.0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q: %s", want, r.stdout)
 		}
