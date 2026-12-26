@@ -11,32 +11,30 @@
 //! flight that the stalled recovery had grown made the next reduction too
 //! small. The test compares the two runs on the same link.
 //!
-//! The test runs in real time, because the stack reads the wall clock. It
-//! takes the best of three runs of each kind, so that a loaded host does not
-//! decide.
+//! The comparison of the options runs in real time. It takes the best of three
+//! runs of each kind, so that a loaded host does not decide. The test of the
+//! loss switches drives the clock itself (bug 1026).
 //!
 //! The own sender against smoltcp is not part of it: the assembler of
 //! smoltcp 0.14 holds four out of order ranges and drops the rest without
 //! reporting it, which strands the pipe of the sender until the timer fires,
 //! with or without a short queue.
 
+use std::future::Future;
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
+use fps_tcp::own::OwnSession;
+use fps_tcp::stack::{StackStats, TcpStack};
 use fps_tcp::workload::{loss_transfer, LossConfig, LossRun};
-use fps_tcp::{ImpairConfig, LossyOwn, MonotonicClock, OwnConfig};
+use fps_tcp::{Clock, ImpairConfig, LossyOwn, ManualClock, MonotonicClock, OwnConfig};
 
 const KIB: u64 = 1024;
 /// The size of one transfer. At 20 Mbit/s it takes about 0.9 s.
 const TRANSFER_KIB: u64 = 2048;
 /// The most retransmissions with the loss switches on, twice those of the kernel.
 const BOUND: u64 = 18;
-/// The transfers with the loss switches on, and how many of them may miss
-/// [`BOUND`]. At one miss in ten, more than five of twelve are about one test
-/// in 2,000. At one in two, the test fails more often than not.
-const TRIES: u16 = 12;
-const MISSES: usize = 5;
-
 fn bottleneck() -> ImpairConfig {
     ImpairConfig {
         rate_bps: 20_000_000,
@@ -77,6 +75,85 @@ struct Measured {
     timeouts: u64,
     /// How often HyStart left the slow start of the sender before a loss.
     hystart_exits: u64,
+}
+
+/// The step of the driven clock. A frame of 1.5 KiB takes about 600 us.
+const STEP_US: i64 = 10;
+
+/// The pair on a clock that its driver moves: the clock stands while a frame
+/// or an application task has work, and moves one step when neither has.
+#[derive(Clone)]
+struct Driven {
+    pair: LossyOwn,
+    clock: Arc<ManualClock>,
+}
+
+impl TcpStack for Driven {
+    type Session = OwnSession;
+
+    fn name(&self) -> String {
+        self.pair.name()
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.pair.notes()
+    }
+
+    fn listen(&self, port: u16) -> io::Result<()> {
+        self.pair.listen(port)
+    }
+
+    fn connect(&self, port: u16) -> impl Future<Output = io::Result<OwnSession>> + Send {
+        self.pair.connect(port)
+    }
+
+    fn accept(&self, port: u16) -> impl Future<Output = io::Result<OwnSession>> + Send {
+        self.pair.accept(port)
+    }
+
+    fn drive(&self) -> impl Future<Output = ()> + Send {
+        let me = self.clone();
+        async move {
+            loop {
+                tokio::task::yield_now().await;
+                if !me.pair.stack().pump() {
+                    me.clock.advance_micros(STEP_US);
+                }
+            }
+        }
+    }
+
+    fn poll_once(&self) {
+        self.pair.poll_once();
+    }
+
+    fn stats(&self) -> StackStats {
+        self.pair.stats()
+    }
+}
+
+async fn driven(cfg: OwnConfig, port: u16) -> Measured {
+    let clock = Arc::new(ManualClock::new());
+    let pair = LossyOwn::new(cfg, bottleneck(), clock.clone()).expect("pair");
+    let stack = Driven {
+        pair,
+        clock: clock.clone(),
+    };
+    let config = LossConfig {
+        bytes: TRANSFER_KIB * KIB,
+        timeout: Duration::from_secs(60),
+        port,
+        verify: true,
+        ..LossConfig::default()
+    };
+    let mut run = loss_transfer(&stack, &config).await;
+    run.elapsed = Duration::from_micros(u64::try_from(clock.now_micros()).unwrap_or(0));
+    let sender = stack.pair.stack().counters().client;
+    Measured {
+        run,
+        timeouts: sender.timeouts,
+        hystart_exits: sender.hystart_exits,
+    }
 }
 
 async fn transfer(cfg: OwnConfig, port: u16) -> Measured {
@@ -159,46 +236,41 @@ async fn options_do_not_collapse_the_sender_in_a_short_queue() {
 /// TRN-34: with HyStart, RACK and tail loss probes switched on the
 /// sender retransmits close to what the kernel does on this link, which is 8
 /// to 9 segments in a transfer of 2 MiB with CUBIC. The bound is twice that.
-/// About one run in ten sends more than the bound on an idle host, so a few of
-/// the runs may miss it. The cause is not known: HyStart leaves the slow start
-/// once in these runs too, as in the others.
+///
+/// The test drives the clock of the stack and of the link (bug 1026), so the
+/// timing of the host has no part in it and one run of each kind is enough.
+/// In real time a thread that the host held for some milliseconds handed the
+/// acknowledgments over in one batch and let the link drain. The gap broke the
+/// ACK train of HyStart, and a short round trip from the drained link kept the
+/// smallest of the round below its delay threshold, so HyStart left the slow
+/// start late or not at all, and a run sent 60 segments and more again.
+///
+/// The bound finds a sender without HyStart (61 retransmissions). It does not
+/// find one without RACK (6) or without tail loss probes (5): on this link
+/// neither is needed to stay under it.
 #[tokio::test(flavor = "current_thread")]
 async fn the_loss_switches_keep_the_retransmissions_near_the_kernels() {
-    let legacy = best_of(3, &options(true), 9610).await;
-    let mut runs = Vec::new();
-    for i in 0..TRIES {
-        let one = transfer(switched_on(), 9620 + i).await;
-        assert!(one.run.completed, "{:?}", one.run.failure);
-        show("switches on", &one);
-        runs.push(one);
-    }
-    let fewest = runs.iter().min_by_key(|m| m.run.retransmits).expect("runs");
-    let goodput = runs
-        .iter()
-        .map(|m| m.run.goodput_mbit_per_s())
-        .fold(0.0, f64::max);
+    let legacy = driven(options(true), 9610).await;
+    let on = driven(switched_on(), 9620).await;
+    assert!(legacy.run.completed, "{:?}", legacy.run.failure);
+    assert!(on.run.completed, "{:?}", on.run.failure);
     show("legacy (switches off)", &legacy);
-    show("switches on, fewest retransmissions", fewest);
+    show("switches on", &on);
     assert!(
-        fewest.run.retransmits <= BOUND,
+        on.run.retransmits <= BOUND,
         "{} retransmissions, bound {BOUND} (the kernel sends 8 to 9)",
-        fewest.run.retransmits
-    );
-    let misses = runs.iter().filter(|m| m.run.retransmits > BOUND).count();
-    assert!(
-        misses <= MISSES,
-        "{misses} of {TRIES} runs sent more than {BOUND} retransmissions, at most {MISSES} may"
+        on.run.retransmits
     );
     assert!(
-        fewest.run.retransmits < legacy.run.retransmits,
+        on.run.retransmits < legacy.run.retransmits,
         "{} retransmissions, not fewer than {} without the switches",
-        fewest.run.retransmits,
+        on.run.retransmits,
         legacy.run.retransmits
     );
-    let g_off = legacy.run.goodput_mbit_per_s();
+    let (g_on, g_off) = (on.run.goodput_mbit_per_s(), legacy.run.goodput_mbit_per_s());
     assert!(
-        goodput >= 0.95 * g_off,
-        "goodput {goodput:.2} Mbit/s, below 95% of {g_off:.2} Mbit/s"
+        g_on >= 0.95 * g_off,
+        "goodput {g_on:.2} Mbit/s, below 95% of {g_off:.2} Mbit/s"
     );
-    assert!(fewest.timeouts <= 1, "{} timeouts", fewest.timeouts);
+    assert_eq!(on.timeouts, 0, "retransmission timeouts");
 }
