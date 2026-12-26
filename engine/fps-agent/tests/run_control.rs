@@ -1424,12 +1424,24 @@ fn remote_clients(net: u8, port: u16, delay_ms: u32) -> std::thread::JoinHandle<
     })
 }
 
+/// Returns a plan with `drainTimeout` set to `secs`.
+fn with_drain(mut plan: pb::Plan, secs: Option<i64>) -> pb::Plan {
+    plan.drain_timeout = secs.map(|seconds| prost_types::Duration { seconds, nanos: 0 });
+    plan
+}
+
 /// Runs the mixed plan against the remote clients and returns how long after
 /// the start the agent ended by itself, and the sessions that the remote
 /// clients started and that succeeded.
-async fn run_mixed(net: u8, port: u16, delay_ms: u32, bound: u64) -> (Duration, u64, u64) {
+async fn run_mixed(
+    net: u8,
+    port: u16,
+    delay_ms: u32,
+    bound: u64,
+    drain: Option<i64>,
+) -> (Duration, u64, u64) {
     let dir = scratch(&format!("mixed-{net}"));
-    let plan = mixed_plan(net, port, delay_ms);
+    let plan = with_drain(mixed_plan(net, port, delay_ms), drain);
     let mut h = Harness::start_with("agent-b", &dir, |cfg| {
         cfg.linger = Duration::from_secs(1);
         cfg.servers_only_linger = Duration::from_secs(bound);
@@ -1461,7 +1473,7 @@ async fn run_mixed(net: u8, port: u16, delay_ms: u32, bound: u64) -> (Duration, 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_of_both_directions_waits_for_the_remote_sessions() {
     // Its own load ends at 2 s, and the last remote session at about 5 s.
-    let (after, started, succeeded) = run_mixed(108, 18921, 3000, 30).await;
+    let (after, started, succeeded) = run_mixed(108, 18921, 3000, 30, None).await;
     assert!(started > 0);
     assert_eq!(
         succeeded, started,
@@ -1476,10 +1488,107 @@ async fn an_agent_of_both_directions_waits_for_the_remote_sessions() {
 /// Sessions that stay open do not hold it past the bound.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_of_both_directions_ends_at_its_bound() {
-    let (after, started, succeeded) = run_mixed(116, 18931, 9000, 3).await;
+    let (after, started, succeeded) = run_mixed(116, 18931, 9000, 3, None).await;
     assert!(
         after >= Duration::from_millis(4500) && after < Duration::from_secs(8),
         "it ended after {after:?}"
     );
     assert!(succeeded < started);
+}
+
+/// BUG-1007: the `drainTimeout` of a plan raises the bound of an agent of both
+/// directions, so it does not leave before the remote clients have drained.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_of_both_directions_stays_for_the_drain_of_its_plan() {
+    // The bound of 1 s alone would end it at 3 s and cut the sessions.
+    let (after, started, succeeded) = run_mixed(124, 18941, 5000, 1, Some(8)).await;
+    assert!(started > 0);
+    assert_eq!(succeeded, started, "the agent left after {after:?}");
+}
+
+/// BUG-1007: so does an agent with servers only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_with_servers_only_stays_for_the_drain_of_its_plan() {
+    let dir = scratch("servers-drain");
+    let plan = with_drain(servers_only_plan(), Some(2));
+    let mut h = Harness::start_with("agent-b", &dir, |cfg| {
+        cfg.linger = Duration::from_millis(100);
+        cfg.servers_only_linger = Duration::from_secs(1);
+    })
+    .await;
+    h.wait_state(AgentState::Idle).await;
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    let began = Instant::now();
+    h.wait_state(AgentState::Running).await;
+    h.wait_state(AgentState::Stopped).await;
+    // 1 s of load, 2 s of drain, and the 5 s on top.
+    assert!(
+        began.elapsed() >= Duration::from_millis(7900),
+        "it ended after {:?}",
+        began.elapsed()
+    );
+    h.shutdown().await;
+}
+
+/// The plan of clients whose server never answers, with 1 s of load.
+fn silent_server_plan(net: u8, port: u16) -> pb::Plan {
+    let mut plan = slow_split("split_client.json", port, 0);
+    plan["mix"].as_array_mut().expect("mix").truncate(1);
+    plan["hostPools"][0]["ipv4Prefix"] = format!("127.{}.0.0/24", net + 1).into();
+    plan["hostPools"][1]["ipv4Prefix"] = format!("127.{net}.0.0/24").into();
+    // One server address, which is the silent listener.
+    plan["hostPools"][1]["poolCount"] = 1.into();
+    for w in plan["workers"].as_array_mut().expect("workers") {
+        w["rates"] = serde_json::json!([{ "mixEntry": "web_get", "sessionsPerSecond": 3 }]);
+    }
+    plan["load"]["phases"][0]["duration"] = "1s".into();
+    plan_to_pb(&Plan::parse(&plan.to_string()).expect("client plan"))
+}
+
+/// BUG-1007: `0s` resets the open sessions when the load ends, long before the
+/// reply timeout of 30 s of the scenario.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drain_timeout_of_zero_resets_at_the_end_of_the_load() {
+    // The kernel completes the handshakes of the backlog, and nobody replies.
+    let _silent = std::net::TcpListener::bind(("127.126.0.1", 18951)).expect("listener");
+    let plan = with_drain(silent_server_plan(126, 18951), Some(0));
+    let mut h = Harness::start("agent-a", &scratch("drain-zero")).await;
+    h.wait_state(AgentState::Idle).await;
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    let began = Instant::now();
+    h.wait_state(AgentState::Running).await;
+    h.wait_state(AgentState::Stopped).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "it ended after {:?}",
+        began.elapsed()
+    );
+    h.shutdown().await;
+}
+
+/// BUG-1007: a stop by request during a long drain keeps its own drain time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_during_a_long_drain_ends_the_run_within_its_own_time() {
+    let _silent = std::net::TcpListener::bind(("127.128.0.1", 18961)).expect("listener");
+    let plan = with_drain(silent_server_plan(128, 18961), Some(300));
+    let mut h = Harness::start("agent-a", &scratch("drain-stop")).await;
+    h.wait_state(AgentState::Idle).await;
+    assert!(h.command(prepare(&plan)).await.error.is_none());
+    assert!(h.command(start(&plan.plan_id)).await.error.is_none());
+    h.wait_state(AgentState::Running).await;
+    // Past the load end, with the sessions still open.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let asked = Instant::now();
+    let r = h
+        .command(stop(&plan.plan_id, pb::StopMode::RampDown, 1))
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "the stop took {:?}",
+        asked.elapsed()
+    );
+    h.shutdown().await;
 }
