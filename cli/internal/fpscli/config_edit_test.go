@@ -3,6 +3,7 @@
 package fpscli
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,22 @@ func TestOpenConfigRefuses(t *testing.T) {
 	} {
 		if got, err := openConfig([]byte(in), []string{"10.0.0.5"}); err == nil {
 			t.Errorf("%s was changed:\n%s", name, got.data)
+		}
+	}
+}
+
+func TestSameButOpened(t *testing.T) {
+	const old = closedServices + "data_dir: /x"
+	opened, err := openConfig([]byte(old), []string{"10.0.0.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameButOpened([]byte(old), opened.data) {
+		t.Errorf("what add writes counts as a change:\n%s", opened.data)
+	}
+	for _, edit := range []string{"log_level: debug\n", "insecure_plain_grpc: false\n", "  - a\n"} {
+		if sameButOpened([]byte(old), append(slices.Clone(opened.data), edit...)) {
+			t.Errorf("%q does not count as a change", edit)
 		}
 	}
 }

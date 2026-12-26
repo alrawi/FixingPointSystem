@@ -310,9 +310,16 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 	// A copy that is still there is of a change that was never checked: fps was
 	// killed, or the computer lost power.
 	if !s.dry && exists(a.at(configBefore)) && (err != nil || !change && dial() != nil) {
+		if run != "" {
+			return nil, runActive(run)
+		}
 		old, errRead := readSmall(a.at(configBefore))
 		if errRead != nil {
 			return nil, errRead
+		}
+		if !sameButOpened(old, before) {
+			saved := a.at(configBefore)
+			return nil, fmt.Errorf("an earlier agent add did not finish, and %s was changed since then, so nothing was changed now.\nThe file from before that add is %s.\nCompare the two:    sudo diff %s %s\nPut the old one back: sudo cp %s %s\nThen restart:       sudo systemctl restart %s", path, saved, saved, path, saved, path, controllerUnit)
 		}
 		a.eprintf("fps: an earlier agent add did not finish, and the controller does not work with its change\n")
 		return nil, undo(old)
@@ -325,8 +332,7 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 	case slices.Contains(online, d.name):
 		return nil, fmt.Errorf("an agent with the name %s is online now. Choose another name, or remove that one first with: sudo %s agent remove %s", d.name, linkPath, d.name)
 	case change && run != "":
-		run = printable(run) // it comes from the controller
-		return nil, fmt.Errorf("the run %s is active, and the controller has to restart. Wait for its end, or stop it with: %s run stop %s", run, linkPath, run)
+		return nil, runActive(run)
 	}
 
 	if !change {
@@ -378,6 +384,12 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 	}
 	a.eprintf("fps: %v\n", err)
 	return nil, undo(before)
+}
+
+// runActive refuses to restart the controller under a run.
+func runActive(run string) error {
+	run = printable(run) // it comes from the controller
+	return fmt.Errorf("the run %s is active, and the controller has to restart. Wait for its end, or stop it with: %s run stop %s", run, linkPath, run)
 }
 
 // asController runs an admin command of the controller as its user: the socket

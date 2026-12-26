@@ -145,6 +145,20 @@ func openConfig(cfg []byte, addrs []string) (*openedConfig, error) {
 	return out, nil
 }
 
+// sameButOpened reports whether two configurations differ at most in the
+// lines that openConfig writes. Anything else was changed by somebody.
+func sameButOpened(a, b []byte) bool {
+	rest := func(cfg []byte) string {
+		lines := slices.DeleteFunc(strings.Split(string(cfg), "\n"), func(line string) bool {
+			key, _, found := strings.Cut(line, ":")
+			return found && key != plainKey && slices.Contains(editedKeys, key)
+		})
+		// A list that was added at the end brought a newline with it.
+		return strings.TrimRight(strings.Join(lines, "\n"), "\r\n")
+	}
+	return rest(a) == rest(b)
+}
+
 // findKeys returns the line of each edited key that stands at the top level. It
 // refuses what would make "the line of a key" mean something else.
 func findKeys(lines []string) (map[string]int, error) {

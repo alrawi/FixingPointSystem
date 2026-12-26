@@ -298,3 +298,58 @@ func TestAgentAddSaysThatThePortsStayOpen(t *testing.T) {
 		})
 	}
 }
+
+// leftByAKill puts computer A where a kill between the new file and its check
+// leaves it, with cfg as the file that is there now.
+func leftByAKill(t *testing.T, f *fakeHost, old, cfg string) {
+	t.Helper()
+	for p, data := range map[string]string{configBefore: old, configPath: cfg} {
+		if err := os.WriteFile(filepath.Join(f.root, p), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAgentAddKeepsAHandEditAfterAKill(t *testing.T) {
+	f, b, file := computerA(t)
+	old := f.read(configPath)
+	opened, err := openConfig([]byte(old), []string{"10.10.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftByAKill(t, f, old, string(opened.data)+"log_level: debug\n")
+	before := f.tree()
+	f.down, f.failDial = true, true
+	code, out := f.exec(b, "1.2.0", "agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file)
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	cfg, saved := filepath.Join(f.root, configPath), filepath.Join(f.root, configBefore)
+	wantAll(t, out, "did not finish", "changed since then", "sudo diff "+saved+" "+cfg,
+		"sudo cp "+saved+" "+cfg, "sudo systemctl restart "+controllerUnit)
+	wantSame(t, "a hand edit", before, f.tree())
+	if f.restarts() != 0 {
+		t.Errorf("%d restarts", f.restarts())
+	}
+}
+
+func TestAgentAddAfterAKillWaitsForARun(t *testing.T) {
+	f, b, file := computerA(t)
+	old := f.read(configPath)
+	opened, err := openConfig([]byte(old), []string{"10.10.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftByAKill(t, f, old, string(opened.data))
+	before := f.tree()
+	f.failDial, f.activeRun = true, "r7"
+	code, out := f.exec(b, "1.2.0", "agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file)
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	wantAll(t, out, "run r7 is active")
+	wantSame(t, "during a run", before, f.tree())
+	if f.restarts() != 0 {
+		t.Errorf("%d restarts", f.restarts())
+	}
+}
