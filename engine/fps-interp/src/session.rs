@@ -103,6 +103,24 @@ pub struct SessionCtx<'a> {
     pub limits: Limits,
 }
 
+/// Where a client side reports its transactions, see
+/// [`Session::set_transaction_sink`].
+pub trait TransactionSink {
+    /// One transaction ended. `response_us` is the time from its first `send`
+    /// to the end of its last `expect`, or `None` when it failed.
+    fn transaction(&self, response_us: Option<u64>);
+}
+
+/// The running transaction of a side.
+#[derive(Clone, Copy)]
+struct Transaction {
+    /// The stamp of the first `send`.
+    start: Instant,
+    /// The stamp of the last successful `expect`, or `None` while no answer
+    /// arrived.
+    answered: Option<Instant>,
+}
+
 /// Byte counters of one session side, counting application payload only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SideStats {
@@ -152,6 +170,10 @@ pub struct Session<'a> {
     /// What a failing `expect` waited for and saw.
     seen: Option<Box<Cause>>,
     detail: Option<Box<FailureDetail>>,
+    /// Where a client side reports its transactions. A side without one keeps
+    /// none and reads no clock for them.
+    sink: Option<&'a dyn TransactionSink>,
+    transaction: Option<Transaction>,
 }
 
 impl<'a> Session<'a> {
@@ -191,6 +213,67 @@ impl<'a> Session<'a> {
             head: Vec::new(),
             seen: None,
             detail: None,
+            sink: None,
+            transaction: None,
+        }
+    }
+
+    /// Reports the transactions of this side to `sink`.
+    ///
+    /// A transaction starts at the first `send` while none is open, and its
+    /// response time ends at the last successful `expect`. A `send` after an
+    /// `expect`, a `delay` above 0, a `tls_upgrade`, `close: fin` or `rst`,
+    /// and the end of the program only decide when it is reported. Without an
+    /// `expect` it is dropped there. A failed `send` or `expect` reports a
+    /// failure, and a side that the engine stopped reports nothing. A server
+    /// side reports nothing, so this call does nothing on one.
+    pub fn set_transaction_sink(&mut self, sink: &'a dyn TransactionSink) {
+        if self.side == Side::Client {
+            self.sink = Some(sink);
+        }
+    }
+
+    /// Starts a transaction at a `send`, after reporting the answered one.
+    fn transaction_send(&mut self) {
+        if self.sink.is_none() {
+            return;
+        }
+        if self.transaction.is_some_and(|t| t.answered.is_some()) {
+            self.transaction_end();
+        }
+        if self.transaction.is_none() {
+            self.transaction = Some(Transaction {
+                start: Instant::now(),
+                answered: None,
+            });
+        }
+    }
+
+    /// Stamps the running transaction after a successful `expect`.
+    fn transaction_answered(&mut self) {
+        if let Some(t) = &mut self.transaction {
+            t.answered = Some(Instant::now());
+        }
+    }
+
+    /// Ends the running transaction at a boundary: reports it when it has an
+    /// answer, and drops it otherwise.
+    fn transaction_end(&mut self) {
+        let Some(t) = self.transaction.take() else {
+            return;
+        };
+        if let (Some(sink), Some(answered)) = (self.sink, t.answered) {
+            let us = answered.saturating_duration_since(t.start).as_micros();
+            sink.transaction(Some(u64::try_from(us).unwrap_or(u64::MAX)));
+        }
+    }
+
+    /// Reports the running transaction as failed.
+    fn transaction_failed(&mut self) {
+        if self.transaction.take().is_some() {
+            if let Some(sink) = self.sink {
+                sink.transaction(None);
+            }
         }
     }
 
@@ -455,6 +538,8 @@ impl<'a> Session<'a> {
         self.pc = 0;
         self.counters.clear();
         self.begin();
+        // A run that was dropped leaves its transaction, which counts nowhere.
+        self.transaction = None;
         let outcome = {
             let body = self.run_ops(&mut wire, ops);
             tokio::pin!(body);
@@ -465,9 +550,17 @@ impl<'a> Session<'a> {
             }
         };
         match outcome {
-            Some(Ok(())) => Ok(()),
-            Some(Err(kind)) => Err(self.failure(ops, kind)),
+            Some(Ok(())) => {
+                self.transaction_end();
+                Ok(())
+            }
+            Some(Err(kind)) => {
+                // A failed `send` or `expect` reported itself already.
+                self.transaction_end();
+                Err(self.failure(ops, kind))
+            }
             None => {
+                self.transaction = None;
                 match wire {
                     Wire::Stream(io) => io.abort(),
                     Wire::Swap(io) => io.abort(),
@@ -490,11 +583,20 @@ impl<'a> Session<'a> {
                     Wire::Swap(io) => self.send(*io, t).await?,
                     Wire::Datagram(io) => self.send_datagram(*io, t).await?,
                 },
-                Op::Expect { rule, timeout } => match wire {
-                    Wire::Stream(io) => self.expect(*io, rule, *timeout).await?,
-                    Wire::Swap(io) => self.expect(*io, rule, *timeout).await?,
-                    Wire::Datagram(io) => self.expect_datagram(*io, rule, *timeout).await?,
-                },
+                Op::Expect { rule, timeout } => {
+                    let read = match wire {
+                        Wire::Stream(io) => self.expect(*io, rule, *timeout).await,
+                        Wire::Swap(io) => self.expect(*io, rule, *timeout).await,
+                        Wire::Datagram(io) => self.expect_datagram(*io, rule, *timeout).await,
+                    };
+                    match read {
+                        Ok(()) => self.transaction_answered(),
+                        Err(kind) => {
+                            self.transaction_failed();
+                            return Err(kind);
+                        }
+                    }
+                }
                 Op::Delay(d) => {
                     let fixed_ms = match d {
                         fps_flow::program::Delay::Fixed(t) => self.render_int(t)?,
@@ -503,6 +605,7 @@ impl<'a> Session<'a> {
                     let dur =
                         delay::sample(d, fixed_ms, &mut self.rng).map_err(FailureKind::Invalid)?;
                     if !dur.is_zero() {
+                        self.transaction_end();
                         tokio::time::sleep(dur).await;
                     }
                 }
@@ -555,15 +658,23 @@ impl<'a> Session<'a> {
                     self.pc = *to;
                     continue;
                 }
-                Op::Close(mode) => match wire {
-                    Wire::Stream(io) => self.close(*io, *mode).await?,
-                    Wire::Swap(io) => self.close(*io, *mode).await?,
-                    // UDP has no close handshake, so every mode releases the socket.
-                    Wire::Datagram(io) => io.close(),
-                },
+                Op::Close(mode) => {
+                    if *mode != CloseMode::Half {
+                        self.transaction_end();
+                    }
+                    match wire {
+                        Wire::Stream(io) => self.close(*io, *mode).await?,
+                        Wire::Swap(io) => self.close(*io, *mode).await?,
+                        // UDP has no close handshake, so every mode releases the socket.
+                        Wire::Datagram(io) => io.close(),
+                    }
+                }
                 Op::Spawn(flow) => self.spawn(flow)?,
                 Op::UpgradeTls(upgrade) => match wire {
-                    Wire::Swap(io) => self.upgrade_tls(io, upgrade).await?,
+                    Wire::Swap(io) => {
+                        self.transaction_end();
+                        self.upgrade_tls(io, upgrade).await?;
+                    }
                     Wire::Datagram(_) => {
                         return Err(FailureKind::Invalid(
                             "tls_upgrade does not apply to UDP flows".into(),
@@ -669,14 +780,21 @@ impl<'a> Session<'a> {
         };
         self.parts = parts;
         rendered.map_err(|source| FailureKind::Render { source })?;
+        self.transaction_send();
         let sent = if self.parts.iter().any(|p| matches!(p, Part::Filler { .. })) {
             write_parts(io, &self.wbuf, self.filler.as_bytes(), &self.parts).await
         } else {
             io.write_all(&self.wbuf).await.map(|()| self.wbuf.len())
         };
-        let sent = sent.map_err(FailureKind::from_io)?;
         // A TLS layer buffers records, so the bytes leave only on flush.
-        io.flush().await.map_err(FailureKind::from_io)?;
+        let sent = match sent {
+            Ok(n) => io.flush().await.map(|()| n),
+            Err(e) => Err(e),
+        };
+        let sent = sent.map_err(|e| {
+            self.transaction_failed();
+            FailureKind::from_io(e)
+        })?;
         self.stats.bytes_tx += sent as u64;
         Ok(())
     }
@@ -859,9 +977,11 @@ impl<'a> Session<'a> {
                 self.wbuf.len()
             )));
         }
-        io.send_datagram(&self.wbuf)
-            .await
-            .map_err(FailureKind::from_datagram_io)?;
+        self.transaction_send();
+        if let Err(e) = io.send_datagram(&self.wbuf).await {
+            self.transaction_failed();
+            return Err(FailureKind::from_datagram_io(e));
+        }
         self.stats.bytes_tx += self.wbuf.len() as u64;
         Ok(())
     }

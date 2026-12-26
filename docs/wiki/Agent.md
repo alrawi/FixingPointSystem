@@ -178,6 +178,31 @@ run: sudo ip route add local 198.18.1.0/24 dev lo && sudo ip route add 198.19.1.
   The third line follows the `run:` line only for this fault. A test that is asymmetric on purpose is refused too. The plan of the compiler holds no client pool when the servers that the pool dials sit on several ports of the agent, so that case is not checked.
 - The work does not grow with the number of hosts. A look up that the host does not answer is not a fault. External servers of a client simulation are not looked up.
 
+### Response time and transactions
+
+The agent records `transactions.attempted`, `transactions.succeeded`, and `sessions.response_time` on the client side of every TCP and UDP scenario (BUG-1036). The rule for users is: the clock starts when a client sends a request and stops when it has the whole answer. The client's own pauses do not count.
+
+A transaction is one send, or several sends with no expect between them, and every expect that reads the answer. It needs nothing in the scenario.
+
+| In the client's flow | Effect |
+|---|---|
+| The first `send` while none is open | The clock starts, after the template is rendered and before the write |
+| The end of a successful `expect` or `expect_datagram` | The clock stops here unless another expect follows. The time is the last stop minus the start |
+| A `send` after an expect | The open transaction ends, and a new one starts |
+| `delay` above 0, `tls_upgrade`, `close` with `fin` or `rst`, the end of the program | The open transaction ends. Without an expect it is dropped: nothing is counted |
+| `loop`, `branch`, `set`, `spawn`, `close: half` | No boundary |
+| An `expect` with no transaction open, such as a greeting or a push after a pause | Counted nowhere |
+| A failed `send` or `expect`, a timeout included | `attempted` only, with no time |
+| A failed `send` that would start a new transaction | The one before it counts as succeeded, the new one as attempted |
+| Another failure (`set`, a template, TLS) | Succeeded when an expect already ended, otherwise dropped |
+| A session that the engine aborts, also because a sibling flow failed | Counted nowhere |
+
+Each flow of a scenario has its own transaction, and the series carry the application of the scenario. A transaction is counted when it ends, so a long session is counted while it runs.
+
+Percentiles cover answered requests only, and each is timed from its own send. A stalled device delays or times out later requests without raising these numbers, so read them together with the answered share, `transactions.succeeded` of `transactions.attempted`. A scenario that sends many requests in one session counts many more transactions than one that sends one, so on a mix a pass rule names the application with `where: {application: http1}`.
+
+The standalone agent judges pass rules on these metrics over the client side, from the end of the warmup. An agent that runs servers only does not judge them. `tests/netns_response_time.sh` measures a known delay between two machines of the harness (root, `sch_netem`, about a minute; CI does not run it).
+
 ### Criteria
 
 A criterion has a metric, an operator, a threshold, and since AGT-14 `labels`, which select the series that it counts, as the `where` field of a test criterion does (CON-15 added the field to the wire criterion, and the controller copies `where` into it). A series counts when it carries every label of the filter with that value. Each key must be a label that the metric catalog lists for the metric, so a filter on `port` for `sessions.succeeded`, or a `side` that is neither `client` nor `server`, ends the run with a rule error that names the criterion. A histogram statistic such as `sessions.duration.p99` takes the labels of its histogram, and a derived ratio applies the filter to both of its counters.

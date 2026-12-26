@@ -503,6 +503,26 @@ fn a_flow_with_after_runs_when_its_predecessor_is_done() {
         .fold((0, u64::MAX), |(n, m), (len, min)| (n + len, m.min(min)));
     assert_eq!(count, 2, "one duration sample for each session");
     assert!(shortest >= 199_000, "{shortest} us");
+    // Each flow of an instance has one transaction, with the labels of the
+    // entry flow. The 200 ms pause of the second client is in neither, and
+    // the server side records none (BUG-1036).
+    let c = exit(&client, 0);
+    assert_eq!(c.counter_total(metric::TRANSACTIONS_ATTEMPTED), 4);
+    assert_eq!(c.counter_total(metric::TRANSACTIONS_SUCCEEDED), 4);
+    let (count, longest) = c
+        .iter()
+        .filter(|(k, _)| k.metric() == metric::SESSIONS_RESPONSE_TIME)
+        .filter_map(|(_, v)| match v {
+            SeriesValue::Histogram(h) => Some((h.len(), h.max())),
+            _ => None,
+        })
+        .fold((0, 0), |(n, m), (len, max)| (n + len, m.max(max)));
+    assert_eq!(count, 4);
+    assert!(longest < 190_000, "{longest} us");
+    assert!(exit(&server, 10)
+        .iter()
+        .all(|(k, _)| k.metric() != metric::SESSIONS_RESPONSE_TIME
+            && k.metric() != metric::TRANSACTIONS_ATTEMPTED));
 }
 
 /// A data flow whose peer never comes fails the instance: the client side of

@@ -58,6 +58,11 @@ impl SessionMetrics {
         })
     }
 
+    /// Records one ended transaction of a client side.
+    pub(crate) fn transaction(&self, shard: &mut Shard, response_us: Option<u64>) {
+        self.counters.transaction(shard, response_us);
+    }
+
     /// Records the start of a session.
     pub(crate) fn started(&self, shard: &mut Shard) {
         self.counters.started(shard);

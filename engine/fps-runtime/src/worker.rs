@@ -11,7 +11,7 @@ use std::time::Duration;
 use fps_capture::CaptureCell;
 use fps_flow::program::Op;
 use fps_flow::template::Filler;
-use fps_interp::{session_rng, Session, SessionCtx, Side};
+use fps_interp::{session_rng, Session, SessionCtx, Side, TransactionSink};
 use fps_sched::{Clock, Objective, RateHandle, Schedule};
 use fps_stats::Shard;
 use tokio::sync::{watch, Notify};
@@ -281,6 +281,7 @@ impl Worker {
                     functions,
                     limits: self.flow.limits,
                 });
+                session.set_transaction_sink(&*self);
                 let tls = self.session_tls();
                 if let Some(tls) = &tls {
                     session.set_tls_upgrader(tls);
@@ -306,6 +307,13 @@ impl Worker {
             .ended(&mut self.shard.borrow_mut(), stats, &outcome, us);
         self.open.set(self.open.get().saturating_sub(1));
         self.closed.notify_one();
+    }
+}
+
+impl TransactionSink for Worker {
+    fn transaction(&self, response_us: Option<u64>) {
+        self.metrics
+            .transaction(&mut self.shard.borrow_mut(), response_us);
     }
 }
 

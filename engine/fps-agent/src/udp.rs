@@ -41,7 +41,7 @@ use fps_flow::template::Filler;
 use fps_flow::TemplateFn;
 use fps_interp::{
     session_rng, DatagramOpener, Failure, OpenKind, OpenRequest, Reason, Session, SessionCtx, Side,
-    SideStats,
+    SideStats, TransactionSink,
 };
 use fps_io::DatagramIo;
 use fps_runtime::transport::{DatagramListener, DatagramSession, Transport};
@@ -378,6 +378,10 @@ impl Metrics {
         self.counters.started(shard);
     }
 
+    fn transaction(&self, shard: &mut Shard, response_us: Option<u64>) {
+        self.counters.transaction(shard, response_us);
+    }
+
     fn ended(&self, shard: &mut Shard, stats: SideStats, outcome: &Result<(), Failure>, us: u64) {
         if stats.established {
             self.counters.established(shard);
@@ -389,6 +393,13 @@ impl Metrics {
         self.counters
             .add_bytes(shard, stats.bytes_tx, stats.bytes_rx);
         self.counters.ended(shard, us);
+    }
+}
+
+impl TransactionSink for Worker {
+    fn transaction(&self, response_us: Option<u64>) {
+        self.metrics
+            .transaction(&mut self.shard.borrow_mut(), response_us);
     }
 }
 
@@ -582,6 +593,7 @@ impl Worker {
             functions,
             limits: self.flow.limits,
         });
+        session.set_transaction_sink(&*self);
         let outcome = session
             .run_datagram_program(&mut opener, program, stop)
             .await;
@@ -1137,6 +1149,17 @@ mod tests {
         assert_eq!(srv.counter_total(metric::SESSIONS_SUCCEEDED), 20);
         assert_eq!(c.counter_total(metric::BYTES_TX), 40);
         assert_eq!(c.counter_total(metric::BYTES_RX), 80);
+        // One transaction a session, and only the client side has the series.
+        assert_eq!(c.counter_total(metric::TRANSACTIONS_ATTEMPTED), 20);
+        assert_eq!(c.counter_total(metric::TRANSACTIONS_SUCCEEDED), 20);
+        assert!(c
+            .iter()
+            .any(|(k, v)| k.metric() == metric::SESSIONS_RESPONSE_TIME
+                && matches!(v, SeriesValue::Histogram(h) if h.len() == 20)));
+        assert!(srv
+            .iter()
+            .all(|(k, _)| k.metric() != metric::SESSIONS_RESPONSE_TIME
+                && k.metric() != metric::TRANSACTIONS_ATTEMPTED));
         // Every series carries the side label of its worker, and the two
         // sides sit in different series.
         for (snapshot, side) in [(&c, "client"), (&srv, "server")] {

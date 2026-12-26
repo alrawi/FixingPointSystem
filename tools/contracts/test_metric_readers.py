@@ -20,9 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Metric name to the reason why code that reads it is right. Only metrics with
 # emitter none may be here. The mock server gets no entry of its own, because
 # an entry holds for the page that reads the name.
-ALLOWED = {
-    "sessions.response_time": "the run page shows its chart as Not measured in this version",
-}
+ALLOWED: dict[str, str] = {}
 
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`')
 STATISTICS = ("p50", "p90", "p99", "p999", "min", "max", "mean", "count")

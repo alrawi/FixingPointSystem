@@ -116,7 +116,7 @@ impl FailureReason {
 /// [`SessionCounters::register`] registers `sessions.attempted`,
 /// `sessions.established`, `sessions.succeeded`, `bytes.tx`, `bytes.rx`, and
 /// one `sessions.failed` counter per [`FailureReason`], all labelled with the
-/// side. Recording afterwards indexes vectors and allocates nothing.
+/// side, and on the client side the three transaction series. Recording afterwards indexes vectors and allocates nothing.
 #[derive(Debug, Clone)]
 pub struct SessionCounters {
     side: Side,
@@ -129,6 +129,17 @@ pub struct SessionCounters {
     bytes_rx: CounterId,
     concurrent: GaugeId,
     duration: HistogramId,
+    /// The transaction series, which only the client side has.
+    transactions: Option<TransactionSeries>,
+}
+
+/// `transactions.attempted`, `transactions.succeeded`, and
+/// `sessions.response_time`.
+#[derive(Debug, Clone, Copy)]
+struct TransactionSeries {
+    attempted: CounterId,
+    succeeded: CounterId,
+    response_time: HistogramId,
 }
 
 impl SessionCounters {
@@ -154,8 +165,17 @@ impl SessionCounters {
             ];
             failed.push(shard.counter(metric::SESSIONS_FAILED, &l)?);
         }
+        let transactions = match side {
+            Side::Client => Some(TransactionSeries {
+                attempted: shard.counter(metric::TRANSACTIONS_ATTEMPTED, &labels)?,
+                succeeded: shard.counter(metric::TRANSACTIONS_SUCCEEDED, &labels)?,
+                response_time: shard.histogram(metric::SESSIONS_RESPONSE_TIME, &labels)?,
+            }),
+            Side::Server => None,
+        };
         Ok(Self {
             side,
+            transactions,
             attempted: shard.counter(metric::SESSIONS_ATTEMPTED, &labels)?,
             established: shard.counter(metric::SESSIONS_ESTABLISHED, &labels)?,
             succeeded: shard.counter(metric::SESSIONS_SUCCEEDED, &labels)?,
@@ -191,6 +211,21 @@ impl SessionCounters {
     pub fn ended(&self, shard: &mut Shard, duration_us: u64) {
         shard.adjust(self.concurrent, -1.0);
         shard.record(self.duration, duration_us);
+    }
+
+    /// Counts one ended transaction, and records its response time in
+    /// `sessions.response_time` when it succeeded. A failed one, `None`,
+    /// counts as attempted only. The server side has no transaction series.
+    #[inline]
+    pub fn transaction(&self, shard: &mut Shard, response_us: Option<u64>) {
+        let Some(series) = &self.transactions else {
+            return;
+        };
+        shard.inc(series.attempted);
+        if let Some(us) = response_us {
+            shard.inc(series.succeeded);
+            shard.record(series.response_time, us);
+        }
     }
 
     /// Counts a session that reached the established state.

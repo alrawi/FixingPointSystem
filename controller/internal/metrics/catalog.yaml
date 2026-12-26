@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Metric catalog, contract v0.10. Every metric that the agent records, the
+# Metric catalog, contract v0.11. Every metric that the agent records, the
 # controller derives, the API serves, or a test criterion names appears here
 # once. contracts/metrics/catalog.schema.json defines the format, and
 # tools/contracts/validate.py checks every metric reference against this file.
 catalog: fps-metrics
-version: 0.10.0
+version: 0.11.0
 
 # A reference to a histogram, in a test criterion or a report, appends one of
 # these statistic suffixes to the histogram name, for example
@@ -275,9 +275,16 @@ metrics:
     unit: us
     level: scenario
     view: scenario
-    emitter: none
+    emitter: agent
     labels: [application, scenario, side]
-    description: Time from the first send of a transaction to the end of its matching expect. Not measured in this version.
+    description: >-
+      Response time of the succeeded transactions of the client side. The clock starts when a
+      client sends a request and stops when it has the whole answer, which is the time from the
+      first send of the transaction to the end of its last expect. The client's own pauses do not
+      count. Percentiles cover answered requests only, and each is timed from its own send. A
+      stalled device delays or times out later requests without raising these numbers, so read
+      them together with the answered share, transactions.succeeded of transactions.attempted.
+      The server side has no series.
   - name: sessions.duration
     type: histogram
     unit: us
@@ -291,17 +298,23 @@ metrics:
     unit: transactions
     level: scenario
     view: scenario
-    emitter: none
+    emitter: agent
     labels: [application, scenario, side]
-    description: Transactions started, where a transaction is one send followed by its matching expect. Not measured in this version.
+    description: >-
+      Transactions of the client side that ended, succeeded or failed. A transaction is the sends
+      of a request and the expects that read its answer. A send after an expect, a delay above 0,
+      a tls_upgrade, close fin or rst, and the end of the program end it. One without an expect is
+      dropped there, and one that the engine aborts counts nowhere. The server side has no series.
   - name: transactions.succeeded
     type: counter
     unit: transactions
     level: scenario
     view: scenario
-    emitter: none
+    emitter: agent
     labels: [application, scenario, side]
-    description: Transactions whose expect finished before its timeout. Not measured in this version.
+    description: >-
+      Transactions of the client side in which every send and expect succeeded before its timeout.
+      The server side has no series.
   - name: bytes.tx
     type: counter
     unit: bytes

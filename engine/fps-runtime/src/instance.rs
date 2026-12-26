@@ -65,7 +65,7 @@ use fps_flow::program::{Flow, L4};
 use fps_flow::{FnCall, FnError, Scenario, TemplateFn};
 use fps_interp::{
     FlowEnv, InstanceConfig, OpenKind, OpenRequest, Opener, Reason, ScenarioInstance, Side,
-    SideStats, Sides, TlsUpgrader,
+    SideStats, Sides, TlsUpgrader, TransactionSink,
 };
 use rand::RngCore;
 use tokio::time::{sleep, Instant};
@@ -416,6 +416,13 @@ impl FlowEnv for InstanceEnv {
             id,
             side,
         )
+    }
+
+    fn transactions(&mut self, _flow: &Flow, _side: Side) -> Option<Rc<dyn TransactionSink>> {
+        // The series carry the labels of the entry flow, as every series of
+        // the instance does.
+        let sink: Rc<dyn TransactionSink> = Rc::clone(&self.worker) as _;
+        Some(sink)
     }
 
     fn tls_upgrader(&mut self, _flow: &Flow, _side: Side) -> Option<Box<dyn TlsUpgrader>> {

@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
@@ -37,7 +38,7 @@ use crate::detail::{DetailBudget, FailureDetail};
 use crate::failure::{Failure, FailureKind, Reason};
 use crate::open::{DatagramOpener, Opener};
 use crate::rng::{session_rng, Side};
-use crate::session::{Limits, Session, SessionCtx, SideStats};
+use crate::session::{Limits, Session, SessionCtx, SideStats, TransactionSink};
 use crate::upgrade::TlsUpgrader;
 
 /// A `spawn` that a session side ran.
@@ -142,6 +143,13 @@ pub trait FlowEnv {
     /// A side without an upgrader fails at its first `tls_upgrade` with
     /// reason `internal`. The default returns `None`.
     fn tls_upgrader(&mut self, _flow: &Flow, _side: Side) -> Option<Box<dyn TlsUpgrader>> {
+        None
+    }
+
+    /// Returns where one client flow side reports its transactions, or `None`,
+    /// the default, when nobody counts them. Server sides report none, so the
+    /// instance does not ask for them.
+    fn transactions(&mut self, _flow: &Flow, _side: Side) -> Option<Rc<dyn TransactionSink>> {
         None
     }
 }
@@ -273,6 +281,7 @@ struct SideJob<'a> {
     filler: &'a Filler,
     functions: Box<dyn TemplateFn>,
     upgrader: Option<Box<dyn TlsUpgrader>>,
+    transactions: Option<Rc<dyn TransactionSink>>,
     clock: Option<Arc<dyn Clock>>,
     budget: Option<Arc<DetailBudget>>,
     config: InstanceConfig,
@@ -326,9 +335,13 @@ async fn run_stream<O: Opener>(mut job: SideJob<'_>, mut opener: O) -> SideDone 
     );
     let upgrader = job.upgrader.take();
     let stop = aborted(job.abort.clone());
+    let sink = job.transactions.take();
     let (result, stats, overlay, detail) = {
         let mut session = Session::new(job.ctx(functions.as_mut()));
         session.set_spawn_queue(job.queue.clone());
+        if let Some(sink) = sink.as_deref() {
+            session.set_transaction_sink(sink);
+        }
         if let Some(clock) = job.clock.as_deref() {
             session.set_clock(clock);
         }
@@ -355,9 +368,13 @@ async fn run_datagram<O: DatagramOpener>(mut job: SideJob<'_>, mut opener: O) ->
         Box::new(fps_flow::function::NoFunctions),
     );
     let stop = aborted(job.abort.clone());
+    let sink = job.transactions.take();
     let (result, stats, overlay, detail) = {
         let mut session = Session::new(job.ctx(functions.as_mut()));
         session.set_spawn_queue(job.queue.clone());
+        if let Some(sink) = sink.as_deref() {
+            session.set_transaction_sink(sink);
+        }
         if let Some(clock) = job.clock.as_deref() {
             session.set_clock(clock);
         }
@@ -621,6 +638,10 @@ impl<'s> ScenarioInstance<'s> {
             upgrader: match flow.l4 {
                 L4::Tcp => env.tls_upgrader(flow, side),
                 L4::Udp => None,
+            },
+            transactions: match side {
+                Side::Client => env.transactions(flow, side),
+                Side::Server => None,
             },
             clock: self.clock.clone(),
             budget: self.budget.clone(),

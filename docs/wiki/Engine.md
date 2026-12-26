@@ -314,6 +314,14 @@ The session copies consumed bytes into `last` only when a template of the progra
 
 Delays and timeouts use the Tokio clock, so tests pause it with `start_paused` and run multi second programs in milliseconds. `fps_interp::delay::sample` draws fixed, uniform, exponential, lognormal, and Pareto think times with `rand_distr` and caps every sample at one hour. Parameters that a distribution rejects fail the session with reason `internal`.
 
+### Transactions
+
+`Session::set_transaction_sink` takes a `TransactionSink`, and the interpreter reports each transaction of a client side to it (BUG-1036): `Some(microseconds)` for one that succeeded, `None` for one that failed. [Agent](Agent.md#response-time-and-transactions) has the boundaries. A server side ignores the sink, so it reads no clock and keeps no state.
+
+The clock is read at the first `send` when no transaction is open and at the end of each successful expect, never at the next send or close. The state lives in the session (at most 48 bytes, held by a size test), nothing is allocated, and `run_pinned` ends the transaction, not `Drop`, so that an aborted session counts nowhere. `fps-runtime` and `fps-agent/src/udp.rs` set the sink to the worker's `SessionMetrics`. Scenario instances ask `FlowEnv::transactions` for one per flow.
+
+`tests/transactions.rs` holds each boundary with exact times on a paused clock.
+
 ### Failure reasons
 
 Every failure is a `Failure` with the flow id, the side, the catalog action index, the action type, a `Reason`, and a `FailureKind` that keeps the cause. The action index counts actions in document order with the opening action at 0, as the `action_index` label of the catalog defines it, so the compiled `LoopEnd` and `Jump` ops do not shift it. The table maps each reason to its trigger.
