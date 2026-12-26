@@ -135,7 +135,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
   <dt>Started</dt><dd class="num">{{if .Started}}{{.Started}}{{else}}-{{end}}</dd>
   <dt>Ended</dt><dd class="num">{{if .Ended}}{{.Ended}}{{else}}-{{end}}</dd>
   <dt>Seed</dt><dd class="num">{{.Seed}}</dd>
-  <dt>Engine</dt><dd>{{if .Engine}}{{.Engine}}{{else}}-{{end}}</dd>
+  <dt>Agent version</dt><dd>{{range $i, $a := .AgentVersions}}{{if $i}}, {{end}}<code>{{$a.Name}}</code> {{$a.Value}}{{else}}<span class="empty">not recorded</span>{{end}}</dd>
+  <dt>Engine API version</dt><dd>{{if .Engine}}{{.Engine}}{{else}}-{{end}}</dd>
   <dt>Agents</dt><dd>{{if .Roles}}{{range $i, $a := .Roles}}{{if $i}}, {{end}}<code>{{$a.Name}}</code> ({{$a.Value}}){{end}}{{else if .Agents}}{{range $i, $a := .Agents}}{{if $i}}, {{end}}<code>{{$a}}</code>{{end}}{{else}}-{{end}}</dd>
   {{range .Modules}}<dt>Module {{.Name}}</dt><dd>{{.Value}}</dd>
   {{end}}

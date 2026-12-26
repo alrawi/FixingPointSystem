@@ -433,6 +433,9 @@ type AgentRun struct {
 	// Agent Identity of the agent.
 	Agent string `json:"agent"`
 
+	// AgentVersion Version of the agent program, as the agent reported it when the run started. It is not `engine_version` of the run, which is the version of the engine API. Absent when the agent sent none. A controller older than 0.16.0 does not send it.
+	AgentVersion *string `json:"agent_version,omitempty"`
+
 	// Backend The backend that ran the plan of the agent. It can differ from `selected_backend`: an agent that nobody forced to a backend may run a plan that its AF_XDP datapath refuses on the kernel backend.
 	Backend AgentRunBackend `json:"backend"`
 
@@ -688,8 +691,10 @@ type Run struct {
 	CreatedAt   *time.Time         `json:"created_at,omitempty"`
 
 	// Degraded True when an agent failed during the run.
-	Degraded       *bool              `json:"degraded,omitempty"`
-	EndedAt        *time.Time         `json:"ended_at,omitempty"`
+	Degraded *bool      `json:"degraded,omitempty"`
+	EndedAt  *time.Time `json:"ended_at,omitempty"`
+
+	// EngineVersion Version of the engine API that the plans of the run use, not of a program.
 	EngineVersion  *string            `json:"engine_version,omitempty"`
 	Id             string             `json:"id"`
 	ModuleVersions *map[string]string `json:"module_versions,omitempty"`
