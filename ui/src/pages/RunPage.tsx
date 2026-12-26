@@ -323,12 +323,6 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
       )}
       <div className="charts">
         <LineChart
-          title="Response time"
-          series={latency("sessions.response_time")}
-          format={formatMicros}
-          empty="not_measured"
-        />
-        <LineChart
           title="Session duration"
           series={latency("sessions.duration")}
           format={formatMicros}
@@ -351,6 +345,12 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
           series={[{ id: "bps", label: "payload", points: store.total("throughput.bps") }]}
           format={formatBitsPerSecond}
           empty={empty}
+        />
+        <LineChart
+          title="Response time"
+          series={latency("sessions.response_time")}
+          format={formatMicros}
+          empty="not_measured"
         />
       </div>
     </section>

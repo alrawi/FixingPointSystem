@@ -154,8 +154,10 @@ func TestRateSourcesSidesAndGaps(t *testing.T) {
 
 	// A counter that goes back gives no new value.
 	b := rateAgg(t)
-	for i, n := range []uint64{100, 200, 50} {
-		b.Add("a", t0, at("a", uint64(i+1), float64(i+1), "steady", attempted(n)))
+	seq := uint64(0)
+	for _, n := range []uint64{100, 200, 50} {
+		seq++
+		b.Add("a", t0, at("a", seq, float64(seq), "steady", attempted(n)))
 	}
 	if live, run, _ := runValue(t, b, "sessions.rate"); !near(live, 100) || !near(run, 100) {
 		t.Errorf("after a decrease: %v %v", live, run)
@@ -202,5 +204,38 @@ func TestPrometheusServesTheLiveRate(t *testing.T) {
 	want := `fps_sessions_rate{run_id="r",application="http1",scenario="web_get"} 100`
 	if !strings.Contains(w.Body.String(), want) {
 		t.Fatalf("no %s in\n%s", want, w.Body)
+	}
+}
+
+// TestRateFinalSnapshotEndsInNoPeak holds the client side counts of a run at
+// 105 sessions per second with the released 1.1.0 agent, one second apart and
+// the final one 0.995 s after the one before it. The workers publish their
+// counters late, so the periodic readings lag and the final one does not:
+// taken as an interval, it gave 161 sessions per second.
+func TestRateFinalSnapshotEndsInNoPeak(t *testing.T) {
+	a := rateAgg(t)
+	counts := []uint64{
+		52, 167, 274, 376, 479, 594, 695, 795, 892, 997, 1106, 1209, 1291,
+		1397, 1498, 1666, 1767, 1814, 1931, 2023, 2125, 2223, 2348, 2456, 2617,
+	}
+	seq := uint64(0)
+	for _, n := range counts {
+		seq++
+		final := seq == uint64(len(counts))
+		sec := float64(seq)
+		if final {
+			sec -= 0.005
+		}
+		s := at("a", seq, sec, "steady", attempted(n))
+		s.IsFinal = final
+		a.Add("a", t0.Add(time.Duration(sec*float64(time.Second))), s)
+	}
+	live, mean, ok := runValue(t, a, "sessions.rate")
+	if !near(live, 108) {
+		t.Errorf("last sample %v, want 108, the rate of the interval before the final snapshot", live)
+	}
+	// The mean still counts every session, up to the time of the final one.
+	if want := (2617 - 52) / 23.995; !ok || !near(mean, want) {
+		t.Errorf("mean %v %v, want %v", mean, ok, want)
 	}
 }

@@ -10,6 +10,13 @@ import "time"
 // clocks do not change them. A sample holds the rate of the last interval, and
 // the run holds the load mean: what the counter gained up to the newest
 // snapshot inside a load phase, divided by the time since the first snapshot.
+// A scenario that appears after the first snapshot of its source starts its own
+// mean at its first reading.
+//
+// The final snapshot gives no sample. An agent reads the counters of its
+// workers exactly in that snapshot, and a little late in every other one, so
+// the last interval would hold more than its time and end a chart in a peak
+// that did not happen.
 const (
 	metricAttempted  = "sessions.attempted"
 	metricBytesTx    = "bytes.tx"
@@ -32,9 +39,10 @@ type track struct {
 }
 
 // derive updates the rate series of the source after a snapshot at the agent
-// time at. inLoad is true when the snapshot names a load phase. A rate series
-// appears with the second snapshot, because one reading gives no rate.
-func (src *source) derive(c *Catalog, at time.Time, inLoad bool, put func(*Series)) {
+// time at. inLoad is true when the snapshot names a load phase, and final when
+// it is the last one of the run. A rate series appears with the second
+// snapshot that is not the final one, because one reading gives no rate.
+func (src *source) derive(c *Catalog, at time.Time, inLoad, final bool, put func(*Series)) {
 	rate, throughput := c.Lookup(metricRate), c.Lookup(metricThroughput)
 	type input struct {
 		metric *Metric
@@ -74,7 +82,7 @@ func (src *source) derive(c *Catalog, at time.Time, inLoad bool, put func(*Serie
 		}
 		dt := at.Sub(t.prev.at).Seconds()
 		grew := now.count >= t.prev.count
-		if dt > 0 && grew {
+		if dt > 0 && grew && !final {
 			t.rate, t.sampled = in.scale*float64(now.count-t.prev.count)/dt, true
 		}
 		if inLoad && dt > 0 && grew && now.count >= t.first.count {

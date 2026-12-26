@@ -383,4 +383,4 @@ python3 -I "$here/metric_names.py" "$root/contracts/metrics/catalog.yaml" \
 
 # Under set -e a failed gate ends the script with the code of the report.
 score_and_report "$out"
-exit "$names_rc"
+[[ $names_rc -eq 0 ]]

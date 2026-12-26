@@ -238,11 +238,12 @@ type source struct {
 	tracks map[string]*track
 }
 
-// absorb takes the series of snap, which is newer than every earlier
-// snapshot of the source. A series that snap leaves out keeps its value,
-// since the values are cumulative. It then derives the rates of the source,
-// on the clock of the agent, or at when the snapshot has no time. It returns the number of entries that it
-// dropped because the catalog does not admit them.
+// absorb takes the series of snap, which is newer than every earlier snapshot
+// of the source. A series that snap leaves out keeps its value, since the
+// values are cumulative. It then derives the rates of the source, on the clock
+// of the agent, or at when the snapshot has no time. It returns the number of
+// entries that it dropped because the catalog does not admit them, and the
+// number of series that it added.
 func (src *source) absorb(c *Catalog, snap *agentpb.CounterSnapshot, at time.Time, room int) (dropped int, added int) {
 	src.seq = snap.GetSequence()
 	put := func(s *Series) {
@@ -307,7 +308,7 @@ func (src *source) absorb(c *Catalog, snap *agentpb.CounterSnapshot, at time.Tim
 	if ts := snap.GetTime(); ts != nil {
 		at = ts.AsTime()
 	}
-	src.derive(c, at, snap.GetPhase() != "", put)
+	src.derive(c, at, snap.GetPhase() != "", snap.GetIsFinal(), put)
 	return dropped, added
 }
 

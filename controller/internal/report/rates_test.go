@@ -24,19 +24,23 @@ func TestRateCriteriaAndSummaryUseTheLoadMean(t *testing.T) {
 	}
 	labels := seriesLabels("http1", "web_get", "client")
 	server := seriesLabels("http1", "web_get", "server")
-	add := func(run string, seq uint64, n uint64, phase string) {
+	add := func(run string, seq int, n uint64, phase string) {
 		agg.Add("agent-a", t0, &agentpb.CounterSnapshot{
-			PlanId: run + "/agent-a", Sequence: seq, Aggregate: true, Phase: phase,
+			PlanId: run + "/agent-a", Sequence: uint64(seq), Aggregate: true, Phase: phase, //nolint:gosec // G115: a small test number
 			Time:     timestamppb.New(t0.Add(time.Duration(seq) * time.Second)),
 			Counters: []*agentpb.CounterValue{counter("sessions.attempted", n, labels), counter("sessions.attempted", n, server)},
 		})
 	}
-	for i := range uint64(12) {
+	var n uint64
+	for i := range 12 {
 		phase := "steady"
 		if i >= 10 {
 			phase = ""
 		}
-		add("mean", i+1, 100*min(i+1, 10), phase)
+		if i < 10 {
+			n += 100
+		}
+		add("mean", i+1, n, phase)
 	}
 	add("short", 1, 100, "steady")
 	NewAPI(e, fakeRuns{}, agg)
