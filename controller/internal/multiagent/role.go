@@ -78,8 +78,12 @@ func SplitAgents(plans []compiler.Plan) map[string]bool {
 // side. A test compares them with contracts/metrics/catalog.yaml.
 var sideMetrics = []string{"sessions.", "transactions.", "bytes.", "throughput.", "actions.", "tcp.", "tls."}
 
+// sidelessMetrics are the metrics under those prefixes that have no label side.
+// Each names its side itself, so an agent that only serves must keep them.
+var sidelessMetrics = []string{"sessions.not_started", "sessions.accepts_refused"}
+
 // HasSide reports whether the catalog metric name has the label side, so that
 // the client side alone counts it in the totals of a run.
 func HasSide(name string) bool {
-	return slices.ContainsFunc(sideMetrics, func(p string) bool { return strings.HasPrefix(name, p) })
+	return !slices.Contains(sidelessMetrics, name) && slices.ContainsFunc(sideMetrics, func(p string) bool { return strings.HasPrefix(name, p) })
 }

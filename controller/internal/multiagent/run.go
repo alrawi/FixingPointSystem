@@ -373,6 +373,8 @@ type Result struct {
 	Totals map[string]uint64
 	// Final lists the agents whose final snapshot arrived, ordered by id.
 	Final []string
+	// ByAgent holds the counters and gauges of each agent, by agent id.
+	ByAgent map[string][]Series
 }
 
 // Stop stops every agent, the agents that only serve after the others unless
@@ -420,7 +422,7 @@ func (r *Run) Stop(ctx context.Context, mode agentpb.StopMode) (Result, error) {
 			c.log.Warn("release after stop", "run_id", r.id, "agent_id", id, "error", err)
 		}
 	}
-	out := Result{}
+	out := Result{ByAgent: r.coll.ByAgent()}
 	for _, id := range r.ids {
 		if r.coll.Final(id) {
 			out.Final = append(out.Final, id)

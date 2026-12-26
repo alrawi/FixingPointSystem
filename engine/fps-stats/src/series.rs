@@ -64,11 +64,13 @@ pub enum FailureReason {
     TemplateError,
     /// `extension_error`, a module function failed.
     ExtensionError,
+    /// `resource_limit`, a connect was refused to stay inside a memory limit.
+    ResourceLimit,
 }
 
 impl FailureReason {
     /// Every reason in catalog order.
-    pub const ALL: [FailureReason; 12] = [
+    pub const ALL: [FailureReason; 13] = [
         FailureReason::ConnectTimeout,
         FailureReason::ConnectRefused,
         FailureReason::ExpectTimeout,
@@ -81,6 +83,7 @@ impl FailureReason {
         FailureReason::DatagramRejected,
         FailureReason::TemplateError,
         FailureReason::ExtensionError,
+        FailureReason::ResourceLimit,
     ];
 
     /// Returns the catalog value of the `reason` label.
@@ -98,6 +101,7 @@ impl FailureReason {
             FailureReason::DatagramRejected => "datagram_rejected",
             FailureReason::TemplateError => "template_error",
             FailureReason::ExtensionError => "extension_error",
+            FailureReason::ResourceLimit => "resource_limit",
         }
     }
 
