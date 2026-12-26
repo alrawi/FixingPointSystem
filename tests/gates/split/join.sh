@@ -64,11 +64,14 @@ j['ca_sha256'] = hashlib.sha256(base64.b64decode(''.join(pem.split('-----')[2].s
   rm -f "${B_DIR:?}"/{changed,open,real,link,old,version}.fpsjoin "${B_ROOT:?}/root/agent-b.fpsjoin"
 }
 
+# The files of agent add belong to who ran it through sudo, here root, so the
+# copies on computer B belong to root too.
+#
 # Somebody else uses the file of agent-x first. Computer B then learns it, and
 # computer A removes the agent as the message says.
 stolen_file() {
   log "cases: a stolen join file"
-  (cd "${A_DIR}" && /usr/local/bin/fps agent add agent-x --address 10.10.0.1) >"${OUT}/add-x.txt" 2>&1 ||
+  (cd "${A_DIR}" && sudo /usr/local/bin/fps agent add agent-x --address 10.10.0.1) >"${OUT}/add-x.txt" 2>&1 ||
     die "agent add agent-x: $(cat "${OUT}/add-x.txt")"
   local thief i code
   code="$(code_of "${OUT}/add-x.txt")"
@@ -107,7 +110,7 @@ open(sys.argv[2] + "/ca.crt", "w").write(j["ca_pem"])' "${A_DIR}/agent-x.fpsjoin
 # for that join.
 killed_join() {
   log "cases: a killed second join"
-  (cd "${A_DIR}" && /usr/local/bin/fps agent add agent-c --address 10.10.0.1) >"${OUT}/add-c.txt" 2>&1 ||
+  (cd "${A_DIR}" && sudo /usr/local/bin/fps agent add agent-c --address 10.10.0.1) >"${OUT}/add-c.txt" 2>&1 ||
     die "agent add agent-c: $(cat "${OUT}/add-c.txt")"
   local code
   code="$(code_of "${OUT}/add-c.txt")"
