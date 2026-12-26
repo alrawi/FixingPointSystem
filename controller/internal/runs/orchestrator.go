@@ -1316,7 +1316,51 @@ func (o *Orchestrator) stopping(r *run) {
 		o.finish(r, Completed, "")
 		return
 	}
-	o.finish(r, Failed, failureReason(v, out))
+	reason := failureReason(v, out)
+	// A stop by request and a failed agent leave open sessions too, and more
+	// time after the load would not save those.
+	if o.stopState(r) == stopNone && nFailed == 0 {
+		if hint := drainHint(out.Totals, out.Series, r.cfg.Load.DrainS); hint != "" {
+			reason += ". " + hint
+		}
+	}
+	o.finish(r, Failed, reason)
+}
+
+// drainHint says how many of the failed client sessions were still open when
+// the load ended and the agents reset them, which is the reason aborted, and
+// which field of the test gives them more time. It is empty when there are
+// none or the counters do not prove the number.
+func drainHint(totals map[string]float64, series []Series, drain *int) string {
+	failed, open := totals[MetricSessionsFailed], 0.0
+	for _, s := range series {
+		if s.Metric == MetricSessionsFailed && s.Labels[LabelReason] == ReasonAborted && s.Labels[LabelSide] != SideServer {
+			open += s.Value
+		}
+	}
+	if open < 1 || open > failed {
+		return ""
+	}
+	seconds := compiler.DefaultDrainS
+	if drain != nil {
+		seconds = *drain
+	}
+	var what string
+	switch {
+	case open == 1 && failed == 1:
+		what = "The 1 failed session was still running"
+	case open == failed:
+		what = fmt.Sprintf("All %.0f failed sessions were still running", open)
+	case open == 1:
+		what = fmt.Sprintf("1 of %.0f failed sessions was still running", failed)
+	default:
+		what = fmt.Sprintf("%.0f of %.0f failed sessions were still running", open, failed)
+	}
+	them := "them"
+	if open == 1 {
+		them = "it"
+	}
+	return fmt.Sprintf("%s when the test ended. Give %s more time with load.drain_s, now %d s.", what, them, seconds)
 }
 
 // maxReasonCriteria bounds the criteria that a failure reason names.

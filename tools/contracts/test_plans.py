@@ -407,8 +407,8 @@ def test_the_agent_protocol_version_is_the_same_in_the_proto_header_buf_yaml_and
     proto = (cp.v.CONTRACTS / "proto" / "fps" / "agent" / "v1" / "agent.proto").read_text(encoding="utf-8")
     buf = (cp.v.CONTRACTS / "proto" / "buf.yaml").read_text(encoding="utf-8")
     readme = (cp.v.CONTRACTS / "README.md").read_text(encoding="utf-8")
-    assert "contract version 0.2.10." in proto and "contract version 0.2.10." in buf
-    assert "Agent control protocol 0.2.10 " in readme and "the agent protocol 0.2.10," in readme
+    assert "contract version 0.2.11." in proto and "contract version 0.2.11." in buf
+    assert "Agent control protocol 0.2.11 " in readme and "the agent protocol 0.2.11," in readme
 
 
 # The place of an agent among the agents of its run (agent protocol 0.2.8, CON-37).

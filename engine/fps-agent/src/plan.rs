@@ -79,6 +79,11 @@ pub struct Plan {
     pub criteria: Vec<Criterion>,
     /// The place of the agent among the agents of the run, counted from 0.
     pub agent_index: u32,
+    /// How long the client sessions still open when the load phases end may
+    /// take to finish (agent protocol 0.2.11). `None` is
+    /// [`crate::run::CLIENT_GRACE`].
+    #[serde(deserialize_with = "optional_duration")]
+    pub drain_timeout: Option<Duration>,
 }
 
 /// Mirrors `fps.agent.v1.Topology`.
@@ -740,6 +745,12 @@ fn uint64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
     let s = String::deserialize(d)?;
     parse_duration(&s).ok_or_else(|| de::Error::custom(format!("invalid duration {s:?}")))
+}
+
+/// Reads a duration field whose presence matters, so that `"0s"` is not the
+/// same as no field.
+fn optional_duration<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {
+    duration(d).map(Some)
 }
 
 /// Parses the proto3 JSON form of a non negative duration.
