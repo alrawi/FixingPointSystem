@@ -152,6 +152,9 @@ type Size struct {
 type Load struct {
 	Objective Objective     `yaml:"objective" json:"objective"`
 	Phases    []PhaseConfig `yaml:"phases" json:"phases"`
+	// DrainS is the seconds that the sessions still open when the last phase
+	// ends may take to finish. Nil means DefaultDrainS.
+	DrainS *int `yaml:"drain_s,omitempty" json:"drain_s,omitempty"`
 }
 
 // Objective is the load target of the whole test.

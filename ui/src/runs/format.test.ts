@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { formatDuration, formatMetric } from "./format";
+import { agentVersions, formatDuration, formatMetric } from "./format";
 
 describe("formatMetric", () => {
   it("keeps six significant digits", () => {
@@ -17,5 +17,13 @@ describe("formatDuration", () => {
     expect(formatDuration(45_000)).toBe("45 s");
     expect(formatDuration(65_000)).toBe("1 min 5 s");
     expect(formatDuration(undefined)).toBe("-");
+  });
+});
+
+describe("agentVersions", () => {
+  it("names each agent with the version of its program", () => {
+    const agents = [{ agent: "a", agent_version: "1.1.0" }, { agent: "b" }];
+    expect(agentVersions({ agents })).toBe("a 1.1.0");
+    expect(agentVersions({})).toBe("");
   });
 });

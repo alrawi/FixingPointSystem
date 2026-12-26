@@ -488,6 +488,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             seed?: number;
+            /** @description Version of the engine API that the plans of the run use, not of a program. */
             engine_version?: string;
             module_versions?: {
                 [key: string]: string;
@@ -503,6 +504,11 @@ export interface components {
         AgentRun: {
             /** @description Identity of the agent. */
             agent: string;
+            /**
+             * @description Version of the agent program, as the agent reported it when the run started. It is not `engine_version` of the run, which is the version of the engine API. Absent when the agent sent none. A controller older than 0.16.0 does not send it.
+             * @example 1.1.0
+             */
+            agent_version?: string;
             /**
              * @description The backend that ran the plan of the agent. It can differ from `selected_backend`: an agent that nobody forced to a backend may run a plan that its AF_XDP datapath refuses on the kernel backend.
              * @enum {string}
@@ -606,7 +612,7 @@ export interface components {
              */
             reason?: string;
         };
-        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. */
+        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. */
         RunSummary: {
             sessions_attempted?: number;
             sessions_succeeded?: number;
@@ -926,7 +932,7 @@ export interface components {
         };
         /**
          * FixingPointSystem test configuration
-         * @description Contract v0.4. Composes network, profile, load, timeline, criteria, and module settings. Names for ports and devices follow Open Traffic Generator vocabulary.
+         * @description Contract v0.5. Composes network, profile, load, timeline, criteria, and module settings. Names for ports and devices follow Open Traffic Generator vocabulary.
          */
         "test-config.schema": {
             /** @constant */
@@ -986,6 +992,11 @@ export interface components {
                     type: "concurrent_sessions" | "sessions_per_second" | "throughput_bps" | "simulated_users";
                     value: number;
                 };
+                /**
+                 * @description Optional (v0.5). After the last load phase no new sessions start. Sessions already open get drain_s seconds (default 30) to finish, then they are cut off and count as failed (aborted). Raise it for scenarios longer than 30 s. It lengthens the run by at most that much, and Stop does not wait for it.
+                 * @default 30
+                 */
+                drain_s: number;
                 phases: {
                     name: components["schemas"]["name"];
                     duration_s: number;

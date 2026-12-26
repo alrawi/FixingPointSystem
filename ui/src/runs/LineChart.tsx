@@ -18,6 +18,15 @@ export interface ChartSeries {
   points: Point[];
 }
 
+/** Why a chart without a point has none. */
+export type EmptyChart = "waiting" | "none" | "not_measured";
+
+const EMPTY_TEXT: Record<EmptyChart, string> = {
+  waiting: "Waiting for the first sample.",
+  none: "This run recorded no values for this metric.",
+  not_measured: "Not measured in this version.",
+};
+
 export interface LineChartProps {
   title: string;
   series: ChartSeries[];
@@ -27,6 +36,8 @@ export interface LineChartProps {
   window?: number;
   /** How many rows the table behind the disclosure shows. */
   tableRows?: number;
+  /** What a chart without a point says. */
+  empty?: EmptyChart;
 }
 
 const WIDTH = 640;
@@ -84,14 +95,21 @@ function niceCeiling(value: number): number {
 }
 
 /** A line chart of time series with a legend and a table alternative. */
-export function LineChart({ title, series, format, window = 300, tableRows = 10 }: LineChartProps) {
+export function LineChart({
+  title,
+  series,
+  format,
+  window = 300,
+  tableRows = 10,
+  empty = "waiting",
+}: LineChartProps) {
   const id = useId();
   const drawn = series.filter((line) => line.points.length > 0);
   if (drawn.length === 0) {
     return (
       <figure className="chart">
         <figcaption>{title}</figcaption>
-        <p className="hint">Waiting for the first sample.</p>
+        <p className="hint">{EMPTY_TEXT[empty]}</p>
       </figure>
     );
   }

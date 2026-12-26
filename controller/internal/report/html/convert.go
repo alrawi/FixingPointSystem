@@ -48,7 +48,6 @@ var chartSpecs = []chartSpec{
 	{"Session rate", "sessions.rate", "sessions per second"},
 	{"Throughput", "throughput.bps", "bits per second"},
 	{"Failed session ratio", "sessions.failed_ratio", "ratio"},
-	{"Response time p99", "sessions.response_time.p99", "microseconds"},
 }
 
 // summarySpecs names the totals of the summary, in order.
@@ -62,7 +61,6 @@ var summarySpecs = []struct{ label, metric, unit string }{
 	{"Throughput", "throughput.bps", "bit/s"},
 	{"Bytes sent", "bytes.tx", "bytes"},
 	{"Bytes received", "bytes.rx", "bytes"},
-	{"Response time p99", "sessions.response_time.p99", "us"},
 }
 
 // backends lists the backend of each agent of run, or nothing while no agent
@@ -117,6 +115,11 @@ func FromReport(r report.Report, o Options) Page {
 		Verdict:      VerdictNotEvaluated,
 		Realism:      slices.Clone(o.Realism),
 	}
+	for _, a := range run.AgentRuns {
+		if a.Version != "" {
+			p.AgentVersions = append(p.AgentVersions, KV{a.Agent, a.Version})
+		}
+	}
 	p.Backends = backends(run)
 	p.BackendNote = report.PlannedFallbackNote(run)
 	if r.Arrival != nil {
@@ -133,7 +136,7 @@ func FromReport(r report.Report, o Options) Page {
 		if !ok {
 			continue
 		}
-		val := plain(v)
+		val := report.Readable(v)
 		if s.unit != "" {
 			val = Compact(v) + " " + s.unit
 		}
@@ -154,7 +157,7 @@ func FromReport(r report.Report, o Options) Page {
 				Reason:    res.Reason,
 			}
 			if res.Evaluated() {
-				c.Observed = plain(res.Observed)
+				c.Observed = report.FormatObserved(res.Observed, res.Op, res.Value)
 			}
 			p.Criteria = append(p.Criteria, c)
 		}

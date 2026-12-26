@@ -262,10 +262,10 @@ func (e *Evaluator) one(c runs.Criterion, d Data, values map[string]float64) Res
 	res.Observed = obs
 	if compare(obs, c.Op, c.Value) {
 		res.Status = Pass
-		res.Reason = fmt.Sprintf("observed %s %s %s holds%s", formatNumber(obs), c.Op, formatNumber(c.Value), suffix)
+		res.Reason = fmt.Sprintf("observed %s %s %s holds%s", FormatObserved(obs, c.Op, c.Value), c.Op, formatNumber(c.Value), suffix)
 	} else {
 		res.Status = Fail
-		res.Reason = fmt.Sprintf("observed %s %s %s does not hold%s", formatNumber(obs), c.Op, formatNumber(c.Value), suffix)
+		res.Reason = fmt.Sprintf("observed %s %s %s does not hold%s", FormatObserved(obs, c.Op, c.Value), c.Op, formatNumber(c.Value), suffix)
 	}
 	return res
 }
@@ -416,11 +416,20 @@ func (e *Evaluator) seriesValue(series []*metrics.Series, m *metrics.Metric, sta
 		return sum, true
 	case metrics.Gauge:
 		var sum float64
+		n := 0
 		for _, s := range sel {
-			sum += s.Gauge
+			// A derived rate counts with its load mean, and not at all
+			// when it has none.
+			if v, ok := s.RunValue(); ok {
+				sum += v
+				n++
+			}
+		}
+		if n == 0 {
+			return 0, false
 		}
 		if !additive(m) {
-			sum /= float64(len(sel))
+			sum /= float64(n)
 		}
 		return sum, true
 	case metrics.Histogram:
@@ -590,3 +599,23 @@ func compare(observed float64, op string, value float64) bool {
 // formatNumber renders v in plain decimal notation, which spreadsheets read
 // as a number, with the fewest digits that parse back to v.
 func formatNumber(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// FormatObserved renders an observed value for a person. A rate is a quotient
+// with up to 17 digits, so a value of 1 and more gets at most two decimals. It
+// keeps all digits when the short number would answer the rule differently.
+func FormatObserved(v float64, op string, value float64) string {
+	short := Readable(v)
+	if r, err := strconv.ParseFloat(short, 64); err != nil || compare(r, op, value) != compare(v, op, value) {
+		return formatNumber(v)
+	}
+	return short
+}
+
+// Readable renders v for a person: at most two decimals from 1 on, and all
+// digits below, where they matter for a ratio.
+func Readable(v float64) string {
+	if math.Abs(v) < 1 || math.IsInf(v, 0) || math.IsNaN(v) {
+		return formatNumber(v)
+	}
+	return formatNumber(math.Round(v*100) / 100)
+}

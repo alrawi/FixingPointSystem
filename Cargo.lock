@@ -928,7 +928,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fps-agent"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64",
  "bytes",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "fps-backend-afxdp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-datapath",
  "fps-tcp-own",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "fps-backend-kernel"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-flow",
  "fps-interp",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "fps-capture"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-io",
  "fps-module-tls",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "fps-datapath"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-afxdp",
  "fps-backend-kernel",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "fps-flow"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-golden",
  "proptest",
@@ -1068,11 +1068,11 @@ dependencies = [
 
 [[package]]
 name = "fps-golden"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "fps-hosts"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-afxdp",
  "proptest",
@@ -1086,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "fps-interp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bytes",
  "criterion",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "fps-io"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "proptest",
  "tokio",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-content"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-flow",
  "rand 0.8.8",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-dns"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-ftp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-hls"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-http1"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-http2"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bytes",
  "fps-backend-kernel",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-imap"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-ldap"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-mqtt"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-ntp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-flow",
  "fps-golden",
@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-pop3"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-sip-rtp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-flow",
  "fps-golden",
@@ -1301,7 +1301,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-smb2"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-smtp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-ssh"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chacha20 0.9.1",
  "fps-backend-kernel",
@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "fps-module-strike"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-flow",
@@ -1372,11 +1372,11 @@ dependencies = [
 
 [[package]]
 name = "fps-module-template"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "fps-module-tls"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-kernel",
  "fps-io",
@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "fps-runtime"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "core_affinity",
  "fps-backend-kernel",
@@ -1418,7 +1418,7 @@ dependencies = [
 
 [[package]]
 name = "fps-sched"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "proptest",
  "rand 0.8.8",
@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "fps-spike-engine"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "fps-spike-tls"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1459,7 +1459,7 @@ dependencies = [
 
 [[package]]
 name = "fps-stats"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64",
  "hdrhistogram",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "fps-tcp"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-afxdp",
  "fps-io",
@@ -1486,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "fps-tcp-own"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-backend-afxdp",
  "fps-hosts",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "fps-udp-own"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-hosts",
  "fps-io",
@@ -1507,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "fps-wasm"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fps-flow",
  "fps-stats",

@@ -44,6 +44,9 @@ type storedSeries struct {
 	Total   uint64
 	Indexes []uint64
 	Counts  []uint64
+	// Mean, HasMean, and Derived are zero in a file of an older controller.
+	Mean             float64
+	HasMean, Derived bool
 }
 
 type storedPoint struct {
@@ -77,7 +80,7 @@ func (a *Aggregator) Export(runID string, w io.Writer) error {
 	a.mu.Unlock()
 
 	for _, s := range merged {
-		x := storedSeries{Metric: s.Metric.Name, Labels: s.Labels, Count: s.Count, Gauge: s.Gauge, N: s.n, Total: s.Hist.total}
+		x := storedSeries{Metric: s.Metric.Name, Labels: s.Labels, Count: s.Count, Gauge: s.Gauge, N: s.n, Total: s.Hist.total, Mean: s.Mean, HasMean: s.hasMean, Derived: s.derived}
 		for _, b := range s.Hist.buckets {
 			x.Indexes, x.Counts = append(x.Indexes, b.index), append(x.Counts, b.count)
 		}
@@ -126,7 +129,8 @@ func (a *Aggregator) decode(runID string, rd io.Reader) (*runMetrics, error) {
 		if len(x.Indexes) != len(x.Counts) {
 			return nil, errors.New("histogram indexes and counts differ in length")
 		}
-		s := &Series{Metric: m, Labels: x.Labels, Count: x.Count, Gauge: x.Gauge, n: x.N, key: seriesKey(x.Metric, x.Labels)}
+		s := &Series{Metric: m, Labels: x.Labels, Count: x.Count, Gauge: x.Gauge, n: x.N, key: seriesKey(x.Metric, x.Labels),
+			Mean: x.Mean, hasMean: x.HasMean, derived: x.Derived}
 		s.Hist.total = x.Total
 		for i := range x.Indexes {
 			s.Hist.buckets = append(s.Hist.buckets, bucket{index: x.Indexes[i], count: x.Counts[i]})

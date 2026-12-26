@@ -55,6 +55,8 @@ type APIError struct {
 	// foreign is the URL of a server whose answer is not that of a
 	// controller.
 	foreign string
+	// advice replaces the general hint of exitCode about the agent.
+	advice string
 }
 
 func (e *APIError) Error() string {

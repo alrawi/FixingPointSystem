@@ -1470,8 +1470,12 @@ impl Shared {
             } else if active.is_done(linger) {
                 break;
             }
-            if let Some(message) = active.enforce_grace() {
-                tracing::warn!(plan_id = %plan_id, "{message}");
+            // A stop by request has a drain time of its own, which the workers
+            // already hold.
+            if stop.is_none() {
+                if let Some(message) = active.enforce_grace() {
+                    tracing::warn!(plan_id = %plan_id, "{message}");
+                }
             }
             self.end_captures_over_limit();
             let now = Instant::now();

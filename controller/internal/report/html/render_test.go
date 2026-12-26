@@ -33,11 +33,15 @@ type goldenReport struct {
 		Target   string  `json:"target"`
 	} `json:"realism"`
 	Run struct {
-		ConfigID      string             `json:"config_id"`
-		CreatedAt     string             `json:"created_at"`
-		Degraded      bool               `json:"degraded"`
-		EndedAt       string             `json:"ended_at"`
-		EngineVersion string             `json:"engine_version"`
+		ConfigID      string `json:"config_id"`
+		CreatedAt     string `json:"created_at"`
+		Degraded      bool   `json:"degraded"`
+		EndedAt       string `json:"ended_at"`
+		EngineVersion string `json:"engine_version"`
+		Agents        []struct {
+			Agent   string `json:"agent"`
+			Version string `json:"agent_version"`
+		} `json:"agents"`
 		ID            string             `json:"id"`
 		ModuleVersion map[string]string  `json:"module_versions"`
 		Phase         string             `json:"phase"`
@@ -80,6 +84,11 @@ func pageOfGolden(t *testing.T, name string) Page {
 		Started: r.StartedAt, Ended: r.EndedAt, Duration: "1m0s", Seed: r.Seed,
 		Engine: r.EngineVersion, Objective: "sessions per second 1666",
 		Verdict: VerdictNotEvaluated,
+	}
+	for _, a := range r.Agents {
+		if a.Version != "" {
+			p.AgentVersions = append(p.AgentVersions, KV{a.Agent, a.Version})
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.ModuleVersion)) {
 		p.Modules = append(p.Modules, KV{k, r.ModuleVersion[k]})

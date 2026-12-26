@@ -646,6 +646,15 @@ When a run stops, the orchestrator keeps the newest value of every counter of ev
 
 A criterion is a `runs.Criterion`, the `compiler.CriterionConfig` and its `Where` filter. The compiler has no `where` field yet, so `criteriaOf` leaves `Where` empty until it gains one (see the note in the log entry of CTL-20).
 
+### Rates
+
+The agents send no rates. The controller derives `sessions.rate` and `throughput.bps` for each agent and worker from `sessions.attempted`, `bytes.tx`, and `bytes.rx`, on the clock of the agent, so it works with released agents (#1013). The two have one name and two values.
+
+- A sample holds the rate of the last interval between two counter snapshots, so a chart falls to 0 while the sessions drain. Prometheus serves this live value.
+- The run summary, the report, and the criteria hold the load mean: the growth from the first snapshot to the newest snapshot inside a load phase, divided by the time between them. A run with fewer than two such snapshots has no value, and a criterion on the rate is then missing and does not fail. Archived runs of an older controller have no rates.
+
+Two limits follow. An agent counts the bytes of a session when the session ends, so the throughput lags behind for long sessions. The mean includes the ramp phases, so it reads low for a test with a `linear` phase. The agent gathers the counters of its workers with a short delay, so single samples scatter around the rate. It reads them exactly in its final snapshot, so that snapshot gives no sample and stays out of the mean. It counts only when the run has no other second reading inside the load. The totals of sessions and bytes count it as before. A scenario that appears after the first snapshot of its agent starts its own mean at its first reading. The catalog field `emitter` says who records each metric, and `none` means that no part of this version records it.
+
 ### Reasons
 
 `GET /v1/runs` (`listRuns`, CTL-35) lists the runs newest first, with the optional filter `state`, `page_size` from 1 to 500 (default 50), and `page_token`, and answers `{items, next_page_token}`. `Orchestrator.List` orders the runs by a creation sequence that the orchestrator assigns under its lock, not by the clock, so the order is total even when two runs share a timestamp. The page token is the opaque sequence of the last run of the page, and the next page holds the runs below it. A run that starts between two requests gets a higher sequence, so it never shifts or repeats an item of a later page, and `next_page_token` is absent on the last page, also when the last page is full. An unknown `state`, a `page_size` outside the range, or a token that `listRuns` did not return is a 400 problem. With `data_dir` the sequence is stored with the run, so a token stays valid across a restart, and new runs sort after old ones. Without `data_dir` runs live in memory and end with the process.
@@ -666,6 +675,23 @@ A criterion is a `runs.Criterion`, the `compiler.CriterionConfig` and its `Where
 A run that ends as failed or aborted without a reason gets `failed` or `aborted`, so no failed run lacks one.
 
 Every criterion of the verdict carries `observed`, `passed`, and `reason` through `GET /v1/runs/{id}` and the report. A criterion that compared a value has `observed` and `passed`. One whose metric has no value has neither, and an invalid one has `passed` false and no `observed`. `runs.CriterionResult.Invalid` marks the last case. The reason of a criterion with a filter ends with the filter, for example `observed 0.01 < 0.005 does not hold for application=dns,side=client`.
+
+### Time for open sessions after the load
+
+When the last load phase ends, the agent starts no new session, and it resets the client sessions that are still open 30 s later. They count as failed with the reason `aborted`. `load.drain_s` of the test (0 to 3600, default 30, test configuration v0.5) changes this time (BUG-1007). The compiler writes it as `Plan.drain_timeout` (agent protocol 0.2.11) into every plan, only when it is not 30. It then refuses the run with `ErrAgentTooOld` if an agent of the run reports an `engine_api` below 0.2.11, also one that only serves, because such an agent would drop the field and keep its 30 s.
+
+The waits of the controller do not bound this time. With `drain_s: 90`:
+
+| Wait | What it does |
+|---|---|
+| A run that ends by itself | The controller sends no stop when the load ends. It waits until the agents report that they stopped, so the run lasts as long as its open sessions, at most 90 s more than the load. |
+| Servers only agents | The controller stops them when every agent with clients has ended, so after the drain. By themselves they leave 95 s after the load (the drain plus 5 s, and at least 35 s). An agent of both directions waits for the other side the same way. |
+| A stop by request | Unchanged. The stop command carries its own drain time of 10 s, and the agent does not apply `drain_s` after it. |
+| The throughput calibration | It stops when the load ends, because no session starts after it. |
+
+A criterion on a gauge, such as `sessions.concurrent` or `sessions.rate`, takes the newest value of the gauge. After a drain that value is near 0.
+
+When a run fails and some failed client sessions have the reason `aborted`, its reason ends with a sentence such as `All 12 failed sessions were still running when the test ended. Give them more time with load.drain_s, now 30 s.`, or `3 of 12 failed sessions were ...` when others failed for another reason. A stop by request and a run with a failed agent get no such sentence, because more time would not save those sessions. A run that passes has no reason, so it gets none.
 
 ### Stored runs
 

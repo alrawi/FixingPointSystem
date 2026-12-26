@@ -29,7 +29,9 @@ The run takes eight steps.
 5. Turn every plan worker into engine workers, as the next section describes.
 6. Start the server workers, then the client workers. TCP flows run on `fps-runtime`. UDP flows run on worker threads of the agent with the datagram openers of `fps-backend-kernel`, or through the `Transport` of the datapath on the AF_XDP backend, with the same session ids, generators, and metric series as the TCP workers.
 7. Write one counter snapshot per second to stdout as a JSON line, and a final line with `isFinal` when the run ends.
-8. Evaluate the criteria and print the totals of each side, every criterion, and the verdict on stderr.
+8. Evaluate the criteria and print the totals of each side, every criterion, and the verdict on stderr. A criterion on a rate such as `sessions.rate` is still an error in a run of the agent alone, because only the controller derives the rates.
+
+A plan may carry `drainTimeout` (agent protocol 0.2.11, BUG-1007). The agent then resets the open client sessions that long after the load phases, in place of 30 s, and its servers wait at least 5 s longer than that for clients elsewhere, also under `--linger`.
 
 The standalone mode runs the backend that the plan names: `BACKEND_KERNEL`, or `BACKEND_AF_XDP`, which starts the datapath and runs the workers on it, see [Starting the selected backend](#starting-the-selected-backend) and [Workers on the datapath](#workers-on-the-datapath). Other backends and external servers named by host name end the run with exit code 2. A scenario with several flows runs as a scenario instance, see [Scenarios with several flows](#scenarios-with-several-flows).
 
@@ -282,6 +284,8 @@ On x86_64 Linux the `fps-agent` binary allocates with jemalloc (`tikv-jemallocat
 `.cargo/config.toml` compiles the settings `dirty_decay_ms:10000,muzzy_decay_ms:0` into jemalloc. Freed pages that stay unused for about 10 s leave resident memory with `MADV_DONTNEED`, and the guard does not count them. jemalloc runs no background thread here, so it purges an arena only while the arena is used. These two values are also the defaults of jemalloc 5.3, and the build fixes them so that a new release cannot change them unseen. Cargo reads the file from the working directory upward, so build from inside the checkout. The variable `_RJEM_MALLOC_CONF` overrides the settings at run time, for a diagnostic.
 
 `run` and `connect` write one line on standard error when they start, with the figures that jemalloc itself reports: `fps-agent: allocator jemalloc <version>, dirty decay 10000 ms, muzzy decay 0 ms`, or `fps-agent: allocator system`. The bytes that the guard budgets for a session side were measured before this change.
+
+The start line names the allocator that serves, not the one that is linked: it says `system` when a block of 8 MiB does not raise jemalloc's `pactive` (#927, `tests/allocator_system.rs`). `fps-agent --version` and `-V` print `fps-agent <version>`.
 
 ## Memory guard
 

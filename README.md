@@ -2,14 +2,14 @@
 
 FixingPointSystem is an open source, modular generator of realistic application traffic for testing firewalls, intrusion prevention systems, proxies, NAT devices, and load balancers. A controller compiles test configurations, agents execute them over real TCP, UDP, and TLS sessions, and every application protocol ships as an independent, versioned module.
 
-> **Status: version 1.1.0.** The [release notes](docs/release/v1.1.0.md) say what is new and list the known limits.
+> **Status: version 1.1.1.** The [release notes](docs/release/v1.1.1.md) say what is new and list the known limits.
 
 ## Start in two minutes
 
 You need a computer with x86_64 Linux and kernel 6.3 or newer, for example Ubuntu 24.04. This downloads one file (a browser does it too), starts the program without root, and runs a first test inside your computer:
 
 ```bash
-wget https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
+wget -O fixingpoint-linux-x86_64.tar.gz https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
 tar -xzf fixingpoint-linux-x86_64.tar.gz
 cd fixingpoint
 ./fps up

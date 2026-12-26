@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FixingPointSystem Controller API
-  version: 0.15.0
+  version: 0.16.0
   summary: Contract v0.2 for the controller REST API.
   description: >
     The controller stores test configurations, installs modules, starts runs on
@@ -881,7 +881,9 @@ components:
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         seed: { type: integer }
-        engine_version: { type: string }
+        engine_version:
+          type: string
+          description: Version of the engine API that the plans of the run use, not of a program.
         module_versions: { type: object, additionalProperties: { type: string } }
         summary: { $ref: "#/components/schemas/RunSummary" }
         verdict: { $ref: "#/components/schemas/RunVerdict" }
@@ -913,6 +915,14 @@ components:
       required: [agent, backend]
       properties:
         agent: { type: string, description: Identity of the agent. }
+        agent_version:
+          type: string
+          description: >
+            Version of the agent program, as the agent reported it when the run
+            started. It is not `engine_version` of the run, which is the version
+            of the engine API. Absent when the agent sent none. A controller
+            older than 0.16.0 does not send it.
+          examples: ["1.1.0"]
         backend:
           type: string
           enum: [kernel, af_xdp, dpdk]
@@ -1041,7 +1051,7 @@ components:
           examples: ["observed 0.042 is not < 0.01", "metric sessions.response_time.p99 has no value"]
     RunSummary:
       type: object
-      description: Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric.
+      description: Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
       properties:
         sessions_attempted: { type: integer, x-fps-metric: sessions.attempted }
         sessions_succeeded: { type: integer, x-fps-metric: sessions.succeeded }

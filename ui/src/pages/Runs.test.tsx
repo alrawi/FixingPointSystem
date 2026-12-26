@@ -153,10 +153,10 @@ function replay() {
 }
 
 describe("recorded stream", () => {
-  it("is a stream of the contract: retry, ten samples, one end event", () => {
+  it("is a stream of the contract: retry, eleven samples, one end event", () => {
     const pieces = FIXTURE.split("\n\n").filter((piece) => piece !== "");
     expect(pieces[0]).toBe("retry: 100");
-    expect(pieces.slice(1, -1)).toHaveLength(10);
+    expect(pieces.slice(1, -1)).toHaveLength(11);
     for (const piece of pieces.slice(1, -1)) {
       expect(piece).toMatch(
         /^id: \d+\ndata: \{"ts":"2026-11-01T10:00:\d\d\.000Z","view":"application"/,
@@ -204,14 +204,16 @@ describe("live run view", () => {
     expect(counter("Sessions per second")).toBe("60");
     expect(counter("Concurrent sessions")).toBe("30");
     expect(counter("Throughput")).toBe("1.97 Mbit/s");
-    expect(lineValues("sessions.response_time.p50")).toEqual([13100, 13200, 13300]);
-    expect(lineValues("sessions.response_time.p99")).toEqual([52400, 52800, 53200]);
-    expect(lineValues("rate")).toEqual([20, 40, 60]);
-    expect(legend("sessions.response_time.p99")).toBe("53.2 ms");
+    expect(lineValues("sessions.duration.p50")).toEqual([39300, 39600, 39900]);
+    expect(lineValues("sessions.duration.p99")).toEqual([157200, 158400, 159600]);
+    // The first tick has no rate, because a rate needs two snapshots.
+    expect(lineValues("rate")).toEqual([40, 60]);
+    expect(legend("sessions.duration.p99")).toBe("159.6 ms");
+    expect(screen.getByText("Not measured in this version.")).toBeDefined();
     expect(feedStatus()).toContain("Live");
 
-    // The other seven ticks and the end event.
-    stream.push(8);
+    // The other seven ticks, the drain, and the end event.
+    stream.push(9);
     await waitFor(() => {
       expect(feedStatus()).toContain("The run ended");
     });
@@ -219,24 +221,20 @@ describe("live run view", () => {
     expect(counter("Sessions succeeded")).toBe("734");
     expect(counter("Sessions failed")).toBe("16");
     expect(counter("Failed ratio")).toBe("2 %");
-    expect(counter("Sessions per second")).toBe("100");
+    expect(counter("Sessions per second")).toBe("0");
     expect(counter("Concurrent sessions")).toBe("50");
-    expect(counter("Throughput")).toBe("3.28 Mbit/s");
+    expect(counter("Throughput")).toBe("0 bit/s");
     expect(counter("Bytes sent")).toBe("1.64 MB");
     expect(counter("Bytes received")).toBe("6.55 MB");
-    expect(lineValues("sessions.response_time.p50")).toEqual([
-      13100, 13200, 13300, 13400, 13000, 13100, 13200, 13300, 13400, 13000,
-    ]);
-    expect(lineValues("sessions.response_time.p90")).toHaveLength(10);
+    expect(lineValues("sessions.duration.p90")).toHaveLength(11);
     expect(lineValues("sessions.duration.p50")[9]).toBe(39000);
-    expect(lineValues("rate")).toEqual([20, 40, 60, 80, 100, 100, 100, 100, 100, 100]);
-    expect(lineValues("concurrent")).toEqual([10, 20, 30, 40, 50, 50, 50, 50, 50, 50]);
-    expect(lineValues("bps")[9]).toBe(3276800);
-    expect(legend("sessions.response_time.p50")).toBe("13.0 ms");
-    expect(legend("sessions.response_time.p99")).toBe("52.0 ms");
+    expect(lineValues("rate")).toEqual([40, 60, 80, 100, 100, 100, 100, 100, 100, 0]);
+    expect(lineValues("concurrent")).toEqual([10, 20, 30, 40, 50, 50, 50, 50, 50, 50, 50]);
+    expect(lineValues("bps")[8]).toBe(3276800);
+    expect(legend("sessions.duration.p50")).toBe("39.0 ms");
     // The chart has a text alternative with the same points, newest first, one second apart.
-    expect(tableSeconds("Response time")).toEqual(
-      [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => 36000 + n),
+    expect(tableSeconds("Session duration")).toEqual(
+      [11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((n) => 36000 + n),
     );
 
     // The end event makes the view read the run again, and the run is completed by then.
@@ -246,6 +244,12 @@ describe("live run view", () => {
         within(screen.getByRole("region", { name: "State" })).getByText("completed"),
       ).toBeDefined();
     });
+    // A finished run shows the means of the summary and not the 0 of the drain.
+    await waitFor(() => {
+      expect(counter("Sessions per second")).toBe("86.7");
+    });
+    expect(counter("Throughput")).toBe("2.84 Mbit/s");
+    expect(screen.queryByText("Waiting for the first sample.")).toBeNull();
     stream.close();
     await expectNoAxeViolations();
   });
@@ -371,7 +375,7 @@ describe("live run view", () => {
       />,
     );
     await waitFor(() => {
-      expect(lineValues("rate")).toEqual([20, 40, 60, 80, 100, 100]);
+      expect(lineValues("rate")).toEqual([40, 60, 80, 100, 100]);
     });
     expect(counter("Sessions attempted")).toBe("400");
   });
@@ -444,7 +448,7 @@ describe("feed resilience", () => {
     await waitFor(
       () => {
         expect(feedStatus()).toContain("Live");
-        expect(lineValues("rate").length).toBeGreaterThanOrEqual(8);
+        expect(lineValues("rate").length).toBeGreaterThanOrEqual(7);
       },
       { timeout: 15000 },
     );
@@ -508,7 +512,7 @@ describe("feed resilience", () => {
     // Ticks 1 to 4 come from the first read and tick 6 from the stream. Tick 5 comes from the
     // read that the first event of the stream starts, or it never comes.
     await waitFor(() => {
-      expect(lineValues("rate")).toHaveLength(6);
+      expect(lineValues("concurrent")).toHaveLength(6);
     });
     const seconds = tableSeconds("Sessions per second");
     for (let i = 1; i < seconds.length; i += 1) {
@@ -542,7 +546,7 @@ describe("feed resilience", () => {
       { timeout: 4000 },
     );
     expect(counter("Sessions attempted")).toBe("800");
-    expect(lineValues("sessions.response_time.p50")).toHaveLength(10);
+    expect(lineValues("sessions.duration.p50")).toHaveLength(11);
     expect(
       within(screen.getByRole("region", { name: "State" })).getByText("completed", {
         selector: ".state",
