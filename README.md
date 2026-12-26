@@ -2,7 +2,7 @@
 
 FixingPointSystem is an open source, modular generator of realistic application traffic for testing firewalls, intrusion prevention systems, proxies, NAT devices, and load balancers. A controller compiles test configurations, agents execute them over real TCP, UDP, and TLS sessions, and every application protocol ships as an independent, versioned module.
 
-> **Status: version 1.1.0.** The [release notes](docs/release/v1.1.0.md) say what is new and list the known limits.
+> **Status: version 1.1.1.** The [release notes](docs/release/v1.1.1.md) say what is new and list the known limits.
 
 ## Start in two minutes
 
