@@ -234,8 +234,23 @@ func TestRateFinalSnapshotEndsInNoPeak(t *testing.T) {
 	if !near(live, 108) {
 		t.Errorf("last sample %v, want 108, the rate of the interval before the final snapshot", live)
 	}
-	// The mean still counts every session, up to the time of the final one.
-	if want := (2617 - 52) / 23.995; !ok || !near(mean, want) {
+	// The mean ends at the reading before the final one, which is as late as
+	// the first one. The run made 104.7 sessions per second, and the final
+	// reading would give 106.9.
+	if want := (2456 - 52) / 23.0; !ok || !near(mean, want) {
 		t.Errorf("mean %v %v, want %v", mean, ok, want)
+	}
+}
+
+// TestRateFinalSnapshotAsTheOnlySecondReading: a run too short for a second
+// periodic snapshot inside the load takes its mean from the final one.
+func TestRateFinalSnapshotAsTheOnlySecondReading(t *testing.T) {
+	a := rateAgg(t)
+	a.Add("a", t0, at("a", 1, 1, "steady", attempted(105)))
+	s := at("a", 2, 2, "steady", attempted(200))
+	s.IsFinal = true
+	a.Add("a", t0, s)
+	if live, mean, ok := runValue(t, a, "sessions.rate"); !ok || !near(mean, 95) || !near(live, 95) {
+		t.Errorf("live %v, mean %v %v, want 95", live, mean, ok)
 	}
 }

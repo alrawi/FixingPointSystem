@@ -264,7 +264,8 @@ metrics:
       snapshots, so it falls to 0 while the sessions drain. The run summary, the report, and the
       test criteria hold the load mean, which is the growth from the first snapshot to the newest
       snapshot inside a load phase divided by the time between them. The mean includes the ramp
-      phases. A run with fewer than two such snapshots has no value.
+      phases. The final snapshot counts only when no other one can be the second. A run with fewer than
+      two such snapshots has no value.
   - name: sessions.response_time
     type: histogram
     unit: us

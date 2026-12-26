@@ -13,10 +13,10 @@ import "time"
 // A scenario that appears after the first snapshot of its source starts its own
 // mean at its first reading.
 //
-// The final snapshot gives no sample. An agent reads the counters of its
-// workers exactly in that snapshot, and a little late in every other one, so
-// the last interval would hold more than its time and end a chart in a peak
-// that did not happen.
+// An agent reads the counters of its workers exactly in the final snapshot and
+// a little late in every other one, so the final one gives no sample and stays
+// out of the mean: its interval would hold more than its time. It counts only
+// when the run has no other second reading inside the load.
 const (
 	metricAttempted  = "sessions.attempted"
 	metricBytesTx    = "bytes.tx"
@@ -85,16 +85,21 @@ func (src *source) derive(c *Catalog, at time.Time, inLoad, final bool, put func
 		if dt > 0 && grew && !final {
 			t.rate, t.sampled = in.scale*float64(now.count-t.prev.count)/dt, true
 		}
-		if inLoad && dt > 0 && grew && now.count >= t.first.count {
+		if inLoad && dt > 0 && grew && now.count >= t.first.count && (!final || !t.loaded) {
 			t.load, t.loaded = now, true
 		}
 		t.prev = now
-		if !t.sampled {
-			continue
-		}
 		s := &Series{Metric: in.metric, Labels: in.labels, Gauge: t.rate, n: 1, derived: true, key: key}
 		if d := t.load.at.Sub(t.first.at).Seconds(); t.loaded && d > 0 {
 			s.Mean, s.hasMean = in.scale*float64(t.load.count-t.first.count)/d, true
+		}
+		if !t.sampled {
+			// The final snapshot was the second reading, so the mean is
+			// all that the run has.
+			if !s.hasMean {
+				continue
+			}
+			s.Gauge = s.Mean
 		}
 		put(s)
 	}
