@@ -2,14 +2,14 @@
 
 FixingPointSystem is an open source, modular generator of realistic application traffic for testing firewalls, intrusion prevention systems, proxies, NAT devices, and load balancers. A controller compiles test configurations, agents execute them over real TCP, UDP, and TLS sessions, and every application protocol ships as an independent, versioned module.
 
-> **Status: version 1.1.0.** The [release notes](docs/release/v1.1.0.md) say what is new and list the known limits.
+> **Status: version 1.1.1.** The [release notes](docs/release/v1.1.1.md) say what is new and list the known limits.
 
 ## Start in two minutes
 
 You need a computer with x86_64 Linux and kernel 6.3 or newer, for example Ubuntu 24.04. This downloads one file (a browser does it too), starts the program without root, and runs a first test inside your computer:
 
 ```bash
-wget https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
+wget -O fixingpoint-linux-x86_64.tar.gz https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
 tar -xzf fixingpoint-linux-x86_64.tar.gz
 cd fixingpoint
 ./fps up
@@ -38,7 +38,7 @@ cd fixingpoint
 | Agent | `fps-agent`, a static binary with a kernel socket backend and an AF_XDP backend |
 | Images | A virtual machine image and container images, both built from this repository |
 
-On 2026-12-25 the agent of 1.1 [held](bench/qa06/results/2026-12-25-fps-qa06-v1.1/README.md) 100,000 new sessions a second and 2,000,000 concurrent sessions, and moved about 17.9 Gbit/s (both directions added), with one AF_XDP agent that ran both sides on a KVM guest with 16 vCPUs and two 10G ports. The [run of record of 1.0](tests/gates/gate3/results/2026-12-23-fps-qa06-shipped-build/README.md), with the same figures and longer runs, says what was and was not covered.
+On 2026-12-26 the agent of 1.1.1 [held](bench/qa06/results/2026-12-26-fps-qa06-v1.1.1/README.md) 100,000 new sessions a second and 2,000,000 concurrent sessions, and moved about 17.9 Gbit/s (both directions added), with one AF_XDP agent that ran both sides on a KVM guest with 16 vCPUs and two 10G ports. The [run of record of 1.0](tests/gates/gate3/results/2026-12-23-fps-qa06-shipped-build/README.md), with the same figures and longer runs, says what was and was not covered.
 
 ## Repository layout
 

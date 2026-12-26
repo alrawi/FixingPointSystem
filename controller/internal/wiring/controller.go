@@ -37,6 +37,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
@@ -164,14 +165,16 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 		clock = opts.Clock
 	}
 	// With mutual TLS the identity of an agent is the common name of its
-	// verified client certificate, which is the default of the manager. Only
-	// the explicit plain mode trusts the agent_id of the request.
+	// verified client certificate. Only the explicit plain mode trusts the
+	// agent_id of the request.
 	var identity agents.IdentityFunc
 	if cfg.InsecurePlainGRPC {
 		logger.Warn("insecure_plain_grpc is set: the agent service has no TLS and trusts the agent_id of every request; use it only for development and tests")
 		identity = c.claimedIdentity
 	} else if err = c.openPKI(clock); err != nil {
 		return nil, err
+	} else {
+		identity = c.certIdentity
 	}
 	if c.Agents, err = agents.New(agents.Config{
 		ControllerID:      ControllerID,
@@ -260,6 +263,24 @@ func (c *Controller) captureDir() string {
 func (c *Controller) claimedIdentity(ctx context.Context, claimed string) (string, error) {
 	c.logger.Warn("INSECURE: accepted an unverified agent identity", "agent_id", claimed, "setting", "insecure_plain_grpc")
 	return agents.ClaimedIdentity(ctx, claimed)
+}
+
+// certIdentity is agents.PeerCertIdentity, and it refuses a revoked identity.
+// The handshake checks a certificate once, so without this an agent whose
+// connection was open at the revocation could register again on it. An
+// expired certificate is left to the manager, which lets a running plan
+// finish.
+func (c *Controller) certIdentity(ctx context.Context, claimed string) (string, error) {
+	id, err := agents.PeerCertIdentity(ctx, claimed)
+	if err != nil {
+		return "", err
+	}
+	if p, ok := peer.FromContext(ctx); ok {
+		if info, ok := p.AuthInfo.(credentials.TLSInfo); ok && len(info.State.VerifiedChains) > 0 && c.PKI.Revoked(info.State.VerifiedChains[0][0]) {
+			return "", pki.ErrRevoked
+		}
+	}
+	return id, nil
 }
 
 // openPKI opens the certificate authority and builds the two server TLS
