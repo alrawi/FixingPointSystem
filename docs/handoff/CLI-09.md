@@ -4,7 +4,7 @@
 |---|---|
 | Issue | #1021 |
 | Branch | `wp/CLI-09`, stands on `wp/CLI-08` (#1022) |
-| Pull request | open against `main`, holds #1022 until that is merged |
+| Pull request | #1029 (draft), holds #1022 until that is merged |
 | Status | ready for review |
 | Progress | 100% of P2 (P3 is open) |
 | Current holder | none: `fps_swarm.py claim` refuses the issue |
