@@ -125,7 +125,7 @@ LimitMEMLOCK=infinity
 
 ## A second computer
 
-These commands come with version 1.2. They are not in the 1.1 downloads (CLI-08, [#1021](https://github.com/alrawi/FixingPointSystem/issues/1021)).
+These commands come with version 1.2. They are not in the 1.1 downloads (CLI-08 and CLI-09, [#1021](https://github.com/alrawi/FixingPointSystem/issues/1021)).
 
 Computer A has the permanent install with the controller. On computer A:
 
@@ -134,7 +134,21 @@ sudo fps agent add agent-b --address 10.10.0.1   # the address under which compu
 sudo fps agent remove agent-b                    # later, to end its access
 ```
 
-`add` writes one file, `agent-b.fpsjoin`, and prints what to do with it: copy it to computer B, and run `sudo ./fps setup --join FILE` there, in the unpacked download of the same version. `setup --join` is the second part of #1021.
+`add` writes one file, `agent-b.fpsjoin`, and prints what to do with it: copy it to computer B, and run `sudo ./fps setup --join FILE` there, in the unpacked download of the same version. It also prints `Code:` and 32 hex digits, the start of the fingerprint of the certificate authority.
+
+**On computer B**, from the unpacked download:
+
+```bash
+sudo ./fps setup --join agent-b.fpsjoin               # asks whether computer A shows the same code
+sudo ./fps setup --join agent-b.fpsjoin --code CODE   # compares instead, for a script
+sudo ./fps setup                                      # upgrade, or finish a join, without a file
+```
+
+`setup --join` installs only the agent: `fps`, `fps-agent`, the modules, the licence and notices, and the unit `fps-agent.service`, which runs as the user `fps-agent` and starts at boot. It shows the address of computer A and the code, and asks `Does computer A show the same code? [y/N]`. Without a terminal it refuses unless `--code` is given; spaces, dashes and case do not matter there. A file on its way could be changed to lead computer B to another controller, and only this comparison finds that. `--dry-run` shows the code and changes nothing. `--code` is also accepted with `--dry-run`, where a wrong code is an error.
+
+It refuses, before it changes anything: a join file that other users can read, that is a link, or that lies in a folder that others can change (such as `/tmp`); an expired file; a file of another version; a computer that has a controller; and a computer A that it cannot reach. It deletes the file after success. A join or an upgrade succeeds only when the agent has a session with computer A. An upgrade that does not get one goes back to the version before.
+
+`sudo fps status` on computer B shows the name, the state of the agent, whether computer A is reachable, and the end of the certificate. `sudo fps uninstall` removes the agent with its key and certificate, and names the `agent remove` command for computer A. Test captures stay until `--purge`.
 
 **What `add` changes.** The controller has to listen for agents on other computers. `add` sets `grpc_listen` and `enroll_listen` in `/etc/fps/controller.yaml` to `0.0.0.0`, adds the addresses to `tls_names`, and restarts the controller. It does not touch `listen`: the web page and the REST API stay on loopback. The ports are then open on every network of computer A, not only on the address that you gave. With a firewall, open TCP 8444 and 8445 only towards computer B. An upgrade keeps the change.
 
@@ -210,7 +224,7 @@ After the upload, `install` writes `NAME-test.yaml` beside the module directory,
 | `fps report RUN_ID [--format text\|json\|csv\|html] [-o FILE]` | `getRunReport` | `text` is a summary that the client renders from the JSON report |
 | `fps module guide\|new\|check\|test\|pack\|install` | `installModule`, `listAgents` | See [Modules](#modules) |
 | `fps up`, `down`, `status`, `demo`, `token` | several | See The local install |
-| `fps setup`, `uninstall` | several | See The permanent install |
+| `fps setup`, `uninstall` | several | See The permanent install, and [A second computer](#a-second-computer) for `--join` |
 | `fps agent add NAME --address ADDR`, `agent remove NAME` | `listAgents`, `listRuns` | See [A second computer](#a-second-computer) |
 
 Flags and arguments mix freely, so `fps run stop r1 --force` and `fps run stop --force r1` both work. `fps help` prints the usage, and `fps <command> -h` prints the flags of one command.

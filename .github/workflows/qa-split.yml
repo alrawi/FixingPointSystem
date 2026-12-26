@@ -68,12 +68,13 @@ jobs:
           go-version-file: controller/go.mod
           cache-dependency-path: controller/go.sum
       - name: Install the tools
-        run: tools/ci/apt-install.sh iproute2 nftables curl
+        run: tools/ci/apt-install.sh iproute2 nftables curl systemd-container debootstrap
       - name: Build the programs as the runner user
         run: |
           cargo build -p fps-agent
           GOWORK=off go build -C controller -o ../bin/fps-controller ./cmd/fps-controller
-          GOWORK=off go build -C cli -o ../bin/fps ./cmd/fps
+          GOWORK=off go build -C cli -ldflags "-X main.version=1.2.0" -o ../bin/fps ./cmd/fps
+          GOWORK=off go build -C cli -ldflags "-X main.version=1.2.1" -o ../bin/fps-next ./cmd/fps
       # setup refuses to install below a directory that every user can write,
       # and the runner image may open /opt to everybody.
       - name: Close /opt
@@ -86,7 +87,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          sudo env "FPS_SPLIT_PARTS=$PART" FPS_SPLIT_GUIDE=require \
+          sudo env "FPS_SPLIT_PARTS=$PART" FPS_SPLIT_GUIDE=require "FPS_SPLIT_NEXT=$PWD/bin/fps-next" \
             tests/gates/split/run.sh "$PWD/bin/fps-controller" "$PWD/target/debug/fps-agent" \
             "$PWD/bin/fps" "$RUNNER_TEMP/split"
       - uses: actions/upload-artifact@v4

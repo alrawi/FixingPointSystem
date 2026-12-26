@@ -88,6 +88,8 @@ Addresses and routes are gone after a restart of the computer. Run steps 1 and 2
 
 ## Step 3: install on computer A
 
+Steps 3 and 4 work like this from version 1.2 on. With version 1.1, follow [Steps 3 and 4 with version 1.1](#steps-3-and-4-with-version-11) instead.
+
 Go to the directory of the unpacked download and run:
 
 <!-- split:a-setup -->
@@ -97,47 +99,75 @@ sudo ./fps setup
 
 This installs the controller, which runs the tests, and the first agent, which is named `local`. An agent is the program that sends and receives the test traffic.
 
-As installed, the controller listens to its own computer only. Open the two ports that the second agent needs, and tell the controller the address that the second computer dials. Run this block **once**: a second `tls_names` line stops the controller from starting.
-
-<!-- split:a-open -->
-```bash
-sudo sed -i -e 's/^grpc_listen:.*/grpc_listen: "0.0.0.0:8444"/' -e 's/^enroll_listen:.*/enroll_listen: "0.0.0.0:8445"/' /etc/fps/controller.yaml
-echo 'tls_names: [localhost, 127.0.0.1, 10.10.0.1]' | sudo tee -a /etc/fps/controller.yaml
-sudo systemctl restart fps-controller
-until sudo curl -s -o /dev/null --unix-socket /var/lib/fps/pki/admin.sock http://localhost/; do sleep 1; done
-```
-
-The last line waits until the restarted controller answers. If it still waits after a minute, press Ctrl-C and look at `sudo systemctl status fps-controller`.
-
-Both ports demand a certificate or a one time token. The web page and the API stay closed to other computers. If computer A runs its own firewall, allow TCP 8444 and 8445 from 10.10.0.2.
-
 ## Step 4: the second agent on computer B
 
-Computer B needs two files from computer A: a token, which lets the new agent join once within an hour, and the certificate by which it recognizes the controller. On computer A, in the directory of the download:
+On computer A, run this with the management address of computer A:
 
-<!-- split:a-token -->
+<!-- split:a-add -->
 ```bash
-(umask 077; sudo -u fps /opt/fixingpoint/current/fps-controller token -admin-socket /var/lib/fps/pki/admin.sock -agent-id agent-b > agent-b.token)
-cp /etc/fps/ca.crt ca.crt
+sudo fps agent add agent-b --address 10.10.0.1
 ```
 
-Copy both files into the directory of the download on computer B. With `ssh` this is one command (use your user name, and the directory where you unpacked it). A USB stick does the same.
+It opens the two ports that the second agent needs, and writes the file `agent-b.fpsjoin`. It also prints a line that starts with `Code:`. Leave it on the screen.
+
+**The file is a key.** It works once, for one hour. Give it to nobody else. If computer A runs its own firewall, allow TCP 8444 and 8445 from 10.10.0.2.
+
+Copy the file into the directory of the download on computer B. With `ssh` this is one command (use your user name, and the directory where you unpacked it). A USB stick does the same.
 
 <!-- split:copy -->
 ```bash
+scp agent-b.fpsjoin user@10.10.0.2:fixingpoint/
+```
+
+On computer B, in the directory of the download:
+
+<!-- split:b-join -->
+```bash
+sudo ./fps setup --join agent-b.fpsjoin
+```
+
+It shows a code and asks: `Does computer A show the same code?` Compare it with the `Code:` line on computer A. Type `y` only when both are the same.
+
+That installs the agent only, and starts it. It starts again with the computer. The file is deleted on computer B. Delete your copy on computer A with `rm agent-b.fpsjoin`.
+
+Check it with `sudo fps status` on computer B, and then on computer A.
+
+| What you see on computer B | What to do |
+|---|---|
+| The codes differ | Type `n`. Copy the file from computer A again. If they differ again, someone changed the file. Do not use it. On computer A run `sudo fps agent remove agent-b` |
+| `other users of this computer can read` the file | Run the `chmod 600` command that it prints. A USB stick can cause this. If others could read the file for a while, make a new one |
+| `computer A refused the token` | The file was used already, or it is too old. If you did not use it, somebody else did. On computer A run `sudo fps agent remove agent-b`. Then run step 4 again |
+| `this download is` one version and computer A another | Use the same download on both computers |
+| Computer A is not reachable | Check that it is on. Check its address and its firewall |
+| `computer A does not know this agent` | On computer A, when no test runs, run `sudo systemctl restart fps-controller`. Then on computer B run `sudo ./fps setup` |
+
+**Update** computer A first. Then run `sudo ./fps setup` on computer B, from the new download, without a file.
+
+### Steps 3 and 4 with version 1.1
+
+Version 1.1 has no `agent add`, so these steps are by hand. Run `sudo ./fps setup` on computer A. Then open the two ports for the second agent. Run this **once**: a second `tls_names` line stops the controller from starting.
+
+```sh
+sudo sed -i -e 's/^grpc_listen:.*/grpc_listen: "0.0.0.0:8444"/' -e 's/^enroll_listen:.*/enroll_listen: "0.0.0.0:8445"/' /etc/fps/controller.yaml
+echo 'tls_names: [localhost, 127.0.0.1, 10.10.0.1]' | sudo tee -a /etc/fps/controller.yaml
+sudo systemctl restart fps-controller
+```
+
+Wait a few seconds. Then, in the directory of the download on computer A, make a token and take the certificate, and copy both to computer B:
+
+```sh
+(umask 077; sudo -u fps /opt/fixingpoint/current/fps-controller token -admin-socket /var/lib/fps/pki/admin.sock -agent-id agent-b > agent-b.token)
+cp /etc/fps/ca.crt ca.crt
 scp agent-b.token ca.crt user@10.10.0.2:fixingpoint/
 ```
 
 On computer B, in the directory of the download, start the agent:
 
-<!-- split:b-agent -->
-```bash
+```sh
 sudo ./fps-agent connect --controller https://10.10.0.1:8444 --enroll-address 10.10.0.1:8445 --agent-id agent-b --modules ./modules --backend kernel --cert-dir ./agent-pki --tls-ca ./ca.crt --enroll-token-file ./agent-b.token
 ```
 
-The command keeps running and prints what it does. Leave its window open while you test. Ctrl-C stops it. The same command starts it again later, also without the token file, which the agent deletes after it joined. It is not started at boot.
-
-Do this step again, with a new token, when the agent was off for more than 30 days, or when version 1.1.0 locked it out. Version 1.1.0 did that after about 8 hours.
+Leave its window open while you test. Ctrl-C stops it. The same command starts it again later. It is not started at boot. Do this again, with a new token, when the agent was off for more than 30 days, or when version 1.1.0 locked it out.
 
 ## Step 5: the test file
 
@@ -275,7 +305,7 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 | `no agents for the run` | Name both agents: `--agent local --agent agent-b` |
 | A missing address or route, with a line that starts with `run:` | Run the commands of that line on the computer that the message names |
 | `the answers would pass by the device under test` | Run the command of the `run:` line on computer B, with the address of your firewall in it |
-| An agent is offline or unknown | Start the command of step 4 again, and look at what it prints |
+| An agent is offline or unknown | On computer B run `sudo fps status`, and do what it says. With version 1.1, start the command of step 4 again |
 | A clock offset | The clocks of the two computers differ by more than 10 milliseconds. Turn on time synchronization on both: `timedatectl set-ntp true`, or install `chrony` |
 
 ## Limits
@@ -295,4 +325,20 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 
 ## Undo
 
-On computer A, `sudo fps uninstall` removes the installation. On computer B, stop the agent with Ctrl-C and delete the directory. A restart removes the addresses and routes.
+On computer B:
+
+<!-- split:b-undo -->
+```bash
+sudo fps uninstall
+```
+
+On computer A, this ends the access of computer B:
+
+<!-- split:a-undo -->
+```bash
+sudo fps agent remove agent-b
+```
+
+On computer A, `sudo fps uninstall` removes the installation there too. A restart removes the addresses and routes.
+
+With version 1.1, stop the agent on computer B with Ctrl-C and delete the directory.
