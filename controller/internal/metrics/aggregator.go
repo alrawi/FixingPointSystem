@@ -199,7 +199,7 @@ func (a *Aggregator) Add(agentID string, at time.Time, snap *agentpb.CounterSnap
 		src = &source{agentID: agentID, perWorker: !snap.GetAggregate(), series: map[string]*Series{}}
 		r.sources[srcKey] = src
 	}
-	dropped, added := src.absorb(a.cfg.Catalog, snap, a.cfg.MaxSeries-r.series)
+	dropped, added := src.absorb(a.cfg.Catalog, snap, at, a.cfg.MaxSeries-r.series)
 	r.series += added
 	if dropped > 0 {
 		r.dropped += dropped

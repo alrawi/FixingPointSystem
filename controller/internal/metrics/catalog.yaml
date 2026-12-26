@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Metric catalog, contract v0.8. Every metric that the agent records, the
+# Metric catalog, contract v0.9. Every metric that the agent records, the
 # controller derives, the API serves, or a test criterion names appears here
 # once. contracts/metrics/catalog.schema.json defines the format, and
 # tools/contracts/validate.py checks every metric reference against this file.
 catalog: fps-metrics
-version: 0.8.0
+version: 0.9.0
 
 # A reference to a histogram, in a test criterion or a report, appends one of
 # these statistic suffixes to the histogram name, for example
 # sessions.response_time.p99. The list is fixed by decision D12 item 15.
 histogram_statistics: [p50, p90, p99, p999, min, max, mean, count]
+
+# The emitter of a metric says who records its value. agent is the agent in
+# its counter snapshots, controller is a value that the controller derives from
+# them, realism is the realism pipeline, and none is a metric that no part of
+# this version records, so it never has a value.
 
 labels:
   application:
@@ -137,6 +142,7 @@ metrics:
     unit: percent
     level: application
     view: application
+    emitter: realism
     labels: [application, source, classifier]
     description: >-
       Achieved share of the application in the mix, by sessions or by bytes according to profile.basis.
@@ -146,6 +152,7 @@ metrics:
     unit: percentage_points
     level: application
     view: application
+    emitter: realism
     labels: [application, source, classifier]
     description: Absolute difference between the achieved share and the configured weight of the application.
   - name: mix.max_abs_error_pp
@@ -153,6 +160,7 @@ metrics:
     unit: percentage_points
     level: application
     view: application
+    emitter: realism
     labels: [source, classifier]
     description: Largest mix.abs_error_pp over all applications of the run.
   - name: realism.conformance_ratio
@@ -160,6 +168,7 @@ metrics:
     unit: ratio
     level: application
     view: realism
+    emitter: realism
     labels: [application, classifier]
     description: Fraction of sampled sessions of the application that the classifier labels as the intended application.
   - name: realism.ks_statistic
@@ -167,6 +176,7 @@ metrics:
     unit: ratio
     level: application
     view: realism
+    emitter: realism
     labels: [application, property]
     description: Kolmogorov Smirnov statistic between the observed distribution and the target model. The application value all compares the sessions of every application together.
   - name: realism.ks_p_value
@@ -174,6 +184,7 @@ metrics:
     unit: ratio
     level: application
     view: realism
+    emitter: realism
     labels: [application, property]
     description: p value of the Kolmogorov Smirnov test for the same comparison as realism.ks_statistic, with the same application values and properties.
 
@@ -196,6 +207,7 @@ metrics:
     unit: sessions
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Sessions that the engine started.
   - name: sessions.established
@@ -203,6 +215,7 @@ metrics:
     unit: sessions
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Sessions whose entry flow completed its first connect or accept action.
   - name: sessions.succeeded
@@ -210,6 +223,7 @@ metrics:
     unit: sessions
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Sessions in which every flow of the scenario instance, the entry flow and every spawned or after flow, finished every action.
   - name: sessions.failed
@@ -217,6 +231,7 @@ metrics:
     unit: sessions
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side, reason]
     description: Sessions that ended with a failed or timed out action, by failure reason.
   - name: sessions.failed_ratio
@@ -224,6 +239,7 @@ metrics:
     unit: ratio
     level: scenario
     view: scenario
+    emitter: controller
     labels: [application, scenario, side]
     formula: sessions.failed / sessions.attempted
     description: Fraction of attempted sessions that failed. Test criteria use it without labels for the whole run.
@@ -232,6 +248,7 @@ metrics:
     unit: sessions
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Sessions open at the sample instant.
   - name: sessions.rate
@@ -239,20 +256,30 @@ metrics:
     unit: sessions_per_second
     level: scenario
     view: scenario
+    emitter: controller
     labels: [application, scenario, side]
-    description: Sessions attempted per second over the last sample interval.
+    description: >-
+      Sessions attempted per second. The controller derives it for each agent and worker from
+      sessions.attempted, on the agent clock. A sample holds the last interval between two counter
+      snapshots, so it falls to 0 while the sessions drain. The run summary, the report, and the
+      test criteria hold the load mean, which is the growth from the first snapshot to the newest
+      snapshot inside a load phase divided by the time between them. The mean includes the ramp
+      phases. The final snapshot counts only when no other one can be the second. A run with fewer than
+      two such snapshots has no value.
   - name: sessions.response_time
     type: histogram
     unit: us
     level: scenario
     view: scenario
+    emitter: none
     labels: [application, scenario, side]
-    description: Time from the first send of a transaction to the end of its matching expect.
+    description: Time from the first send of a transaction to the end of its matching expect. Not measured in this version.
   - name: sessions.duration
     type: histogram
     unit: us
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Time from the start of the entry flow to the end of the last action of any flow of the scenario instance.
   - name: transactions.attempted
@@ -260,20 +287,23 @@ metrics:
     unit: transactions
     level: scenario
     view: scenario
+    emitter: none
     labels: [application, scenario, side]
-    description: Transactions started, where a transaction is one send followed by its matching expect.
+    description: Transactions started, where a transaction is one send followed by its matching expect. Not measured in this version.
   - name: transactions.succeeded
     type: counter
     unit: transactions
     level: scenario
     view: scenario
+    emitter: none
     labels: [application, scenario, side]
-    description: Transactions whose expect finished before its timeout.
+    description: Transactions whose expect finished before its timeout. Not measured in this version.
   - name: bytes.tx
     type: counter
     unit: bytes
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Application payload bytes that the side sent in every flow of the scenario instance, excluding transport headers. The bytes of a spawned or after flow count with the session of the entry flow.
   - name: bytes.rx
@@ -281,6 +311,7 @@ metrics:
     unit: bytes
     level: scenario
     view: scenario
+    emitter: agent
     labels: [application, scenario, side]
     description: Application payload bytes that the side received in every flow of the scenario instance, excluding transport headers. The bytes of a spawned or after flow count with the session of the entry flow.
   - name: throughput.bps
@@ -288,8 +319,13 @@ metrics:
     unit: bits_per_second
     level: scenario
     view: scenario
+    emitter: controller
     labels: [application, scenario, side]
-    description: Application payload throughput in both directions over the last sample interval.
+    description: >-
+      Application payload throughput in both directions. The controller derives it from bytes.tx
+      and bytes.rx as it derives sessions.rate, so a sample holds the last interval and the run
+      summary, the report, and the test criteria hold the load mean. An agent counts the bytes of
+      a session when the session ends, so the value lags behind for long sessions.
 
   # --- flow action level -----------------------------------------------------
   - name: actions.expect_timeouts
@@ -297,29 +333,33 @@ metrics:
     unit: events
     level: flow_action
     view: scenario
+    emitter: none
     labels: [application, scenario, flow, side, action_index]
-    description: Expect actions that did not finish within their timeout.
+    description: Expect actions that did not finish within their timeout. Not measured in this version.
   - name: actions.pattern_mismatches
     type: counter
     unit: events
     level: flow_action
     view: scenario
+    emitter: none
     labels: [application, scenario, flow, side, action_index]
-    description: Expect actions that received data that cannot match the pattern.
+    description: Expect actions that received data that cannot match the pattern. Not measured in this version.
   - name: actions.unexpected_resets
     type: counter
     unit: events
     level: flow_action
     view: scenario
+    emitter: none
     labels: [application, scenario, flow, side, action_index]
-    description: Resets from the peer while the action ran and the flow program did not expect a close.
+    description: Resets from the peer while the action ran and the flow program did not expect a close. Not measured in this version.
   - name: actions.latency
     type: histogram
     unit: us
     level: flow_action
     view: scenario
+    emitter: none
     labels: [application, scenario, flow, side, action_index, action_type]
-    description: Time from the start to the end of one action.
+    description: Time from the start to the end of one action. Not measured in this version.
 
   # --- transport level -------------------------------------------------------
   - name: tcp.handshakes
@@ -327,55 +367,63 @@ metrics:
     unit: events
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: TCP three way handshakes that completed.
+    description: TCP three way handshakes that completed. Not measured in this version.
   - name: tcp.handshake_failures
     type: counter
     unit: events
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: TCP handshakes that timed out or met a reset.
+    description: TCP handshakes that timed out or met a reset. Not measured in this version.
   - name: tcp.retransmissions
     type: counter
     unit: packets
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: TCP segments that the engine retransmitted.
+    description: TCP segments that the engine retransmitted. Not measured in this version.
   - name: tcp.resets.tx
     type: counter
     unit: packets
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: TCP segments with RST that the engine sent.
+    description: TCP segments with RST that the engine sent. Not measured in this version.
   - name: tcp.resets.rx
     type: counter
     unit: packets
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: TCP segments with RST that the engine received.
+    description: TCP segments with RST that the engine received. Not measured in this version.
   - name: tcp.zero_window_events
     type: counter
     unit: events
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: Times a peer advertised a zero receive window.
+    description: Times a peer advertised a zero receive window. Not measured in this version.
   - name: tcp.rtt
     type: histogram
     unit: us
     level: transport
     view: tcp
+    emitter: none
     labels: [port, side]
-    description: Smoothed round trip time samples of TCP sessions.
+    description: Smoothed round trip time samples of TCP sessions. Not measured in this version.
   - name: tls.handshakes
     type: counter
     unit: events
     level: transport
     view: tls
+    emitter: agent
     labels: [port, side]
     description: TLS handshakes that completed.
   - name: tls.handshake_failures
@@ -383,6 +431,7 @@ metrics:
     unit: events
     level: transport
     view: tls
+    emitter: agent
     labels: [port, side]
     description: TLS handshakes that failed or timed out.
   - name: tls.alerts.tx
@@ -390,6 +439,7 @@ metrics:
     unit: events
     level: transport
     view: tls
+    emitter: agent
     labels: [port, side, alert]
     description: TLS alerts that the engine sent, by alert type.
   - name: tls.alerts.rx
@@ -397,6 +447,7 @@ metrics:
     unit: events
     level: transport
     view: tls
+    emitter: agent
     labels: [port, side, alert]
     description: TLS alerts that the engine received, by alert type.
   - name: tls.resumptions
@@ -404,6 +455,7 @@ metrics:
     unit: events
     level: transport
     view: tls
+    emitter: agent
     labels: [port, side]
     description: TLS handshakes that resumed an earlier session.
   - name: tls.resumption_ratio
@@ -411,6 +463,7 @@ metrics:
     unit: ratio
     level: transport
     view: tls
+    emitter: controller
     labels: [port, side]
     formula: tls.resumptions / tls.handshakes
     description: Fraction of completed TLS handshakes that resumed an earlier session.
@@ -419,6 +472,7 @@ metrics:
     unit: us
     level: transport
     view: tls
+    emitter: agent
     labels: [port, side]
     description: Time from ClientHello to the Finished message of a completed TLS handshake.
 
@@ -428,71 +482,81 @@ metrics:
     unit: packets
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Packets that the port sent.
+    description: Packets that the port sent. Not measured in this version.
   - name: port.packets.rx
     type: counter
     unit: packets
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Packets that the port received.
+    description: Packets that the port received. Not measured in this version.
   - name: port.bytes.tx
     type: counter
     unit: bytes
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Bytes that the port sent, including all headers.
+    description: Bytes that the port sent, including all headers. Not measured in this version.
   - name: port.bytes.rx
     type: counter
     unit: bytes
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Bytes that the port received, including all headers.
+    description: Bytes that the port received, including all headers. Not measured in this version.
   - name: port.drops
     type: counter
     unit: packets
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Packets that the backend dropped on the port, for example on a full ring.
+    description: Packets that the backend dropped on the port, for example on a full ring. Not measured in this version.
   - name: port.throughput.tx_bps
     type: gauge
     unit: bits_per_second
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Line rate that the port sent over the last sample interval.
+    description: Line rate that the port sent over the last sample interval. Not measured in this version.
   - name: port.throughput.rx_bps
     type: gauge
     unit: bits_per_second
     level: port_host
     view: port
+    emitter: none
     labels: [port]
-    description: Line rate that the port received over the last sample interval.
+    description: Line rate that the port received over the last sample interval. Not measured in this version.
   - name: host.arp_failures
     type: counter
     unit: events
     level: port_host
     view: port
+    emitter: none
     labels: [port, host_pool]
-    description: ARP resolutions that did not receive a reply.
+    description: ARP resolutions that did not receive a reply. Not measured in this version.
   - name: host.nd_failures
     type: counter
     unit: events
     level: port_host
     view: port
+    emitter: none
     labels: [port, host_pool]
-    description: IPv6 neighbor discovery resolutions that did not receive a reply.
+    description: IPv6 neighbor discovery resolutions that did not receive a reply. Not measured in this version.
   - name: host.active
     type: gauge
     unit: hosts
     level: port_host
     view: port
+    emitter: none
     labels: [port, host_pool]
-    description: Emulated hosts that hold at least one open session.
+    description: Emulated hosts that hold at least one open session. Not measured in this version.
 
   # --- realism check metrics (CON-23) ----------------------------------------
   # Every check kind of the realism report carries realism.check_failures, and
@@ -505,6 +569,7 @@ metrics:
     unit: events
     level: application
     view: realism
+    emitter: realism
     labels: [check]
     description: >-
       Number of reasons for which the check failed, and 0 exactly when the check passed.
@@ -515,6 +580,7 @@ metrics:
     unit: events
     level: application
     view: realism
+    emitter: realism
     labels: [application, parser]
     description: >-
       Parser errors and malformed packets that the reference parser reported in the sessions
@@ -525,6 +591,7 @@ metrics:
     unit: ratio
     level: application
     view: realism
+    emitter: realism
     labels: []
     description: Fraction of the sampled TLS sessions that decrypted with the exported keys.
   - name: realism.ja4_match_ratio
@@ -532,6 +599,7 @@ metrics:
     unit: ratio
     level: application
     view: realism
+    emitter: realism
     labels: []
     description: Fraction of the sampled TLS sessions whose ClientHello has a JA4 fingerprint that its client profile lists.
   - name: realism.duplicate_ratio
@@ -539,6 +607,7 @@ metrics:
     unit: ratio
     level: application
     view: realism
+    emitter: realism
     labels: [application]
     description: Fraction of the payload units of the application that repeat an earlier payload of the capture.
   - name: realism.structure_failures
@@ -546,6 +615,7 @@ metrics:
     unit: events
     level: application
     view: realism
+    emitter: realism
     labels: [scenario]
     description: >-
       Rules that the instances of the scenario break in the capture: a flow with a number of
@@ -556,6 +626,7 @@ metrics:
     unit: packets
     level: application
     view: realism
+    emitter: realism
     labels: [property, side]
     description: >-
       TCP SYN packets (side client) or SYN-ACK packets (side server) of profiled hosts whose

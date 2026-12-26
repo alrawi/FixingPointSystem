@@ -109,6 +109,10 @@ type Config struct {
 	// Evaluator decides the verdict of a stopped run. It defaults to
 	// EvaluateTotals.
 	Evaluator Evaluator
+	// Means returns the run totals of a stopped run that the counters of the
+	// orchestrator cannot give, the load means of sessions.rate and
+	// throughput.bps, which join the totals of the run. Nil adds none.
+	Means func(Outcome) map[string]float64
 	// Clock tells the time. It defaults to agents.SystemClock.
 	Clock agents.Clock
 	// NewID returns a fresh run id. It defaults to RandomID.
@@ -1308,7 +1312,12 @@ func (o *Orchestrator) stopping(r *run) {
 	}
 	o.mu.Unlock()
 	v := o.cfg.Evaluator(out)
+	var means map[string]float64
+	if o.cfg.Means != nil {
+		means = o.cfg.Means(out)
+	}
 	o.mu.Lock()
+	maps.Copy(out.Totals, means)
 	r.Totals, r.Series = out.Totals, out.Series
 	r.Verdict = &v
 	o.mu.Unlock()

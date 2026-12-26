@@ -1051,7 +1051,7 @@ components:
           examples: ["observed 0.042 is not < 0.01", "metric sessions.response_time.p99 has no value"]
     RunSummary:
       type: object
-      description: Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric.
+      description: Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
       properties:
         sessions_attempted: { type: integer, x-fps-metric: sessions.attempted }
         sessions_succeeded: { type: integer, x-fps-metric: sessions.succeeded }

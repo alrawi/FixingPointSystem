@@ -646,6 +646,15 @@ When a run stops, the orchestrator keeps the newest value of every counter of ev
 
 A criterion is a `runs.Criterion`, the `compiler.CriterionConfig` and its `Where` filter. The compiler has no `where` field yet, so `criteriaOf` leaves `Where` empty until it gains one (see the note in the log entry of CTL-20).
 
+### Rates
+
+The agents send no rates. The controller derives `sessions.rate` and `throughput.bps` for each agent and worker from `sessions.attempted`, `bytes.tx`, and `bytes.rx`, on the clock of the agent, so it works with released agents (#1013). The two have one name and two values.
+
+- A sample holds the rate of the last interval between two counter snapshots, so a chart falls to 0 while the sessions drain. Prometheus serves this live value.
+- The run summary, the report, and the criteria hold the load mean: the growth from the first snapshot to the newest snapshot inside a load phase, divided by the time between them. A run with fewer than two such snapshots has no value, and a criterion on the rate is then missing and does not fail. Archived runs of an older controller have no rates.
+
+Two limits follow. An agent counts the bytes of a session when the session ends, so the throughput lags behind for long sessions. The mean includes the ramp phases, so it reads low for a test with a `linear` phase. The agent gathers the counters of its workers with a short delay, so single samples scatter around the rate. It reads them exactly in its final snapshot, so that snapshot gives no sample and stays out of the mean. It counts only when the run has no other second reading inside the load. The totals of sessions and bytes count it as before. A scenario that appears after the first snapshot of its agent starts its own mean at its first reading. The catalog field `emitter` says who records each metric, and `none` means that no part of this version records it.
+
 ### Reasons
 
 `GET /v1/runs` (`listRuns`, CTL-35) lists the runs newest first, with the optional filter `state`, `page_size` from 1 to 500 (default 50), and `page_token`, and answers `{items, next_page_token}`. `Orchestrator.List` orders the runs by a creation sequence that the orchestrator assigns under its lock, not by the clock, so the order is total even when two runs share a timestamp. The page token is the opaque sequence of the last run of the page, and the next page holds the runs below it. A run that starts between two requests gets a higher sequence, so it never shifts or repeats an item of a later page, and `next_page_token` is absent on the last page, also when the last page is full. An unknown `state`, a `page_size` outside the range, or a token that `listRuns` did not return is a 400 problem. With `data_dir` the sequence is stored with the run, so a token stays valid across a restart, and new runs sort after old ones. Without `data_dir` runs live in memory and end with the process.

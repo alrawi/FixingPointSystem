@@ -793,7 +793,7 @@ def test_catalog_formula_requires_gauge(catalog_doc, tmp_path):
 
 def test_catalog_name_collides_with_histogram_statistic(catalog_doc, tmp_path):
     catalog_doc["metrics"].append({"name": "tcp.rtt.p99", "type": "gauge", "unit": "us",
-                                   "level": "transport", "view": "tcp", "labels": [],
+                                   "level": "transport", "view": "tcp", "emitter": "none", "labels": [],
                                    "description": "x"})
     _, report = load_catalog_doc(catalog_doc, tmp_path)
     assert any("collides with a statistic" in m for m in messages(report))
@@ -1100,7 +1100,7 @@ def test_uniform_bounds_are_reported_at_the_entry_pointer(smoke, index):
 # --- application all and property both (metric catalog 0.3.0, CON-19; 0.4.0, CON-20) ---------
 
 def test_catalog_is_0_3_0_with_property_both(catalog_doc):
-    assert catalog_doc["version"] == "0.8.0"
+    assert catalog_doc["version"] == "0.9.0"
     values = catalog_doc["labels"]["property"]["values"]
     assert "both" in values
     # Every value that 0.2.0 had stays, in its place.
