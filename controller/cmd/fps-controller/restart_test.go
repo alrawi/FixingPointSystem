@@ -538,3 +538,73 @@ tokens:
 	waitAgentState(t, agentState, api.AgentStateOnline)
 	p.stop(t)
 }
+
+// TestATokenSurvivesARestartBeforeItsUse is bug #1031: the operator mints a
+// token, the controller restarts before the agent joins, and the agent then
+// enrolls and registers with that one controller process. A revoked identity
+// stays out across the next restart.
+func TestATokenSurvivesARestartBeforeItsUse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM and unix sockets are not available on Windows")
+	}
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := filepath.Join(t.TempDir(), "fps-controller")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	// A short path keeps the socket below the limit of sockaddr_un.
+	sockDir, err := os.MkdirTemp("", "fps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	socket := filepath.Join(sockDir, "a.sock")
+	dataDir := filepath.Join(t.TempDir(), "data")
+	cfgPath := writeConfig(t, fmt.Sprintf(`listen: 127.0.0.1:0
+grpc_listen: 127.0.0.1:0
+enroll_listen: 127.0.0.1:0
+admin_socket: %s
+shutdown_timeout: 10s
+data_dir: %s
+tokens:
+  - { name: admin, scope: admin, token: %s }
+`, socket, dataDir, e2eAdminToken))
+	p := startController(t, bin, cfgPath)
+	waitForRecord(t, p.logs, "admin socket listening")
+	token := adminCommand(t, bin, "token", "-agent-id", "local", "-config", cfgPath)
+	p.stop(t)
+
+	p = startController(t, bin, cfgPath)
+	enrollAddr := waitForRecord(t, p.logs, "enrollment service listening")
+	waitForRecord(t, p.logs, "admin socket listening")
+	caPEM, err := os.ReadFile(filepath.Join(dataDir, "pki", pki.CACertFile)) //nolint:gosec // G304: the test's own temporary directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, code := enrollHTTPS(t, enrollAddr, caPEM, token, "local")
+	if cert == nil {
+		t.Fatalf("enrollment after the restart answered %d; logs:\n%s", code, p.logs.String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	caps := fakeagent.DefaultCapabilities()
+	caps.EngineApi = api.EngineAPIVersion
+	start := func() (*fakeagent.Agent, error) {
+		return fakeagent.Start(ctx, fakeagent.Options{ID: "local", Capabilities: caps, AutoHeartbeat: true, Dial: tlsDial(p.grpcAddr, caPEM, cert)})
+	}
+	ag, err := start()
+	if err != nil {
+		t.Fatalf("registration after enrollment: %v\nlogs:\n%s", err, p.logs.String())
+	}
+	defer ag.Close()
+
+	adminCommand(t, bin, "revoke", "-agent-id", "local", "-admin-socket", socket)
+	p.stop(t)
+	p = startController(t, bin, cfgPath)
+	if _, err := start(); err == nil {
+		t.Fatal("a revoked agent registered after a restart")
+	}
+	p.stop(t)
+}
