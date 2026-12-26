@@ -67,11 +67,14 @@ use fps_backend_afxdp::BackendKind;
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+mod allocator;
+
 const CHECK_USAGE: &str = "usage: fps-agent module check DIR [--modules DIR] [--json]
        fps-agent module check --rules [--json]
        fps-agent module test DIR [--modules DIR] [--scenario NAME] [--transcript DIR] [--write-expected-bytes] [--seed N] [--json]";
 
 const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
+       fps-agent --version | -V
        fps-agent module check DIR [--modules DIR] [--json] | module check --rules [--json]
        fps-agent module test DIR [--modules DIR] [--scenario NAME] [--transcript DIR] [--write-expected-bytes] [--seed N] [--json]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
@@ -93,6 +96,10 @@ const EXIT_REDIAL: u8 = 3;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-V") {
+        println!("fps-agent {}", fps_agent::capabilities::AGENT_VERSION);
+        return ExitCode::SUCCESS;
+    }
     if args.first().map(String::as_str) == Some("module") {
         return module(&args[1..]);
     }
@@ -267,29 +274,6 @@ fn module_test(args: &[String]) -> Result<(String, bool), String> {
     Ok((text, report.failed()))
 }
 
-/// The start line that names the allocator and the settings that it runs with,
-/// as jemalloc itself reports them.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn allocator_line() -> String {
-    use tikv_jemalloc_ctl::{version, Access, AsName};
-    let decay = |name: &[u8]| -> String {
-        let value: Result<isize, _> = name.name().read();
-        value.map_or_else(|e| format!("unread ({e})"), |ms| format!("{ms} ms"))
-    };
-    format!(
-        "fps-agent: allocator jemalloc {}, dirty decay {}, muzzy decay {}",
-        version::read().map_or("of unread version", |v| v.trim_end_matches('\0')),
-        decay(b"opt.dirty_decay_ms\0"),
-        decay(b"opt.muzzy_decay_ms\0"),
-    )
-}
-
-/// The start line of a target that keeps the system allocator.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-fn allocator_line() -> String {
-    "fps-agent: allocator system".to_string()
-}
-
 fn run(args: &[String]) -> ExitCode {
     let opts = match parse_run_args(args) {
         Ok(o) => o,
@@ -298,7 +282,7 @@ fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_ERROR);
         }
     };
-    eprintln!("{}", allocator_line());
+    eprintln!("{}", allocator::start_line());
     if let Err(e) = require_kernel(&SystemRoot::host()) {
         eprintln!("fps-agent: error: {}", chain(&e));
         return ExitCode::from(EXIT_ERROR);
@@ -325,7 +309,7 @@ fn connect(args: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_ERROR);
         }
     };
-    eprintln!("{}", allocator_line());
+    eprintln!("{}", allocator::start_line());
     tracing_subscriber::fmt()
         .json()
         .with_writer(std::io::stderr)

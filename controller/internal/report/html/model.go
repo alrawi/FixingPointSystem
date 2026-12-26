@@ -32,7 +32,10 @@ type Page struct {
 	// Duration is the time from start to end, or empty.
 	Duration string
 	Seed     uint64
-	Engine   string
+	// Engine is the version of the engine API, and AgentVersions the version
+	// of the agent program of each agent that the run holds one of.
+	Engine        string
+	AgentVersions []KV
 	// Objective describes the load objective, for example
 	// "sessions per second 1000". Empty shows that the report has none.
 	Objective string

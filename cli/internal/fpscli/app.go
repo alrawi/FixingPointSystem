@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -96,6 +97,9 @@ type app struct {
 	localToken string
 	// system is the permanent install, when the command talks to it.
 	system *record
+	// defaulted is true when nothing named a controller and no install of
+	// this computer was found, so the built in address is in use.
+	defaulted bool
 }
 
 // usageError marks a bad command line.
@@ -185,12 +189,20 @@ func (a *app) exitCode(ctx context.Context, err error) int {
 		if apiErr.Status == http.StatusUnauthorized && a.local && a.localToken == "" {
 			a.eprintf("fps: --token-file, FPS_TOKEN_FILE, or FPS_TOKEN overrides the token of the local install, unset it to use that one\n")
 		}
-		if strings.Contains(apiErr.Detail, "agent offline") || strings.Contains(apiErr.Detail, "no agents for the run") {
+		switch {
+		case apiErr.advice != "":
+			a.eprintf("fps: %s\n", apiErr.advice)
+		case strings.Contains(apiErr.Detail, "agent offline"), strings.Contains(apiErr.Detail, noAgents):
 			a.eprintf("fps: %s\n", a.agentHint())
 		}
 		return apiErr.exitCode()
 	case errors.As(err, &netErr):
 		a.eprintf("fps: %s\n", netErr.Error())
+		if a.defaulted && errors.Is(netErr, syscall.ECONNREFUSED) {
+			a.eprintf("fps: No controller answers at %s.\n"+
+				"fps: To start one on this computer, run: ./fps up\n"+
+				"fps: To use another controller, add --url URL or set FPS_URL.\n", defaultURL)
+		}
 		return ExitNetwork
 	default:
 		a.eprintf("fps: %v\n", err)

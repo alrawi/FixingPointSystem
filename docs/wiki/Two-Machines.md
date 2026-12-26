@@ -279,7 +279,7 @@ A firewall that translates the source address of the clients (NAT, masquerade) n
 ## Limits
 
 - **The kernel backend only.** An agent that was started with `--backend af_xdp` refuses a test on two computers.
-- **A full run cuts long sessions off.** When the load ends, the controller waits 10 seconds for the sessions that are still open, and counts those that are not done as failed. You cannot change the wait. These scenarios last longer as they are, on one computer too. Make them shorter with `params` in the mix, for example `- { scenario: hls/vod_segments, weight: 1, params: { segment_ms: 250 } }`:
+- **A full run cuts long sessions off.** When the load ends, the sessions that are still open have 30 seconds to finish. Those that are not done then count as failed. You cannot change the wait. These scenarios last longer as they are, on one computer too. Make them shorter with `params` in the mix, for example `- { scenario: hls/vod_segments, weight: 1, params: { segment_ms: 250 } }`:
 
 | Scenario | Length of a session as it is | `params` that pass |
 |---|---|---|

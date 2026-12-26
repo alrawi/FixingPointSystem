@@ -117,6 +117,11 @@ func FromReport(r report.Report, o Options) Page {
 		Verdict:      VerdictNotEvaluated,
 		Realism:      slices.Clone(o.Realism),
 	}
+	for _, a := range run.AgentRuns {
+		if a.Version != "" {
+			p.AgentVersions = append(p.AgentVersions, KV{a.Agent, a.Version})
+		}
+	}
 	p.Backends = backends(run)
 	p.BackendNote = report.PlannedFallbackNote(run)
 	if r.Arrival != nil {

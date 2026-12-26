@@ -45,11 +45,13 @@ type tokenRec struct {
 	Used    time.Time `json:"used,omitzero"`
 }
 
-// certRec is a certificate that the controller still accepts.
+// certRec is a certificate that was issued and not revoked. NotBefore is
+// zero in a record that 1.0 or 1.1 wrote.
 type certRec struct {
-	Serial   string    `json:"serial"`
-	AgentID  string    `json:"agent_id"`
-	NotAfter time.Time `json:"not_after"`
+	Serial    string    `json:"serial"`
+	AgentID   string    `json:"agent_id"`
+	NotBefore time.Time `json:"not_before,omitzero"`
+	NotAfter  time.Time `json:"not_after"`
 }
 
 type stateFile struct {
@@ -181,21 +183,41 @@ func (a *Authority) Enroll(token string, csrDER []byte) (*Issued, error) {
 	return issued, nil
 }
 
+// lostReply is how long after a renewal the expired certificate that asked for
+// it may ask again, because the answer can get lost on the way.
+const lostReply = 10 * time.Minute
+
+// settled reports that a certificate was issued too long ago for an older,
+// expired one of the identity to renew as the retry of a lost reply.
+func settled(r certRec, now time.Time) bool {
+	return r.NotBefore.IsZero() || now.Sub(r.NotBefore.Add(clockSkew)) >= lostReply
+}
+
 // renewHook runs in Renew between the authorization of the presented
 // certificate and issuance. Only tests set it, to run a revocation in that gap.
 var renewHook func()
 
 // Renew issues a new certificate for the identity of a certificate that the
 // agent presented on a TLS connection. It verifies the presented certificate
-// again against the CA, so it does not rely on the listener. An expired,
-// foreign, or revoked certificate fails; the agent then enrolls again with a
-// new token. The old certificate stays valid until it expires or Revoke ends
-// the identity, which lets an agent that lost the reply retry.
+// itself against the CA, because the enrollment listener verifies no chain.
+// The certificate may have expired at most Config.RenewGrace ago, so an agent
+// that was off or asleep comes back by itself (bug #1015). A foreign, revoked,
+// or older than that certificate fails; the agent then enrolls again with a
+// new token. An expired certificate also fails once a newer one of the same
+// identity is older than 10 minutes. The old certificate stays valid until it
+// expires or Revoke ends the identity, which lets an agent that lost the reply
+// retry.
 func (a *Authority) Renew(presented *x509.Certificate, csrDER []byte) (*Issued, error) {
 	if presented == nil {
 		return nil, ErrCertificateInvalid
 	}
-	if err := a.Authorize(presented); err != nil {
+	if err := a.verifyForRenew(presented); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	err := a.renewableLocked(presented)
+	a.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	pub, err := checkCSR(csrDER, AgentID(presented))
@@ -207,11 +229,11 @@ func (a *Authority) Renew(presented *x509.Certificate, csrDER []byte) (*Issued, 
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// Authorize released the lock, so Revoke may have ended the identity since
-	// (issue #450). Check the presented certificate again under the lock that
-	// issuance holds, or the replacement would outlive the revocation.
-	if rec, ok := a.certs[serialHex(presented)]; !ok || rec.AgentID != AgentID(presented) {
-		return nil, ErrRevoked
+	// The lock was released, so Revoke may have ended the identity since
+	// (issue #450). Check the record again under the lock that issuance
+	// holds, or the replacement would outlive the revocation.
+	if err := a.renewableLocked(presented); err != nil {
+		return nil, err
 	}
 	issued, cert, err := a.issueLocked(AgentID(presented), pub)
 	if err == nil {
@@ -224,6 +246,71 @@ func (a *Authority) Renew(presented *x509.Certificate, csrDER []byte) (*Issued, 
 		return nil, err
 	}
 	return issued, nil
+}
+
+// verifyForRenew checks that the CA signed the certificate for client
+// authentication and that the time allows a renewal. It is Authorize with one
+// check relaxed, and only /renew uses it.
+func (a *Authority) verifyForRenew(c *x509.Certificate) error {
+	now := a.now()
+	// Relaxed: the chain is verified at the last second of the certificate
+	// when that lies in the past, so an expiry alone does not fail it. The
+	// signature, the CA, and the usage are checked as always, and the grace
+	// below bounds how long ago the expiry may be.
+	at := c.NotAfter.Add(-time.Second)
+	if now.Before(at) {
+		at = now
+	}
+	_, err := c.Verify(x509.VerifyOptions{
+		Roots:       a.pool,
+		CurrentTime: at,
+		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	})
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrCertificateInvalid, err)
+	case now.Before(c.NotBefore):
+		return fmt.Errorf("%w: not valid yet", ErrCertificateInvalid)
+	case now.After(c.NotAfter.Add(a.cfg.RenewGrace)):
+		return fmt.Errorf("%w: expired too long ago to renew", ErrCertificateInvalid)
+	case !now.Before(a.caCert.NotAfter):
+		// The past CurrentTime above must not stretch the CA itself.
+		return fmt.Errorf("%w: the CA expired", ErrCertificateInvalid)
+	}
+	return nil
+}
+
+// renewableLocked checks the presented certificate against the records. The
+// caller holds a.mu.
+func (a *Authority) renewableLocked(c *x509.Certificate) error {
+	serial := serialHex(c)
+	rec, ok := a.certs[serial]
+	// Revoke deletes the records, so this refuses a revoked identity whether
+	// or not its certificate also expired. The expiry must match too: it ties
+	// the record to this certificate and not only to its serial number.
+	if !ok || rec.AgentID != AgentID(c) || !rec.NotAfter.Equal(c.NotAfter) {
+		return ErrRevoked
+	}
+	now := a.now()
+	if !now.After(c.NotAfter) {
+		return nil
+	}
+	// An expired certificate is accepted only while the identity has not
+	// moved on. A newer certificate means that somebody else renewed with it
+	// or that this is an old copy, unless the answer was lost a moment ago.
+	// Every newer one must be that young, so retries do not extend the window.
+	for s, other := range a.certs {
+		if s == serial || other.AgentID != rec.AgentID || !other.NotAfter.After(rec.NotAfter) {
+			continue
+		}
+		// A certificate from the future, on a clock that was set back, is
+		// not young either: its negative age would pass for ever.
+		age := now.Sub(other.NotBefore.Add(clockSkew))
+		if settled(other, now) || age < -clockSkew {
+			return fmt.Errorf("%w: expired, and a newer certificate of this identity exists", ErrCertificateInvalid)
+		}
+	}
+	return nil
 }
 
 // Authorize reports whether the controller accepts a client certificate. The
@@ -312,7 +399,7 @@ func (a *Authority) issueLocked(agentID string, pub crypto.PublicKey) (*Issued, 
 	if err != nil {
 		return nil, nil, err
 	}
-	a.certs[serialHex(cert)] = certRec{Serial: serialHex(cert), AgentID: agentID, NotAfter: cert.NotAfter}
+	a.certs[serialHex(cert)] = certRec{Serial: serialHex(cert), AgentID: agentID, NotBefore: cert.NotBefore, NotAfter: cert.NotAfter}
 	return &Issued{
 		AgentID:   agentID,
 		CertPEM:   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
@@ -417,8 +504,20 @@ func (a *Authority) saveLocked() error {
 		}
 		st.Tokens = append(st.Tokens, *t)
 	}
+	// The latest expiry of the settled certificates of each identity.
+	newest := map[string]time.Time{}
+	for _, c := range a.certs {
+		if settled(c, now) && c.NotAfter.After(newest[c.AgentID]) {
+			newest[c.AgentID] = c.NotAfter
+		}
+	}
 	for s, c := range a.certs {
-		if now.After(c.NotAfter) {
+		// Kept past the expiry, because /renew needs the record. An expired
+		// one that a settled certificate replaced never renews again
+		// (renewableLocked), so it goes, or an agent that renews often would
+		// leave a month of records.
+		replaced := now.After(c.NotAfter) && newest[c.AgentID].After(c.NotAfter)
+		if replaced || now.After(c.NotAfter.Add(a.cfg.RenewGrace)) {
 			delete(a.certs, s)
 			continue
 		}

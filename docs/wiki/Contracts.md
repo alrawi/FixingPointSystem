@@ -6,7 +6,7 @@ The contracts in [`contracts/`](https://github.com/alrawi/FixingPointSystem/tree
 
 | File | Contract |
 |---|---|
-| `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.15.0 |
+| `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.16.0 |
 | `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.8, unreleased |
 | `schemas/` | Module manifest, scenario, and test configuration schemas, scenario contract v0.6, test configuration v0.4, module manifest v0.5 |
 | `extension/fps-extension.wit` | Extension interface `fps:extension@0.1.0` |

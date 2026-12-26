@@ -27,6 +27,7 @@ import {
 } from "../reports/compare";
 import { OutcomeText } from "../reports/OutcomeText";
 import {
+  agentVersions,
   formatBytes,
   formatCount,
   formatDuration,
@@ -234,7 +235,8 @@ function FactsTable({ a, b }: { a: Run; b: Run }) {
       a.seed === undefined ? "-" : String(a.seed),
       b.seed === undefined ? "-" : String(b.seed),
     ],
-    ["Engine version", a.engine_version ?? "-", b.engine_version ?? "-"],
+    ["Agent version", agentVersions(a) || "-", agentVersions(b) || "-"],
+    ["Engine API version", a.engine_version ?? "-", b.engine_version ?? "-"],
     ["Duration", formatDuration(durationMs(a)), formatDuration(durationMs(b))],
   ];
   return (

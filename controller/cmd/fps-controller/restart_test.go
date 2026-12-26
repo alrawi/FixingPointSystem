@@ -5,7 +5,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,6 +27,7 @@ import (
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
 	"github.com/alrawi/FixingPointSystem/controller/internal/api"
 	"github.com/alrawi/FixingPointSystem/controller/internal/fakeagent"
+	"github.com/alrawi/FixingPointSystem/controller/internal/pki"
 )
 
 // The restart tests (bug #945) run the built binary twice over one data
@@ -419,4 +423,118 @@ func TestKeptRunsBoundsTheStore(t *testing.T) {
 	if err == nil || !strings.Contains(string(out), "open run store") {
 		t.Errorf("start on a damaged run store: %v\n%s", err, out)
 	}
+}
+
+// TestAnExpiredAgentRenewsAfterARestart is bug #1015 with the built binary:
+// the agent enrolled two days ago and was off since. It is in the inventory,
+// the agent port still refuses its certificate, /renew accepts it, and the
+// new certificate brings it online with agent_auto_enroll off.
+func TestAnExpiredAgentRenewsAfterARestart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM is not deliverable on Windows")
+	}
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := filepath.Join(t.TempDir(), "fps-controller")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+
+	// The state of two days ago: the agent holds a certificate of one day.
+	past, err := pki.Open(pki.Config{
+		Dir: filepath.Join(dataDir, "pki"),
+		Now: func() time.Time { return time.Now().Add(-48 * time.Hour) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := past.NewToken("local", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM, csr, err := pki.NewCSR("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := past.Enroll(token, csr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := pki.KeyPair(issued.CertPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM := past.CACertPEM()
+
+	cfgPath := writeConfig(t, fmt.Sprintf(`listen: 127.0.0.1:0
+grpc_listen: 127.0.0.1:0
+enroll_listen: 127.0.0.1:0
+shutdown_timeout: 10s
+data_dir: %s
+tokens:
+  - { name: admin, scope: admin, token: %s }
+`, dataDir, e2eAdminToken))
+	p := startController(t, bin, cfgPath)
+	enrollAddr := waitForRecord(t, p.logs, "enrollment service listening")
+	agentState := func() api.AgentState {
+		var list []api.Agent
+		p.getJSON(t, "/v1/agents", e2eAdminToken, &list)
+		for _, a := range list {
+			if a.Id == "local" {
+				return a.State
+			}
+		}
+		return ""
+	}
+	if got := agentState(); got != api.AgentStateOffline {
+		t.Fatalf("after the restart the agent is %q, want offline; logs:\n%s", got, p.logs.String())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	caps := fakeagent.DefaultCapabilities()
+	caps.EngineApi = api.EngineAPIVersion
+	start := func(cert *tls.Certificate) (*fakeagent.Agent, error) {
+		return fakeagent.Start(ctx, fakeagent.Options{ID: "local", Capabilities: caps, AutoHeartbeat: true, Dial: tlsDial(p.grpcAddr, caPEM, cert)})
+	}
+	if _, err := start(old); err == nil {
+		t.Fatal("the agent port accepted an expired certificate")
+	}
+
+	newKey, newCSR, err := pki.NewCSR("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(pki.RenewRequest{CSRPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: newCSR}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg, err := pki.ClientTLSConfig(caPEM, old, "localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsCfg}}
+	defer hc.CloseIdleConnections()
+	resp, err := hc.Post("https://"+enrollAddr+"/renew", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST /renew with an expired certificate: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var renewed pki.IssuedResponse
+	if err := json.NewDecoder(resp.Body).Decode(&renewed); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("/renew = %d, %v", resp.StatusCode, err)
+	}
+	cert, err := pki.KeyPair([]byte(renewed.CertificatePEM), newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, err := start(cert)
+	if err != nil {
+		t.Fatalf("registration with the renewed certificate: %v\nlogs:\n%s", err, p.logs.String())
+	}
+	defer ag.Close()
+	waitAgentState(t, agentState, api.AgentStateOnline)
+	p.stop(t)
 }

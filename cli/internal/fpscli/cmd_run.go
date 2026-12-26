@@ -41,7 +41,7 @@ func (a *app) runCmd(ctx context.Context, args []string) error {
 func (a *app) runStart(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("fps run start")
 	var agents, labels listFlag
-	fs.Var(&agents, "agent", "agent `ID` to run on, repeatable; the controller picks reserved agents when absent")
+	fs.Var(&agents, "agent", "agent `ID` to run on, repeatable; without it, the reserved agents, or else the only online agent")
 	fs.Var(&labels, "label", "run label as `KEY=VALUE`, repeatable")
 	follow := fs.Bool("watch", false, "follow the live metrics until the run ends, and exit by its outcome")
 	wo := a.watchFlags(fs)
@@ -75,16 +75,11 @@ func (a *app) runStart(ctx context.Context, args []string) error {
 		}
 		body["labels"] = m
 	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
 	c, err := a.newClient()
 	if err != nil {
 		return err
 	}
-	var run Run
-	raw, err := c.fetchJSON(ctx, request{method: http.MethodPost, path: "/runs", body: data, ctype: "application/json"}, &run)
+	run, raw, _, err := a.startOnAgents(ctx, c, body)
 	if err != nil {
 		return err
 	}

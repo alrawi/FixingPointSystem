@@ -285,6 +285,9 @@ func agentRuns(in []AgentRun) []api.AgentRun {
 		if !o.Backend.Valid() {
 			continue
 		}
+		if a.Version != "" {
+			o.AgentVersion = ptr(a.Version)
+		}
 		if role := api.AgentRunRole(a.Role); role.Valid() {
 			o.Role = &role
 		}
