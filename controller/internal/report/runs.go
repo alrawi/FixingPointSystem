@@ -29,9 +29,10 @@ func (e *Evaluator) RunEvaluator() runs.Evaluator {
 	}
 }
 
-// RunMeans returns the load means of sessions.rate and throughput.bps of a
-// stopped run, over the client side as the report counts them, for
-// runs.Config.Means. A run without a mean has no entry.
+// RunMeans returns the load means of sessions.rate and throughput.bps and
+// the response time percentiles of a stopped run, over the client side as the
+// report counts them, for runs.Config.Means. A run without one of them has no
+// entry for it.
 func (e *Evaluator) RunMeans() func(runs.Outcome) map[string]float64 {
 	return func(o runs.Outcome) map[string]float64 {
 		d := e.outcomeData(o)
@@ -43,6 +44,15 @@ func (e *Evaluator) RunMeans() func(runs.Outcome) map[string]float64 {
 			}
 			if v, ok := e.seriesValue(d.Series, m, "", nil); ok {
 				out[name] = v
+			}
+		}
+		for _, stat := range []string{"p50", "p90", "p99"} {
+			m := e.cat.Lookup(runs.MetricResponseTime)
+			if m == nil || !d.Labeled {
+				break
+			}
+			if v, ok := e.seriesValue(d.Series, m, stat, nil); ok {
+				out[runs.MetricResponseTime+"."+stat] = v
 			}
 		}
 		return out

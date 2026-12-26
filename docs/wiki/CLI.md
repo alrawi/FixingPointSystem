@@ -255,11 +255,13 @@ The text report of a run on more than one agent (`fps report`) adds the role of 
 `fps watch` reads the Server Sent Events stream of `GET /runs/{id}/metrics:stream`, which sends one event per second per view. It follows the views `application`, `scenario`, and `port` unless `--view` names others, and `--side server` counts the server side.
 
 - On a terminal it redraws a table. Elsewhere, or with `--lines`, it prints one line per sample: `ts view key name=value ...`.
-- It shows the headline metrics (session counts and rate, bytes, throughput, port drops). `--metric NAME` shows the named metrics and their statistics, and `--all-metrics` shows everything.
+- It shows the headline metrics (session counts and rate, bytes, throughput, port drops), and from 1.2 the response time at p50, p90, and p99 in milliseconds with the answered share. `--metric NAME` shows the named metrics and their statistics, and `--all-metrics` shows everything.
 - With `--json` it prints one object per line, `{"event":"sample","sample":{...}}` for each sample and a last `{"event":"end","run":{...}}`.
 - When the stream drops before its `end` event and the run still lives, the client reconnects, with a pause of one to five seconds, and gives up after ten failures in a row.
 - When the controller answers 501 to the stream, or with `--poll`, the client polls `GET /runs/{id}/metrics` and the run every `--interval` (default 1s).
 - When the run already ended, the command prints the final state at once.
+
+From 1.2, `fps run show`, `fps report`, and the end of a watch have a `Response time` block: p50, p90, p99, and `Answered:`, with a note when some request got no answer. Percentiles cover answered requests only, and each is timed from its own send. A stalled device delays or times out later requests without raising these numbers, so read them together with the answered share. A test without requests says `No requests in this test`, and a run of agents older than 1.2 says `not measured by this agent`.
 
 A watch ends with the final run state, the totals, and the criteria of the verdict, and its exit code follows the outcome. Ctrl-C stops the watch and leaves the run running.
 

@@ -209,7 +209,10 @@ describe("live run view", () => {
     // The first tick has no rate, because a rate needs two snapshots.
     expect(lineValues("rate")).toEqual([40, 60]);
     expect(legend("sessions.duration.p99")).toBe("159.6 ms");
-    expect(screen.getByText("Not measured in this version.")).toBeDefined();
+    // Three percentiles of the answered requests, and the share of the requests that they cover.
+    expect(counter("p50")).toBe("3.33 ms");
+    expect(counter("Answered")).toBe("73.3 %");
+    expect(screen.getByText("The percentiles cover the answered requests only.")).toBeDefined();
     expect(feedStatus()).toContain("Live");
 
     // The other seven ticks, the drain, and the end event.

@@ -197,14 +197,22 @@ func (gr *group) derive(c *Catalog, member func(*Metric) bool, labels []Label) {
 	}
 }
 
+// responseTime is the histogram of the answered requests.
+const responseTime = "sessions.response_time"
+
 // values renders the group as metric values keyed by catalog name, with
 // histogram statistics under <metric>.<stat>.
 func (gr *group) values() map[string]float64 {
 	out := make(map[string]float64, len(gr.series))
 	for name, s := range gr.series {
 		if s.Metric.Kind == Histogram {
+			// A response time of no answered request is no value, and 0
+			// would read as an answer at once.
+			none := name == responseTime && s.Hist.Count() == 0
 			for _, st := range Stats {
-				out[name+"."+st.Name] = s.Hist.Value(st)
+				if !none || st.Name == "count" {
+					out[name+"."+st.Name] = s.Hist.Value(st)
+				}
 			}
 			continue
 		}

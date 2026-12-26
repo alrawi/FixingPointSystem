@@ -62,6 +62,11 @@ type Page struct {
 	Criteria []Criterion
 	Realism  []Realism
 	Charts   []Chart
+	// Notes stand under the summary and say how to read its response time.
+	Notes []string
+	// NoChart says why the page has no chart of the response time, or is
+	// empty.
+	NoChart string
 }
 
 // KV is one labeled value.

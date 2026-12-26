@@ -24,6 +24,8 @@ import {
   verdictWord,
 } from "../reports/compare";
 import { OutcomeText } from "../reports/OutcomeText";
+import { ResponseTime } from "../runs/ResponseTime";
+import { responseOfSummary } from "../runs/responseTime";
 import {
   agentVersions,
   formatBytes,
@@ -74,6 +76,7 @@ export function ReportPage() {
           <RealismSection results={report.data.realism} run={report.data.run} />
           <ScenariosSection scenarios={report.data.scenarios} run={report.data.run} />
           <TotalsSection run={report.data.run} />
+          <ReportResponseTime run={report.data.run} />
         </>
       )}
     </>
@@ -296,6 +299,17 @@ function ScenariosSection({
         </table>
       )}
     </section>
+  );
+}
+
+function ReportResponseTime({ run }: { run: Run }) {
+  if (run.summary === undefined) return null;
+  return (
+    <ResponseTime
+      values={responseOfSummary(run.summary)}
+      sessions={(run.summary.sessions_attempted ?? 0) > 0}
+      finished={isFinalRunState(run.state)}
+    />
   );
 }
 

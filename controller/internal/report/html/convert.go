@@ -50,6 +50,47 @@ var chartSpecs = []chartSpec{
 	{"Failed session ratio", "sessions.failed_ratio", "ratio"},
 }
 
+// responseSummary adds the response time of r to p: its rows of the summary,
+// the notes on them, and the reason when there is nothing to draw.
+func responseSummary(p *Page, r report.Report) {
+	rt := report.ResponseTimeOf(r.Totals)
+	if rt == nil {
+		return
+	}
+	if rt.State != "" {
+		p.Summary = append(p.Summary, KV{"Response time", rt.State})
+		p.NoChart = "Response time: " + rt.State
+	}
+	for i, ms := range rt.Millis {
+		p.Summary = append(p.Summary, KV{"Response time " + report.ResponsePercentiles[i], ms + " ms"})
+	}
+	if rt.Answered != "" {
+		p.Summary = append(p.Summary, KV{"Answered", rt.Answered})
+	}
+	if len(rt.Millis) > 0 {
+		if rt.Partial {
+			p.Notes = append(p.Notes, report.PartialNote)
+		}
+		p.Notes = append(p.Notes, report.ResponseRule)
+	}
+}
+
+// responseChart draws the percentiles of the response time over the run, in
+// milliseconds, or nothing when no sample holds one.
+func responseChart(samples []metrics.Sample) (Chart, bool) {
+	c := Chart{Title: "Response time", Unit: "milliseconds"}
+	for _, p := range report.ResponsePercentiles {
+		pts := points(samples, runs.MetricResponseTime+"."+p)
+		for i := range pts {
+			pts[i].V /= 1000
+		}
+		if len(pts) > 0 {
+			c.Series = append(c.Series, Line{Name: p, Points: pts})
+		}
+	}
+	return c, len(c.Series) > 0
+}
+
 // summarySpecs names the totals of the summary, in order.
 var summarySpecs = []struct{ label, metric, unit string }{
 	{"Sessions attempted", "sessions.attempted", ""},
@@ -136,12 +177,13 @@ func FromReport(r report.Report, o Options) Page {
 		if !ok {
 			continue
 		}
-		val := plain(v)
+		val := report.Readable(v)
 		if s.unit != "" {
 			val = Compact(v) + " " + s.unit
 		}
 		p.Summary = append(p.Summary, KV{s.label, val})
 	}
+	responseSummary(&p, r)
 	if ev := r.Evaluation; ev != nil {
 		p.Verdict = VerdictFail
 		if r.Passed {
@@ -157,7 +199,7 @@ func FromReport(r report.Report, o Options) Page {
 				Reason:    res.Reason,
 			}
 			if res.Evaluated() {
-				c.Observed = plain(res.Observed)
+				c.Observed = report.FormatObserved(res.Observed, res.Op, res.Value)
 			}
 			p.Criteria = append(p.Criteria, c)
 		}
@@ -166,41 +208,49 @@ func FromReport(r report.Report, o Options) Page {
 	return p
 }
 
-// charts builds one chart per spec from the samples of the whole run. A
-// metric that no sample holds gets no chart.
+// charts builds one chart per spec from the samples of the whole run, and
+// the chart of the response time. A metric that no sample holds gets no chart.
 func charts(samples []metrics.Sample) []Chart {
+	var out []Chart
+	for _, spec := range chartSpecs {
+		if pts := points(samples, spec.metric); len(pts) > 0 {
+			out = append(out, Chart{Title: spec.title, Unit: spec.unit, Series: []Line{{Name: spec.metric, Points: pts}}})
+		}
+	}
+	if c, ok := responseChart(samples); ok {
+		out = append(out, c)
+	}
+	return out
+}
+
+// points returns the values of metric over the whole run in time order, in
+// seconds after its first sample.
+func points(samples []metrics.Sample, metric string) []Point {
 	var first time.Time
 	for _, s := range samples {
 		if s.Key == metrics.RunKey && (first.IsZero() || s.Ts.Before(first)) {
 			first = s.Ts
 		}
 	}
-	var out []Chart
-	for _, spec := range chartSpecs {
-		var pts []Point
-		for _, s := range samples {
-			if s.Key != metrics.RunKey {
-				continue
-			}
-			if v, ok := s.Values[spec.metric]; ok {
-				pts = append(pts, Point{T: s.Ts.Sub(first).Seconds(), V: v})
-			}
-		}
-		if len(pts) == 0 {
+	var pts []Point
+	for _, s := range samples {
+		if s.Key != metrics.RunKey {
 			continue
 		}
-		slices.SortStableFunc(pts, func(a, b Point) int {
-			switch {
-			case a.T < b.T:
-				return -1
-			case a.T > b.T:
-				return 1
-			}
-			return 0
-		})
-		out = append(out, Chart{Title: spec.title, Unit: spec.unit, Series: []Line{{Name: spec.metric, Points: pts}}})
+		if v, ok := s.Values[metric]; ok {
+			pts = append(pts, Point{T: s.Ts.Sub(first).Seconds(), V: v})
+		}
 	}
-	return out
+	slices.SortStableFunc(pts, func(a, b Point) int {
+		switch {
+		case a.T < b.T:
+			return -1
+		case a.T > b.T:
+			return 1
+		}
+		return 0
+	})
+	return pts
 }
 
 func formatTime(t time.Time) string {

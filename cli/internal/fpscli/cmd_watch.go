@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,6 +32,7 @@ var defaultViews = []string{"application", "scenario", "port"}
 var headlineMetrics = []string{
 	"sessions.attempted", "sessions.succeeded", "sessions.failed", "sessions.rate", "sessions.concurrent",
 	"bytes.tx", "bytes.rx", "throughput.bps",
+	"sessions.response_time.p50", "sessions.response_time.p90", "sessions.response_time.p99",
 }
 
 // flushDelay is how long watch waits for the rest of a tick of the stream
@@ -205,10 +207,26 @@ func (d *display) selectMetrics(values map[string]float64) []string {
 	return names
 }
 
+// rows returns the names and texts that the display shows for a sample.
+func (d *display) rows(values map[string]float64) [][2]string {
+	var rows [][2]string
+	for _, n := range d.selectMetrics(values) {
+		rows = append(rows, [2]string{n, metricText(n, values[n])})
+	}
+	if !d.wo.allMetrics && len(d.wo.metrics) == 0 {
+		rows = append(rows, responseRows(values)...)
+	}
+	return rows
+}
+
 func (d *display) formatValues(values map[string]float64) string {
 	var parts []string
-	for _, n := range d.selectMetrics(values) {
-		parts = append(parts, n+"="+fmtNum(values[n]))
+	for _, r := range d.rows(values) {
+		text := r[1]
+		if strings.Contains(text, " ") {
+			text = strconv.Quote(text)
+		}
+		parts = append(parts, r[0]+"="+text)
 	}
 	return strings.Join(parts, " ")
 }
@@ -228,8 +246,8 @@ func (d *display) drawTable() {
 	_, _ = fmt.Fprintln(tw, "VIEW\tKEY\tMETRIC\tVALUE")
 	for _, k := range keys {
 		s := d.cur[k]
-		for _, n := range d.selectMetrics(s.Values) {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.View, s.Key, n, fmtNum(s.Values[n]))
+		for _, r := range d.rows(s.Values) {
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.View, s.Key, r[0], r[1])
 		}
 	}
 	_ = tw.Flush()

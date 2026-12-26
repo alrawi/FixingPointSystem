@@ -622,6 +622,16 @@ export interface components {
             throughput_bps?: number;
             sessions_per_second?: number;
             concurrent_sessions?: number;
+            /** @description Requests of the client side that ended, answered or not. 0 when the scenarios sent none. Absent when no agent measures the response time, and from a controller older than 0.17.0. */
+            transactions_attempted?: number;
+            /** @description Requests that were answered in full. Present and absent as `transactions_attempted`. */
+            transactions_succeeded?: number;
+            /** @description Median response time of the answered requests of the whole run, in microseconds. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.17.0. */
+            response_time_p50_us?: number;
+            /** @description The 90th percentile, as `response_time_p50_us`. */
+            response_time_p90_us?: number;
+            /** @description The 99th percentile, as `response_time_p50_us`. */
+            response_time_p99_us?: number;
             /** @description Sessions that reached the servers, which is `sessions.attempted` with `side: server`. A server counts a session when it accepts the TCP connection of the entry flow, before any TLS handshake, or when it receives the first UDP datagram. Compare it with `sessions_attempted`, which counts the client side. A connection from another program counts too. 0 when an agent of the run serves and nothing arrived. Absent when no agent of the run runs servers, and from a controller older than 0.15.0. */
             server_sessions_arrived?: number;
             /** @description Sessions in which the server side finished every action, which is `sessions.succeeded` with `side: server`. A device that lets the handshake pass and drops the data gives arrived sessions and none that finished. Present and absent as `server_sessions_arrived`. */

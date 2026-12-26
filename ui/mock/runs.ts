@@ -109,6 +109,12 @@ export function applicationValues(
     "sessions.duration.p50": duration50,
     "sessions.duration.p90": 2 * duration50,
     "sessions.duration.p99": 4 * duration50,
+    // Two requests a session, and every answered one in three, five, and ten milliseconds or so.
+    "transactions.attempted": 2 * attempted,
+    "transactions.succeeded": 2 * (attempted - failed - concurrent),
+    "sessions.response_time.p50": p50 / 4,
+    "sessions.response_time.p90": p50 / 2,
+    "sessions.response_time.p99": p50,
     "bytes.tx": attempted * 2048,
     "bytes.rx": attempted * 8192,
     // The controller derives the rates from two snapshots, so the first tick has none.
@@ -152,6 +158,9 @@ function meanRateAt(app: MockRun["apps"][number], tick: number): number {
 function summaryAt(apps: MockRun["apps"], tick: number): RunSummary {
   const sum = (name: string) =>
     apps.reduce((total, app) => total + (applicationValues(app, tick)[name] ?? 0), 0);
+  // A percentile of the whole run is a merge, for which the mock takes the slowest application.
+  const highest = (name: string) =>
+    Math.max(...apps.map((app) => applicationValues(app, tick)[name] ?? 0));
   const mean = tick > 1 ? apps.reduce((total, app) => total + meanRateAt(app, tick), 0) : 0;
   return {
     sessions_attempted: sum("sessions.attempted"),
@@ -167,6 +176,11 @@ function summaryAt(apps: MockRun["apps"], tick: number): RunSummary {
         }
       : {}),
     concurrent_sessions: sum("sessions.concurrent"),
+    transactions_attempted: sum("transactions.attempted"),
+    transactions_succeeded: sum("transactions.succeeded"),
+    response_time_p50_us: highest("sessions.response_time.p50"),
+    response_time_p90_us: highest("sessions.response_time.p90"),
+    response_time_p99_us: highest("sessions.response_time.p99"),
   };
 }
 

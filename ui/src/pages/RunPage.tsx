@@ -16,6 +16,15 @@ import {
 } from "../runs/format";
 import { LineChart } from "../runs/LineChart";
 import { RUN_VIEW, type MetricsStore, type Totals } from "../runs/metricsStore";
+import { ResponseTime } from "../runs/ResponseTime";
+import {
+  formatMillis,
+  NO_ANSWERS,
+  NO_REQUESTS,
+  NOT_MEASURED,
+  responseOfSummary,
+  responseState,
+} from "../runs/responseTime";
 import { useRunMetrics, type FeedStatus } from "../runs/useRunMetrics";
 import { useSignOutWhenUnauthorized } from "./modulesQuery";
 import { runKey, useRun, useStopRun } from "./runsQuery";
@@ -91,6 +100,7 @@ function RunView({ id }: { id: string }) {
             {metrics.error !== undefined && ` ${metrics.error}`}
           </p>
           <Counters run={run.data} store={metrics.store} />
+          <ResponseSection run={run.data} store={metrics.store} />
           <Charts store={metrics.store} finished={isFinished(run.data.state)} />
         </>
       )}
@@ -288,6 +298,16 @@ function Counters({ run, store }: { run: Run; store: MetricsStore }) {
   );
 }
 
+/** The response time: the samples while the run is active, its summary once it ended. */
+function ResponseSection({ run, store }: { run: Run; store: MetricsStore }) {
+  const finished = isFinished(run.state);
+  const summary = finished ? responseOfSummary(run.summary) : undefined;
+  const sessions = (currentTotals(run, store).attempted ?? 0) > 0;
+  return (
+    <ResponseTime values={summary ?? store.response()} sessions={sessions} finished={finished} />
+  );
+}
+
 function Charts({ store, finished }: { store: MetricsStore; finished: boolean }) {
   const [chosen, setChosen] = useState("");
   const keys = store.keys();
@@ -299,6 +319,20 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
       points: store.of(key, `${prefix}.${stat}`),
     }));
   const empty = finished || store.size > 0 ? "none" : "waiting";
+  // Why the application has no response time, when it has none.
+  const why = responseState(
+    store.response(key),
+    store.of(key, "sessions.attempted").length > 0,
+    finished,
+  );
+  const noResponse =
+    why === NOT_MEASURED
+      ? "not_measured"
+      : why === NO_REQUESTS
+        ? "no_requests"
+        : why === NO_ANSWERS
+          ? "no_answers"
+          : empty;
   return (
     <section aria-labelledby="charts-heading">
       <h2 id="charts-heading">Charts</h2>
@@ -349,8 +383,8 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
         <LineChart
           title="Response time"
           series={latency("sessions.response_time")}
-          format={formatMicros}
-          empty="not_measured"
+          format={formatMillis}
+          empty={noResponse}
         />
       </div>
     </section>

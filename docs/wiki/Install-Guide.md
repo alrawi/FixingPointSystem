@@ -153,6 +153,17 @@ When the state is `completed`, click **Report** at the top of the page.
 
 **Verdict** (1) is the result, and **Criteria** says why. You find all your runs again under **Runs**.
 
+### The response time (from 1.2)
+
+The page of a run, while it runs and after it, and the report show how long your clients waited for an answer. The clock starts when a client sends a request and stops when it has the whole answer. The client's own pauses do not count.
+
+- **p50, p90, p99**: half, 90 %, and 99 % of the answered requests took at most this long, in milliseconds.
+- **Answered**: the share of the requests that got their answer.
+
+Percentiles cover answered requests only, and each is timed from its own send. A stalled device delays or times out later requests without raising these numbers, so read them together with the answered share.
+
+To make it a condition of the test, add a pass rule on `sessions.response_time.p99`. The value is in microseconds, so 50000 means 50 ms. A run in which no request was answered does not pass the rule. When a test mixes applications, name the one you mean with `where: {application: http1}`, because a long session such as a call counts hundreds of requests and would hide the others.
+
 ### Stop and start again
 
 ```bash
