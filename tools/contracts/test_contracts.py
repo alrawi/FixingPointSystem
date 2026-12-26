@@ -1019,8 +1019,14 @@ SIZES = [
 ]
 
 
-def test_test_config_schema_is_v0_4():
-    assert "v0.4" in v.load_schema("test-config.schema.json")["description"]
+def test_test_config_schema_is_v0_5():
+    assert "v0.5" in v.load_schema("test-config.schema.json")["description"]
+
+
+@pytest.mark.parametrize("value,ok", [(0, True), (90, True), (3600, True), (-1, False), (3601, False), (1.5, False)])
+def test_load_drain_s_is_whole_seconds_from_0_to_3600(value, ok, smoke, index):
+    smoke["load"]["drain_s"] = value
+    assert (not check_test(smoke, index).errors) == ok
 
 
 @pytest.mark.parametrize("arrival", ARRIVALS)
