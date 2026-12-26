@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unsafe"
 )
 
 // detach puts the program into a session of its own, so it keeps running when
@@ -17,6 +18,13 @@ func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true
 // lockFile takes an exclusive lock, which ends when f closes.
 func lockFile(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec // G115: a file descriptor fits an int
+}
+
+// isInputTerminal reports whether f is a terminal, which /dev/null is not.
+func isInputTerminal(f *os.File) bool {
+	var t syscall.Termios
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&t))) //nolint:gosec // G103: the kernel fills t
+	return errno == 0
 }
 
 // freeBytes returns the space that this user can still use below dir.

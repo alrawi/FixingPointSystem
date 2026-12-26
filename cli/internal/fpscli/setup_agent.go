@@ -8,14 +8,17 @@ package fpscli
 // checks of the file, the install, the upgrade, status, and uninstall.
 
 import (
+	"bufio"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -29,6 +32,9 @@ const (
 	// only, so one that restarted after fps agent add refuses the new agent
 	// until it restarts once more, which reads the certificate.
 	notKnown = "is not enrolled"
+	// sessionOpen is the line of the log of the agent for a session. An error
+	// that computer A sends is quoted in the log, so it cannot make this.
+	sessionOpen = `"message":"session open"`
 	// renewGrace is how long after its end the controller still renews a
 	// certificate (pki.DefaultRenewGrace).
 	renewGrace = 30 * 24 * time.Hour
@@ -47,6 +53,24 @@ type joinPlan struct {
 }
 
 func (s *installer) agentOnly() bool { return s.rec.Role == roleAgent }
+
+// forAgent is what a second computer gets of a download: no controller, and
+// the licence and the notices that the download lists.
+func (set *installSet) forAgent() *installSet {
+	out := *set
+	out.files = slices.DeleteFunc(slices.Clone(set.files), func(f string) bool { return f == controllerName })
+	out.dirs = slices.Clone(set.dirs)
+	for _, name := range slices.Sorted(maps.Keys(set.sums)) {
+		dir, _, below := strings.Cut(name, "/")
+		if name == "LICENSE" || below && dir == noticesName && path.Clean(name) == name && strings.Count(name, "/") == 1 {
+			if below && !slices.Contains(out.dirs, noticesName) {
+				out.dirs = append(out.dirs, noticesName)
+			}
+			out.files = append(out.files, name)
+		}
+	}
+	return &out
+}
 
 // readJoinFile reads the file once. Only root and the caller may be able to
 // change it, the folder, and those above.
@@ -78,6 +102,9 @@ func (a *app) readJoinFile(ctx context.Context, path string, uids []int) (data [
 	if err := a.checkOwned(ctx, file, uids, false); err != nil {
 		return nil, "", nil, fmt.Errorf("%s: %w", why, err)
 	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, "", nil, fmt.Errorf("other users of this computer can read %s, and it is a key. Run: chmod 600 %s\nIf it was readable for a while, it is safer to make a new file on computer A", file, shellWord(file))
+	}
 	data, err = io.ReadAll(io.LimitReader(f, 1<<20))
 	return data, file, info, err
 }
@@ -85,10 +112,13 @@ func (a *app) readJoinFile(ctx context.Context, path string, uids []int) (data [
 // checkJoin makes every check of a join file, in the order of the messages
 // that help most, and finds the address of computer A that answers. It changes
 // nothing.
-func (s *installer) checkJoin(ctx context.Context, path string, uids []int) (*joinPlan, error) {
+func (s *installer) checkJoin(ctx context.Context, path, typed string, uids []int) (*joinPlan, error) {
 	a := s.a
 	data, file, info, err := a.readJoinFile(ctx, path, uids)
 	if err != nil {
+		return nil, err
+	}
+	if err := otherVersion(data, s.version); err != nil {
 		return nil, err
 	}
 	j, err := decodeJoin(data)
@@ -104,6 +134,13 @@ func (s *installer) checkJoin(ctx context.Context, path string, uids []int) (*jo
 	p := &joinPlan{join: j, path: file, info: info}
 	if p.ca, p.fingerprint, err = parseCA([]byte(j.CAPEM)); err != nil {
 		return nil, err
+	}
+	code := joinCode(p.fingerprint)
+	differs := func(why string) error {
+		return fmt.Errorf("%s, so nothing was changed.\nCopy the file from computer A again. If the code differs again, someone changed the file on its way: do not use it, and on computer A run: sudo %s agent remove %s", why, linkPath, j.AgentID)
+	}
+	if typed != "" && !sameCode(typed, code) {
+		return nil, differs("the code of this file is " + code + ", not the one of --code")
 	}
 	var failed []string
 	for _, addr := range j.Addresses {
@@ -123,8 +160,38 @@ func (s *installer) checkJoin(ctx context.Context, path string, uids []int) (*jo
 			strings.Join(failed, "\n"), j.GRPCPort, j.EnrollPort)
 	}
 	// The file is all that this computer goes by, so say what it holds.
-	a.printf("This computer joins computer A at %s as the agent %s.\nThe fingerprint of computer A, which fps agent add showed there:\n  %s\n", p.address, j.AgentID, p.fingerprint)
+	a.printf("This computer joins computer A at %s as the agent %s.\nCode: %s\n", p.address, j.AgentID, code)
+	if typed != "" || s.dry {
+		return p, nil
+	}
+	if !a.env.stdinTerminal() {
+		return nil, errors.New("nobody can answer here whether computer A shows this code, so nothing was changed.\nRun the command in a terminal, or add --code CODE, with the code that fps agent add showed on computer A")
+	}
+	yes, err := a.askYes(ctx, "Does computer A show the same code? [y/N] ")
+	if err != nil {
+		return nil, err
+	}
+	if !yes {
+		return nil, differs("the code was not confirmed")
+	}
 	return p, nil
+}
+
+// askYes asks a question that only "y" or "yes" confirms.
+func (a *app) askYes(ctx context.Context, question string) (bool, error) {
+	a.printf("%s", question)
+	answer := make(chan string, 1)
+	go func() { // a read does not end with ctx
+		line, _ := bufio.NewReader(a.env.Stdin).ReadString('\n')
+		answer <- line
+	}()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case line := <-answer:
+		line = strings.ToLower(strings.TrimSpace(line))
+		return line == "y" || line == "yes", nil
+	}
 }
 
 func (p *joinPlan) target() (controller, enroll string) {
@@ -132,15 +199,50 @@ func (p *joinPlan) target() (controller, enroll string) {
 		net.JoinHostPort(p.address, strconv.Itoa(p.join.EnrollPort))
 }
 
-// joinedBefore reports whether this computer holds what the agent needs to
-// connect without a join file.
-func (a *app) joinedBefore() bool {
-	return exists(a.at(caPath)) && (exists(a.at(agentCertPath)) || exists(a.at(enrollTokenPath)))
+// identity returns the certificate of the agent, when the authority in
+// ca.crt issued it for the name id. A join that did not finish can leave the
+// certificate of the join before beside a newer authority or name.
+func (a *app) identity(id string) (*x509.Certificate, error) {
+	cert, err := a.certificate()
+	if err != nil {
+		return nil, err
+	}
+	data, err := readSmall(a.at(caPath))
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, errors.New("not a certificate authority")
+	}
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if cert.Subject.CommonName != id {
+		return nil, errors.New("the certificate is that of another name")
+	}
+	return cert, cert.CheckSignatureFrom(ca)
+}
+
+// joinedBefore reports whether this computer holds what the agent id needs to
+// connect without a join file: its certificate, or a token that it has not
+// used yet.
+func (a *app) joinedBefore(id string) bool {
+	if exists(a.at(caPath)) && exists(a.at(enrollTokenPath)) {
+		return true
+	}
+	cert, err := a.identity(id)
+	return err == nil && !a.env.Now().After(cert.NotAfter.Add(renewGrace))
 }
 
 // agentSetup installs the agent, upgrades it, or with a plan lets it join.
-func (s *installer) agentSetup(ctx context.Context, plan *joinPlan) error {
+func (s *installer) agentSetup(ctx context.Context, plan *joinPlan, uids []int) error {
 	a, old := s.a, s.old
+	s.set = s.set.forAgent()
+	if err := a.checkBundle(ctx, s.set, uids); err != nil {
+		return err
+	}
 	// Of the same download, the programs are in place already.
 	same := old != nil && old.Complete && old.Version == s.version && old.Sums == s.set.id
 	if err := s.preflightAgent(ctx, plan); err != nil {
@@ -192,12 +294,12 @@ func (s *installer) preflightAgent(ctx context.Context, plan *joinPlan) error {
 	switch {
 	case old == nil:
 	case old.Complete && old.Version == s.version && old.Sums != s.set.id:
-		return fmt.Errorf("another build of version %s is installed; run sudo %s uninstall and then set up again", s.version, linkPath)
+		return fmt.Errorf("another build of version %s is installed; run sudo %s uninstall, then join again with a new file from computer A", s.version, linkPath)
 	case olderVersion(s.version, old.Version):
 		return fmt.Errorf("version %s is installed and this is the older %s; setup does not go back", old.Version, s.version)
 	}
-	if plan == nil && !a.joinedBefore() {
-		return errors.New("this computer has not joined computer A yet. Make a file there with sudo " + linkPath + " agent add, copy it here, and run: sudo ./fps setup --join FILE")
+	if plan == nil && (old == nil || !a.joinedBefore(old.AgentID)) {
+		return errors.New("this computer has not joined computer A yet, or its last join did not finish. Make a file there with sudo " + linkPath + " agent add, copy it here, and run: sudo ./fps setup --join FILE")
 	}
 	if err := s.checkTargets(ctx, agentData); err != nil {
 		return err
@@ -347,42 +449,60 @@ func (s *installer) join(ctx context.Context, plan *joinPlan, uid, gid int) erro
 			return err
 		}
 	}
-	since := a.env.Now()
-	err := s.do(ctx, "start "+agentUnit+" and wait until it has its certificate", func() error {
+	err := s.do(ctx, "start "+agentUnit+" and wait until it has a session with computer A", func() error {
 		s.restart = true
+		since := a.env.Now()
 		if err := s.startUnit(ctx, agentUnit); err != nil {
 			return err
 		}
-		return s.waitJoined(ctx, since)
+		return s.waitJoined(ctx, plan != nil, since)
 	})
-	if err != nil {
-		return err
-	}
-	if plan != nil && !s.dry {
-		// The token is used up: going back would leave no agent at all.
-		s.undo, s.joined = nil, true
-		s.refused = s.firstSession(ctx, since)
-	}
-	return nil
+	return err
 }
 
-// firstSession watches the log of the new agent until it has a session, and
-// reports whether computer A does not know it.
-func (s *installer) firstSession(ctx context.Context, since time.Time) bool {
+// waitJoined waits until the agent has used its token, holds the certificate
+// that fits this install, runs, and has a session with the controller. With
+// joining, a used token ends the way back: it works only once.
+func (s *installer) waitJoined(ctx context.Context, joining bool, since time.Time) error {
+	a := s.a
+	id := s.rec.AgentID
 	deadline := time.Now().Add(s.h.settle)
 	for {
-		log := s.a.agentLogSince(ctx, "--since", "@"+strconv.FormatInt(since.Unix(), 10))
-		switch {
-		case strings.Contains(log, "session open"):
-			return false
-		case strings.Contains(log, notKnown):
-			return true
-		case time.Now().After(deadline):
-			return false
+		_, errCert := a.identity(id)
+		have := !exists(a.at(enrollTokenPath)) && errCert == nil
+		if have && joining {
+			s.undo, s.joined = nil, true
+		}
+		// The log of this start of the unit only: the agent before had a
+		// session of its own.
+		var log string
+		out, _ := s.h.run(ctx, "systemctl", "show", "--property=InvocationID", "--value", agentUnit)
+		if run := strings.TrimSpace(string(out)); run != "" {
+			log = a.agentLogSince(ctx, "_SYSTEMD_INVOCATION_ID="+run)
+		}
+		if have && strings.Contains(log, sessionOpen) {
+			if _, err := s.h.run(ctx, "systemctl", "is-active", "--quiet", agentUnit); err == nil {
+				return nil
+			}
+		}
+		if have && strings.Contains(log, notKnown) {
+			return fmt.Errorf("computer A does not know this agent, because its controller restarted after the file was made. On computer A, when no test runs, run: sudo systemctl restart %s", controllerUnit)
+		}
+		_, notFailed := s.h.run(ctx, "systemctl", "is-failed", "--quiet", agentUnit)
+		if notFailed == nil || time.Now().After(deadline) {
+			// Also the lines of a start before this one, which systemd made.
+			all := a.agentLogSince(ctx, "--since", "@"+strconv.FormatInt(since.Unix(), 10))
+			switch {
+			case strings.Contains(all, "refused the enrollment token"):
+				return fmt.Errorf("computer A refused the token: it was used already, or it is too old. If you did not use this file before, somebody else did: on computer A run sudo %s agent remove %s. In both cases make a new file there with: sudo %s agent add %s --address ADDRESS", linkPath, id, linkPath, id)
+			case have && notFailed != nil:
+				return fmt.Errorf("the agent has no session with computer A. Check that computer A is on and its controller runs; its log: journalctl -u %s", agentUnit)
+			}
+			return fmt.Errorf("the agent did not come up; its log: journalctl -u %s", agentUnit)
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -394,35 +514,6 @@ func (a *app) agentLogSince(ctx context.Context, which ...string) string {
 	args := append([]string{"-u", agentUnit, "-o", "cat", "--no-pager"}, which...)
 	log, _ := a.host().run(ctx, "journalctl", args...)
 	return string(log)
-}
-
-// waitJoined waits until the agent has used its token, has a certificate, and
-// runs.
-func (s *installer) waitJoined(ctx context.Context, since time.Time) error {
-	a := s.a
-	deadline := time.Now().Add(startWait)
-	for {
-		spent := !exists(a.at(enrollTokenPath)) && exists(a.at(agentCertPath))
-		if spent {
-			if _, err := s.h.run(ctx, "systemctl", "is-active", "--quiet", agentUnit); err == nil {
-				return nil
-			}
-		}
-		_, notFailed := s.h.run(ctx, "systemctl", "is-failed", "--quiet", agentUnit)
-		if notFailed == nil || time.Now().After(deadline) {
-			log := a.agentLogSince(ctx, "--since", "@"+strconv.FormatInt(since.Unix(), 10))
-			if strings.Contains(log, "refused the enrollment token") {
-				id := s.rec.AgentID
-				return fmt.Errorf("computer A refused the token: it was used already, or it is too old. If you did not use this file before, somebody else did: on computer A run sudo %s agent remove %s. In both cases make a new file there with: sudo %s agent add %s --address ADDRESS", linkPath, id, linkPath, id)
-			}
-			return fmt.Errorf("the agent did not come up; its log: journalctl -u %s", agentUnit)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
 }
 
 // agentThere is a second setup of the same download: it sees that the agent
@@ -485,9 +576,6 @@ FixingPointSystem %s is %s. The agent %s runs, and it starts with the computer.
   Logs:    journalctl -u %s
   Remove:  sudo %s uninstall
 `, s.version, what, s.rec.AgentID, linkPath, linkPath, agentUnit, linkPath)
-	if s.refused {
-		s.a.printf("\nOne more step: computer A does not know this agent yet, because its controller restarted after the file was made.\nOn computer A, when no test runs: sudo systemctl restart %s\n", controllerUnit)
-	}
 }
 
 // agentStatus is what fps status reports on a second computer.
@@ -503,22 +591,18 @@ type agentStatus struct {
 	CertificateEnds string `json:"certificate_ends,omitempty"`
 }
 
-// certificateEnd reads the end of the certificate of the agent. Its directory
-// belongs to the user of the agent, so no link below it is followed.
-func (a *app) certificateEnd() (time.Time, error) {
+// certificate reads the certificate of the agent. Its directory belongs to
+// the user of the agent, so no link below it is followed.
+func (a *app) certificate() (*x509.Certificate, error) {
 	data, err := readBelow(a.at(agentData), "pki/agent.crt")
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
 	block, _ := pem.Decode(data)
 	if block == nil {
-		return time.Time{}, errors.New("not a certificate")
+		return nil, errors.New("not a certificate")
 	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return cert.NotAfter, nil
+	return x509.ParseCertificate(block.Bytes)
 }
 
 func (a *app) agentStatusCmd(ctx context.Context, r *record) error {
@@ -531,8 +615,10 @@ func (a *app) agentStatusCmd(ctx context.Context, r *record) error {
 	}
 	// The newest line: an older refusal is over once a session is open.
 	st.Unknown = strings.Contains(a.agentLogSince(ctx, "-n", "1"), notKnown)
-	end, errEnd := a.certificateEnd()
+	var end time.Time
+	cert, errEnd := a.certificate()
 	if errEnd == nil {
+		end = cert.NotAfter
 		st.CertificateEnds = end.UTC().Format(time.RFC3339)
 	}
 	now := a.env.Now()
@@ -638,6 +724,25 @@ func (u *uninstaller) removeAgentKey() (gone bool) {
 	return true
 }
 
-func (a *app) printRemoveOnA(rec *record) {
-	a.printf("Computer A still trusts the certificate of this computer until it ends. To end it now, run on computer A: sudo %s agent remove %s\n", linkPath, rec.AgentID)
+func (a *app) printRemoveOnA(id string) {
+	a.printf("Computer A still trusts the certificate of this computer until it ends. To end it now, run on computer A: sudo %s agent remove %s\n", linkPath, id)
+}
+
+// agentOfUnit returns the name of the agent of a second computer, from its
+// unit, when the record of the install is gone. It is "" on a computer with a
+// controller.
+func (a *app) agentOfUnit() string {
+	if !a.ourUnit(agentUnit) || a.ourUnit(controllerUnit) {
+		return ""
+	}
+	data, _ := readSmall(a.at(unitDir + "/" + agentUnit))
+	_, id, _ := strings.Cut(string(data), "--agent-id ")
+	id, _, _ = strings.Cut(id, " ")
+	switch {
+	case id == localAgentID:
+		return ""
+	case !agentIDPattern.MatchString(id):
+		return "NAME"
+	}
+	return id
 }

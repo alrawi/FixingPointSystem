@@ -11,6 +11,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -38,6 +39,9 @@ type computerB struct {
 	log                      string // the log of the agent
 	ends                     time.Time
 	file                     string
+	// noSession is an agent that gets its certificate and never a session.
+	noSession bool
+	ca        []byte // of computer A
 }
 
 func newComputerB(t *testing.T) *computerB {
@@ -54,9 +58,14 @@ func (c *computerB) agentOps() *hostOps {
 	ops := c.ops()
 	ops.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		switch {
+		case name == "systemctl" && args[0] == "show":
+			return []byte("0123456789abcdef\n"), nil
 		case name == "journalctl":
 			if c.refuse {
 				return []byte("fps-agent: error: the controller refused the enrollment token (HTTP 401)"), nil
+			}
+			if c.log == "" && !c.noSession && c.active[agentUnit] {
+				return []byte(`{"fields":{"message":"session open"}}`), nil
 			}
 			return []byte(c.log), nil
 		case name == "systemctl" && args[0] == "is-failed":
@@ -101,34 +110,119 @@ func (c *computerB) agentStarts() {
 		return
 	}
 	pki := filepath.Join(c.root, agentData, "pki")
+	ca, err := os.ReadFile(filepath.Join(c.root, caPath))
+	unit, errUnit := os.ReadFile(filepath.Join(c.root, unitDir, agentUnit))
+	if err := errors.Join(err, errUnit); err != nil {
+		c.t.Error(err)
+		return
+	}
+	_, id, _ := strings.Cut(string(unit), "--agent-id ")
+	id, _, _ = strings.Cut(id, " ")
 	if err := errors.Join(os.MkdirAll(pki, 0o700),
-		os.WriteFile(filepath.Join(pki, "agent.crt"), leaf(c.t, c.ends), 0o600),
+		os.WriteFile(filepath.Join(pki, "agent.crt"), signed(c.t, ca, id, c.ends), 0o600),
 		os.WriteFile(filepath.Join(pki, "agent.key"), []byte("key"), 0o600),
 		os.Remove(token)); err != nil {
 		c.t.Error(err)
 	}
 }
 
-var serial int64 = 1
+var (
+	serial int64 = 1
+	caKeys       = map[string]*ecdsa.PrivateKey{}
+)
 
-func leaf(t *testing.T, ends time.Time) []byte {
+// newCA is the certificate authority of one computer A.
+func newCA(t *testing.T) []byte {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	serial++
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), NotAfter: ends}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: fmt.Sprint("CA ", serial)},
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+		NotBefore: time.Now().Add(-90 * 24 * time.Hour), NotAfter: time.Now().Add(time.Hour * 24 * 900),
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	caKeys[string(ca)] = key
+	return ca
+}
+
+// signed is the certificate of the agent id, issued by the authority ca.
+func signed(t *testing.T, ca []byte, id string, ends time.Time) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(ca)
+	issuer, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial++
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: id},
+		NotBefore: ends.Add(-24 * time.Hour), NotAfter: ends,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, issuer, &key.PublicKey, caKeys[string(ca)])
 	if err != nil {
 		t.Fatal(err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
+// setCA gives the join file the authority of another computer A.
+func setCA(t *testing.T, j *joinFile, ca []byte) {
+	t.Helper()
+	clean, fingerprint, err := parseCA(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.CAPEM, j.CASHA256 = string(clean), fingerprint
+}
+
+// The tests of the second computer pass the code of the file, as a script
+// does, unless they say otherwise.
+func (c *computerB) withCode(args []string) []string {
+	if !slices.Contains(args, "--join") || slices.Contains(args, "--code") {
+		return args
+	}
+	data, err := os.ReadFile(c.file)
+	var j joinFile
+	if err != nil || json.Unmarshal(data, &j) != nil || len(j.CASHA256) < 32 {
+		return args
+	}
+	return append(slices.Clone(args), "--code", joinCode(j.CASHA256))
+}
+
+func (c *computerB) exec(bundle, version string, args ...string) (int, string) {
+	return c.fakeHost.exec(bundle, version, c.withCode(args)...)
+}
+
+func (c *computerB) must(bundle, version string, args ...string) string {
+	c.t.Helper()
+	return c.fakeHost.must(bundle, version, c.withCode(args)...)
+}
+
+func (c *computerB) execWith(ops *hostOps, bundle, version string, args ...string) (int, string, bool) {
+	return c.fakeHost.execWith(ops, bundle, version, c.withCode(args)...)
+}
+
 // write puts a join file there, as scp does.
 func (c *computerB) write(change func(j *joinFile)) *joinFile {
 	c.t.Helper()
 	j := testJoin(c.t)
+	if c.ca == nil {
+		c.ca = newCA(c.t)
+	}
+	setCA(c.t, j, c.ca)
 	j.Expires = time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	if change != nil {
 		change(j)
@@ -204,9 +298,9 @@ func TestJoinSetup(t *testing.T) {
 	c.down = "10.9.9.9"
 	out := c.must(b, "1.2.0", "setup", "--join", c.file)
 	c.wantAgent("1.2.0", "10.10.0.1")
-	wantAll(t, out, j.CASHA256, "at 10.10.0.1 as the agent agent-b", "on computer A, run: sudo /usr/local/bin/fps status")
-	if strings.Index(out, j.CASHA256) > strings.Index(out, "write the record") {
-		t.Errorf("the fingerprint comes after the first change:\n%s", out)
+	wantAll(t, out, joinCode(j.CASHA256), "at 10.10.0.1 as the agent agent-b", "on computer A, run: sudo /usr/local/bin/fps status")
+	if strings.Index(out, joinCode(j.CASHA256)) > strings.Index(out, "write the record") {
+		t.Errorf("the code comes after the first change:\n%s", out)
 	}
 	if strings.Contains(out, j.Token) || strings.Contains(c.read(unitDir+"/"+agentUnit), j.Token) ||
 		strings.Contains(strings.Join(c.calls, "\n"), j.Token) {
@@ -492,7 +586,7 @@ func TestAgentStatus(t *testing.T) {
 	c.down = ""
 	for days, past := range map[int]bool{1: false, 29: false, 31: true} {
 		end := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-		if err := os.WriteFile(filepath.Join(c.root, agentCertPath), leaf(t, end), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(c.root, agentCertPath), signed(t, c.ca, "agent-b", end), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		code, out := c.exec(b, "1.2.0", "status")
@@ -624,19 +718,23 @@ func TestSpentTokenAfterAKill(t *testing.T) {
 }
 
 // A controller that restarted between agent add and the join refuses the new
-// agent: the second computer says what to do on the first.
+// agent: the second computer says what to do on the first, and finishes later.
 func TestAgentUnknownToComputerA(t *testing.T) {
 	c, b := newComputerB(t), fakeBundle(t, "1.2.0")
 	c.write(nil)
 	c.log = `session lost: "error":"status PermissionDenied: agent agent-b is not enrolled"`
-	hint := "On computer A, when no test runs: sudo systemctl restart " + controllerUnit
-	wantAll(t, c.must(b, "1.2.0", "setup", "--join", c.file), hint)
-	code, out := c.exec(b, "1.2.0", "status")
-	if code != ExitFailed || !strings.Contains(out, hint) {
-		t.Errorf("exit %d\n%s", code, out)
+	hint := "On computer A, when no test runs, run: sudo systemctl restart " + controllerUnit
+	code, out := c.exec(b, "1.2.0", "setup", "--join", c.file)
+	if code != ExitFailed {
+		t.Fatalf("exit %d\n%s", code, out)
 	}
-	c.log = `"message":"session open"`
-	if out := c.must(b, "1.2.0", "status"); strings.Contains(out, hint) {
-		t.Error(out)
+	wantAll(t, out, hint, "Finish it without the file: sudo ./fps setup")
+	c.log = ""
+	c.must(b, "1.2.0", "setup")
+	c.wantAgent("1.2.0", "10.10.0.1")
+	c.log = `agent agent-b is not enrolled`
+	code, out = c.exec(b, "1.2.0", "status")
+	if code != ExitFailed || !strings.Contains(out, "sudo systemctl restart "+controllerUnit) {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

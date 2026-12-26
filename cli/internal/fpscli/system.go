@@ -168,8 +168,8 @@ type hostOps struct {
 	rename  func(oldpath, newpath string) error
 	// free is the space that is left below dir.
 	free func(dir string) (uint64, error)
-	// settle is how long an agent setup watches the new agent for the first
-	// session with the controller.
+	// settle is how long an agent setup waits for the agent to have a session
+	// with the controller.
 	settle time.Duration
 	// step is for tests: it is called after each step of a setup.
 	step func(what string)
@@ -206,7 +206,7 @@ func (a *app) host() *hostOps {
 		sync:            func(f *os.File) error { return f.Sync() },
 		rename:          os.Rename,
 		free:            freeBytes,
-		settle:          10 * time.Second,
+		settle:          startWait,
 	}
 }
 

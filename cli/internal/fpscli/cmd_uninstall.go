@@ -136,6 +136,11 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	}
 	kept := ""
 	agentOnly := rec != nil && rec.Role == roleAgent
+	// Without a record, only the unit says that this is a second computer.
+	blindAgent := ""
+	if blind {
+		blindAgent = a.agentOfUnit()
+	}
 	switch {
 	case blind:
 		why := "is gone"
@@ -228,13 +233,16 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	if *purge && len(u.left) == 0 {
 		defer a.printPersonal(ctx)
 	}
+	if blindAgent != "" && len(u.left) == 0 {
+		defer a.printRemoveOnA(blindAgent)
+	}
 	switch {
 	case len(u.left) > 0:
 		return fmt.Errorf("this is left over:\n  %s\nRepair the cause and run the command again", strings.Join(u.left, "\n  "))
 	case u.dry:
 		a.printf("\nThis was a dry run: nothing was changed.\n")
 		if agentOnly {
-			a.printRemoveOnA(rec)
+			a.printRemoveOnA(rec.AgentID)
 		}
 	case agentOnly:
 		if *purge {
@@ -242,7 +250,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		} else {
 			a.printf("The agent is removed, with its key and certificate.\n%s", u.kept)
 		}
-		a.printRemoveOnA(rec)
+		a.printRemoveOnA(rec.AgentID)
 	case *purge:
 		a.printf("FixingPointSystem is removed, with its data.\n")
 	default:

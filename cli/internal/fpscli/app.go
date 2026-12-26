@@ -66,6 +66,10 @@ type Env struct {
 	// Geteuid returns the effective user id. It defaults to os.Geteuid.
 	Geteuid func() int
 
+	// stdinTerminal reports whether somebody can answer a question. It
+	// defaults to a check of Stdin.
+	stdinTerminal func() bool
+
 	// root and host are for tests of setup: a directory that stands for "/",
 	// and fakes of the programs of the system.
 	root string
@@ -127,6 +131,10 @@ func Execute(ctx context.Context, args []string, env Env) int {
 	}
 	if env.Stdin == nil {
 		env.Stdin = strings.NewReader("")
+	}
+	if env.stdinTerminal == nil {
+		in, ok := env.Stdin.(*os.File)
+		env.stdinTerminal = func() bool { return ok && isInputTerminal(in) }
 	}
 	if env.Geteuid == nil {
 		env.Geteuid = os.Geteuid
@@ -270,7 +278,8 @@ First test on this host, without root:
 Permanent install, as root, on a Linux with systemd:
   setup [--dry-run] [--operator USER]... [--port N]
                                        install from the unpacked download and start at boot
-  setup --join FILE [--dry-run]        on a second computer: install only the agent
+  setup --join FILE [--code CODE] [--dry-run]
+                                       on a second computer: install only the agent
   uninstall [--dry-run] [--purge]      remove it; --purge also deletes the data
   agent add NAME --address ADDR        write the file that joins a second computer
   agent remove NAME                    end the certificate of that computer

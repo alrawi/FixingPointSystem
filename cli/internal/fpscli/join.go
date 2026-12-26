@@ -62,8 +62,12 @@ func parseCA(data []byte) (clean []byte, fingerprint string, err error) {
 	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 || strings.TrimSpace(string(rest)) != "" {
 		return nil, "", errors.New("the certificate authority is not one certificate")
 	}
-	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
 		return nil, "", fmt.Errorf("the certificate authority is damaged: %w", err)
+	}
+	if !cert.IsCA || !cert.BasicConstraintsValid {
+		return nil, "", errors.New("the certificate authority is a certificate that cannot sign others")
 	}
 	sum := sha256.Sum256(block.Bytes)
 	return pem.EncodeToMemory(&pem.Block{Type: block.Type, Bytes: block.Bytes}), hex.EncodeToString(sum[:]), nil
@@ -91,7 +95,9 @@ func joinAddress(s string) error {
 // moment are separate checks, so that each has its own message.
 func (j *joinFile) validate() error {
 	if j.Format != joinFormat {
-		return fmt.Errorf("this is not a join file that this program can read (format %q, not %q). Make both computers use the same download", j.Format, joinFormat)
+		// It goes to the terminal of root, so only a short, plain part.
+		shown := []rune(printable(j.Format))
+		return fmt.Errorf("this is not a join file that this program can read (format %q, not %q). Make both computers use the same download", string(shown[:min(len(shown), 40)]), joinFormat)
 	}
 	bad := func(what string) error {
 		return fmt.Errorf("the join file is damaged: %s. Make a new one on computer A", what)
@@ -167,6 +173,38 @@ func decodeJoin(data []byte) (*joinFile, error) {
 		return nil, err
 	}
 	return &j, nil
+}
+
+// otherVersion reports a file of another version before its fields are
+// checked, which that version may write in another form.
+func otherVersion(data []byte, mine string) error {
+	var head struct {
+		Format  string `json:"format"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(data, &head) != nil || head.Format != joinFormat || !versionPattern.MatchString(head.Version) {
+		return nil // decodeJoin says what is wrong
+	}
+	return (&joinFile{Version: head.Version}).checkVersion(mine)
+}
+
+// joinCode is the short form of the fingerprint that a person compares: its
+// first 128 bits in eight groups.
+func joinCode(fingerprint string) string {
+	var groups []string
+	for i := 0; i+4 <= 32 && i+4 <= len(fingerprint); i += 4 {
+		groups = append(groups, fingerprint[i:i+4])
+	}
+	return strings.Join(groups, "-")
+}
+
+// sameCode compares a typed code, in which spaces, dashes, and case do not
+// matter.
+func sameCode(typed, code string) bool {
+	plain := func(s string) string {
+		return strings.ToLower(strings.NewReplacer(" ", "", "-", "").Replace(s))
+	}
+	return plain(typed) == plain(code)
 }
 
 // checkVersion keeps the two computers on one version: the agent and the

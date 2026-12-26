@@ -67,8 +67,6 @@ type installer struct {
 	// Of an agent install: restart is true once its service was touched, and
 	// joined once the controller took the token, which works only once.
 	restart, joined bool
-	// refused is true when the controller does not know the new agent.
-	refused bool
 }
 
 // do says what comes next and does it, unless this is a dry run.
@@ -210,6 +208,7 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 		join = v
 		return nil
 	})
+	code := fl.String("code", "", "with --join, the `CODE` that fps agent add showed, so that setup does not ask")
 	var operators []string
 	fl.Func("operator", "`user` who may read the API token and so control the install", func(v string) error {
 		operators = append(operators, v)
@@ -227,6 +226,9 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	}
 	if join != "" && (*port != 0 || len(operators) > 0) {
 		return usagef("--join installs only the agent, which has no port and no API token, so leave out --port and --operator")
+	}
+	if join == "" && *code != "" {
+		return usagef("--code goes with --join")
 	}
 	defer keepOnAfterBrokenPipe()()
 	s := &installer{a: a, h: a.host(), dry: *dry, port: *port}
@@ -278,7 +280,7 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	// or a computer A that does not answer, leaves this computer as it was.
 	var plan *joinPlan
 	if join != "" {
-		if plan, err = s.checkJoin(ctx, join, []int{0, caller}); err != nil {
+		if plan, err = s.checkJoin(ctx, join, *code, []int{0, caller}); err != nil {
 			return err
 		}
 	}
@@ -301,11 +303,11 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 		if s.port != 0 || len(operators) > 0 {
 			return errors.New("this computer has only the agent, which has no port and no API token: leave out --port and --operator")
 		}
-		return s.agentSetup(ctx, plan)
+		return s.agentSetup(ctx, plan, []int{0, caller})
 	case plan != nil && s.old != nil:
 		return fmt.Errorf("this computer has a controller, so it is computer A, not a second computer. To make it the second one, run: sudo %s uninstall (the data stays), then this command again", linkPath)
 	case plan != nil:
-		return s.agentSetup(ctx, plan)
+		return s.agentSetup(ctx, plan, []int{0, caller})
 	}
 	// Beside a complete record, the record of a version before and the copy of
 	// its data are what a setup that was killed after its end left. A later
@@ -991,7 +993,7 @@ func (s *installer) copyBundle(versionDir string) error {
 	}
 	for _, rel := range s.set.files {
 		mode := os.FileMode(0o644)
-		if !strings.Contains(rel, "/") {
+		if rel == "fps" || rel == controllerName || rel == agentName {
 			mode = 0o755 // the programs
 		}
 		err := a.copyChecked(filepath.Join(s.set.dir, filepath.FromSlash(rel)), filepath.Join(staging, filepath.FromSlash(rel)), s.set.sums[rel], mode)

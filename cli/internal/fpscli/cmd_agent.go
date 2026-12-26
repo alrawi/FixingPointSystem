@@ -195,7 +195,7 @@ func (a *app) agentAdd(ctx context.Context, args []string) error {
 	a.printf("\nThe file for computer B is ready: %s\n", file)
 	a.printf("\n1. Copy it to computer B. For example:\n     scp %s USER@COMPUTER_B:\n", shellWord(file))
 	a.printf("2. On computer B, unpack the same download (version %s). In its folder, run:\n     sudo ./fps setup --join ~/%s\n", rec.Version, shellWord(base))
-	a.printf("\nComputer B shows this fingerprint of computer A before it installs:\n  %s\n", fingerprint)
+	a.printf("\nCode: %s\nsetup on computer B shows a code and asks whether it is this one.\n", joinCode(fingerprint))
 	a.printf("\nIt works once, until %s.\n", until)
 	a.printf("The file is a key: give it to nobody else. Delete your copy here when computer B has joined.\n")
 	a.printf("If computer A has a firewall, open TCP %d and %d.\n", opened.grpcPort, opened.enrollPort)
