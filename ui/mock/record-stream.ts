@@ -13,6 +13,8 @@ import { MOCK_TOKEN, startMockServer } from "./server";
 
 const OUT = join(import.meta.dirname, "..", "src", "runs", "fixtures", "run-stream.sse");
 const TICKS = 10;
+/** The load ticks and the tick of the drain that follows them. */
+const SAMPLES = TICKS + 1;
 
 async function record(): Promise<string> {
   const mock = await startMockServer(0, "127.0.0.1", {
@@ -35,10 +37,10 @@ async function record(): Promise<string> {
   }
 }
 
-/** True when the body holds the ticks 1 to TICKS once each and ends with the end event. */
+/** True when the body holds the ticks 1 to SAMPLES once each and ends with the end event. */
 function isClean(body: string): boolean {
   const stamps = [...body.matchAll(/"ts":"([^"]+)"/g)].map((match) => match[1]);
-  const expected = Array.from({ length: TICKS }, (_, index) =>
+  const expected = Array.from({ length: SAMPLES }, (_, index) =>
     new Date(Date.UTC(2026, 10, 1, 10, 0, index + 1)).toISOString(),
   );
   return (

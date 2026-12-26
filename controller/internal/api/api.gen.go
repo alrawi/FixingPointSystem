@@ -706,7 +706,7 @@ type Run struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	State     RunState   `json:"state"`
 
-	// Summary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric.
+	// Summary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
 	Summary *RunSummary `json:"summary,omitempty"`
 
 	// Verdict Outcome of the pass and fail criteria of the test configuration.
@@ -726,7 +726,7 @@ type RunReport struct {
 // RunState defines model for RunState.
 type RunState string
 
-// RunSummary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric.
+// RunSummary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
 type RunSummary struct {
 	BytesRx            *int `json:"bytes_rx,omitempty"`
 	BytesTx            *int `json:"bytes_tx,omitempty"`

@@ -64,6 +64,17 @@ describe("LineChart", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it("says why a finished or unmeasured chart is empty", () => {
+    const series = [{ id: "a", label: "a", points: [] }];
+    const { rerender } = render(
+      <LineChart title="Rate" series={series} format={String} empty="none" />,
+    );
+    expect(screen.getByText("This run recorded no values for this metric.")).toBeDefined();
+    rerender(<LineChart title="Rate" series={series} format={String} empty="not_measured" />);
+    expect(screen.getByText("Not measured in this version.")).toBeDefined();
+    expect(screen.queryByText("Waiting for the first sample.")).toBeNull();
+  });
+
   it("draws a single point", () => {
     render(
       <LineChart

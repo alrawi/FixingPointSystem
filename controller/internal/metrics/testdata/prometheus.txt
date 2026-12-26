@@ -12,10 +12,10 @@ fps_sessions_failed_ratio{run_id="run-2",application="http1",scenario="web_get"}
 # HELP fps_sessions_concurrent Sessions open at the sample instant. Unit sessions.
 # TYPE fps_sessions_concurrent gauge
 fps_sessions_concurrent{run_id="run-2",application="http1",scenario="web_get"} 3.5
-# HELP fps_throughput_bps Application payload throughput in both directions over the last sample interval. Unit bits_per_second.
+# HELP fps_throughput_bps Application payload throughput in both directions. The controller derives it from bytes.tx and bytes.rx as it derives sessions.rate, so a sample holds the last interval and the run summary, the report, and the test criteria hold the load mean. An agent counts the bytes of a session when the session ends, so the value lags behind for long sessions. Unit bits_per_second.
 # TYPE fps_throughput_bps gauge
 fps_throughput_bps{run_id="run-2",application="http1",scenario="web_get"} +Inf
-# HELP fps_tcp_rtt Smoothed round trip time samples of TCP sessions. Unit us. Quantiles of the HDR histogram.
+# HELP fps_tcp_rtt Smoothed round trip time samples of TCP sessions. Not measured in this version. Unit us. Quantiles of the HDR histogram.
 # TYPE fps_tcp_rtt summary
 fps_tcp_rtt{run_id="run-2",port="p1",quantile="0.5"} 20
 fps_tcp_rtt{run_id="run-2",port="p1",quantile="0.9"} 4001
@@ -23,6 +23,6 @@ fps_tcp_rtt{run_id="run-2",port="p1",quantile="0.99"} 4001
 fps_tcp_rtt{run_id="run-2",port="p1",quantile="0.999"} 4001
 fps_tcp_rtt_sum{run_id="run-2",port="p1"} 4061
 fps_tcp_rtt_count{run_id="run-2",port="p1"} 4
-# HELP fps_port_bytes_tx_total Bytes that the port sent, including all headers. Unit bytes.
+# HELP fps_port_bytes_tx_total Bytes that the port sent, including all headers. Not measured in this version. Unit bytes.
 # TYPE fps_port_bytes_tx_total counter
 fps_port_bytes_tx_total{run_id="run-2",port="eth\"1\\"} 1099511627776

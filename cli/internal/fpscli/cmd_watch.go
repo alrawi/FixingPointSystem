@@ -31,7 +31,6 @@ var defaultViews = []string{"application", "scenario", "port"}
 var headlineMetrics = []string{
 	"sessions.attempted", "sessions.succeeded", "sessions.failed", "sessions.rate", "sessions.concurrent",
 	"bytes.tx", "bytes.rx", "throughput.bps",
-	"port.throughput.tx_bps", "port.throughput.rx_bps", "port.drops",
 }
 
 // flushDelay is how long watch waits for the rest of a tick of the stream

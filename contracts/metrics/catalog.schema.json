@@ -50,7 +50,7 @@
     "metric": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "type", "unit", "level", "view", "labels", "description"],
+      "required": ["name", "type", "unit", "level", "view", "emitter", "labels", "description"],
       "properties": {
         "name": { "$ref": "#/$defs/metric_name" },
         "type": {
@@ -70,6 +70,10 @@
         "view": {
           "description": "The MetricView of contracts/openapi/fps-api-v1.yaml that serves the metric. The application view also serves the scenario view metrics summed over the scenario label.",
           "enum": ["application", "scenario", "port", "tcp", "tls", "realism"]
+        },
+        "emitter": {
+          "description": "Who records the value. agent is the agent in its counter snapshots, controller is a value that the controller derives, realism is the realism pipeline, and none is a metric that nothing records yet.",
+          "enum": ["agent", "controller", "realism", "none"]
         },
         "labels": {
           "type": "array",

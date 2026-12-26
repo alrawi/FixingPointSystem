@@ -31,9 +31,7 @@ test("starts a run, follows its live metrics, and stops it", async ({ page }) =>
   await expect
     .poll(
       async () =>
-        page
-          .locator('polyline[data-series="sessions.response_time.p50"]')
-          .getAttribute("data-values"),
+        page.locator('polyline[data-series="sessions.duration.p50"]').getAttribute("data-values"),
       { timeout: 15_000 },
     )
     .toMatch(/^\d+,\d+/);

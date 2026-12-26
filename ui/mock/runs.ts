@@ -106,17 +106,28 @@ export function applicationValues(
     "sessions.succeeded": attempted - failed - concurrent,
     "sessions.failed": failed,
     "sessions.concurrent": concurrent,
-    "sessions.rate": rate,
-    "sessions.response_time.p50": p50,
-    "sessions.response_time.p90": 2 * p50,
-    "sessions.response_time.p99": 4 * p50,
     "sessions.duration.p50": duration50,
     "sessions.duration.p90": 2 * duration50,
     "sessions.duration.p99": 4 * duration50,
     "bytes.tx": attempted * 2048,
     "bytes.rx": attempted * 8192,
-    "throughput.bps": rate * 8 * 4096,
+    // The controller derives the rates from two snapshots, so the first tick has none.
+    ...(tick > 1 ? { "sessions.rate": rate, "throughput.bps": rate * 8 * 4096 } : {}),
   };
+}
+
+/**
+ * The samples of one application at a tick of a run that lasts `duration` ticks. The tick after
+ * the last one is the drain: the counters stay, and the rates of the last interval are 0.
+ */
+function sampleValues(
+  app: MockRun["apps"][number],
+  tick: number,
+  duration: number,
+): Record<string, number> {
+  const values = applicationValues(app, Math.min(tick, duration));
+  if (tick > duration) Object.assign(values, { "sessions.rate": 0, "throughput.bps": 0 });
+  return values;
 }
 
 function rateAt(rate: number, tick: number): number {
@@ -128,18 +139,33 @@ export function tickTime(tick: number): string {
   return new Date(MOCK_RUN_EPOCH_MS + tick * 1000).toISOString();
 }
 
+/**
+ * The load mean of the session rate of one application up to a tick: the growth since the first
+ * tick, one second apart, as the controller derives it.
+ */
+function meanRateAt(app: MockRun["apps"][number], tick: number): number {
+  const attempted = (at: number) => applicationValues(app, at)["sessions.attempted"] ?? 0;
+  return (attempted(tick) - attempted(1)) / (tick - 1);
+}
+
 /** The sum of the application values that the run summary reports. */
 function summaryAt(apps: MockRun["apps"], tick: number): RunSummary {
   const sum = (name: string) =>
     apps.reduce((total, app) => total + (applicationValues(app, tick)[name] ?? 0), 0);
+  const mean = tick > 1 ? apps.reduce((total, app) => total + meanRateAt(app, tick), 0) : 0;
   return {
     sessions_attempted: sum("sessions.attempted"),
     sessions_succeeded: sum("sessions.succeeded"),
     sessions_failed: sum("sessions.failed"),
     bytes_tx: sum("bytes.tx"),
     bytes_rx: sum("bytes.rx"),
-    throughput_bps: sum("throughput.bps"),
-    sessions_per_second: sum("sessions.rate"),
+    ...(tick > 1
+      ? {
+          // The samples of the mock take 4096 bytes for each new session.
+          throughput_bps: 8 * 4096 * mean,
+          sessions_per_second: mean,
+        }
+      : {}),
     concurrent_sessions: sum("sessions.concurrent"),
   };
 }
@@ -297,9 +323,10 @@ export class MockRuns {
     const elapsed = this.clockTick() - run.createdTick;
     // Tick 1 is the first second of traffic, which starts after pending and preparing.
     const traffic = Math.max(0, elapsed - 1);
-    let lastTick = Math.min(traffic, run.duration);
+    // One more tick after the load holds the drain.
+    let lastTick = Math.min(traffic, run.duration + 1);
     let state: RunState = elapsed < 1 ? "pending" : elapsed < 2 ? "preparing" : "running";
-    if (traffic >= run.duration) state = "completed";
+    if (traffic > run.duration) state = "completed";
     if (run.stop) {
       const stopTraffic = Math.max(0, run.stop.tick - run.createdTick - 1);
       if (stopTraffic < run.duration) {
@@ -333,8 +360,9 @@ export class MockRuns {
   /** The Run object of the contract. */
   view(run: MockRun): Run {
     const { state: scripted, lastTick } = this.status(run);
-    const summary = lastTick > 0 ? summaryAt(run.apps, lastTick) : undefined;
-    const verdict = this.verdict(run, scripted, summary, scenarioTotalsAt(run.apps, lastTick));
+    const loadTick = Math.min(lastTick, run.duration);
+    const summary = lastTick > 0 ? summaryAt(run.apps, loadTick) : undefined;
+    const verdict = this.verdict(run, scripted, summary, scenarioTotalsAt(run.apps, loadTick));
     const failedVerdict =
       this.verdictStates && scripted === "completed" && verdict?.passed === false;
     const state: RunState = failedVerdict ? "failed" : scripted;
@@ -349,7 +377,7 @@ export class MockRuns {
       engine_version: "0.1.0",
     };
     if (state === "running" || state === "stopping" || final) out.started_at = tickTime(0);
-    if (final) out.ended_at = tickTime(lastTick);
+    if (final) out.ended_at = tickTime(loadTick);
     if (state === "aborted") out.reason = "stopped by request";
     if (failedVerdict) out.reason = failureReason(verdict.criteria ?? []);
     if (summary !== undefined) out.summary = summary;
@@ -369,7 +397,7 @@ export class MockRuns {
   report(run: MockRun): RunReport {
     const view = this.view(run);
     const { lastTick } = this.status(run);
-    const scenarios = scenarioTotalsAt(run.apps, lastTick);
+    const scenarios = scenarioTotalsAt(run.apps, Math.min(lastTick, run.duration));
     const verdict = this.verdict(run, this.status(run).state, view.summary, scenarios);
     const final = view.state === "completed" || view.state === "failed";
     const failures = (view.summary?.sessions_failed ?? 0) > 0;
@@ -405,7 +433,7 @@ export class MockRuns {
           ts: tickTime(tick),
           view,
           key: view === "application" ? app.key : app.scenario,
-          values: applicationValues(app, tick),
+          values: sampleValues(app, tick, run.duration),
         });
       }
     }

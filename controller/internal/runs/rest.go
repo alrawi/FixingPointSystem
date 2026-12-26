@@ -354,6 +354,14 @@ func summary(t map[string]float64) *api.RunSummary {
 	s.SessionsFailed = count(MetricSessionsFailed)
 	s.BytesTx = count(MetricBytesTx)
 	s.BytesRx = count(MetricBytesRx)
+	gauge := func(metric string) *float32 {
+		if v, ok := t[metric]; ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return ptr(float32(v))
+		}
+		return nil
+	}
+	s.SessionsPerSecond = gauge(MetricSessionsRate)
+	s.ThroughputBps = gauge(MetricThroughput)
 	return s
 }
 

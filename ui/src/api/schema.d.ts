@@ -612,7 +612,7 @@ export interface components {
              */
             reason?: string;
         };
-        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. */
+        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. */
         RunSummary: {
             sessions_attempted?: number;
             sessions_succeeded?: number;
