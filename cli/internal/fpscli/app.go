@@ -270,6 +270,7 @@ First test on this host, without root:
 Permanent install, as root, on a Linux with systemd:
   setup [--dry-run] [--operator USER]... [--port N]
                                        install from the unpacked download and start at boot
+  setup --join FILE [--dry-run]        on a second computer: install only the agent
   uninstall [--dry-run] [--purge]      remove it; --purge also deletes the data
   agent add NAME --address ADDR        write the file that joins a second computer
   agent remove NAME                    end the certificate of that computer

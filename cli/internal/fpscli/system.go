@@ -77,7 +77,18 @@ type record struct {
 	Operators []string `json:"operators,omitempty"`
 	// ConfigSum is the checksum of the configuration as setup wrote it.
 	ConfigSum string `json:"config_sum,omitempty"`
+	// Role is roleAgent for a second computer, which runs the agent only and
+	// has no Port. An install with a controller has none.
+	Role string `json:"role,omitempty"`
+	// Of an agent install: its name, the address of the controller, and the
+	// address where its certificate is renewed.
+	AgentID    string `json:"agent_id,omitempty"`
+	Controller string `json:"controller,omitempty"`
+	Enroll     string `json:"enroll,omitempty"`
 }
+
+// roleAgent marks the record of an install made with fps setup --join.
+const roleAgent = "agent"
 
 func (r *record) addFile(p string) {
 	if !slices.Contains(r.Files, p) {
@@ -150,8 +161,11 @@ type hostOps struct {
 	dialTLS         func(ctx context.Context, addr string, ca []byte) error
 	// sync puts an open file or directory on the disk, and rename renames: a
 	// test reads the order of the two.
-	sync   func(f *os.File) error
-	rename func(oldpath, newpath string) error
+	sync func(f *os.File) error
+	// dialTCP opens a connection, which an agent install does to see whether
+	// the controller can be reached.
+	dialTCP func(ctx context.Context, addr string) error
+	rename  func(oldpath, newpath string) error
 	// free is the space that is left below dir.
 	free func(dir string) (uint64, error)
 	// step is for tests: it is called after each step of a setup.
@@ -185,6 +199,7 @@ func (a *app) host() *hostOps {
 		localAddrs:      localAddresses,
 		controllerState: a.controllerState,
 		dialTLS:         dialController,
+		dialTCP:         dialTCP,
 		sync:            func(f *os.File) error { return f.Sync() },
 		rename:          os.Rename,
 		free:            freeBytes,
@@ -340,6 +355,9 @@ func (a *app) unfinished() error {
 	r, err := a.readRecord()
 	if err != nil {
 		return fmt.Errorf("%w; remove the install, which keeps the data, with: sudo ./fps uninstall (from the unpacked download), then set up again", err)
+	}
+	if r != nil && !r.Complete && r.Role == roleAgent {
+		return errors.New("a setup of the agent did not finish: run sudo ./fps setup again in the unpacked download, or with --join FILE and a new file of computer A")
 	}
 	if r != nil && !r.Complete {
 		return errors.New("a setup of the permanent install did not finish: run sudo ./fps setup again, in the unpacked download")

@@ -70,6 +70,8 @@ type uninstaller struct {
 	a    *app
 	dry  bool
 	left []string
+	// kept says what stays of an agent install.
+	kept string
 }
 
 func (u *uninstaller) do(what string, fn func() error) {
@@ -133,6 +135,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		})
 	}
 	kept := ""
+	agentOnly := rec != nil && rec.Role == roleAgent
 	switch {
 	case blind:
 		why := "is gone"
@@ -141,7 +144,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		}
 		a.printf("The record of the install, %s, %s. Removing by the fixed names of what setup writes: both services, the units, the programs, the token, and the certificate. A changed %s stays without --purge, and so do modules of your own. The data stays without --purge.\n",
 			a.at(recordPath), why, configPath)
-		if err := u.stop(ctx, true); err != nil {
+		if err := u.stop(ctx, true, agentUnit, controllerUnit); err != nil {
 			return err
 		}
 		u.removeConfigCopy()
@@ -152,8 +155,12 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	case rec == nil && !*purge:
 		a.printf("FixingPointSystem is not installed. Its data is still in %s and %s; delete it with: sudo ./fps uninstall --purge\n", ctlData, agentData)
 		return nil
+	case agentOnly:
+		if err := u.removeAgent(ctx, rec, acc, *purge); err != nil {
+			return err
+		}
 	case rec != nil:
-		if err := u.stop(ctx, true); err != nil {
+		if err := u.stop(ctx, true, agentUnit, controllerUnit); err != nil {
 			return err
 		}
 		// After a complete setup a copy of the data is of no more use, and
@@ -188,7 +195,7 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 	if *purge {
 		if rec == nil && !blind {
 			// Nothing is deleted below a service that runs.
-			if err := u.stop(ctx, false); err != nil {
+			if err := u.stop(ctx, false, agentUnit, controllerUnit); err != nil {
 				return err
 			}
 		}
@@ -226,6 +233,16 @@ func (a *app) uninstallCmd(ctx context.Context, args []string) error {
 		return fmt.Errorf("this is left over:\n  %s\nRepair the cause and run the command again", strings.Join(u.left, "\n  "))
 	case u.dry:
 		a.printf("\nThis was a dry run: nothing was changed.\n")
+		if agentOnly {
+			a.printRemoveOnA(rec)
+		}
+	case agentOnly:
+		if *purge {
+			a.printf("FixingPointSystem is removed, with its data.\n")
+		} else {
+			a.printf("The agent is removed, with its key and certificate.\n%s", u.kept)
+		}
+		a.printRemoveOnA(rec)
 	case *purge:
 		a.printf("FixingPointSystem is removed, with its data.\n")
 	default:
@@ -279,9 +296,9 @@ func (a *app) printPersonal(ctx context.Context) {
 // stop ends both services. Nothing is removed while they run. A unit file is
 // stopped when it is ours; with the record or without the file, the name is
 // enough.
-func (u *uninstaller) stop(ctx context.Context, installed bool) error {
+func (u *uninstaller) stop(ctx context.Context, installed bool, units ...string) error {
 	a := u.a
-	for _, unit := range []string{agentUnit, controllerUnit} {
+	for _, unit := range units {
 		there := exists(a.at(unitDir + "/" + unit))
 		if there && !installed && !a.ourUnit(unit) {
 			continue // for example of the VM image
@@ -319,7 +336,7 @@ func (u *uninstaller) removeBlind(ctx context.Context, acc *accounts, purge bool
 	a := u.a
 	current, _ := os.Readlink(a.at(currentDir))
 	// The version of the data, for a later setup.
-	if acc != nil && !exists(a.at(backupDir)) && versionPattern.MatchString(current) {
+	if acc != nil && !exists(a.at(backupDir)) && !emptyOrAbsent(a.at(ctlData)) && versionPattern.MatchString(current) {
 		u.do("note the version of the data", func() error {
 			acc.Version = current
 			data, err := json.Marshal(acc)

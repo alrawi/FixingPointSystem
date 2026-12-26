@@ -8,6 +8,7 @@ package fpscli
 // reads it.
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -26,6 +27,9 @@ const (
 	joinSuffix = ".fpsjoin"
 	// maxJoinTTL is the longest lifetime that the controller gives a token.
 	maxJoinTTL = 7 * 24 * time.Hour
+	// maxAddresses bounds the file: the second computer tries one address
+	// after the other, and waits for each.
+	maxAddresses = 8
 )
 
 // Both go into the unit of the agent and into file names on the second
@@ -97,6 +101,8 @@ func (j *joinFile) validate() error {
 		return bad("the agent name is not valid")
 	case len(j.Addresses) == 0:
 		return bad("it has no address")
+	case len(j.Addresses) > maxAddresses:
+		return bad("it has too many addresses")
 	case j.GRPCPort < 1 || j.GRPCPort > 65535 || j.EnrollPort < 1 || j.EnrollPort > 65535:
 		return bad("a port is not valid")
 	case !tokenPattern.MatchString(j.Token):
@@ -139,9 +145,23 @@ func (j *joinFile) encode() ([]byte, error) {
 // decodeJoin reads a join file. Its errors never quote the content, which
 // holds the token.
 func decodeJoin(data []byte) (*joinFile, error) {
+	bad := errors.New("this is not a join file, or it was not copied completely. Copy it again from computer A")
+	// The format first: a newer one may have fields that this one refuses.
+	var head struct {
+		Format string `json:"format"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return nil, bad
+	}
 	var j joinFile
-	if err := json.Unmarshal(data, &j); err != nil {
-		return nil, errors.New("this is not a join file, or it was not copied completely. Copy it again from computer A")
+	if head.Format != joinFormat {
+		j.Format = head.Format
+		return nil, j.validate()
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&j); err != nil {
+		return nil, bad
 	}
 	if err := j.validate(); err != nil {
 		return nil, err
@@ -159,10 +179,16 @@ func (j *joinFile) checkVersion(mine string) error {
 }
 
 func (j *joinFile) checkExpiry(now time.Time) error {
+	const form = "2006-01-02 15:04 MST"
+	// No controller gives a token a longer life, so the file or a clock is
+	// wrong.
+	if j.Expires.After(now.Add(maxJoinTTL)) {
+		return fmt.Errorf("the join file says that it works until %s, more than 7 days from now. The clock here says %s. If that is wrong, set the clock and try again. If it is right, do not use this file",
+			j.Expires.Local().Format(form), now.Local().Format(form))
+	}
 	if now.Before(j.Expires) {
 		return nil
 	}
-	const form = "2006-01-02 15:04 MST"
 	return fmt.Errorf("the join file expired at %s. The clock here says %s. If that is wrong, set the clock and try again. If it is right, make a new file on computer A with: sudo %s agent add %s --address %s",
 		j.Expires.Local().Format(form), now.Local().Format(form), linkPath, j.AgentID, strings.Join(j.Addresses, " --address "))
 }

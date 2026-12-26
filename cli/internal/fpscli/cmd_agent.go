@@ -98,6 +98,9 @@ func (a *app) agentAdd(ctx context.Context, args []string) error {
 	if name == localAgentID {
 		return usagef("the name %q belongs to the agent of this computer. Choose another name, such as agent-b", name)
 	}
+	if len(addrs) > maxAddresses {
+		return usagef("give at most %d addresses", maxAddresses)
+	}
 	if len(addrs) == 0 {
 		return usagef("fps agent add needs --address: the IPv4 address of this computer that the other one can reach. To see the addresses, run: ip -4 address")
 	}
@@ -192,6 +195,7 @@ func (a *app) agentAdd(ctx context.Context, args []string) error {
 	a.printf("\nThe file for computer B is ready: %s\n", file)
 	a.printf("\n1. Copy it to computer B. For example:\n     scp %s USER@COMPUTER_B:\n", shellWord(file))
 	a.printf("2. On computer B, unpack the same download (version %s). In its folder, run:\n     sudo ./fps setup --join ~/%s\n", rec.Version, shellWord(base))
+	a.printf("\nComputer B shows this fingerprint of computer A before it installs:\n  %s\n", fingerprint)
 	a.printf("\nIt works once, until %s.\n", until)
 	a.printf("The file is a key: give it to nobody else. Delete your copy here when computer B has joined.\n")
 	a.printf("If computer A has a firewall, open TCP %d and %d.\n", opened.grpcPort, opened.enrollPort)
@@ -233,13 +237,8 @@ func (a *app) joinPath(ctx context.Context, out string, uids []int) (string, err
 	if err != nil {
 		return "", fmt.Errorf("the folder for %s: %w", out, err)
 	}
-	for p, parent := dir, false; ; p, parent = filepath.Dir(p), true {
-		if err := a.checkOwned(ctx, p, uids, parent); err != nil {
-			return "", fmt.Errorf("the join file is a key, so it goes only to a folder that only you and root can change: %w\nRun the command in your home folder, or give another place with --out", err)
-		}
-		if p == filepath.Dir(p) {
-			break
-		}
+	if err := a.checkFolder(ctx, dir, uids); err != nil {
+		return "", fmt.Errorf("the join file is a key, so it goes only to a folder that only you and root can change: %w\nRun the command in your home folder, or give another place with --out", err)
 	}
 	file := filepath.Join(dir, filepath.Base(abs))
 	if st, err := os.Lstat(file); err == nil && !st.Mode().IsRegular() {
@@ -248,6 +247,19 @@ func (a *app) joinPath(ctx context.Context, out string, uids []int) (string, err
 		return "", err
 	}
 	return file, nil
+}
+
+// checkFolder fails unless only root and the users of uids can change dir and
+// what leads to it.
+func (a *app) checkFolder(ctx context.Context, dir string, uids []int) error {
+	for p, parent := dir, false; ; p, parent = filepath.Dir(p), true {
+		if err := a.checkOwned(ctx, p, uids, parent); err != nil {
+			return err
+		}
+		if p == filepath.Dir(p) {
+			return nil
+		}
+	}
 }
 
 // open changes the configuration of the controller, if it has to, and checks
@@ -493,6 +505,18 @@ func localAddresses() ([]net.IP, error) {
 		}
 	}
 	return out, nil
+}
+
+// dialTCP opens a connection and closes it again.
+func dialTCP(ctx context.Context, addr string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 // dialController does the TLS handshake that an agent does, with the authority

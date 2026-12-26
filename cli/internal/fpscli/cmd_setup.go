@@ -64,6 +64,9 @@ type installer struct {
 	stuck   bool       // running setup again cannot bring the version back
 	// reused is true when a new install takes the data of an earlier one.
 	reused bool
+	// Of an agent install: restart is true once its service was touched, and
+	// joined once the controller took the token, which works only once.
+	restart, joined bool
 }
 
 // do says what comes next and does it, unless this is a dry run.
@@ -106,7 +109,9 @@ func (s *installer) onFail(what string, fn func(ctx context.Context) error) {
 // rollback takes every step back and returns those that did not work.
 func (s *installer) rollback(ctx context.Context) []string {
 	var left []string
-	if s.upgrading() {
+	// An upgrade of an agent changes no data, so its steps are taken back one
+	// by one, like those of a first setup.
+	if s.upgrading() && !s.agentOnly() {
 		prev, data, err := s.a.readPrevious()
 		if err == nil && prev == nil {
 			return nil // nothing was changed yet
@@ -195,6 +200,14 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	fl := a.newFlagSet("fps setup")
 	dry := fl.Bool("dry-run", false, "print every step and change nothing")
 	port := fl.Int("port", 0, "REST `port`, with the agent ports on the two after it (default 8443)")
+	var join string
+	fl.Func("join", "join `FILE` of computer A: install only the agent, which connects there", func(v string) error {
+		if v == "" || join != "" {
+			return errors.New("give --join one file")
+		}
+		join = v
+		return nil
+	})
 	var operators []string
 	fl.Func("operator", "`user` who may read the API token and so control the install", func(v string) error {
 		operators = append(operators, v)
@@ -209,6 +222,9 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	}
 	if *port != 0 && (*port < 1024 || *port > 65533) {
 		return usagef("--port must be between 1024 and 65533")
+	}
+	if join != "" && (*port != 0 || len(operators) > 0) {
+		return usagef("--join installs only the agent, which has no port and no API token, so leave out --port and --operator")
 	}
 	defer keepOnAfterBrokenPipe()()
 	s := &installer{a: a, h: a.host(), dry: *dry, port: *port}
@@ -236,6 +252,9 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	}
 	// The installed fps has no download beside it: it can only add operators.
 	if filepath.Dir(filepath.Dir(exe)) == a.at(optDir) {
+		if join != "" {
+			return errors.New("this is the installed fps, which has no download to install from: run sudo ./fps setup --join FILE in the unpacked download")
+		}
 		return s.addFromInstalled(ctx, operators)
 	}
 	// Who can write to the directory, before anything in it is read.
@@ -253,6 +272,14 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	// Before the first change, also before the lock: a file that does not fit,
+	// or a computer A that does not answer, leaves this computer as it was.
+	var plan *joinPlan
+	if join != "" {
+		if plan, err = s.checkJoin(ctx, join, []int{0, caller}); err != nil {
+			return err
+		}
+	}
 	if !s.dry {
 		lock, err := s.lock()
 		if err != nil {
@@ -265,6 +292,18 @@ func (a *app) setupCmd(ctx context.Context, args []string) error {
 	}
 	if s.old == nil && (a.ourUnit(controllerUnit) || a.ourUnit(agentUnit)) {
 		return fmt.Errorf("an install is here, but its record %s is gone; remove it, which keeps the data, with: sudo ./fps uninstall, then set up again", a.at(recordPath))
+	}
+	// Before the lines below, which tidy up after a setup with a controller.
+	switch {
+	case s.old != nil && s.old.Role == roleAgent:
+		if s.port != 0 || len(operators) > 0 {
+			return errors.New("this computer has only the agent, which has no port and no API token: leave out --port and --operator")
+		}
+		return s.agentSetup(ctx, plan)
+	case plan != nil && s.old != nil:
+		return fmt.Errorf("this computer has a controller, so it is computer A, not a second computer. To make it the second one, run: sudo %s uninstall (the data stays), then this command again", linkPath)
+	case plan != nil:
+		return s.agentSetup(ctx, plan)
 	}
 	// Beside a complete record, the record of a version before and the copy of
 	// its data are what a setup that was killed after its end left. A later
@@ -343,6 +382,9 @@ func (s *installer) addFromInstalled(ctx context.Context, operators []string) er
 	}
 	if err := s.readOld(); err != nil {
 		return err
+	}
+	if s.old != nil && s.old.Role == roleAgent {
+		return errors.New("this computer has only the agent, which has no API token, so there is no operator to add")
 	}
 	if s.old == nil {
 		return errors.New("there is no permanent install here; run sudo ./fps setup in the unpacked download")
@@ -517,28 +559,8 @@ func (s *installer) preflight(ctx context.Context) error {
 	if s.port == asked {
 		s.port = chosen
 	}
-	// The directories that others could use to swap files under root.
-	uids := []int{0}
-	if a.env.root != "" {
-		uids = append(uids, os.Getuid())
-	}
-	for _, d := range []string{"/opt", optDir, modulesDir, etcDir, unitDir, "/var/lib", setupData} {
-		if exists(a.at(d)) {
-			if err := a.checkOwned(ctx, a.at(d), uids, false); err != nil {
-				return fmt.Errorf("setup does not write here: %w", err)
-			}
-		}
-	}
-	for _, d := range []string{ctlData, agentData} {
-		if fi, err := os.Lstat(a.at(d)); err == nil && !fi.IsDir() {
-			return fmt.Errorf("%s is a link or a file; setup needs a directory there", a.at(d))
-		}
-	}
-	// Not a reason to refuse, as some systems are set up so, but the
-	// administrator should know who can replace the command that sudo runs.
-	bin := filepath.Dir(linkPath)
-	if fi, err := os.Stat(a.at(bin)); err == nil && fi.Mode().Perm()&0o002 != 0 {
-		a.eprintf("fps: warning: every user of this computer can write to %s, so any of them can replace the command fps that you run with sudo; take that away with: sudo chmod o-w %s\n", bin, bin)
+	if err := s.checkTargets(ctx, ctlData, agentData); err != nil {
+		return err
 	}
 	// The copy of the data, before anything changes.
 	if !exists(a.at(backupDir)) && !emptyOrAbsent(a.at(ctlData)) {
@@ -602,6 +624,36 @@ func (s *installer) preflight(ctx context.Context) error {
 	}
 	if free, err := s.h.free(a.at("/var/lib")); err == nil && free < minFree {
 		return fmt.Errorf("only %d MB are free below /var/lib and at least %d MB are needed", free>>20, minFree>>20)
+	}
+	return nil
+}
+
+// checkTargets checks the directories that setup writes to, and the data
+// directories that it needs.
+func (s *installer) checkTargets(ctx context.Context, data ...string) error {
+	a := s.a
+	// The directories that others could use to swap files under root.
+	uids := []int{0}
+	if a.env.root != "" {
+		uids = append(uids, os.Getuid())
+	}
+	for _, d := range []string{"/opt", optDir, modulesDir, etcDir, unitDir, "/var/lib", setupData} {
+		if exists(a.at(d)) {
+			if err := a.checkOwned(ctx, a.at(d), uids, false); err != nil {
+				return fmt.Errorf("setup does not write here: %w", err)
+			}
+		}
+	}
+	for _, d := range data {
+		if fi, err := os.Lstat(a.at(d)); err == nil && !fi.IsDir() {
+			return fmt.Errorf("%s is a link or a file; setup needs a directory there", a.at(d))
+		}
+	}
+	// Not a reason to refuse, as some systems are set up so, but the
+	// administrator should know who can replace the command that sudo runs.
+	bin := filepath.Dir(linkPath)
+	if fi, err := os.Stat(a.at(bin)); err == nil && fi.Mode().Perm()&0o002 != 0 {
+		a.eprintf("fps: warning: every user of this computer can write to %s, so any of them can replace the command fps that you run with sudo; take that away with: sudo chmod o-w %s\n", bin, bin)
 	}
 	return nil
 }
@@ -703,7 +755,50 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 			return err
 		}
 	}
-	err := s.do(ctx, "write the record of what is installed, "+recordPath, func() error {
+	if err := s.writeRecord(ctx, upgrade); err != nil {
+		return err
+	}
+	ctlUID, ctlGID, agentUID, agentGID, err := s.makeAccounts(ctx, ctlUser, agentUser)
+	if err != nil {
+		return err
+	}
+	s.rec.ControllerUID = ctlUID
+	hadData := !emptyOrAbsent(a.at(ctlData))
+	s.reused = s.old == nil && hadData
+	for _, d := range []dataDir{{ctlData, 0o750, ctlUID, ctlGID}, {agentData, 0o700, agentUID, agentGID}} {
+		if err := s.makeDataDir(ctx, d); err != nil {
+			return err
+		}
+	}
+	versionDir := optDir + "/" + s.version
+	if err := s.copyPrograms(ctx, versionDir); err != nil {
+		return err
+	}
+	if upgrade || hadData || exists(a.at(backupDir)) {
+		if err := s.saveData(ctx); err != nil {
+			return err
+		}
+	}
+	if err := s.writeSettings(ctx, ctlGID); err != nil {
+		return err
+	}
+	if err := s.writeLinksAndUnits(ctx); err != nil {
+		return err
+	}
+	if err := s.start(ctx, versionDir, ctlUID, ctlGID, agentUID, agentGID); err != nil {
+		return err
+	}
+	if err := s.addOperators(ctx, operators); err != nil {
+		return err
+	}
+	return s.finish(ctx, versionDir)
+}
+
+// writeRecord writes the record that lists what this setup makes, before it
+// makes any of it. upgrade keeps the last complete record beside it.
+func (s *installer) writeRecord(ctx context.Context, upgrade bool) error {
+	a := s.a
+	return s.do(ctx, "write the record of what is installed, "+recordPath, func() error {
 		hadDir := exists(a.at(etcDir))
 		if !hadDir {
 			if err := os.MkdirAll(a.at(etcDir), 0o755); err != nil {
@@ -734,68 +829,40 @@ func (s *installer) install(ctx context.Context, operators []string) error {
 		}
 		return s.saveRecord()
 	})
-	if err != nil {
-		return err
+}
+
+type dataDir struct {
+	path     string
+	mode     os.FileMode
+	uid, gid int
+}
+
+// makeDataDir makes a data directory of a service, when it is not there.
+func (s *installer) makeDataDir(ctx context.Context, d dataDir) error {
+	p := s.a.at(d.path)
+	if exists(p) {
+		return nil
 	}
-	ctlUID, ctlGID, agentUID, agentGID, err := s.makeAccounts(ctx)
-	if err != nil {
-		return err
-	}
-	s.rec.ControllerUID = ctlUID
-	hadData := !emptyOrAbsent(a.at(ctlData))
-	s.reused = s.old == nil && hadData
-	for _, d := range []struct {
-		path     string
-		mode     os.FileMode
-		uid, gid int
-	}{{ctlData, 0o750, ctlUID, ctlGID}, {agentData, 0o700, agentUID, agentGID}} {
-		p := a.at(d.path)
-		if exists(p) {
-			continue
+	return s.do(ctx, "create the data directory "+d.path, func() error {
+		if err := os.MkdirAll(p, d.mode); err != nil {
+			return err
 		}
-		err := s.do(ctx, "create the data directory "+d.path, func() error {
-			if err := os.MkdirAll(p, d.mode); err != nil {
-				return err
-			}
-			s.onFail("the directory "+p, func(context.Context) error { return os.RemoveAll(p) })
-			f, err := openDir(p)
-			if err != nil {
-				return err
-			}
-			return errors.Join(s.h.chown(f, d.uid, d.gid), f.Chmod(d.mode), f.Close())
-		})
+		s.onFail("the directory "+p, func(context.Context) error { return os.RemoveAll(p) })
+		f, err := openDir(p)
 		if err != nil {
 			return err
 		}
-	}
-	versionDir := optDir + "/" + s.version
-	err = s.do(ctx, "copy the programs and modules to "+versionDir+" and check the copies against "+sumsName, func() error {
-		return s.copyBundle(versionDir)
+		return errors.Join(s.h.chown(f, d.uid, d.gid), f.Chmod(d.mode), f.Close())
 	})
-	if err != nil {
-		return err
-	}
-	if upgrade || hadData || exists(a.at(backupDir)) {
-		if err := s.saveData(ctx); err != nil {
-			return err
-		}
-	}
-	if err := s.writeSettings(ctx, ctlGID); err != nil {
-		return err
-	}
-	if err := s.writeLinksAndUnits(ctx); err != nil {
-		return err
-	}
-	if err := s.start(ctx, versionDir, ctlUID, ctlGID, agentUID, agentGID); err != nil {
-		return err
-	}
-	if err := s.addOperators(ctx, operators); err != nil {
-		return err
-	}
-	return s.finish(ctx, versionDir)
 }
 
-func (s *installer) makeAccounts(ctx context.Context) (ctlUID, ctlGID, agentUID, agentGID int, err error) {
+func (s *installer) copyPrograms(ctx context.Context, versionDir string) error {
+	return s.do(ctx, "copy the programs and modules to "+versionDir+" and check the copies against "+sumsName, func() error {
+		return s.copyBundle(versionDir)
+	})
+}
+
+func (s *installer) makeAccounts(ctx context.Context, names ...string) (ctlUID, ctlGID, agentUID, agentGID int, err error) {
 	a := s.a
 	acc, err := a.readAccounts()
 	if err != nil {
@@ -806,7 +873,7 @@ func (s *installer) makeAccounts(ctx context.Context) (ctlUID, ctlGID, agentUID,
 		acc = &accounts{}
 	}
 	var create []string
-	for _, name := range []string{ctlUser, agentUser} {
+	for _, name := range names {
 		if _, err := s.h.run(ctx, "getent", "passwd", name); errors.Is(err, errNoEntry) {
 			create = append(create, name)
 			if !slices.Contains(acc.Users, name) {
@@ -858,8 +925,10 @@ func (s *installer) makeAccounts(ctx context.Context) (ctlUID, ctlGID, agentUID,
 	if s.dry {
 		return 0, 0, 0, 0, nil
 	}
-	if ctlUID, ctlGID, err = s.ids(ctx, ctlUser); err != nil {
-		return 0, 0, 0, 0, err
+	if slices.Contains(names, ctlUser) {
+		if ctlUID, ctlGID, err = s.ids(ctx, ctlUser); err != nil {
+			return 0, 0, 0, 0, err
+		}
 	}
 	agentUID, agentGID, err = s.ids(ctx, agentUser)
 	return ctlUID, ctlGID, agentUID, agentGID, err
@@ -954,13 +1023,18 @@ func (s *installer) copyBundle(versionDir string) error {
 	}
 	// A directory of this name is left over from a setup that did not finish.
 	dst := a.at(versionDir)
+	// An agent whose setup was killed may run from it, so a failure of this
+	// one leaves it.
+	there := s.agentOnly() && exists(dst)
 	if err := os.RemoveAll(dst); err != nil {
 		return err
 	}
 	if err := a.rename(staging, dst); err != nil {
 		return err
 	}
-	s.onFail("the directory "+dst, func(context.Context) error { return os.RemoveAll(dst) })
+	if !there {
+		s.onFail("the directory "+dst, func(context.Context) error { return os.RemoveAll(dst) })
+	}
 	return nil
 }
 
@@ -1121,9 +1195,11 @@ func (s *installer) checkKeptConfig() error {
 	return nil
 }
 
-func (s *installer) writeLinksAndUnits(ctx context.Context) error {
+// writeLinks points the link "current" at the version of this setup, and
+// links the command fps.
+func (s *installer) writeLinks(ctx context.Context) error {
 	a := s.a
-	err := s.do(ctx, "point "+currentDir+" at version "+s.version+" and link "+linkPath, func() error {
+	return s.do(ctx, "point "+currentDir+" at version "+s.version+" and link "+linkPath, func() error {
 		if err := os.MkdirAll(a.at(filepath.Dir(linkPath)), 0o755); err != nil {
 			return err
 		}
@@ -1149,14 +1225,18 @@ func (s *installer) writeLinksAndUnits(ctx context.Context) error {
 		}
 		return nil
 	})
-	if err != nil {
+}
+
+func (s *installer) writeLinksAndUnits(ctx context.Context) error {
+	a := s.a
+	if err := s.writeLinks(ctx); err != nil {
 		return err
 	}
 	// Registered first, so that it runs after the old units are back.
 	s.onFail("systemd, which needs: systemctl daemon-reload", func(ctx context.Context) error {
 		return s.systemctl(ctx, "daemon-reload")
 	})
-	err = s.do(ctx, "write the units "+controllerUnit+" and "+agentUnit+" in "+unitDir, func() error {
+	err := s.do(ctx, "write the units "+controllerUnit+" and "+agentUnit+" in "+unitDir, func() error {
 		if err := os.MkdirAll(a.at(unitDir), 0o755); err != nil {
 			return err
 		}
@@ -1303,6 +1383,13 @@ func (s *installer) installModule(ctx context.Context, versionDir, name string) 
 	if err != nil {
 		return err
 	}
+	return s.putModule(src, name, added)
+}
+
+// putModule gives the agent the tree of a module. Without added, a tree that
+// is there stays.
+func (s *installer) putModule(src, name string, added bool) error {
+	a := s.a
 	tree := modulesDir + "/" + name
 	dst := a.at(tree)
 	if !added && exists(dst) {
@@ -1318,7 +1405,7 @@ func (s *installer) installModule(ctx context.Context, versionDir, name string) 
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	dirs, files := []string{tree}, []string{}
-	err = walkModule(src, func(rel string, dir bool, data []byte) error {
+	err := walkModule(src, func(rel string, dir bool, data []byte) error {
 		p := filepath.Join(tmp, filepath.FromSlash(rel))
 		if dir {
 			dirs = append(dirs, tree+"/"+rel)
@@ -1399,20 +1486,26 @@ func (s *installer) finish(ctx context.Context, versionDir string) error {
 	if err != nil {
 		return err
 	}
-	err = s.do(ctx, "start both services at every boot", func() error {
+	units, what := []string{controllerUnit, agentUnit}, "start both services at every boot"
+	if s.agentOnly() {
+		units, what = []string{agentUnit}, "start the agent at every boot"
+	}
+	err = s.do(ctx, what, func() error {
 		if !s.upgrading() {
 			s.onFail("the units, which still start at boot", func(ctx context.Context) error {
-				return s.systemctl(ctx, "disable", controllerUnit, agentUnit)
+				return s.systemctl(ctx, append([]string{"disable"}, units...)...)
 			})
 		}
-		return s.systemctl(ctx, "enable", controllerUnit, agentUnit)
+		return s.systemctl(ctx, append([]string{"enable"}, units...)...)
 	})
 	if err != nil || s.dry {
 		return err
 	}
 	// Nothing below can fail the setup: the new version runs.
 	s.undo = nil
-	if acc, err := a.readAccounts(); err == nil && acc != nil {
+	// The version in the note is that of the data of a controller, which an
+	// agent install has none of.
+	if acc, err := a.readAccounts(); err == nil && acc != nil && !s.agentOnly() {
 		acc.Version = s.version
 		data, err := json.Marshal(acc)
 		if err == nil {
@@ -1449,8 +1542,12 @@ func (s *installer) finish(ctx context.Context, versionDir string) error {
 	}
 	isGone := func(p string) bool { return gone[p] }
 	s.rec.Files, s.rec.Dirs = slices.DeleteFunc(s.rec.Files, isGone), slices.DeleteFunc(s.rec.Dirs, isGone)
-	if err := errors.Join(a.removeIfThere(previousPath), a.dropPoint()); err != nil {
-		a.eprintf("fps: could not tidy up: %v\n", err)
+	// An agent install makes no restore point. One that is there holds the
+	// data of an earlier controller, and stays.
+	if !s.agentOnly() {
+		if err := errors.Join(a.removeIfThere(previousPath), a.dropPoint()); err != nil {
+			a.eprintf("fps: could not tidy up: %v\n", err)
+		}
 	}
 	left, _ := filepath.Glob(a.at(modulesDir + "/.old-*"))
 	for _, p := range left {
