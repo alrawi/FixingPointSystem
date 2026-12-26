@@ -77,3 +77,18 @@ func TestRunStartDoesNotChooseBetweenAgents(t *testing.T) {
 		})
 	}
 }
+
+// `run show` names the version of the agent program and labels the other one
+// as that of the engine API.
+func TestRunShowTellsTheVersionsApart(t *testing.T) {
+	srv := newStub(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, `{"id":"r1","config_id":"c","state":"completed","engine_version":"0.2.0","agents":[{"agent":"local","agent_version":"1.1.0","backend":"kernel","ports":[]}]}`)
+	})
+	r := cli(t, srv.URL, "", "run", "show", "r1")
+	out := strings.Join(strings.Fields(r.stdout), " ")
+	for _, want := range []string{"Agent version: local 1.1.0", "Engine API: 0.2.0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q: %s", want, r.stdout)
+		}
+	}
+}

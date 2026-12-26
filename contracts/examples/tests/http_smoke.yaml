@@ -7,6 +7,8 @@ metadata:
 topology: app_sim
 network:
   ports:
+    # To run this file, change lo to an interface that your agent offers, as
+    # `ip link` names it (for example eth0). An agent does not offer lo.
     - { name: client0, location: local/lo }
     - { name: server0, location: local/lo }
   host_pools:

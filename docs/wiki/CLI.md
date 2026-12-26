@@ -32,7 +32,9 @@ The bundle holds `fps`, `fps-controller`, `fps-agent`, one plain tree per module
 
 **State.** Everything is below `$XDG_STATE_HOME/fixingpoint`, by default `~/.local/state/fixingpoint`, mode 0700: `token`, `controller.yaml`, `state.json`, `data/`, `modules/`, `agent-pki/`, `controller.log`, `agent.log`, and the sample test `demo.yaml`. A log above 10 MB moves to `.1` at the next start. A state directory too deep for the path of a unix socket puts the admin socket below `/tmp/fps-<uid>-<hash>`.
 
-**Settings.** After `up`, a command with no `--url` and no `FPS_URL` talks to the local controller and reads its token. Flags and variables win over that, so a `FPS_TOKEN` left in the shell overrides the local token, and the error of the controller says so. Without a local install the default stays `https://localhost:8443`.
+**Settings.** After `up`, a command with no `--url` and no `FPS_URL` talks to the local controller and reads its token. Flags and variables win over that, so a `FPS_TOKEN` left in the shell overrides the local token, and the error of the controller says so. Without a local install the default stays `https://localhost:8443`, and a refused connection there says to run `./fps up` or to name a controller.
+
+**Agent of a start.** When `run start` or `preflight` names no agent and none is reserved, `fps` takes the only connected agent if it is online, and says so on standard error. With more agents it lists them and asks for `--agent` (#943).
 
 **The token.** `up` makes 32 random bytes, writes them to `token` with mode 0600, and hands the controller the path with `token_file`. The token is on no command line, in no log, and in no environment, and only `fps token` shows it. The client reads it only while the controller that `up` started is the program that listens on the port, so another user of the host who takes the port after `down` does not receive it.
 

@@ -519,6 +519,7 @@ func (p *preflight) judge(ctx context.Context, run Run) error {
 
 // reportAgent is one entry of run.agents.
 type reportAgent struct {
+	Version string `json:"agent_version"`
 	Agent   string `json:"agent"`
 	Role    string `json:"role"`
 	Backend string `json:"backend"`
