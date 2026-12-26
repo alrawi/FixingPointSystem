@@ -424,3 +424,7 @@ CON-42 moves the controller API from 0.14.0 to 0.15.0 with three optional respon
 | 0 | 0 | Everything was dropped, or no route leads to the servers |
 | as many as attempted | 0 | The handshake passed and the data was dropped |
 | as many as attempted | as many as attempted | The traffic passed. When clients still fail, the answers do not come back |
+
+## Who records each metric, and the rates
+
+BUG-1013 moves the metric catalog from 0.8.0 to 0.9.0. Every metric now has the field `emitter`, which is `agent`, `controller`, `realism` or `none`. The descriptions of `sessions.rate`, `throughput.bps` and `RunSummary` say that a sample holds the last interval and that the summary holds the load mean. `contracts/changes/BUG-1013.md` records the rationale and the consumers.

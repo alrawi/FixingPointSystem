@@ -42,6 +42,11 @@ function canStop(state: RunState): boolean {
   return state === "pending" || state === "preparing" || state === "running";
 }
 
+/** The states after which a run records nothing more. */
+function isFinished(state: RunState): boolean {
+  return state === "completed" || state === "failed" || state === "aborted";
+}
+
 function RunView({ id }: { id: string }) {
   const heading = useHeadingFocus<HTMLHeadingElement>();
   const queryClient = useQueryClient();
@@ -86,7 +91,7 @@ function RunView({ id }: { id: string }) {
             {metrics.error !== undefined && ` ${metrics.error}`}
           </p>
           <Counters run={run.data} store={metrics.store} />
-          <Charts store={metrics.store} />
+          <Charts store={metrics.store} finished={isFinished(run.data.state)} />
         </>
       )}
     </>
@@ -227,8 +232,17 @@ function Sides({ run }: { run: Run }) {
 /** The totals of the newest tick, or the summary of the run until the first sample arrives. */
 function currentTotals(run: Run, store: MetricsStore): Partial<Totals> {
   const latest = store.latest();
-  if (latest !== undefined) return latest;
   const summary = run.summary;
+  // The last sample of a finished run is from the drain, where the rates are 0, so a finished run
+  // shows the means of the summary.
+  if (latest !== undefined && isFinished(run.state)) {
+    return {
+      ...latest,
+      rate: summary?.sessions_per_second,
+      throughputBps: summary?.throughput_bps,
+    };
+  }
+  if (latest !== undefined) return latest;
   if (summary === undefined) return {};
   return {
     attempted: summary.sessions_attempted,
@@ -274,7 +288,7 @@ function Counters({ run, store }: { run: Run; store: MetricsStore }) {
   );
 }
 
-function Charts({ store }: { store: MetricsStore }) {
+function Charts({ store, finished }: { store: MetricsStore; finished: boolean }) {
   const [chosen, setChosen] = useState("");
   const keys = store.keys();
   const key = keys.includes(chosen) ? chosen : (keys[0] ?? "");
@@ -284,6 +298,7 @@ function Charts({ store }: { store: MetricsStore }) {
       label: stat,
       points: store.of(key, `${prefix}.${stat}`),
     }));
+  const empty = finished || store.size > 0 ? "none" : "waiting";
   return (
     <section aria-labelledby="charts-heading">
       <h2 id="charts-heading">Charts</h2>
@@ -311,26 +326,31 @@ function Charts({ store }: { store: MetricsStore }) {
           title="Response time"
           series={latency("sessions.response_time")}
           format={formatMicros}
+          empty="not_measured"
         />
         <LineChart
           title="Session duration"
           series={latency("sessions.duration")}
           format={formatMicros}
+          empty={empty}
         />
         <LineChart
           title="Sessions per second"
           series={[{ id: "rate", label: "rate", points: store.total("sessions.rate") }]}
           format={formatDecimal}
+          empty={empty}
         />
         <LineChart
           title="Concurrent sessions"
           series={[{ id: "concurrent", label: "open", points: store.total("sessions.concurrent") }]}
           format={formatCount}
+          empty={empty}
         />
         <LineChart
           title="Throughput"
           series={[{ id: "bps", label: "payload", points: store.total("throughput.bps") }]}
           format={formatBitsPerSecond}
+          empty={empty}
         />
       </div>
     </section>

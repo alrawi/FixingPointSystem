@@ -29,7 +29,7 @@ The run takes eight steps.
 5. Turn every plan worker into engine workers, as the next section describes.
 6. Start the server workers, then the client workers. TCP flows run on `fps-runtime`. UDP flows run on worker threads of the agent with the datagram openers of `fps-backend-kernel`, or through the `Transport` of the datapath on the AF_XDP backend, with the same session ids, generators, and metric series as the TCP workers.
 7. Write one counter snapshot per second to stdout as a JSON line, and a final line with `isFinal` when the run ends.
-8. Evaluate the criteria and print the totals of each side, every criterion, and the verdict on stderr.
+8. Evaluate the criteria and print the totals of each side, every criterion, and the verdict on stderr. A criterion on a rate such as `sessions.rate` is still an error in a run of the agent alone, because only the controller derives the rates.
 
 The standalone mode runs the backend that the plan names: `BACKEND_KERNEL`, or `BACKEND_AF_XDP`, which starts the datapath and runs the workers on it, see [Starting the selected backend](#starting-the-selected-backend) and [Workers on the datapath](#workers-on-the-datapath). Other backends and external servers named by host name end the run with exit code 2. A scenario with several flows runs as a scenario instance, see [Scenarios with several flows](#scenarios-with-several-flows).
 
