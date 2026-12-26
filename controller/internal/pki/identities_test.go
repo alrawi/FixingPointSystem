@@ -43,8 +43,12 @@ func TestValidIdentities(t *testing.T) {
 		t.Fatalf("ValidIdentities after restart = %v, want %v", got, want)
 	}
 
-	// An expired certificate does not count, from its NotAfter instant on.
-	clk.Advance(time.Hour)
+	// An expired certificate counts while it can still renew.
+	clk.Advance(time.Hour + DefaultRenewGrace - 2*time.Minute)
+	if got := b.ValidIdentities(); !slices.Equal(got, want) {
+		t.Fatalf("ValidIdentities in the grace = %v, want %v", got, want)
+	}
+	clk.Advance(2*time.Minute + time.Second)
 	if got := b.ValidIdentities(); len(got) != 0 {
 		t.Fatalf("ValidIdentities after expiry = %v, want none", got)
 	}

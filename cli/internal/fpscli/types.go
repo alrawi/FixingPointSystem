@@ -185,7 +185,14 @@ func writeRun(w io.Writer, r *Run) {
 	if r.Seed != nil {
 		row("Seed", strconv.FormatInt(*r.Seed, 10))
 	}
-	row("Engine", r.EngineVersion)
+	var versions []string
+	for _, ag := range r.Agents {
+		if ag.Version != "" {
+			versions = append(versions, ag.Agent+" "+ag.Version)
+		}
+	}
+	row("Agent version", strings.Join(versions, ", "))
+	row("Engine API version", r.EngineVersion)
 	if r.Verdict != nil && r.Verdict.Passed != nil {
 		row("Verdict", verdictWord(r.Verdict))
 	}

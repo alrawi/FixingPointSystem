@@ -279,6 +279,9 @@ func (r Report) backendRows() [][]string {
 			field("backend."+id, "unknown")
 			continue
 		}
+		if a.Version != "" {
+			field("agent_version."+id, cellText(a.Version))
+		}
 		field("backend."+id, a.Backend)
 		if a.SelectedBackend != "" {
 			field("selected_backend."+id, a.SelectedBackend)

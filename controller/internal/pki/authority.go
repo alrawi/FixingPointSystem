@@ -33,6 +33,7 @@ const (
 const (
 	DefaultClientLifetime = 24 * time.Hour
 	DefaultServerLifetime = 30 * 24 * time.Hour
+	DefaultRenewGrace     = 30 * 24 * time.Hour
 	caLifetime            = 10 * 365 * 24 * time.Hour
 	clockSkew             = time.Minute
 )
@@ -78,6 +79,10 @@ type Config struct {
 	// ServerLifetime is the validity of the controller server certificate.
 	// The default is 30 days.
 	ServerLifetime time.Duration
+	// RenewGrace is how long after its expiry a certificate still renews,
+	// so an agent that was off comes back by itself. It opens nothing else.
+	// The default is 30 days.
+	RenewGrace time.Duration
 	// Now tells the time. The default is time.Now.
 	Now func() time.Time
 	// OnRevoke runs after Revoke committed a revocation, outside every
@@ -97,7 +102,9 @@ type Authority struct {
 
 	mu     sync.Mutex
 	tokens map[string]*tokenRec
-	certs  map[string]certRec // issued and still accepted, by serial in hex
+	// certs holds the issued and not revoked certificates by serial in hex.
+	// An expired one stays until the end of its renewal grace.
+	certs map[string]certRec
 
 	srvMu sync.Mutex
 	srv   *serverCert
@@ -114,6 +121,9 @@ func Open(cfg Config) (*Authority, error) {
 	}
 	if cfg.ServerLifetime <= 0 {
 		cfg.ServerLifetime = DefaultServerLifetime
+	}
+	if cfg.RenewGrace <= 0 {
+		cfg.RenewGrace = DefaultRenewGrace
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
