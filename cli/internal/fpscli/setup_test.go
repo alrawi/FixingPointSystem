@@ -10,6 +10,7 @@ package fpscli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +48,18 @@ type fakeHost struct {
 	enabled, active           map[string]bool
 	conflict                  bool // the controller has the module version already
 	free                      uint64
+	// What fps agent add sees: the agents online, a run that has not ended,
+	// and whether the controller fails with the ports open or does not answer.
+	online             []string
+	activeRun          string
+	failOpen, failDial bool
+	revoked            string
+	// down is a controller that does not run, and runAsErr fails a command
+	// that runs as another user.
+	// hostOps replaces ops() when a test changes one of them.
+	hostOps  *hostOps
+	down     bool
+	runAsErr error
 	// lockedOut is an agent whose certificate the controller refuses: it is
 	// online again only after a start with an enrollment token.
 	lockedOut bool
@@ -129,6 +143,9 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 	case "systemctl":
 		return nil, f.systemctl(args)
 	case controllerName:
+		if args[0] == "revoke" {
+			return []byte(f.revoked), nil
+		}
 		return []byte("fps-enroll-SECRET\n"), nil
 	}
 	return nil, nil
@@ -175,6 +192,9 @@ func (f *fakeHost) ops() *hostOps {
 			if u := f.users[ctlUser]; uid != u.uid || gid != u.gid {
 				return nil, fmt.Errorf("%s ran as %d:%d and not as the user fps", name, uid, gid)
 			}
+			if f.runAsErr != nil {
+				return nil, f.runAsErr
+			}
 			return f.run(ctx, name, args...)
 		},
 		chown: func(*os.File, int, int) error { return nil },
@@ -184,7 +204,25 @@ func (f *fakeHost) ops() *hostOps {
 			}
 			return ""
 		},
+		localAddrs: func() ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("10.10.0.1"), net.ParseIP("10.20.0.1"), net.ParseIP("fe80::1")}, nil
+		},
+		controllerState: func(context.Context, *record) ([]string, string, error) {
+			if f.down {
+				return nil, "", errors.New("the controller of the permanent install does not run")
+			}
+			return f.online, f.activeRun, nil
+		},
+		dialTLS: func(context.Context, string, []byte) error {
+			if f.failDial {
+				return errors.New("connection refused")
+			}
+			return nil
+		},
 		waitController: func(context.Context, *record) error {
+			if cfg, _ := os.ReadFile(filepath.Join(f.root, configPath)); f.failOpen && strings.Contains(string(cfg), "0.0.0.0") {
+				return errors.New("the controller is not ready")
+			}
 			f.apiDown = false
 			// A new version may change the data.
 			pki := filepath.Join(f.root, ctlData, "pki")
@@ -282,7 +320,7 @@ func (f *fakeHost) exec(bundle, version string, args ...string) (int, string) {
 			}
 			return ""
 		},
-		root: f.root, host: f.ops(),
+		root: f.root, host: cmp.Or(f.hostOps, f.ops()),
 	})
 	return code, out.String()
 }

@@ -41,7 +41,7 @@ On a computer without a browser, this command does the same:
 
 ```bash
 mkdir -p ~/Downloads && cd ~/Downloads
-wget https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
+wget -O fixingpoint-linux-x86_64.tar.gz https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
 ```
 
 ### Step 2: unpack
@@ -143,7 +143,7 @@ The page changes every second while the state is `running` (1). **Sessions succe
 
 ![The page of a run while it is running](images/install/web-live.png)
 
-> **Some boxes stay empty in version 1.1, and your install is fine.** "Sessions per second" and "Throughput" show `-`, and three of the charts below say "Waiting for the first sample" ([#1013](https://github.com/alrawi/FixingPointSystem/issues/1013)). "Concurrent sessions" is often 0, because each of these sessions takes only about a thousandth of a second.
+> "Concurrent sessions" is often 0, because each of these sessions takes only about a thousandth of a second. This version does not measure the response time, and the page says so.
 
 ### Step 6: read the result
 
@@ -152,6 +152,8 @@ When the state is `completed`, click **Report** at the top of the page.
 ![The report of the run, with the verdict Passed](images/install/web-report.png)
 
 **Verdict** (1) is the result, and **Criteria** says why. You find all your runs again under **Runs**.
+
+> **Did a test of your own fail with "failed sessions were still running when the test ended"?** Some traffic takes longer than the 30 seconds that a test waits at its end. Open the test, raise **Time to finish in seconds** in the Load section, and start it again.
 
 ### Stop and start again
 
@@ -206,15 +208,16 @@ fps status
 
 Both lines must say `running`, and `local` must be `online`. It is the same after you restart the computer. Run the first test again with `fps demo`, and get the password for the web page with `fps token`. It is a new one, so the token of the trial no longer works.
 
-Keep the directory `~/Downloads/fixingpoint`: you need it for the repair that the next lines describe.
+Keep the directory `~/Downloads/fixingpoint`. You may need it for a repair.
 
-> **Was the computer off, or asleep, for more than 8 hours, for example over night?** Then `fps status` can show `local` as offline after the start, and it stays so. This is a fault of version 1.1 ([#1015](https://github.com/alrawi/FixingPointSystem/issues/1015)), and the next version repairs it. Until then, these commands bring it back and keep your tests and reports:
+> **Was the computer off or asleep?** `local` comes back by itself. Give it a minute. After more than 30 days it can stay offline. These commands repair it and keep your tests and reports:
 >
 > ```bash
-> sudo /usr/local/bin/fps uninstall
 > cd ~/Downloads/fixingpoint
 > sudo ./fps setup --operator "$USER"
 > ```
+>
+> **Do you have version 1.1.0?** Update to the newest version, and the agent comes back by itself.
 
 ### Update to a newer version
 
@@ -236,7 +239,7 @@ Leave that terminal open, and open <http://127.0.0.1:8443/> in your browser. The
 
 ```bash
 cd ~/Downloads/fixingpoint && ./fps down
-cd ~ && rm -r ~/.local/state/fixingpoint ~/.local/state/fps ~/Downloads/fixingpoint
+cd ~ && rm -rf ~/.local/state/fixingpoint ~/.local/state/fps ~/Downloads/fixingpoint
 ```
 
 **The permanent install of part 3:** choose one of two ways. This one keeps your tests and reports for a later install:
@@ -269,7 +272,7 @@ The program says what is wrong and what to do. These are the usual cases.
 | `FixingPointSystem is not running` | It was stopped, or the computer was restarted | `./fps up` |
 | `port 8443 is in use by ...` | Another program uses the same port | Stop that program, or use `./fps up --port 9443` and open that port in the browser |
 | `this computer has a permanent install` | You did part 3 already | Use `fps` without `./` |
-| `local` is offline after the computer was off for the night or longer | A fault of version 1.1 | [The three commands of step 4](#step-4-check-it) |
+| `local` is offline after the computer was off for more than 30 days | It was off too long to come back by itself | [The two commands of step 4](#step-4-check-it) |
 | `fps: command not found` | There is no permanent install yet, or it was removed | Use `./fps` in the directory `fixingpoint`, or do part 3 |
 | The browser cannot open the page | The program does not run, or it runs on another computer | `./fps status`, then see [the tunnel](#open-the-web-page-from-another-computer) |
 | `The controller rejected this token` | The token is not complete, or it belongs to another install | Copy the whole line of `./fps token` again. After part 3 use `fps token` |
@@ -280,6 +283,6 @@ Nothing fits? Look at the logs, whose place `./fps status` shows, and [open an i
 
 ## What next
 
-- **Test a firewall:** [Test a firewall with two computers](Two-Machines.md) puts the device between two computers.
+- **Test a firewall:** [Test a firewall with two computers](Two-Machines.md) puts the device between two computers. From version 1.2, the second computer needs one file from the first one and one command.
 - **All commands:** [CLI](CLI.md), with the details of [the permanent install](CLI.md#the-permanent-install).
 - **Other protocols:** [Modules](Modules.md) lists the traffic that comes with the program, and [Module Development](Module-Development.md) shows how to add your own.

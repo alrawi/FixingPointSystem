@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -268,6 +269,97 @@ func killSetup(t *testing.T, bundle, step string) {
 	}
 }
 
+// wantSecondComputer is what computer A does for a second computer (CLI-08,
+// #1021): add, a second add without a restart, and remove.
+func wantSecondComputer(t *testing.T, fps string) {
+	t.Helper()
+	address := ownAddress(t)
+	// add writes only to a folder that only root and the caller can change,
+	// which a folder below /tmp is not.
+	dir, err := os.MkdirTemp("/var/lib", "fps-e2e-join-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	file := filepath.Join(dir, "agent-b.fpsjoin")
+	add := func() string {
+		t.Helper()
+		return okay(t, dir, fps, "agent", "add", "agent-b", "--address", address)
+	}
+	said := add()
+	st, err := os.Lstat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode() != 0o600 {
+		t.Errorf("the join file has the mode %v, want -rw-------", st.Mode())
+	}
+	var join struct {
+		Format    string    `json:"format"`
+		AgentID   string    `json:"agent_id"`
+		Addresses []string  `json:"addresses"`
+		CASHA256  string    `json:"ca_sha256"`
+		Token     string    `json:"token"`
+		Expires   time.Time `json:"expires"`
+		Version   string    `json:"version"`
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &join); err != nil {
+		t.Fatal(err)
+	}
+	if join.Format == "" || join.AgentID != "agent-b" || !slices.Equal(join.Addresses, []string{address}) ||
+		join.Version != "1.1.0" || join.Token == "" || time.Until(join.Expires) <= 0 || time.Until(join.Expires) > time.Hour {
+		t.Errorf("the join file: format %q, agent %q, addresses %v, version %q, expires %v", join.Format, join.AgentID, join.Addresses, join.Version, join.Expires)
+	}
+	noToken(t, join.Token, said)
+	// The code is the first 32 digits of the fingerprint.
+	_, code, _ := strings.Cut(said, "\nCode: ")
+	code, _, _ = strings.Cut(code, "\n")
+	if len(join.CASHA256) < 32 || strings.ReplaceAll(code, "-", "") != join.CASHA256[:32] {
+		t.Errorf("add shows the code %q for the fingerprint %q", code, join.CASHA256)
+	}
+	wantOpenPorts(t)
+
+	pid := mainPID(t, sysUnits[0])
+	add()
+	if now := mainPID(t, sysUnits[0]); now != pid {
+		t.Errorf("a second add restarted the controller: %s %s", pid, now)
+	}
+	okay(t, dir, fps, "agent", "remove", "agent-b")
+}
+
+func wantOpenPorts(t *testing.T) {
+	t.Helper()
+	config, err := os.ReadFile("/etc/fps/controller.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"0.0.0.0:8444", "0.0.0.0:8445"} {
+		if !strings.Contains(string(config), want) {
+			t.Errorf("controller.yaml does not open %s:\n%s", want, config)
+		}
+	}
+}
+
+// ownAddress is an IPv4 address by which another computer could reach this one.
+func ownAddress(t *testing.T) string {
+	t.Helper()
+	all, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range all {
+		if ip, ok := a.(*net.IPNet); ok && ip.IP.To4() != nil && ip.IP.IsGlobalUnicast() {
+			return ip.IP.String()
+		}
+	}
+	t.Fatal("this machine has no IPv4 address besides loopback")
+	return ""
+}
+
 func TestPermanentInstall(t *testing.T) {
 	if os.Getenv("FPS_ALLOW_SETUP_TEST") != "1" {
 		t.Skip("installs for the whole machine; set FPS_ALLOW_SETUP_TEST=1 on a machine that may be thrown away")
@@ -349,6 +441,7 @@ func TestPermanentInstall(t *testing.T) {
 		}
 	}
 	demo(t, fps)
+	wantSecondComputer(t, fps)
 
 	before := []string{mainPID(t, sysUnits[0]), mainPID(t, sysUnits[1])}
 	okay(t, "/", "systemctl", "restart", sysUnits[0], sysUnits[1])
@@ -453,6 +546,8 @@ func TestPermanentInstall(t *testing.T) {
 	}
 	kept()
 	demo(t, fps)
+	// An upgrade keeps the ports open for the second computer.
+	wantOpenPorts(t)
 
 	for _, u := range sysUnits {
 		okay(t, "/", "systemctl", "is-enabled", u)
@@ -483,10 +578,10 @@ func TestPermanentInstall(t *testing.T) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		t.Fatal(err)
 	}
-	gone := func() {
+	gone := func(kept ...string) {
 		t.Helper()
 		for _, p := range append(record.Files, record.Dirs...) {
-			if _, err := os.Lstat(p); err == nil {
+			if _, err := os.Lstat(p); err == nil && !slices.Contains(kept, p) {
 				t.Errorf("uninstall left %s of the record", p)
 			}
 		}
@@ -516,7 +611,10 @@ func TestPermanentInstall(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	gone()
+	// The configuration that agent add changed stays, like one that was edited
+	// by hand: without --purge it may hold what the second computer needs.
+	gone("/etc/fps", "/etc/fps/controller.yaml")
+	wantOpenPorts(t)
 	if _, err := os.Stat("/var/lib/fps/configs.db"); err != nil {
 		t.Errorf("uninstall removed the data: %v", err)
 	}
