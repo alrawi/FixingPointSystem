@@ -40,6 +40,7 @@ pub(crate) fn stats_reason(reason: Reason) -> FailureReason {
         Reason::DatagramRejected => FailureReason::DatagramRejected,
         Reason::TemplateError => FailureReason::TemplateError,
         Reason::ExtensionError => FailureReason::ExtensionError,
+        Reason::ResourceLimit => FailureReason::ResourceLimit,
     }
 }
 

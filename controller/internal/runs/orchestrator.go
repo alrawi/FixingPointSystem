@@ -1301,17 +1301,38 @@ func (o *Orchestrator) stopping(r *run) {
 	var series []Series
 	var sums map[string]float64
 	if res != nil {
+		// The collector holds the final snapshots, which the newest periodic
+		// snapshot of an agent can be behind.
+		for id, list := range res.ByAgent {
+			merged := maps.Clone(perAgent[id])
+			if merged == nil {
+				merged = map[string]Series{}
+			}
+			for _, s := range list {
+				if !s.Gauge {
+					merged[seriesKey(s.Metric, s.Labels)] = Series{Metric: s.Metric, Labels: s.Labels, Value: float64(s.Count)}
+				}
+			}
+			perAgent[id] = merged
+		}
 		series, sums = fromResult(r, *res)
 	} else {
 		series = sumSeries(perAgent, failed)
 		sums = totals(counters, series, failed)
 	}
+	memory := memoryReason(perAgent)
 	out := Outcome{
 		RunID: r.ID, Criteria: slices.Clone(r.criteria), Series: series, Totals: sums,
 		Agents: len(r.agents), FailedAgents: nFailed,
 	}
 	o.mu.Unlock()
 	v := o.cfg.Evaluator(out)
+	// A run whose load an agent did not make never passes, whatever the
+	// criteria say.
+	criteriaPassed := v.Passed
+	if memory != "" {
+		v.Passed = false
+	}
 	var means map[string]float64
 	if o.cfg.Means != nil {
 		means = o.cfg.Means(out)
@@ -1325,12 +1346,18 @@ func (o *Orchestrator) stopping(r *run) {
 		o.finish(r, Completed, "")
 		return
 	}
-	reason := failureReason(v, out)
+	reason := memory
+	if !criteriaPassed {
+		reason = failureReason(v, out)
+		if memory != "" {
+			reason += ". " + memory
+		}
+	}
 	// A stop by request and a failed agent leave open sessions too, and more
 	// time after the load would not save those.
 	if o.stopState(r) == stopNone && nFailed == 0 {
 		if hint := drainHint(out.Totals, out.Series, r.cfg.Load.DrainS); hint != "" {
-			reason += ". " + hint
+			reason = strings.TrimSuffix(reason, ".") + ". " + hint
 		}
 	}
 	o.finish(r, Failed, reason)

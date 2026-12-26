@@ -10,7 +10,7 @@ The contracts in [`contracts/`](https://github.com/alrawi/FixingPointSystem/tree
 | `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.8, unreleased |
 | `schemas/` | Module manifest, scenario, and test configuration schemas, scenario contract v0.6, test configuration v0.4, module manifest v0.5 |
 | `extension/fps-extension.wit` | Extension interface `fps:extension@0.1.0` |
-| `metrics/catalog.yaml` | Metric catalog 0.8.0 |
+| `metrics/catalog.yaml` | Metric catalog 0.10.0 |
 | `examples/` | Example modules, tests, and plans that every validator run checks |
 
 ## Agent control protocol
@@ -428,3 +428,7 @@ CON-42 moves the controller API from 0.14.0 to 0.15.0 with three optional respon
 ## Who records each metric, and the rates
 
 BUG-1013 moves the metric catalog from 0.8.0 to 0.9.0. Every metric now has the field `emitter`, which is `agent`, `controller`, `realism` or `none`. The descriptions of `sessions.rate`, `throughput.bps` and `RunSummary` say that a sample holds the last interval and that the summary holds the load mean. `contracts/changes/BUG-1013.md` records the rationale and the consumers.
+
+## Sessions that an agent kept from running
+
+CON-760 moves the metric catalog from 0.9.0 to 0.10.0. The reason list gains `resource_limit`, and the counters `sessions.not_started` and `sessions.accepts_refused` are new. A run fails when an agent reports one of the three above 0. So some tests that passed before fail now, because the agent did not make the load. `contracts/changes/CON-760.md` records the rules and the compatibility.

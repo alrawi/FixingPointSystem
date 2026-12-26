@@ -72,6 +72,32 @@ fn options(plan: &Path) -> RunOptions {
     RunOptions::new(plan.to_path_buf(), contracts().join("examples/modules"))
 }
 
+/// The value of a counter without labels in every snapshot line of a run, so
+/// that a test sees that it was there from the first one.
+fn counter(out: &[u8], metric: &str) -> Vec<u64> {
+    std::str::from_utf8(out)
+        .expect("snapshot lines")
+        .lines()
+        .map(|line| {
+            let snapshot: Json = serde_json::from_str(line).expect("snapshot JSON");
+            snapshot["counters"]
+                .as_array()
+                .expect("counters")
+                .iter()
+                .find(|c| c["metric"] == metric)
+                .unwrap_or_else(|| panic!("no {metric} in {line}"))["count"]
+                .as_str()
+                .expect("count")
+                .parse()
+                .expect("a number")
+        })
+        .collect()
+}
+
+fn last(out: &[u8], metric: &str) -> u64 {
+    *counter(out, metric).last().expect("a snapshot line")
+}
+
 /// An open loop at 50 times the rate of the smoke plan, with a ceiling that
 /// holds one session side. The client side takes the one place, so every
 /// accept of the server side is refused and the run cannot finish its
@@ -118,6 +144,28 @@ fn an_overload_is_refused_counted_and_ends_with_a_verdict() {
     // The client side counts the refusals as failed sessions, not silently.
     let client = summary.client.expect("client totals");
     assert!(client.counter_total(fps_stats::metric::SESSIONS_FAILED) > 0);
+    // Issue 760: the computer was too small, which is not an internal fault.
+    let internal: u64 = client
+        .iter()
+        .filter(|(key, _)| {
+            key.metric() == fps_stats::metric::SESSIONS_FAILED
+                && key
+                    .labels()
+                    .iter()
+                    .any(|(k, v)| *k == "reason" && v == "internal")
+        })
+        .filter_map(|(_, value)| match value {
+            fps_stats::SeriesValue::Count(n) => Some(*n),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(internal, 0, "{log}");
+    assert!(memory.refused_accepts > 0, "{memory:?}");
+    assert_eq!(
+        last(&out, "sessions.accepts_refused"),
+        memory.refused_accepts
+    );
+    assert_eq!(last(&out, "sessions.not_started"), memory.held_back);
     assert!(summary.lines > 0, "the run wrote its final snapshot line");
 }
 
@@ -135,6 +183,13 @@ fn a_budget_that_carries_the_load_refuses_nothing() {
     let memory = summary.memory.expect("report");
     assert_eq!(memory.refused(), 0, "{memory:?}");
     assert!(memory.peak_live > 0);
+    for metric in ["sessions.not_started", "sessions.accepts_refused"] {
+        let values = counter(&out, metric);
+        assert!(
+            !values.is_empty() && values.iter().all(|n| *n == 0),
+            "{metric}"
+        );
+    }
 }
 
 /// `--memory-limit off` runs without a guard.
@@ -172,6 +227,15 @@ fn a_closed_loop_ask_over_the_ceiling_is_capped_and_counted() {
     assert!(memory.unstarted > 0, "{memory:?}\n{log}");
     assert!(memory.peak_live <= memory.limits.ceiling, "{memory:?}");
     assert!(log.contains("never started"), "{log}");
+    assert_eq!(last(&out, "sessions.not_started"), memory.unstarted);
+    // They were never attempted, so they are not failed sessions either.
+    let client = summary.client.expect("client totals");
+    let total = |m| client.counter_total(m);
+    assert_eq!(
+        total(fps_stats::metric::SESSIONS_ATTEMPTED),
+        total(fps_stats::metric::SESSIONS_SUCCEEDED) + total(fps_stats::metric::SESSIONS_FAILED),
+        "{log}"
+    );
     assert!(
         log.contains("fps-agent: warning: memory guard: ")
             && log.contains(" held sessions of the plan never start, so the verdict will be fail"),
@@ -211,6 +275,7 @@ fn an_open_loop_start_held_back_by_the_cap_is_refused_and_fails_the_run() {
     assert_eq!(summary.outcome, Outcome::Fail, "{log}");
     let memory = summary.memory.expect("a guarded run reports");
     assert!(memory.held_back > 0, "{memory:?}\n{log}");
+    assert_eq!(last(&out, "sessions.not_started"), memory.held_back);
     assert!(memory.refused() >= memory.held_back, "{memory:?}");
     let end = log
         .lines()

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Metric catalog, contract v0.9. Every metric that the agent records, the
+# Metric catalog, contract v0.10. Every metric that the agent records, the
 # controller derives, the API serves, or a test criterion names appears here
 # once. contracts/metrics/catalog.schema.json defines the format, and
 # tools/contracts/validate.py checks every metric reference against this file.
 catalog: fps-metrics
-version: 0.9.0
+version: 0.10.0
 
 # A reference to a histogram, in a test criterion or a report, appends one of
 # these statistic suffixes to the histogram name, for example
@@ -52,6 +52,9 @@ labels:
       carries. datagram_rejected means a received UDP datagram broke the size
       limit or stop rule of its expect, template_error means a template failed
       to render, and extension_error means a module function failed.
+      resource_limit means the agent refused a connect to stay inside a memory
+      limit: its --memory-limit setting, its own estimate, or the memory that
+      the host has left.
     values:
       - connect_timeout
       - connect_refused
@@ -65,6 +68,7 @@ labels:
       - datagram_rejected
       - template_error
       - extension_error
+      - resource_limit
   classifier:
     description: Independent classifier of the realism pipeline.
     values: [ndpi, zeek]
@@ -632,3 +636,33 @@ metrics:
       TCP SYN packets (side client) or SYN-ACK packets (side server) of profiled hosts whose
       field named by property differs from the operating system profile. Only fields that the
       check enforces have a series.
+
+  # --- added in 0.10.0 -------------------------------------------------------
+  # Sessions that an agent kept from running to stay inside its memory limit.
+  # An agent of this version or later sends both with 0 from its first
+  # snapshot. An absent series means that the agent does not report it, never
+  # 0. A refused accept is also a failed session of the client, with a reset
+  # reason, so the two metrics are never added. The label side has one value
+  # for each: client for not_started and server for accepts_refused.
+  - name: sessions.not_started
+    type: counter
+    unit: sessions
+    level: application
+    view: application
+    emitter: agent
+    labels: [side]
+    description: >-
+      Sessions of the test that the client side never started, to stay inside its memory limit:
+      held sessions of a closed loop above the cap, and due starts of an open loop that the cap
+      held back. They are in neither sessions.attempted nor sessions.failed.
+  - name: sessions.accepts_refused
+    type: counter
+    unit: sessions
+    level: application
+    view: application
+    emitter: agent
+    labels: [side]
+    description: >-
+      Connections that the server side reset at accept, to stay inside its memory limit. The
+      client of each one counts a failed session with a reset reason, so this number is never
+      added to sessions.failed.

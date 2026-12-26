@@ -47,11 +47,13 @@ pub enum Reason {
     /// [`FailureKind::reason`] reports it for [`FailureKind::Render`] with
     /// [`TemplateError::Function`].
     ExtensionError,
+    /// `resource_limit`, a connect was refused to stay inside a memory limit.
+    ResourceLimit,
 }
 
 impl Reason {
     /// Every reason in catalog order.
-    pub const ALL: [Reason; 12] = [
+    pub const ALL: [Reason; 13] = [
         Reason::ConnectTimeout,
         Reason::ConnectRefused,
         Reason::ExpectTimeout,
@@ -64,6 +66,7 @@ impl Reason {
         Reason::DatagramRejected,
         Reason::TemplateError,
         Reason::ExtensionError,
+        Reason::ResourceLimit,
     ];
 
     /// Returns the catalog value of the `reason` label.
@@ -81,6 +84,7 @@ impl Reason {
             Reason::DatagramRejected => "datagram_rejected",
             Reason::TemplateError => "template_error",
             Reason::ExtensionError => "extension_error",
+            Reason::ResourceLimit => "resource_limit",
         }
     }
 }
@@ -217,6 +221,9 @@ impl FailureKind {
                 source: TemplateError::Function { .. },
             } => Reason::ExtensionError,
             FailureKind::Render { .. } => Reason::TemplateError,
+            FailureKind::Io { source } if source.kind() == io::ErrorKind::OutOfMemory => {
+                Reason::ResourceLimit
+            }
             FailureKind::Invalid(_) | FailureKind::Io { .. } => Reason::Internal,
         }
     }
@@ -336,6 +343,14 @@ mod tests {
             assert_eq!(function.reason(), Reason::ExtensionError, "{kind}");
         }
         assert_eq!(FailureKind::Invalid("x".into()).reason(), Reason::Internal);
+    }
+
+    /// Issue 760: a refusal at a memory limit is not a fault of the engine,
+    /// so it does not count as `internal`.
+    #[test]
+    fn a_lack_of_memory_is_not_an_internal_failure() {
+        let refused = FailureKind::from_io(io::Error::from(io::ErrorKind::OutOfMemory));
+        assert_ne!(refused.reason(), Reason::Internal);
     }
 
     /// Clippy's `result_large_err` rejects error types above 128 bytes, and
