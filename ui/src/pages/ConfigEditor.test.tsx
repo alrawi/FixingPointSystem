@@ -168,6 +168,20 @@ describe("editor forms and YAML view", () => {
     expect(yamlBox().value).toContain("timeline: { seed: 12 }");
   });
 
+  it("offers the time for open sessions to finish, and writes it into the load", async () => {
+    const { user } = await openEditor("/configs/new");
+    const load = section("Load");
+    const drain = within(load).getByLabelText("Time to finish in seconds");
+    expect(describedText(drain)).toContain(
+      "Sessions already open get drain_s seconds (default 30)",
+    );
+    expect(describedText(drain)).toContain("Stop does not wait for it.");
+    await user.type(drain, "90");
+    expect(yamlBox().value).toContain("drain_s: 90");
+    await user.clear(drain);
+    expect(yamlBox().value).not.toContain("drain_s");
+  });
+
   it("shows inline errors from the schema and blocks saving", async () => {
     const { user } = await openEditor("/configs/new");
     const weight = within(section("Profile")).getByLabelText("Weight");

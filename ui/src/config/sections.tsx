@@ -224,6 +224,13 @@ export function LoadSection() {
           ]}
         />
         <Field path={["load", "objective", "value"]} label="Objective value" kind="number" />
+        <Field
+          path={["load", "drain_s"]}
+          label="Time to finish in seconds"
+          kind="integer"
+          optional
+          hint="After the last load phase no new sessions start. Sessions already open get drain_s seconds (default 30) to finish, then they are cut off and count as failed (aborted). Raise it for scenarios longer than 30 s. It lengthens the run by at most that much, and Stop does not wait for it."
+        />
       </div>
       <h3>Phases</h3>
       <ItemList

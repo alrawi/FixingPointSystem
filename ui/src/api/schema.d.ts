@@ -926,7 +926,7 @@ export interface components {
         };
         /**
          * FixingPointSystem test configuration
-         * @description Contract v0.4. Composes network, profile, load, timeline, criteria, and module settings. Names for ports and devices follow Open Traffic Generator vocabulary.
+         * @description Contract v0.5. Composes network, profile, load, timeline, criteria, and module settings. Names for ports and devices follow Open Traffic Generator vocabulary.
          */
         "test-config.schema": {
             /** @constant */
@@ -986,6 +986,11 @@ export interface components {
                     type: "concurrent_sessions" | "sessions_per_second" | "throughput_bps" | "simulated_users";
                     value: number;
                 };
+                /**
+                 * @description Optional (v0.5). After the last load phase no new sessions start. Sessions already open get drain_s seconds (default 30) to finish, then they are cut off and count as failed (aborted). Raise it for scenarios longer than 30 s. It lengthens the run by at most that much, and Stop does not wait for it.
+                 * @default 30
+                 */
+                drain_s: number;
                 phases: {
                     name: components["schemas"]["name"];
                     duration_s: number;

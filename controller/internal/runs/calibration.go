@@ -301,6 +301,10 @@ func (o *Orchestrator) startCalibration(r *run) (stop func()) {
 		return func() {}
 	}
 	c.updater = updater
+	var load float64
+	for _, p := range r.cfg.Load.Phases {
+		load += p.DurationS
+	}
 	ctx, cancel := context.WithCancel(r.force)
 	done := make(chan struct{})
 	go func() {
@@ -312,6 +316,11 @@ func (o *Orchestrator) startCalibration(r *run) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+				// The run stays running while the open sessions drain, and no
+				// session starts then, so the load end ends the calibration.
+				if o.loadEnded(r, load) {
+					return
+				}
 				o.calibrateOnce(ctx, r, c)
 			}
 		}
@@ -321,6 +330,14 @@ func (o *Orchestrator) startCalibration(r *run) (stop func()) {
 		cancel()
 		<-done
 	}
+}
+
+// loadEnded reports whether the seconds of load of r have passed since it
+// started.
+func (o *Orchestrator) loadEnded(r *run, load float64) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return !r.StartedAt.IsZero() && o.cfg.Clock.Now().Sub(r.StartedAt).Seconds() >= load
 }
 
 // clientTotals returns the cumulative client side bytes (sent plus received)

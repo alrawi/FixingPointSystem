@@ -126,7 +126,7 @@
           }
         },
         "drain_s": {
-          "description": "Optional (v0.5). The seconds that the sessions still open when the last load phase ends may take to finish. No new session starts in this time. A session that is still open after it is reset and counts as failed with the reason aborted. Absent means 30. A stop of the run by request does not wait this long.",
+          "description": "Optional (v0.5). After the last load phase no new sessions start. Sessions already open get drain_s seconds (default 30) to finish, then they are cut off and count as failed (aborted). Raise it for scenarios longer than 30 s. It lengthens the run by at most that much, and Stop does not wait for it.",
           "type": "integer",
           "minimum": 0,
           "maximum": 3600,

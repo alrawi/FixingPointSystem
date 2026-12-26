@@ -38,6 +38,11 @@ type Plan struct {
 	// ordered by agent id and counted from 0. The agent mixes it into the seed
 	// of its generators. Agent protocol 0.2.8 added it.
 	AgentIndex uint32 `json:"agentIndex,omitempty"`
+	// DrainTimeout is how long the client sessions still open when the load
+	// ends may take to finish. It is nil for DefaultDrainS, which every agent
+	// applies by itself, and a pointer to "0s" writes zero. Agent protocol
+	// 0.2.11 added it.
+	DrainTimeout *Duration `json:"drainTimeout,omitempty"`
 }
 
 // ModuleRef pins one module by name, version, and digest, and carries the
