@@ -22,6 +22,7 @@ pub const SNAPLEN: u32 = 262_144;
 
 const BYTE_ORDER_MAGIC: u32 = 0x1A2B_3C4D;
 const OPT_ENDOFOPT: u16 = 0;
+const OPT_COMMENT: u16 = 1;
 const OPT_IF_NAME: u16 = 2;
 const OPT_IF_TSRESOL: u16 = 9;
 const OPT_SHB_USERAPPL: u16 = 4;
@@ -89,6 +90,65 @@ pub fn interface_description(name: &str) -> Vec<u8> {
 ///
 /// `nanos` counts nanoseconds since the Unix epoch.
 pub fn push_enhanced_packet(out: &mut Vec<u8>, nanos: u64, data: &[u8]) {
+    let body = packet_body(nanos, data);
+    out.extend_from_slice(&block(EPB_TYPE, &body));
+}
+
+/// The packet comment of a truncated session, around the number of bytes.
+const TRUNCATED_HEAD: &str = "fps: truncated, ";
+const TRUNCATED_TAIL: &str = " bytes of this session are not in this file";
+
+/// Appends an enhanced packet block whose comment says that the session of the
+/// frame is truncated: `missing` payload bytes of it are not in the file.
+///
+/// The capture marks the first frame of such a session. Wireshark shows the
+/// comment, and [`truncated_bytes`] reads it back.
+pub fn push_truncated_packet(out: &mut Vec<u8>, nanos: u64, data: &[u8], missing: u64) {
+    let mut body = packet_body(nanos, data);
+    body.resize(body.len() + pad4(data.len()), 0);
+    let comment = format!("{TRUNCATED_HEAD}{missing}{TRUNCATED_TAIL}");
+    option(&mut body, OPT_COMMENT, comment.as_bytes());
+    end_of_options(&mut body);
+    out.extend_from_slice(&block(EPB_TYPE, &body));
+}
+
+/// Returns the number of missing bytes that [`push_truncated_packet`] wrote
+/// into this whole enhanced packet block, or `None` for any other block.
+///
+/// Only the options of the block count, so a payload that holds the same text
+/// is not a mark.
+pub fn truncated_bytes(block: &[u8]) -> Option<u64> {
+    let u32_at = |at: usize| {
+        let b = block.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if u32_at(0)? != EPB_TYPE {
+        return None;
+    }
+    let captured = u32_at(20)? as usize;
+    let start = captured.checked_add(28 + pad4(captured % 4))?;
+    let mut options = block.get(start..block.len().checked_sub(4)?)?;
+    while let [c0, c1, l0, l1, rest @ ..] = options {
+        let code = u16::from_le_bytes([*c0, *c1]);
+        let len = usize::from(u16::from_le_bytes([*l0, *l1]));
+        if code == OPT_ENDOFOPT {
+            break;
+        }
+        let value = rest.get(..len)?;
+        if code == OPT_COMMENT {
+            let text = std::str::from_utf8(value).ok()?;
+            let number = text
+                .strip_prefix(TRUNCATED_HEAD)?
+                .strip_suffix(TRUNCATED_TAIL)?;
+            return number.parse().ok();
+        }
+        options = rest.get(len + pad4(len)..)?;
+    }
+    None
+}
+
+/// The fixed part of an enhanced packet block and its data, without padding.
+fn packet_body(nanos: u64, data: &[u8]) -> Vec<u8> {
     let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
     let mut body = Vec::with_capacity(20 + data.len());
     body.extend_from_slice(&0u32.to_le_bytes());
@@ -97,7 +157,7 @@ pub fn push_enhanced_packet(out: &mut Vec<u8>, nanos: u64, data: &[u8]) {
     body.extend_from_slice(&len.to_le_bytes());
     body.extend_from_slice(&len.to_le_bytes());
     body.extend_from_slice(data);
-    out.extend_from_slice(&block(EPB_TYPE, &body));
+    body
 }
 
 /// Returns a decryption secrets block that holds TLS key log lines in the NSS format.
@@ -121,6 +181,38 @@ mod tests {
 
     fn u32_at(b: &[u8], at: usize) -> u32 {
         u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+    }
+
+    #[test]
+    fn a_truncation_mark_reads_back_for_every_padding_of_the_data() {
+        for len in 0..9 {
+            let data = vec![7u8; len];
+            for missing in [1, 4064, u64::MAX] {
+                let mut marked = Vec::new();
+                push_truncated_packet(&mut marked, 5, &data, missing);
+                assert_eq!(truncated_bytes(&marked), Some(missing), "{len}");
+                assert_eq!(u32_at(&marked, 4) as usize, marked.len());
+                assert_eq!(marked.len() % 4, 0);
+            }
+            let mut plain = Vec::new();
+            push_enhanced_packet(&mut plain, 5, &data);
+            assert_eq!(truncated_bytes(&plain), None, "{len}");
+            assert_eq!(plain.len(), 32 + len + pad4(len), "no option");
+        }
+    }
+
+    #[test]
+    fn the_text_in_a_payload_is_no_mark_and_a_cut_block_is_none() {
+        let text = format!("{TRUNCATED_HEAD}9{TRUNCATED_TAIL}");
+        let mut plain = Vec::new();
+        push_enhanced_packet(&mut plain, 5, text.as_bytes());
+        assert_eq!(truncated_bytes(&plain), None);
+        let mut marked = Vec::new();
+        push_truncated_packet(&mut marked, 5, b"abc", 9);
+        for end in 0..marked.len() {
+            let _ = truncated_bytes(&marked[..end]);
+        }
+        assert_eq!(truncated_bytes(&section_header("x")), None);
     }
 
     #[test]
