@@ -201,7 +201,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
   <figcaption>{{.Title}}{{if .Unit}} <span class="unit">({{.Unit}})</span>{{end}}</figcaption>
   {{.SVG}}
   {{if gt (len .Legend) 1}}<ul class="legend">{{range .Legend}}<li><i class="{{.Class}}"></i>{{.Name}}</li>{{end}}</ul>{{end}}
-  <p class="stats">{{.Stats}}</p>
+  <p class="stats">{{.Stats}}</p>{{with .Note}}
+  <p class="stats">{{.}}</p>{{end}}
 </figure>
 {{else}}<p class="empty">The run has no per second samples.</p>{{end}}{{with .NoChart}}
 <p class="empty">{{.}}</p>{{end}}

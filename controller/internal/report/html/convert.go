@@ -71,14 +71,14 @@ func responseSummary(p *Page, r report.Report) {
 		if rt.Partial {
 			p.Notes = append(p.Notes, report.PartialNote)
 		}
-		p.Notes = append(p.Notes, report.ResponseRule)
+		p.Notes = append(p.Notes, report.PercentileNote, report.ResponseRule)
 	}
 }
 
 // responseChart draws the percentiles of the response time over the run, in
 // milliseconds, or nothing when no sample holds one.
 func responseChart(samples []metrics.Sample) (Chart, bool) {
-	c := Chart{Title: "Response time", Unit: "milliseconds"}
+	c := Chart{Title: "Response time", Unit: "milliseconds", Note: report.SinceStart}
 	for _, p := range report.ResponsePercentiles {
 		pts := points(samples, runs.MetricResponseTime+"."+p)
 		for i := range pts {

@@ -622,11 +622,11 @@ export interface components {
             throughput_bps?: number;
             sessions_per_second?: number;
             concurrent_sessions?: number;
-            /** @description Requests of the client side that ended, answered or not. 0 when the scenarios sent none. Absent when no agent measures the response time, and from a controller older than 0.17.0. */
+            /** @description Requests of the client side that ended, answered or not. 0 when the scenarios sent none. It counts only the agents that measure the response time: an older agent in the run adds sessions but no transactions. Absent when no agent measures it, and from a controller older than 0.18.0. */
             transactions_attempted?: number;
             /** @description Requests that were answered in full. Present and absent as `transactions_attempted`. */
             transactions_succeeded?: number;
-            /** @description Median response time of the answered requests of the whole run, in microseconds. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.17.0. */
+            /** @description Median response time of the answered requests of the whole run, in microseconds, over the whole run so far; a late stall moves it little. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.18.0. */
             response_time_p50_us?: number;
             /** @description The 90th percentile, as `response_time_p50_us`. */
             response_time_p90_us?: number;

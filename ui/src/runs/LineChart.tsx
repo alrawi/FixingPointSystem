@@ -41,6 +41,8 @@ export interface LineChartProps {
   tableRows?: number;
   /** What a chart without a point says. */
   empty?: EmptyChart;
+  /** How to read the chart, below its title. */
+  note?: string;
 }
 
 const WIDTH = 640;
@@ -105,6 +107,7 @@ export function LineChart({
   window = 300,
   tableRows = 10,
   empty = "waiting",
+  note,
 }: LineChartProps) {
   const id = useId();
   const drawn = series.filter((line) => line.points.length > 0);
@@ -127,6 +130,7 @@ export function LineChart({
   return (
     <figure className="chart">
       <figcaption id={`${id}-title`}>{title}</figcaption>
+      {note !== undefined && <p className="hint">{note}</p>}
       <svg
         viewBox={`0 0 ${String(WIDTH)} ${String(HEIGHT)}`}
         role="img"

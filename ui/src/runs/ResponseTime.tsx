@@ -4,6 +4,7 @@ import {
   answeredShare,
   formatMillis,
   PARTIAL_NOTE,
+  PERCENTILE_NOTE,
   RESPONSE_RULE,
   responseState,
   type ResponseValues,
@@ -15,10 +16,12 @@ export interface ResponseTimeProps {
   /** Whether the run counted any session. */
   sessions: boolean;
   finished: boolean;
+  /** How many applications the run has. */
+  applications?: number;
 }
 
 /** The percentiles of the response time and the answered share of a run. */
-export function ResponseTime({ values, sessions, finished }: ResponseTimeProps) {
+export function ResponseTime({ values, sessions, finished, applications = 1 }: ResponseTimeProps) {
   const state = responseState(values, sessions, finished);
   const answered = answeredShare(values);
   const partial =
@@ -34,7 +37,9 @@ export function ResponseTime({ values, sessions, finished }: ResponseTimeProps) 
   if (answered !== undefined) items.push(["Answered", answered]);
   return (
     <section aria-labelledby="response-heading">
-      <h2 id="response-heading">Response time</h2>
+      <h2 id="response-heading">
+        {applications > 1 ? "Response time, all applications" : "Response time"}
+      </h2>
       {state !== undefined && <p>{state}</p>}
       {state === undefined && values === undefined && (
         <p className="hint">
@@ -52,7 +57,12 @@ export function ResponseTime({ values, sessions, finished }: ResponseTimeProps) 
         </dl>
       )}
       {partial && <p>{PARTIAL_NOTE}</p>}
-      {state === undefined && values !== undefined && <p className="hint">{RESPONSE_RULE}</p>}
+      {state === undefined && values !== undefined && (
+        <>
+          <p className="hint">{PERCENTILE_NOTE}</p>
+          <p className="hint">{RESPONSE_RULE}</p>
+        </>
+      )}
     </section>
   );
 }

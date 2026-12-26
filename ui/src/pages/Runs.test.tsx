@@ -236,7 +236,7 @@ describe("live run view", () => {
     expect(lineValues("bps")[8]).toBe(3276800);
     expect(legend("sessions.duration.p50")).toBe("39.0 ms");
     // The chart has a text alternative with the same points, newest first, one second apart.
-    expect(tableSeconds("Session duration")).toEqual(
+    expect(tableSeconds("Session duration, http1")).toEqual(
       [11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((n) => 36000 + n),
     );
 

@@ -20,10 +20,12 @@ export const NO_REQUESTS = "No requests in this test";
 export const NO_REQUESTS_YET = "No requests yet";
 export const NO_ANSWERS = "No request was answered";
 export const PARTIAL_NOTE = "The percentiles cover the answered requests only.";
+export const PERCENTILE_NOTE =
+  "p50: half of the answers came at least this fast. p99: 99 of 100 did.";
 export const RESPONSE_RULE =
-  "Percentiles cover answered requests only, and each is timed from its own send. " +
-  "A stalled device delays or times out later requests without raising these numbers, " +
-  "so read them together with the answered share.";
+  "Only answered requests count. A stalled device can hold back or drop requests " +
+  "without raising these numbers, so check Answered too.";
+export const SINCE_START = "Each point covers the run up to that moment.";
 
 /** The values of the summary of a run, or undefined when it names none. */
 export function responseOfSummary(summary: Run["summary"]): ResponseValues | undefined {

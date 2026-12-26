@@ -85,6 +85,11 @@ func ToVerdict(ev Evaluation, alive bool) runs.Verdict {
 		cr := runs.CriterionResult{Criterion: r.Criterion, Reason: r.Reason}
 		switch r.Status {
 		case Pass, Fail:
+			if r.NoValue {
+				// The API shows passed false without observed, as for Invalid.
+				cr.Invalid = true
+				break
+			}
 			cr.Evaluated, cr.Observed, cr.Passed = true, r.Observed, r.Status == Pass
 		case Invalid:
 			cr.Invalid = true

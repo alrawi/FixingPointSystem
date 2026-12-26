@@ -43,6 +43,19 @@ func TestRunShowsTheResponseTime(t *testing.T) {
 	}
 }
 
+func TestRunShowsNoObservedValueWithoutAnswers(t *testing.T) {
+	failed := false
+	var out bytes.Buffer
+	writeRun(&out, &Run{ID: "r", Verdict: &Verdict{Passed: &failed, Criteria: []CriterionResult{{
+		Metric: "sessions.response_time.p99", Op: "<=", Value: []byte("1500"), Passed: &failed,
+		Reason: "no request was answered",
+	}}}})
+	got := strings.Join(strings.Fields(out.String()), " ")
+	if want := "fail sessions.response_time.p99 <= 1500 - no request was answered"; !strings.Contains(got, want) {
+		t.Errorf("%q is not in:\n%s", want, out.String())
+	}
+}
+
 func TestWatchShowsTheResponseTime(t *testing.T) {
 	d := &display{wo: &watchOptions{}}
 	line := d.formatValues(map[string]float64{

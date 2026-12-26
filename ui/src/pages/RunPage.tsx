@@ -24,6 +24,7 @@ import {
   NOT_MEASURED,
   responseOfSummary,
   responseState,
+  SINCE_START,
 } from "../runs/responseTime";
 import { useRunMetrics, type FeedStatus } from "../runs/useRunMetrics";
 import { useSignOutWhenUnauthorized } from "./modulesQuery";
@@ -304,7 +305,12 @@ function ResponseSection({ run, store }: { run: Run; store: MetricsStore }) {
   const summary = finished ? responseOfSummary(run.summary) : undefined;
   const sessions = (currentTotals(run, store).attempted ?? 0) > 0;
   return (
-    <ResponseTime values={summary ?? store.response()} sessions={sessions} finished={finished} />
+    <ResponseTime
+      values={summary ?? store.response()}
+      sessions={sessions}
+      finished={finished}
+      applications={store.keys().length}
+    />
   );
 }
 
@@ -318,6 +324,7 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
       label: stat,
       points: store.of(key, `${prefix}.${stat}`),
     }));
+  const latencyTitle = (title: string) => (key === "" ? title : `${title}, ${key}`);
   const empty = finished || store.size > 0 ? "none" : "waiting";
   // Why the application has no response time, when it has none.
   const why = responseState(
@@ -357,7 +364,8 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
       )}
       <div className="charts">
         <LineChart
-          title="Session duration"
+          title={latencyTitle("Session duration")}
+          note={SINCE_START}
           series={latency("sessions.duration")}
           format={formatMicros}
           empty={empty}
@@ -381,7 +389,8 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
           empty={empty}
         />
         <LineChart
-          title="Response time"
+          title={latencyTitle("Response time")}
+          note={SINCE_START}
           series={latency("sessions.response_time")}
           format={formatMillis}
           empty={noResponse}

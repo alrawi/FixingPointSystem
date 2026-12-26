@@ -28,6 +28,15 @@ describe("response time", () => {
     expect(text()).toContain("cover the answered requests only.");
   });
 
+  it("says once what a percentile is, and names a mix", () => {
+    render(<ResponseTime values={values(10, 10)} sessions finished applications={2} />);
+    const all = screen.getByRole("region", { name: "Response time, all applications" });
+    expect(all.textContent.split("p50: half of the answers came at least this fast.")).toHaveLength(
+      2,
+    );
+    expect(all.textContent).toContain("p99: 99 of 100 did.");
+  });
+
   it("leaves the short note out when every request was answered", () => {
     render(<ResponseTime values={values(10, 10)} sessions finished />);
     expect(text()).toContain("Answered100 %");

@@ -18,12 +18,14 @@ const (
 )
 
 // PartialNote goes with the percentiles of a run that did not get an answer to
-// every request. ResponseRule says how to read them.
+// every request. PercentileNote says what a percentile is, ResponseRule how to
+// read the numbers, and SinceStart what a point of their chart covers.
 const (
-	PartialNote  = "The percentiles cover the answered requests only."
-	ResponseRule = "Percentiles cover answered requests only, and each is timed from its own send. " +
-		"A stalled device delays or times out later requests without raising these numbers, " +
-		"so read them together with the answered share."
+	PartialNote    = "The percentiles cover the answered requests only."
+	PercentileNote = "p50: half of the answers came at least this fast. p99: 99 of 100 did."
+	ResponseRule   = "Only answered requests count. A stalled device can hold back or drop requests " +
+		"without raising these numbers, so check Answered too."
+	SinceStart = "Each point covers the run up to that moment."
 )
 
 // ResponsePercentiles are the percentiles of the response time that a run

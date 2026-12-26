@@ -30,7 +30,7 @@ func TestResponseTimeOfThePage(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Response time p50</dt><dd class=\"num\">12.3 ms", "Response time p99</dt><dd class=\"num\">50 ms",
-		"Answered</dt><dd class=\"num\">99.8 %", report.PartialNote, "answered share",
+		"Answered</dt><dd class=\"num\">99.8 %", report.PartialNote, "check Answered too.", report.PercentileNote, report.SinceStart,
 		"Response time <span class=\"unit\">(milliseconds)",
 	} {
 		if !strings.Contains(string(page), want) {

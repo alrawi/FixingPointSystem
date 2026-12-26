@@ -732,7 +732,7 @@ type RunSummary struct {
 	BytesTx            *int `json:"bytes_tx,omitempty"`
 	ConcurrentSessions *int `json:"concurrent_sessions,omitempty"`
 
-	// ResponseTimeP50Us Median response time of the answered requests of the whole run, in microseconds. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.17.0.
+	// ResponseTimeP50Us Median response time of the answered requests of the whole run, in microseconds, over the whole run so far; a late stall moves it little. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.18.0.
 	ResponseTimeP50Us *float32 `json:"response_time_p50_us,omitempty"`
 
 	// ResponseTimeP90Us The 90th percentile, as `response_time_p50_us`.
@@ -752,7 +752,7 @@ type RunSummary struct {
 	SessionsSucceeded      *int     `json:"sessions_succeeded,omitempty"`
 	ThroughputBps          *float32 `json:"throughput_bps,omitempty"`
 
-	// TransactionsAttempted Requests of the client side that ended, answered or not. 0 when the scenarios sent none. Absent when no agent measures the response time, and from a controller older than 0.17.0.
+	// TransactionsAttempted Requests of the client side that ended, answered or not. 0 when the scenarios sent none. It counts only the agents that measure the response time: an older agent in the run adds sessions but no transactions. Absent when no agent measures it, and from a controller older than 0.18.0.
 	TransactionsAttempted *int `json:"transactions_attempted,omitempty"`
 
 	// TransactionsSucceeded Requests that were answered in full. Present and absent as `transactions_attempted`.

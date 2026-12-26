@@ -44,14 +44,17 @@ type Result struct {
 	// Status is the result.
 	Status Status
 	// Observed is the value of the metric. It is meaningful when Status is
-	// Pass or Fail.
+	// Pass or Fail and NoValue is false.
 	Observed float64
+	// NoValue is true for a Fail that compared no value, because no request
+	// was answered or sent. No view then shows an observed value.
+	NoValue bool
 	// Reason explains the status in one lowercase sentence.
 	Reason string
 }
 
 // Evaluated reports whether the criterion decided by comparing a value.
-func (r Result) Evaluated() bool { return r.Status == Pass || r.Status == Fail }
+func (r Result) Evaluated() bool { return (r.Status == Pass || r.Status == Fail) && !r.NoValue }
 
 // Evaluation is the result of the criteria of a run.
 type Evaluation struct {
@@ -300,7 +303,7 @@ func (e *Evaluator) noResponseTime(res Result, d Data, values map[string]float64
 		return res
 	}
 	if succeeded, _ := count(runs.MetricTransactionsSucceeded, res.Where); succeeded == 0 {
-		res.Status, res.Reason = Fail, "no request was answered"
+		res.Status, res.NoValue, res.Reason = Fail, true, "no request was answered"
 		if attempted == 0 {
 			res.Reason = "no request was sent"
 		}

@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,6 +165,12 @@ tokens:
 			if rule.Reason == nil || *rule.Reason != c.reason {
 				t.Errorf("reason = %v, want %q", deref(rule.Reason), c.reason)
 			}
+			if answered := c.succeeded > 0; (rule.Observed != nil) != answered {
+				t.Errorf("observed = %v, answered %v", deref(rule.Observed), answered)
+			}
+			if c.name == "nothing answered" {
+				checkNoObserved(t, p, run.Id)
+			}
 			var rep api.RunReport
 			p.call(t, http.MethodGet, "/v1/runs/"+run.Id+"/report", e2eAdminToken, "", nil, http.StatusOK, &rep)
 			for where, s := range map[string]*api.RunSummary{"run": final.Summary, "report": rep.Run.Summary} {
@@ -181,6 +189,37 @@ tokens:
 		})
 	}
 	p.stop(t)
+}
+
+// checkNoObserved reads the CSV and the HTML report of a run whose rule on the
+// response time compared no value: neither shows an observed one.
+func checkNoObserved(t *testing.T, p *controllerProcess, runID string) {
+	t.Helper()
+	report := func(format string) string {
+		req, err := http.NewRequest(http.MethodGet, "http://"+p.restAddr+"/v1/runs/"+runID+"/report?format="+format, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+e2eAdminToken)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("%s report: status %d, %v", format, res.StatusCode, err)
+		}
+		return string(body)
+	}
+	if want := "criterion,sessions.response_time.p99,<=,1500,,fail,no request was answered"; !strings.Contains(report("csv"), want) {
+		t.Errorf("the CSV report lacks %q:\n%s", want, report("csv"))
+	}
+	_, rule, ok := strings.Cut(report("html"), "<code>sessions.response_time.p99</code>")
+	rule, _, _ = strings.Cut(rule, "</tr>")
+	if !ok || !strings.Contains(rule, `<td class="r num">-</td>`) {
+		t.Errorf("the HTML row of the rule: %s", rule)
+	}
 }
 
 func ptrTo(v bool) *bool { return &v }

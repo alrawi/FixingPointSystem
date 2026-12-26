@@ -116,6 +116,8 @@ type Chart struct {
 	// Unit names the unit of the values, as the catalog does.
 	Unit   string
 	Series []Line
+	// Note says below the chart how to read it, and may be empty.
+	Note string
 }
 
 // Line is one series of a chart.

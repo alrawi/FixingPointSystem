@@ -2,7 +2,7 @@
 
 ## Response time in the run summary (2026-12-26)
 
-- UI-1036: REST 0.17.0 adds `transactions_attempted`, `transactions_succeeded`, and the response time at p50, p90, and p99 to `RunSummary`. Additive.
+- UI-1036: REST 0.18.0 adds `transactions_attempted`, `transactions_succeeded`, and the response time at p50, p90, and p99 to `RunSummary`. Additive.
 
 ## Response time (2026-12-26)
 
