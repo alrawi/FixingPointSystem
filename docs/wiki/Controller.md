@@ -667,6 +667,23 @@ A run that ends as failed or aborted without a reason gets `failed` or `aborted`
 
 Every criterion of the verdict carries `observed`, `passed`, and `reason` through `GET /v1/runs/{id}` and the report. A criterion that compared a value has `observed` and `passed`. One whose metric has no value has neither, and an invalid one has `passed` false and no `observed`. `runs.CriterionResult.Invalid` marks the last case. The reason of a criterion with a filter ends with the filter, for example `observed 0.01 < 0.005 does not hold for application=dns,side=client`.
 
+### Time for open sessions after the load
+
+When the last load phase ends, the agent starts no new session, and it resets the client sessions that are still open 30 s later. They count as failed with the reason `aborted`. `load.drain_s` of the test (0 to 3600, default 30, test configuration v0.5) changes this time (BUG-1007). The compiler writes it as `Plan.drain_timeout` (agent protocol 0.2.11) into every plan, only when it is not 30. It then refuses the run with `ErrAgentTooOld` if an agent of the run reports an `engine_api` below 0.2.11, also one that only serves, because such an agent would drop the field and keep its 30 s.
+
+The waits of the controller do not bound this time. With `drain_s: 90`:
+
+| Wait | What it does |
+|---|---|
+| A run that ends by itself | The controller sends no stop when the load ends. It waits until the agents report that they stopped, so the run lasts as long as its open sessions, at most 90 s more than the load. |
+| Servers only agents | The controller stops them when every agent with clients has ended, so after the drain. By themselves they leave 95 s after the load (the drain plus 5 s, and at least 35 s). An agent of both directions waits for the other side the same way. |
+| A stop by request | Unchanged. The stop command carries its own drain time of 10 s, and the agent does not apply `drain_s` after it. |
+| The throughput calibration | It stops when the load ends, because no session starts after it. |
+
+A criterion on a gauge, such as `sessions.concurrent` or `sessions.rate`, takes the newest value of the gauge. After a drain that value is near 0.
+
+When a run fails and some failed client sessions have the reason `aborted`, its reason ends with a sentence such as `All 12 failed sessions were still running when the test ended. Give them more time with load.drain_s, now 30 s.`, or `3 of 12 failed sessions were ...` when others failed for another reason. A stop by request and a run with a failed agent get no such sentence, because more time would not save those sessions. A run that passes has no reason, so it gets none.
+
 ### Stored runs
 
 With `data_dir`, the package `internal/runstore` keeps the runs in `data_dir/runs.db`, a SQLite file of its own, so `configs.db` keeps its layout and an earlier controller still opens the directory (bug #945). After a restart `GET /v1/runs`, the run, its report in every format, its realism report, and its metrics views answer byte for byte as before, so `fps`, the web UI, and the comparison of two runs work on old runs.
