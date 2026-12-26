@@ -147,7 +147,7 @@ sleep 1
 wait
 ```
 
-Without root, let the agent capture. It cuts a session after 1 MiB, so end the sizes at 500000:
+Without root, let the agent capture. It cuts a session after 1 MiB (1.2: `sessions_truncated`), so end the sizes at 500000:
 
 ```bash
 run=$(./fps run start "$(./fps config upload sizes.yaml)" --agent local)

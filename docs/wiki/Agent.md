@@ -705,6 +705,15 @@ The command applies completely or not at all. `Rates::update` checks every entry
 
 `applied_at` is the agent time at which the registries took the targets. The workers apply them on their next tick, at most 100 ms later.
 
+#### Truncated sessions
+
+A capture keeps the first 1 MiB of data of each session, both directions together. From 1.2 the capture says when a session was longer (BUG-986):
+
+- The first frame of the session has a comment in the file. Wireshark shows it.
+- `StopCaptureResult` has `sessions_truncated`, `bytes_truncated`, and `session_limit_bytes` (agent protocol 0.2.12). The REST answer has the same names for each agent file, and a `note` in words.
+
+The agent counts while it joins the ring, after the port filter. So the numbers are those of the file: a session on another port does not count, and neither does a session of a ring file that was removed. These sessions are no part of `dropped`, which counts sessions that are not in the file at all. The limit is not a setting ([#1025](https://github.com/alrawi/FixingPointSystem/issues/1025)).
+
 #### StartCapture
 
 The command is valid in `RUNNING` only. The capture needs a `capture_id` of 1 to 128 letters, digits, dots, underscores, and hyphens that does not start with a dot, because the id names files, and a `capture_id` that is already in use in the plan fails with `ERROR_CODE_FAILED_PRECONDITION`. The agent runs one capture at a time, and a second `StartCapture` while one runs fails with `ERROR_CODE_FAILED_PRECONDITION` as well.

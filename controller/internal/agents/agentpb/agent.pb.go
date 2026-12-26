@@ -3131,9 +3131,24 @@ type StopCaptureResult struct {
 	// capture stopped, or that finished after its writer had ended, so the
 	// capture did not record them. A capture that stops at rest reports 0.
 	// Absent when the agent is of version 0.2.3 or earlier.
-	CutAtStop     *uint64 `protobuf:"varint,8,opt,name=cut_at_stop,json=cutAtStop,proto3,oneof" json:"cut_at_stop,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CutAtStop *uint64 `protobuf:"varint,8,opt,name=cut_at_stop,json=cutAtStop,proto3,oneof" json:"cut_at_stop,omitempty"`
+	// sessions_truncated is the number of sessions in the file that carried more
+	// payload bytes than session_limit_bytes. The file holds the first
+	// session_limit_bytes of each, both directions together, and the first frame
+	// of each has a packet comment that says so. It is no part of dropped, which
+	// counts sessions that are not in the file. Sessions that the port filter
+	// left out, or that the ring evicted, do not count. Absent when the agent is
+	// of version 0.2.11 or earlier.
+	SessionsTruncated *uint64 `protobuf:"varint,9,opt,name=sessions_truncated,json=sessionsTruncated,proto3,oneof" json:"sessions_truncated,omitempty"`
+	// bytes_truncated is the number of payload bytes, of both directions, that
+	// the truncated sessions of the file carried and the file lacks. It is no
+	// part of dropped. Absent when the agent is of version 0.2.11 or earlier.
+	BytesTruncated *uint64 `protobuf:"varint,10,opt,name=bytes_truncated,json=bytesTruncated,proto3,oneof" json:"bytes_truncated,omitempty"`
+	// session_limit_bytes is the most payload bytes that the capture records of
+	// one session. Absent when the agent is of version 0.2.11 or earlier.
+	SessionLimitBytes *uint64 `protobuf:"varint,11,opt,name=session_limit_bytes,json=sessionLimitBytes,proto3,oneof" json:"session_limit_bytes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *StopCaptureResult) Reset() {
@@ -3218,6 +3233,27 @@ func (x *StopCaptureResult) GetDroppedOversize() uint64 {
 func (x *StopCaptureResult) GetCutAtStop() uint64 {
 	if x != nil && x.CutAtStop != nil {
 		return *x.CutAtStop
+	}
+	return 0
+}
+
+func (x *StopCaptureResult) GetSessionsTruncated() uint64 {
+	if x != nil && x.SessionsTruncated != nil {
+		return *x.SessionsTruncated
+	}
+	return 0
+}
+
+func (x *StopCaptureResult) GetBytesTruncated() uint64 {
+	if x != nil && x.BytesTruncated != nil {
+		return *x.BytesTruncated
+	}
+	return 0
+}
+
+func (x *StopCaptureResult) GetSessionLimitBytes() uint64 {
+	if x != nil && x.SessionLimitBytes != nil {
+		return *x.SessionLimitBytes
 	}
 	return 0
 }
@@ -5228,7 +5264,7 @@ const file_fps_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x129\n" +
 	"\n" +
-	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\"\xd3\x02\n" +
+	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\"\xad\x04\n" +
 	"\x11StopCaptureResult\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12\x18\n" +
@@ -5238,10 +5274,17 @@ const file_fps_agent_v1_agent_proto_rawDesc = "" +
 	"\x06digest\x18\x05 \x01(\tR\x06digest\x12.\n" +
 	"\x10dropped_overflow\x18\x06 \x01(\x04H\x00R\x0fdroppedOverflow\x88\x01\x01\x12.\n" +
 	"\x10dropped_oversize\x18\a \x01(\x04H\x01R\x0fdroppedOversize\x88\x01\x01\x12#\n" +
-	"\vcut_at_stop\x18\b \x01(\x04H\x02R\tcutAtStop\x88\x01\x01B\x13\n" +
+	"\vcut_at_stop\x18\b \x01(\x04H\x02R\tcutAtStop\x88\x01\x01\x122\n" +
+	"\x12sessions_truncated\x18\t \x01(\x04H\x03R\x11sessionsTruncated\x88\x01\x01\x12,\n" +
+	"\x0fbytes_truncated\x18\n" +
+	" \x01(\x04H\x04R\x0ebytesTruncated\x88\x01\x01\x123\n" +
+	"\x13session_limit_bytes\x18\v \x01(\x04H\x05R\x11sessionLimitBytes\x88\x01\x01B\x13\n" +
 	"\x11_dropped_overflowB\x13\n" +
 	"\x11_dropped_oversizeB\x0e\n" +
-	"\f_cut_at_stop\"U\n" +
+	"\f_cut_at_stopB\x15\n" +
+	"\x13_sessions_truncatedB\x12\n" +
+	"\x10_bytes_truncatedB\x16\n" +
+	"\x14_session_limit_bytes\"U\n" +
 	"\fCommandError\x12+\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x17.fps.agent.v1.ErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"X\n" +
