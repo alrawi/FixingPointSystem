@@ -60,6 +60,12 @@ type fakeHost struct {
 	hostOps  *hostOps
 	down     bool
 	runAsErr error
+	// lockedOut is an agent whose certificate the controller refuses: it is
+	// online again only after a start with an enrollment token.
+	lockedOut bool
+	// apiDown makes the look at the agent fail until the controller is
+	// waited for.
+	apiDown bool
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -217,6 +223,7 @@ func (f *fakeHost) ops() *hostOps {
 			if cfg, _ := os.ReadFile(filepath.Join(f.root, configPath)); f.failOpen && strings.Contains(string(cfg), "0.0.0.0") {
 				return errors.New("the controller is not ready")
 			}
+			f.apiDown = false
 			// A new version may change the data.
 			pki := filepath.Join(f.root, ctlData, "pki")
 			if err := os.MkdirAll(pki, 0o755); err != nil {
@@ -238,8 +245,17 @@ func (f *fakeHost) ops() *hostOps {
 			return nil
 		},
 		waitAgent: func(context.Context, *record) error {
+			if f.apiDown {
+				return errors.New("the API does not answer")
+			}
 			if f.current() == f.failAgent {
 				return errors.New("the agent is not online")
+			}
+			if f.lockedOut {
+				if !exists(filepath.Join(f.root, enrollTokenPath)) || !slices.Contains(f.calls, "systemctl restart "+agentUnit) {
+					return errors.New("the agent is not online")
+				}
+				f.lockedOut = false
 			}
 			return nil
 		},
@@ -273,7 +289,9 @@ func fakeBundle(t *testing.T, version string) string {
 		"modules/http1/scen/a.yaml":   "a " + version,
 	}
 	var sums strings.Builder
-	for name, content := range files {
+	// Sorted, so that the same version twice gives the same SHA256SUMS.
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		content := files[name]
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -460,6 +478,46 @@ func TestSetupAndUninstall(t *testing.T) {
 	}
 	if _, ok := f.users[agentUser]; ok {
 		t.Error("--purge left the user fps-agent")
+	}
+}
+
+// Bug #1015: the agent local is locked out, because its certificate expired
+// longer ago than the controller renews it. A second setup of the same
+// version repairs it, and so does an upgrade.
+func TestSetupEnrollsALockedOutAgentAgain(t *testing.T) {
+	for _, next := range []string{"1.1.0", "1.2.0"} {
+		t.Run(next, func(t *testing.T) {
+			f := newFakeHost(t)
+			f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+			b := fakeBundle(t, next)
+			f.lockedOut = true
+			f.calls = nil
+			out := f.must(b, next, "setup")
+			if f.lockedOut {
+				t.Fatalf("the agent is still locked out:\n%s", out)
+			}
+			wantAll(t, out, "enroll the agent local")
+			for _, call := range []string{"systemctl reset-failed " + agentUnit, "systemctl restart " + agentUnit} {
+				if !slices.Contains(f.calls, call) {
+					t.Errorf("setup did not run %q: %v", call, f.calls)
+				}
+			}
+			if exists(filepath.Join(f.root, enrollTokenPath)) {
+				t.Error("the enrollment token is left")
+			}
+		})
+	}
+}
+
+// The controller is stopped and the agent is fine: the second setup starts the
+// controller and leaves the agent alone.
+func TestSetupLeavesAHealthyAgentAlone(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	f.apiDown, f.calls = true, nil
+	out := f.must(b, "1.1.0", "setup")
+	if strings.Contains(out, "enroll the agent") || slices.Contains(f.calls, "systemctl restart "+agentUnit) {
+		t.Errorf("a healthy agent was touched:\n%s\n%v", out, f.calls)
 	}
 }
 

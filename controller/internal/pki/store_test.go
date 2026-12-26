@@ -254,15 +254,11 @@ func TestHandlerEnrollAndRenewOverTLS(t *testing.T) {
 		t.Fatalf("GET /enroll answered %d, want 405", resp.StatusCode)
 	}
 
-	// After revocation the handshake of the enrollment listener fails.
+	// After revocation /renew refuses the certificate.
 	if _, err := a.Revoke("agent-a"); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(RenewRequest{CSRPEM: newCSR})
-	rc := httpClient(mtls)
-	defer rc.CloseIdleConnections()
-	if resp, err := rc.Post(base+"/renew", "application/json", bytes.NewReader(body)); err == nil {
-		_ = resp.Body.Close()
-		t.Fatalf("a revoked identity renewed with status %d", resp.StatusCode)
+	if code, _ := post(t, base, "/renew", mtls, RenewRequest{CSRPEM: newCSR}); code != 401 {
+		t.Fatalf("a revoked identity renewed with status %d", code)
 	}
 }

@@ -9,6 +9,8 @@
 // request with the token, and receives a short lived client certificate whose
 // subject common name is the agent identity. Before the certificate expires
 // the agent renews it over a connection that presents the current certificate.
+// An agent that was off renews with its expired certificate for up to 30 days
+// (Config.RenewGrace); every other connection refuses it.
 // Revoke ends an identity at once, and ServerTLSConfig builds the tls.Config
 // for the gRPC server that requires and verifies client certificates.
 //

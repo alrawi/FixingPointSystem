@@ -539,4 +539,7 @@ func TestPermanentInstall(t *testing.T) {
 			t.Errorf("--purge left the group: %s", out)
 		}
 	}
+	if newAgent := newAgentBinary(t); newAgent != "" {
+		testLockedOutAgent(t, fps, newAgent)
+	}
 }
