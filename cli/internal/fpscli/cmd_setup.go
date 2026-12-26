@@ -381,7 +381,8 @@ func (s *installer) readOld() error {
 }
 
 // alreadyThere is a second setup of the same bundle. It changes nothing, and
-// only adds operators that are asked for.
+// only adds operators that are asked for, unless the agent is not online: then
+// it enrolls the agent again.
 func (s *installer) alreadyThere(ctx context.Context, operators []string) error {
 	a := s.a
 	if s.port != 0 && s.port != s.old.Port {
@@ -400,11 +401,21 @@ func (s *installer) alreadyThere(ctx context.Context, operators []string) error 
 		// A setup that was killed after its last check left this undone.
 		if _, err := s.h.run(ctx, "systemctl", "is-enabled", "--quiet", controllerUnit, agentUnit); err != nil {
 			err := s.do(ctx, "start both services at every boot, and now", func() error {
-				return errors.Join(s.systemctl(ctx, "enable", controllerUnit, agentUnit), s.comeUp(ctx, s.old))
+				if err := s.systemctl(ctx, "enable", controllerUnit, agentUnit); err != nil {
+					return err
+				}
+				// An agent that does not come up is repaired below.
+				if err := s.comeUp(ctx, s.old); err != nil {
+					a.eprintf("fps: %v\n", err)
+				}
+				return nil
 			})
 			if err != nil {
 				return err
 			}
+		}
+		if err := s.repairAgent(ctx); err != nil {
+			return err
 		}
 	}
 	if err := s.addOperators(ctx, operators); err != nil {
@@ -1202,7 +1213,20 @@ func (s *installer) start(ctx context.Context, versionDir string, ctlUID, ctlGID
 			return err
 		}
 	}
-	err = s.do(ctx, "enroll the agent "+localAgentID, func() error {
+	s.onFail("the file "+a.at(enrollTokenPath), func(context.Context) error {
+		if err := os.Remove(a.at(enrollTokenPath)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	return s.enrollLocal(ctx, ctlUID, ctlGID, agentUID, agentGID)
+}
+
+// enrollLocal gives the agent of this computer a new token, starts it, and
+// waits until it is online. The controller must run.
+func (s *installer) enrollLocal(ctx context.Context, ctlUID, ctlGID, agentUID, agentGID int) error {
+	a := s.a
+	err := s.do(ctx, "enroll the agent "+localAgentID, func() error {
 		// As the user of the controller: the socket is below its data, where
 		// it could put a link to the socket of another service.
 		token, err := s.h.runAs(ctx, ctlUID, ctlGID, a.at(currentDir+"/"+controllerName), "token",
@@ -1210,13 +1234,12 @@ func (s *installer) start(ctx context.Context, versionDir string, ctlUID, ctlGID
 		if err != nil {
 			return err
 		}
-		s.onFail("the file "+a.at(enrollTokenPath), func(context.Context) error { return os.Remove(a.at(enrollTokenPath)) })
 		return a.writeFile(a.at(enrollTokenPath), token, 0o600, agentUID, agentGID)
 	})
 	if err != nil {
 		return err
 	}
-	err = s.do(ctx, "start "+agentUnit+" and wait until the agent is online", func() error {
+	return s.do(ctx, "start "+agentUnit+" and wait until the agent is online", func() error {
 		if err := s.startUnit(ctx, agentUnit); err != nil {
 			return err
 		}
@@ -1229,10 +1252,37 @@ func (s *installer) start(ctx context.Context, versionDir string, ctlUID, ctlGID
 		}
 		return nil
 	})
+}
+
+// repairAgent enrolls the agent of this computer again when it is not online,
+// for example because its certificate expired while the computer was off for
+// longer than the controller renews it (bug #1015). Root asked for it by
+// running setup, so it also brings back a revoked agent "local", as an
+// upgrade does.
+func (s *installer) repairAgent(ctx context.Context) error {
+	if s.h.waitAgent(ctx, s.old) == nil {
+		return nil
+	}
+	ctlUID, ctlGID, err := s.ids(ctx, ctlUser)
 	if err != nil {
 		return err
 	}
-	return nil
+	agentUID, agentGID, err := s.ids(ctx, agentUser)
+	if err != nil {
+		return err
+	}
+	err = s.do(ctx, "start "+controllerUnit+" and wait until it answers", func() error {
+		if err := s.systemctl(ctx, "start", controllerUnit); err != nil {
+			return err
+		}
+		return s.h.waitController(ctx, s.old)
+	})
+	if err != nil {
+		return err
+	}
+	// A spent or unused token must not stay, also when this fails.
+	defer func() { _ = os.Remove(s.a.at(enrollTokenPath)) }()
+	return s.enrollLocal(ctx, ctlUID, ctlGID, agentUID, agentGID)
 }
 
 // installModule gives the controller the module and the agent its tree. The

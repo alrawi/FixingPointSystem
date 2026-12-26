@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use fps_agent::identity::{TlsConfig, TokenSource};
+use fps_agent::identity::{Identity, IdentityError, TlsConfig, TokenSource};
 use fps_agent::pb::controller_service_server::{ControllerService, ControllerServiceServer};
 use fps_agent::pb::{self, session_request};
 use fps_agent::session::{serve, Backoff, Config, SessionError};
@@ -29,6 +29,7 @@ use rcgen::{
     BasicConstraints, Certificate, CertificateParams, CertificateSigningRequestParams,
     DistinguishedName, DnType, DnValue, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
 };
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::WebPkiClientVerifier;
 use rustls::RootCertStore;
 use rustls_pki_types::PrivatePkcs8KeyDer;
@@ -120,6 +121,29 @@ impl Pki {
         }
     }
 
+    /// A client certificate for `id` that was valid from two days ago until
+    /// one day ago, like that of an agent that was off.
+    fn expired_client(&self, id: &str) -> Leaf {
+        let key = key_pair();
+        let mut p = CertificateParams::new(Vec::<String>::new()).expect("client params");
+        let mut dn = DistinguishedName::new();
+        dn.push(DnType::CommonName, id);
+        p.distinguished_name = dn;
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let now = time::OffsetDateTime::now_utc();
+        p.not_before = now - time::Duration::hours(48);
+        p.not_after = now - time::Duration::hours(24);
+        let cert = p
+            .signed_by(&key, &self.cert, &self.key)
+            .expect("client cert");
+        Leaf {
+            cert_pem: cert.pem(),
+            key_pem: key.serialize_pem(),
+            cert_der: cert.der().clone(),
+            key_der: key.serialize_der(),
+        }
+    }
+
     /// Signs the public key of a CSR for client authentication, as the
     /// controller does, and returns the common name and the PEM.
     fn issue(&self, csr_pem: &str) -> (String, String) {
@@ -163,6 +187,10 @@ struct EnrollState {
     renew_held: AtomicBool,
     /// Wakes the held `/renew` request when `renew_held` clears.
     renew_released: Notify,
+    /// Answers every `/renew` with 401, as for a revoked identity.
+    revoked: AtomicBool,
+    /// Answers every `/renew` with 500.
+    broken: AtomicBool,
 }
 
 impl EnrollState {
@@ -204,6 +232,82 @@ async fn enroller_with_chain(
     issuer: Arc<Pki>,
     tokens: &[&str],
 ) -> Enroller {
+    let verifier = webpki_clients(&issuer);
+    serve_enroller(leaf, chain, issuer, tokens, verifier).await
+}
+
+/// Refuses an expired client certificate in the handshake, as the controller
+/// did before 1.1.1.
+fn webpki_clients(issuer: &Pki) -> Arc<dyn ClientCertVerifier> {
+    let mut roots = RootCertStore::empty();
+    roots.add(issuer.cert.der().clone()).expect("root");
+    WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider())
+        .allow_unauthenticated()
+        .build()
+        .expect("client verifier")
+}
+
+/// Takes a certificate that expired a day ago, as `POST /renew` does since
+/// 1.1.1, by verifying it at a time before that.
+#[derive(Debug)]
+struct ExpiredAllowed(Arc<dyn ClientCertVerifier>);
+
+impl ClientCertVerifier for ExpiredAllowed {
+    fn client_auth_mandatory(&self) -> bool {
+        false
+    }
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        self.0.root_hint_subjects()
+    }
+    fn verify_client_cert(
+        &self,
+        end_entity: &rustls_pki_types::CertificateDer<'_>,
+        intermediates: &[rustls_pki_types::CertificateDer<'_>],
+        now: rustls_pki_types::UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        let past = Duration::from_secs(now.as_secs() - 36 * 3600);
+        self.0.verify_client_cert(
+            end_entity,
+            intermediates,
+            rustls_pki_types::UnixTime::since_unix_epoch(past),
+        )
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls12_signature(message, cert, dss)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls13_signature(message, cert, dss)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.supported_verify_schemes()
+    }
+}
+
+/// The endpoint of a controller since 1.1.1.
+async fn renewing_enroller(pki: &Arc<Pki>, tokens: &[&str]) -> Enroller {
+    let leaf = pki.server();
+    let chain = vec![leaf.cert_der.clone(), pki.cert.der().clone()];
+    let verifier = Arc::new(ExpiredAllowed(webpki_clients(pki)));
+    serve_enroller(leaf, chain, Arc::clone(pki), tokens, verifier).await
+}
+
+async fn serve_enroller(
+    leaf: Leaf,
+    chain: Vec<rustls_pki_types::CertificateDer<'static>>,
+    issuer: Arc<Pki>,
+    tokens: &[&str],
+    verifier: Arc<dyn ClientCertVerifier>,
+) -> Enroller {
     let state = Arc::new(EnrollState::default());
     state
         .tokens
@@ -211,12 +315,6 @@ async fn enroller_with_chain(
         .expect("tokens")
         .extend(tokens.iter().map(|t| (*t).to_owned()));
     *state.renew_after_ms.lock().expect("renew_after") = 3_600_000;
-    let mut roots = RootCertStore::empty();
-    roots.add(issuer.cert.der().clone()).expect("root");
-    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider())
-        .allow_unauthenticated()
-        .build()
-        .expect("client verifier");
     let mut config = rustls::ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .expect("versions")
@@ -294,7 +392,10 @@ async fn handle(
         }
         "/renew" => {
             st.renewal_may_proceed().await;
-            if !has_cert {
+            if st.broken.load(Ordering::SeqCst) {
+                return reply(StatusCode::INTERNAL_SERVER_ERROR, "{}".into());
+            }
+            if !has_cert || st.revoked.load(Ordering::SeqCst) {
                 return denied();
             }
             st.renews.fetch_add(1, Ordering::SeqCst);
@@ -329,6 +430,8 @@ struct ControllerState {
     /// Whether the peer certificate named the agent, per registration.
     registrations: Mutex<Vec<(String, bool)>>,
     sessions: AtomicU32,
+    /// Ends every open session, so the agent dials again.
+    end_sessions: Notify,
     /// Answers every `Register` with `UNAUTHENTICATED`.
     unauthenticated: bool,
 }
@@ -395,7 +498,15 @@ impl ControllerService for Fake {
         }
         self.0.sessions.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move { while let Ok(Some(_)) = stream.message().await {} });
-        Ok(Response::new(Box::pin(tokio_stream::pending())))
+        let state = Arc::clone(&self.0);
+        let (end, rx) = tokio::sync::mpsc::channel::<Result<pb::SessionResponse, Status>>(1);
+        tokio::spawn(async move {
+            state.end_sessions.notified().await;
+            drop(end);
+        });
+        Ok(Response::new(Box::pin(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )))
     }
 }
 
@@ -1080,4 +1191,181 @@ fn the_tls_flags_are_checked_against_the_scheme() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("fingerprint"), "{stderr}");
+}
+
+/// Replaces the identity on disk by one that expired a day ago.
+fn seed_expired(dir: &Path, leaf: &Leaf) {
+    seed_identity(dir, leaf);
+    let day_ago = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_secs()
+        - 24 * 3600;
+    write(
+        &dir.join("identity.json"),
+        &format!(
+            r#"{{"not_after":{day_ago},"renew_at":{}}}"#,
+            day_ago - 8 * 3600
+        ),
+    );
+}
+
+/// The settings of an agent that holds `dir`/pki and trusts `pki`, with no
+/// token anywhere.
+fn settings(dir: &TestDir, pki: &Pki, enroll: SocketAddr) -> TlsConfig {
+    write(&dir.path("ca.crt"), &pki.pem());
+    let mut cfg = tls(&dir.path("pki"), enroll);
+    cfg.ca_file = Some(dir.path("ca.crt"));
+    cfg.token = Some(TokenSource::File(dir.path("token")));
+    cfg
+}
+
+// Bug #1015: the computer was off, and the certificate expired meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_agent_with_an_expired_certificate_comes_back() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    let (addr, ctl) = controller(&pki.server(), &pki, false).await;
+    let dir = TestDir::new("off");
+    let old = pki.expired_client(AGENT);
+    seed_expired(&dir.path("pki"), &old);
+    let agent = Agent::start(addr, settings(&dir, &pki, enroll.addr));
+    wait_for("a session", || ctl.sessions.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 1);
+    assert_eq!(enroll.state.enrolls.load(Ordering::SeqCst), 0);
+    assert_ne!(
+        std::fs::read_to_string(dir.path("pki/agent.crt")).expect("cert"),
+        old.cert_pem
+    );
+    agent.shutdown().await;
+}
+
+// The computer only slept: the process still runs, and its next dial finds
+// the certificate expired.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_agent_whose_certificate_expired_comes_back() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    let (addr, ctl) = controller(&pki.server(), &pki, false).await;
+    let dir = TestDir::new("asleep");
+    seed_identity(&dir.path("pki"), &pki.client(AGENT));
+    let agent = Agent::start(addr, settings(&dir, &pki, enroll.addr));
+    wait_for("a session", || ctl.sessions.load(Ordering::SeqCst) == 1).await;
+    seed_expired(&dir.path("pki"), &pki.expired_client(AGENT));
+    ctl.end_sessions.notify_waiters();
+    wait_for("a second session", || {
+        ctl.sessions.load(Ordering::SeqCst) == 2
+    })
+    .await;
+    assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 1);
+    assert_eq!(enroll.state.enrolls.load(Ordering::SeqCst), 0);
+    agent.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_renewal_task_renews_an_expired_certificate() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    let dir = TestDir::new("task");
+    seed_expired(&dir.path("pki"), &pki.expired_client(AGENT));
+    let identity = Arc::new(Identity::new(
+        settings(&dir, &pki, enroll.addr),
+        AGENT.into(),
+    ));
+    let task = tokio::spawn({
+        let identity = Arc::clone(&identity);
+        async move { identity.run_renewals().await }
+    });
+    wait_for("the renewal", || {
+        enroll.state.renews.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    task.abort();
+}
+
+/// The agent holds an expired certificate and must end as it did before
+/// 1.1.1, with the message that asks for a token.
+async fn expired_refusal(dir: &TestDir, pki: &Pki, leaf: &Leaf, enroll: &Enroller) {
+    let (addr, ctl) = controller(&pki.server(), pki, false).await;
+    seed_expired(&dir.path("pki"), leaf);
+    let reason = permanent(
+        Agent::start(addr, settings(dir, pki, enroll.addr))
+            .ended()
+            .await,
+    );
+    assert!(
+        reason.contains("certificate of the agent expired"),
+        "{reason}"
+    );
+    assert!(reason.contains("no enrollment token"), "{reason}");
+    assert_eq!(ctl.sessions.load(Ordering::SeqCst), 0);
+    assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 0);
+    assert_eq!(enroll.state.enrolls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        std::fs::read_to_string(dir.path("pki/agent.crt")).expect("cert"),
+        leaf.cert_pem
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_agent_with_an_expired_certificate_stays_out() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    enroll.state.revoked.store(true, Ordering::SeqCst);
+    let dir = TestDir::new("revoked-expired");
+    expired_refusal(&dir, &pki, &pki.expired_client(AGENT), &enroll).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_certificate_of_another_controller_stays_out() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    let dir = TestDir::new("foreign-expired");
+    let leaf = Pki::new("other ca").expired_client(AGENT);
+    expired_refusal(&dir, &pki, &leaf, &enroll).await;
+}
+
+// A new agent with an old controller gets the same answer as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_controller_refuses_an_expired_certificate_as_before() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = enroller(&pki, Arc::clone(&pki), &[]).await;
+    let dir = TestDir::new("old-controller");
+    expired_refusal(&dir, &pki, &pki.expired_client(AGENT), &enroll).await;
+}
+
+// The controller may still be starting, or fail for a moment. Neither may end
+// the agent, because its unit does not start it again after a permanent error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_controller_that_cannot_renew_now_is_not_permanent() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    enroll.state.broken.store(true, Ordering::SeqCst);
+    let dir = TestDir::new("starting");
+    seed_expired(&dir.path("pki"), &pki.expired_client(AGENT));
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .expect("addr");
+    for addr in [closed, enroll.addr] {
+        let identity = Identity::new(settings(&dir, &pki, addr), AGENT.into());
+        let err: IdentityError = identity.client_tls().await.expect_err("no certificate");
+        assert!(!err.is_permanent(), "{err}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_token_comes_before_the_renewal_of_an_expired_certificate() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &["new.token"]).await;
+    let (addr, ctl) = controller(&pki.server(), &pki, false).await;
+    let dir = TestDir::new("expired-token");
+    seed_expired(&dir.path("pki"), &pki.expired_client(AGENT));
+    let cfg = settings(&dir, &pki, enroll.addr);
+    write(&dir.path("token"), "new.token");
+    let agent = Agent::start(addr, cfg);
+    wait_for("a session", || ctl.sessions.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(enroll.state.enrolls.load(Ordering::SeqCst), 1);
+    assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 0);
+    agent.shutdown().await;
 }

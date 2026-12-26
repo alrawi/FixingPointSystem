@@ -14,6 +14,8 @@
 //!   it makes an ECDSA P-256 key, sends a CSR with the common name set to the
 //!   agent id and the token to `POST /enroll`, writes the files with mode
 //!   0600, and forgets the token.
+//!   An expired certificate is first renewed: the controller takes it for 30
+//!   days, so an agent that was off comes back by itself (bug #1015).
 //! - [`Identity::run_renewals`] calls `POST /renew` at `renew_at`. A renewal
 //!   uses a separate HTTPS connection, so it never touches the open session,
 //!   and the new certificate serves the next dial.
@@ -380,6 +382,10 @@ pub struct Identity {
     agent_id: String,
     /// Wakes the renewal task when an enrollment stored a certificate.
     stored: tokio::sync::Notify,
+    /// Held while a certificate is asked for and written. A dial and the
+    /// renewal task both renew an expired certificate, and two writers would
+    /// share the temporary files.
+    issuing: tokio::sync::Mutex<()>,
 }
 
 impl Identity {
@@ -389,12 +395,14 @@ impl Identity {
             cfg,
             agent_id,
             stored: tokio::sync::Notify::new(),
+            issuing: tokio::sync::Mutex::new(()),
         }
     }
 
     /// Returns the TLS configuration for one dial of the controller. When
-    /// the directory holds no certificate, or the certificate expired, it
-    /// enrolls first.
+    /// the directory holds no certificate, it enrolls first. When the
+    /// certificate expired, it renews it, and enrolls only if the controller
+    /// refuses that.
     ///
     /// # Errors
     ///
@@ -406,7 +414,41 @@ impl Identity {
         // enrollment, for example after a revocation. The agent deletes the
         // file after every enrollment, so a leftover file is always new.
         let new_token = matches!(&self.cfg.token, Some(TokenSource::File(p)) if p.exists());
-        let stored = match load(&self.cfg.dir)? {
+        let mut found = load(&self.cfg.dir)?;
+        // An agent that was off or asleep holds an expired certificate. A new
+        // token file wins, because the operator asked for an enrollment.
+        if !new_token
+            && found
+                .as_ref()
+                .is_some_and(|s| SystemTime::now() >= s.not_after)
+        {
+            match self.renew().await {
+                Ok(_) => {
+                    tracing::info!("renewed the expired certificate");
+                    // Used as it comes, also when the clock of this host is
+                    // ahead of it.
+                    if let Some(s) = load(&self.cfg.dir)? {
+                        return Self::tonic_tls(self.trust()?, s);
+                    }
+                    found = None;
+                }
+                // The controller does not take it: revoked, unknown, too old,
+                // or a controller before 1.1.1, which fails the handshake.
+                // Only a token helps, as before.
+                Err(e @ (IdentityError::Refused { .. } | IdentityError::Handshake { .. })) => {
+                    tracing::warn!(error = %chain(&e), "the expired certificate was not renewed");
+                }
+                // A failure of the controller, which may be starting. It must
+                // not end the agent, so it is not a permanent error.
+                Err(IdentityError::Rejected { status, .. }) if status >= 500 => {
+                    return Err(IdentityError::Answer(format!(
+                        "the renewal answered HTTP {status}"
+                    )));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let stored = match found {
             Some(s) if SystemTime::now() < s.not_after && !new_token => s,
             other => {
                 let reason = match &other {
@@ -423,6 +465,10 @@ impl Identity {
                 s
             }
         };
+        Self::tonic_tls(trust, stored)
+    }
+
+    fn tonic_tls(trust: Trust, stored: Stored) -> Result<ClientTlsConfig, IdentityError> {
         let Trust::Roots(ca_pem, _) = trust else {
             return Err(IdentityError::NoTrust);
         };
@@ -437,18 +483,16 @@ impl Identity {
     /// new certificate serves the next dial. The agent therefore never
     /// redials just to renew, and a renewal during a run is harmless.
     pub async fn run_renewals(&self) {
+        // An expired certificate is due like any other. The wait below reads
+        // the wall clock again, so a host that slept renews within an hour
+        // even if nothing dials.
         let mut retry = RENEW_RETRY_MIN;
         loop {
             let wait = match load(&self.cfg.dir) {
-                Ok(Some(s)) => {
-                    let now = SystemTime::now();
-                    if now >= s.not_after {
-                        // Too late to renew. The next dial enrolls again.
-                        RENEW_POLL_MAX.min(Duration::from_secs(30))
-                    } else {
-                        s.renew_at.duration_since(now).unwrap_or(Duration::ZERO)
-                    }
-                }
+                Ok(Some(s)) => s
+                    .renew_at
+                    .duration_since(SystemTime::now())
+                    .unwrap_or(Duration::ZERO),
                 // No certificate yet. The first dial enrolls.
                 Ok(None) => Duration::from_secs(30),
                 Err(e) => {
@@ -470,6 +514,13 @@ impl Identity {
                         .duration_since(UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs());
                     tracing::info!(not_after_unix = secs, "certificate renewed");
+                    // A clock far ahead makes the new certificate due at
+                    // once. Do not renew in a loop.
+                    if let Ok(Some(s)) = load(&self.cfg.dir) {
+                        if s.renew_at <= SystemTime::now() {
+                            tokio::time::sleep(RENEW_POLL_MAX).await;
+                        }
+                    }
                 }
                 Err(e) => {
                     let level_error = e.is_permanent();
@@ -553,6 +604,7 @@ impl Identity {
     }
 
     async fn enroll(&self, trust: &Trust, reason: &str) -> Result<Stored, IdentityError> {
+        let _one = self.issuing.lock().await;
         let Some((token, source)) = self.token()? else {
             return Err(IdentityError::NoToken {
                 reason: reason.to_owned(),
@@ -580,11 +632,16 @@ impl Identity {
         Ok(stored)
     }
 
+    /// Renews the certificate, unless another task did while this one waited.
     async fn renew(&self) -> Result<SystemTime, IdentityError> {
+        let _one = self.issuing.lock().await;
         let trust = self.trust()?;
         let Some(stored) = load(&self.cfg.dir)? else {
             return Err(IdentityError::Answer("no certificate to renew".to_owned()));
         };
+        if SystemTime::now() < stored.renew_at {
+            return Ok(stored.not_after);
+        }
         // The same key signs the new request. The files change one at a
         // time, so a new key would leave a window with a mismatched pair.
         let key = rcgen::KeyPair::from_pem(&String::from_utf8_lossy(&stored.key_pem))

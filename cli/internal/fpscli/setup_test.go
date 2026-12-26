@@ -46,6 +46,9 @@ type fakeHost struct {
 	enabled, active           map[string]bool
 	conflict                  bool // the controller has the module version already
 	free                      uint64
+	// lockedOut is an agent whose certificate the controller refuses: it is
+	// online again only after a start with an enrollment token.
+	lockedOut bool
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -202,6 +205,12 @@ func (f *fakeHost) ops() *hostOps {
 		waitAgent: func(context.Context, *record) error {
 			if f.current() == f.failAgent {
 				return errors.New("the agent is not online")
+			}
+			if f.lockedOut {
+				if !exists(filepath.Join(f.root, enrollTokenPath)) || !slices.Contains(f.calls, "systemctl restart "+agentUnit) {
+					return errors.New("the agent is not online")
+				}
+				f.lockedOut = false
 			}
 			return nil
 		},
@@ -422,6 +431,34 @@ func TestSetupAndUninstall(t *testing.T) {
 	}
 	if _, ok := f.users[agentUser]; ok {
 		t.Error("--purge left the user fps-agent")
+	}
+}
+
+// Bug #1015: the agent local is locked out, because its certificate expired
+// longer ago than the controller renews it. A second setup of the same
+// version repairs it, and so does an upgrade.
+func TestSetupEnrollsALockedOutAgentAgain(t *testing.T) {
+	for _, next := range []string{"1.1.0", "1.2.0"} {
+		t.Run(next, func(t *testing.T) {
+			f := newFakeHost(t)
+			f.must(fakeBundle(t, "1.1.0"), "1.1.0", "setup")
+			b := fakeBundle(t, next)
+			f.lockedOut = true
+			f.calls = nil
+			out := f.must(b, next, "setup")
+			if f.lockedOut {
+				t.Fatalf("the agent is still locked out:\n%s", out)
+			}
+			wantAll(t, out, "enroll the agent local")
+			for _, call := range []string{"systemctl reset-failed " + agentUnit, "systemctl restart " + agentUnit} {
+				if !slices.Contains(f.calls, call) {
+					t.Errorf("setup did not run %q: %v", call, f.calls)
+				}
+			}
+			if exists(filepath.Join(f.root, enrollTokenPath)) {
+				t.Error("the enrollment token is left")
+			}
+		})
 	}
 }
 
