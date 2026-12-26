@@ -40,8 +40,8 @@ type IssuedResponse struct {
 //	POST /enroll  {"token": "...", "csr_pem": "..."}   no client certificate
 //	POST /renew   {"csr_pem": "..."}                   presents the current certificate
 //
-// Both answer 200 with an IssuedResponse. A bad token, or a missing, expired,
-// foreign, or revoked certificate answers 401 with one fixed message, a CSR
+// Both answer 200 with an IssuedResponse. A bad token, or a missing, foreign,
+// revoked, or too long expired certificate answers 401 with one fixed message, a CSR
 // that the CA cannot use answers 400, and any other failure answers 500. The
 // handler never logs or echoes a token.
 func (a *Authority) Handler() http.Handler {
@@ -79,6 +79,9 @@ func (a *Authority) serveRenew(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "csr_pem must hold one PEM CERTIFICATE REQUEST")
 		return
 	}
+	// The listener verified no chain: this certificate only proves that the
+	// client holds its key. Renew does every other check. This is the only
+	// reader of PeerCertificates; no handler may trust them on their own.
 	issued, err := a.Renew(r.TLS.PeerCertificates[0], csr)
 	reply(w, issued, err)
 }

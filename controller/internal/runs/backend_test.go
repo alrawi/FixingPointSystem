@@ -169,3 +169,21 @@ func TestPlanUsesTheSelectedBackend(t *testing.T) {
 		t.Errorf("agent-b prepared a plan for %s, want BACKEND_KERNEL", got)
 	}
 }
+
+// TestRunKeepsTheAgentVersion checks that a run holds the version of each
+// agent program, which is not the engine API version of the run (#943).
+func TestRunKeepsTheAgentVersion(t *testing.T) {
+	h := newHarness(t, nil)
+	caps := xdpCapabilities()
+	caps.AgentVersion = "9.8.7"
+	a := h.backendAgent(t, "agent-a", caps, agentpb.Backend_BACKEND_KERNEL)
+	run := h.start(t, a)
+	if got := h.reported(t, run.ID, 1).AgentRuns[0].Version; got != "9.8.7" {
+		t.Fatalf("agent version %q", got)
+	}
+	rest := newRESTHarness(t, h.orch)
+	body := decodeRun(t, rest.call(t, http.MethodGet, "/runs/{id}", map[string]string{"id": run.ID}, "", true))
+	if body.Agents == nil || (*body.Agents)[0].AgentVersion == nil || *(*body.Agents)[0].AgentVersion != "9.8.7" {
+		t.Fatalf("agents of the body %s", mustJSON(t, body.Agents))
+	}
+}

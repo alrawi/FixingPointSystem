@@ -228,6 +228,9 @@ type Run struct {
 type AgentRun struct {
 	// Agent is the identity of the agent.
 	Agent string
+	// Version is the version of the agent program at the start of the run, or
+	// empty when the agent sent none.
+	Version string
 	// Backend is the backend that started the plan: kernel, af_xdp, or dpdk.
 	Backend string
 	// SelectedBackend is the backend that the inventory listed for the agent
@@ -304,6 +307,7 @@ type runAgent struct {
 	// plan reported, and runBackend stays empty until one did, which is
 	// unknown and never the kernel backend.
 	selected   string
+	version    string
 	runBackend string
 	runPorts   []AgentRunPort
 	// serversOnly is true when the agent only serves while others start
@@ -728,7 +732,9 @@ func (o *Orchestrator) newRun(id string, req StartRequest, cfg compiler.Config, 
 	}
 	prior := map[string]string{}
 	selected := map[string]string{}
+	versions := map[string]string{}
 	for _, x := range rs {
+		versions[x.agent.ID] = x.agent.Capabilities.GetAgentVersion()
 		prior[x.agent.ID] = x.priorHolder
 		if b := agents.ToAPI(x.agent).Backend; b != nil {
 			selected[x.agent.ID] = string(*b)
@@ -738,7 +744,7 @@ func (o *Orchestrator) newRun(id string, req StartRequest, cfg compiler.Config, 
 		if _, ok := prior[p.AgentID]; !ok {
 			continue
 		}
-		r.agents[p.AgentID] = &runAgent{id: p.AgentID, plan: p, priorHolder: prior[p.AgentID], selected: selected[p.AgentID]}
+		r.agents[p.AgentID] = &runAgent{id: p.AgentID, plan: p, priorHolder: prior[p.AgentID], selected: selected[p.AgentID], version: versions[p.AgentID]}
 		r.Agents = append(r.Agents, p.AgentID)
 	}
 	slices.Sort(r.Agents)
@@ -814,7 +820,7 @@ func (r *run) copy() Run {
 		if a == nil || a.runBackend == "" {
 			continue
 		}
-		run := AgentRun{Agent: id, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts)}
+		run := AgentRun{Agent: id, Version: a.version, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts)}
 		if i := slices.IndexFunc(r.AgentPlans, func(p AgentPlan) bool { return p.Agent == id }); i >= 0 {
 			run.Role, run.Split = r.AgentPlans[i].Role, r.AgentPlans[i].Split
 		}

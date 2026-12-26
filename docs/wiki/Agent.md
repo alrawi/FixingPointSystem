@@ -283,6 +283,8 @@ On x86_64 Linux the `fps-agent` binary allocates with jemalloc (`tikv-jemallocat
 
 `run` and `connect` write one line on standard error when they start, with the figures that jemalloc itself reports: `fps-agent: allocator jemalloc <version>, dirty decay 10000 ms, muzzy decay 0 ms`, or `fps-agent: allocator system`. The bytes that the guard budgets for a session side were measured before this change.
 
+The start line names the allocator that serves, not the one that is linked: it says `system` when a block of 8 MiB does not raise jemalloc's `pactive` (#927, `tests/allocator_system.rs`). `fps-agent --version` and `-V` print `fps-agent <version>`.
+
 ## Memory guard
 
 Bug 754: at overload the agent grew until the kernel's OOM killer ended it, with no verdict. A guard now sits between the TCP workers and their transport (`engine/fps-agent/src/memory.rs`, both backends). It counts the live TCP session sides of the process and refuses a new side when the sides would pass the ceiling, which is the budget divided by the cost of a side, or when the host's available memory is under a floor (checked every 10 ms).
@@ -658,7 +660,9 @@ A fingerprint without a CA file has no CA certificate before the first enrollmen
 
 #### Renewal
 
-A task checks `identity.json` and calls `POST /renew` when `renew_at` has passed. The request presents the current certificate over mutual TLS and carries a fresh CSR for the same key, because the files change one at a time and a new key would leave a window with a mismatched pair. The renewal runs on its own HTTPS connection and never touches the open session, so the agent never redials just to renew, and decision D12 item 12, which drops the plan with a lost session, holds. A renewal during a run is harmless, and it keeps a long run from outliving its certificate. The next dial reads the new files. A failed renewal retries with a wait from 5 s to 60 s until the certificate expires. When the controller refuses the renewal, the agent logs the reason, and the next dial enrolls again if a new token exists.
+A task checks `identity.json` and calls `POST /renew` when `renew_at` has passed. The request presents the current certificate over mutual TLS and carries a fresh CSR for the same key, because the files change one at a time and a new key would leave a window with a mismatched pair. The renewal runs on its own HTTPS connection and never touches the open session, so the agent never redials just to renew, and decision D12 item 12, which drops the plan with a lost session, holds. A renewal during a run is harmless, and it keeps a long run from outliving its certificate. The next dial reads the new files. A failed renewal retries with a wait from 5 s to 60 s, also after the certificate expired. When the controller refuses the renewal, the agent logs the reason, and the next dial enrolls again if a new token exists.
+
+An agent that was off or asleep holds an expired certificate (bug #1015). A dial then calls `POST /renew` first, which the controller accepts for 30 days after the expiry. A new token file comes before that. When the controller refuses the certificate with HTTP 401, or a controller before 1.1.1 refuses it in the handshake, the agent needs a token and ends with `the certificate of the agent expired, and no enrollment token is available`. A controller that does not answer, or that answers with a status of 500 or more, is tried again.
 
 #### Permanent failures
 
@@ -673,7 +677,7 @@ Redialing cannot fix a handshake failure, `UNAUTHENTICATED`, a refused token, or
 | `Register` answers `UNAUTHENTICATED` | The first call | `the controller answered UNAUTHENTICATED` |
 | The token is unknown, used, or expired | `POST /enroll` | `the controller refused the enrollment token (HTTP 401)` |
 | The `ca_pem` of the answer lacks the pinned certificate | `POST /enroll` | `the CA certificate does not have the pinned fingerprint` |
-| No certificate and no token | The dial | `no enrollment token is available` |
+| No certificate, or an expired one that the controller does not renew, and no token | The dial | `no enrollment token is available` |
 
 A pinned fingerprint that does not match is found in the handshake, so the token never leaves the agent, and the agent keeps the token file. ##### A close right after the handshake
 

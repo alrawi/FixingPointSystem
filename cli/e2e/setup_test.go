@@ -228,7 +228,7 @@ func moduleOfOperator(t *testing.T, work string, checks bool) (placed string) {
 	okay(t, "/", "runuser", "-u", "fps-agent", "--", "cat", placed+"/manifest.yaml", placed+"/scenarios/request_response.yaml")
 
 	said := as(testOperator, run)
-	if !strings.Contains(said, "State:    completed") || !strings.Contains(said, "Verdict:  passed") ||
+	if !regexp.MustCompile(`State: +completed`).MatchString(said) || !regexp.MustCompile(`Verdict: +passed`).MatchString(said) ||
 		regexp.MustCompile(`sessions_succeeded +0\n`).MatchString(said) {
 		t.Errorf("the run of the module: %s", said)
 	}
@@ -538,5 +538,8 @@ func TestPermanentInstall(t *testing.T) {
 		if out, code := sh(t, "/", "getent", "group", name); code == 0 {
 			t.Errorf("--purge left the group: %s", out)
 		}
+	}
+	if newAgent := newAgentBinary(t); newAgent != "" {
+		testLockedOutAgent(t, fps, newAgent)
 	}
 }

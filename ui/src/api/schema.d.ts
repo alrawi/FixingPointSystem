@@ -488,6 +488,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             seed?: number;
+            /** @description Version of the engine API that the plans of the run use, not of a program. */
             engine_version?: string;
             module_versions?: {
                 [key: string]: string;
@@ -503,6 +504,11 @@ export interface components {
         AgentRun: {
             /** @description Identity of the agent. */
             agent: string;
+            /**
+             * @description Version of the agent program, as the agent reported it when the run started. It is not `engine_version` of the run, which is the version of the engine API. Absent when the agent sent none. A controller older than 0.16.0 does not send it.
+             * @example 1.1.0
+             */
+            agent_version?: string;
             /**
              * @description The backend that ran the plan of the agent. It can differ from `selected_backend`: an agent that nobody forced to a backend may run a plan that its AF_XDP datapath refuses on the kernel backend.
              * @enum {string}

@@ -40,11 +40,16 @@ func (a *Authority) ServerTLSConfig(names ...string) (*tls.Config, error) {
 }
 
 // EnrollTLSConfig builds the tls.Config of the enrollment listener behind
-// Handler. It does not require a client certificate, because an agent that
-// enrolls has none. It verifies a certificate that the client does present,
-// which the renew path relies on. It offers only HTTP/1.1.
+// Handler. It asks for a client certificate and verifies no chain, because an
+// agent renews with an expired one after it was off (bug #1015), and the
+// handshake would refuse that. POST /renew verifies the certificate itself
+// (Renew), and POST /enroll never reads it. It offers only HTTP/1.1. Do not
+// use this configuration for anything else.
 func (a *Authority) EnrollTLSConfig(names ...string) (*tls.Config, error) {
-	return a.serverConfig(tls.VerifyClientCertIfGiven, []string{"http/1.1"}, names)
+	// Relaxed: any client certificate passes the handshake. Go still checks
+	// that the client signed the handshake with the key of the certificate
+	// that it presents.
+	return a.serverConfig(tls.RequestClientCert, []string{"http/1.1"}, names)
 }
 
 func (a *Authority) serverConfig(auth tls.ClientAuthType, protos, names []string) (*tls.Config, error) {

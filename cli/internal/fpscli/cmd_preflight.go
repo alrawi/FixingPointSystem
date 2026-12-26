@@ -269,13 +269,12 @@ func (p *preflight) run(ctx context.Context, data []byte, ctype, source string) 
 	if len(p.agents) > 0 {
 		body["agents"] = p.agents
 	}
-	start, err := json.Marshal(body)
+	run, _, chosen, err := a.startOnAgents(ctx, p.c, body)
 	if err != nil {
 		return err
 	}
-	var run Run
-	if _, err := p.c.fetchJSON(ctx, request{method: http.MethodPost, path: "/runs", body: start, ctype: "application/json"}, &run); err != nil {
-		return err
+	if chosen != "" {
+		p.agents = []string{chosen}
 	}
 	p.ans.RunID = run.ID
 	if !a.g.JSON {
@@ -520,6 +519,7 @@ func (p *preflight) judge(ctx context.Context, run Run) error {
 
 // reportAgent is one entry of run.agents.
 type reportAgent struct {
+	Version string `json:"agent_version"`
 	Agent   string `json:"agent"`
 	Role    string `json:"role"`
 	Backend string `json:"backend"`

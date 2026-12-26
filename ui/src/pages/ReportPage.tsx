@@ -25,6 +25,7 @@ import {
 } from "../reports/compare";
 import { OutcomeText } from "../reports/OutcomeText";
 import {
+  agentVersions,
   formatBytes,
   formatCount,
   formatDuration,
@@ -143,9 +144,15 @@ function RunFacts({ run }: { run: Run }) {
             <dd>{String(run.seed)}</dd>
           </>
         )}
+        {agentVersions(run) !== "" && (
+          <>
+            <dt>Agent version</dt>
+            <dd>{agentVersions(run)}</dd>
+          </>
+        )}
         {run.engine_version !== undefined && (
           <>
-            <dt>Engine version</dt>
+            <dt>Engine API version</dt>
             <dd>{run.engine_version}</dd>
           </>
         )}
