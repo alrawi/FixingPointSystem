@@ -1271,7 +1271,9 @@ async fn a_capture_with_a_port_skips_the_sessions_of_other_ports() {
 
 /// The example plan of the server agent of a split test (AGT-39) on loopback,
 /// with one second of load.
-fn servers_only_plan() -> pb::Plan {
+/// The plan of an agent with servers only on `127.<net>.0.0/24`, with the
+/// server ports `port` and `port + 1`.
+fn servers_only_plan(net: u8, port: u16) -> pb::Plan {
     let text = std::fs::read_to_string(contracts().join("examples/plans/split_server.json"))
         .expect("example plan");
     let mut plan: Json = serde_json::from_str(&text).expect("example plan JSON");
@@ -1279,12 +1281,12 @@ fn servers_only_plan() -> pb::Plan {
         let src = sc["source"]
             .as_str()
             .expect("source")
-            .replace("server_port: 8080", "server_port: 18911")
-            .replace("server_port: 53", "server_port: 18912");
+            .replace("server_port: 8080", &format!("server_port: {port}"))
+            .replace("server_port: 53", &format!("server_port: {}", port + 1));
         sc["digest"] = sha256_digest(src.as_bytes()).into();
         sc["source"] = src.into();
     }
-    plan["hostPools"][0]["ipv4Prefix"] = "127.105.0.0/24".into();
+    plan["hostPools"][0]["ipv4Prefix"] = format!("127.{net}.0.0/24").into();
     plan["load"]["phases"] = serde_json::json!([{ "name": "steady", "duration": "1s",
         "shape": "PHASE_SHAPE_HOLD", "startFraction": 1, "endFraction": 1 }]);
     plan["warmup"] = "0s".into();
@@ -1301,7 +1303,7 @@ async fn an_agent_with_servers_only_waits_for_the_stop_command() {
         Duration::from_secs(35)
     );
     let dir = scratch("servers-only");
-    let plan = servers_only_plan();
+    let plan = servers_only_plan(105, 18911);
     let mut h = Harness::start_with("agent-b", &dir, |cfg| {
         cfg.linger = Duration::from_millis(100);
         cfg.servers_only_linger = Duration::from_secs(3);
@@ -1501,7 +1503,7 @@ async fn an_agent_of_both_directions_ends_at_its_bound() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_of_both_directions_stays_for_the_drain_of_its_plan() {
     // The bound of 1 s alone would end it at 3 s and cut the sessions.
-    let (after, started, succeeded) = run_mixed(124, 18941, 5000, 1, Some(8)).await;
+    let (after, started, succeeded) = run_mixed(132, 18971, 5000, 1, Some(8)).await;
     assert!(started > 0);
     assert_eq!(succeeded, started, "the agent left after {after:?}");
 }
@@ -1510,7 +1512,7 @@ async fn an_agent_of_both_directions_stays_for_the_drain_of_its_plan() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_with_servers_only_stays_for_the_drain_of_its_plan() {
     let dir = scratch("servers-drain");
-    let plan = with_drain(servers_only_plan(), Some(2));
+    let plan = with_drain(servers_only_plan(140, 18996), Some(2));
     let mut h = Harness::start_with("agent-b", &dir, |cfg| {
         cfg.linger = Duration::from_millis(100);
         cfg.servers_only_linger = Duration::from_secs(1);
@@ -1551,8 +1553,8 @@ fn silent_server_plan(net: u8, port: u16) -> pb::Plan {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_drain_timeout_of_zero_resets_at_the_end_of_the_load() {
     // The kernel completes the handshakes of the backlog, and nobody replies.
-    let _silent = std::net::TcpListener::bind(("127.126.0.1", 18951)).expect("listener");
-    let plan = with_drain(silent_server_plan(126, 18951), Some(0));
+    let _silent = std::net::TcpListener::bind(("127.136.0.1", 18981)).expect("listener");
+    let plan = with_drain(silent_server_plan(136, 18981), Some(0));
     let mut h = Harness::start("agent-a", &scratch("drain-zero")).await;
     h.wait_state(AgentState::Idle).await;
     assert!(h.command(prepare(&plan)).await.error.is_none());
@@ -1571,8 +1573,8 @@ async fn a_drain_timeout_of_zero_resets_at_the_end_of_the_load() {
 /// BUG-1007: a stop by request during a long drain keeps its own drain time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_during_a_long_drain_ends_the_run_within_its_own_time() {
-    let _silent = std::net::TcpListener::bind(("127.128.0.1", 18961)).expect("listener");
-    let plan = with_drain(silent_server_plan(128, 18961), Some(300));
+    let _silent = std::net::TcpListener::bind(("127.138.0.1", 18991)).expect("listener");
+    let plan = with_drain(silent_server_plan(138, 18991), Some(300));
     let mut h = Harness::start("agent-a", &scratch("drain-stop")).await;
     h.wait_state(AgentState::Idle).await;
     assert!(h.command(prepare(&plan)).await.error.is_none());
