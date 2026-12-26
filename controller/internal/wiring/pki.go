@@ -46,8 +46,8 @@ func (c *Controller) MintToken(id string, ttl time.Duration) (token string, expi
 
 // RevokeIdentity revokes every certificate and every unused token of the agent
 // identity id and ends its open session. It returns the number of
-// certificates that it revoked. The inventory entry stays, so an operator can
-// delete it with the REST API.
+// certificates that it revoked. The inventory entry stays until the next
+// restart, and no certificate of the identity gets through to it.
 func (c *Controller) RevokeIdentity(id string) (int, error) {
 	if c.PKI == nil {
 		return 0, ErrNoPKI

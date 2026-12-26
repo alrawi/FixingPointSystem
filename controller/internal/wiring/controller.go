@@ -37,6 +37,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
@@ -164,14 +165,16 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 		clock = opts.Clock
 	}
 	// With mutual TLS the identity of an agent is the common name of its
-	// verified client certificate, which is the default of the manager. Only
-	// the explicit plain mode trusts the agent_id of the request.
+	// verified client certificate. Only the explicit plain mode trusts the
+	// agent_id of the request.
 	var identity agents.IdentityFunc
 	if cfg.InsecurePlainGRPC {
 		logger.Warn("insecure_plain_grpc is set: the agent service has no TLS and trusts the agent_id of every request; use it only for development and tests")
 		identity = c.claimedIdentity
 	} else if err = c.openPKI(clock); err != nil {
 		return nil, err
+	} else {
+		identity = c.certIdentity
 	}
 	if c.Agents, err = agents.New(agents.Config{
 		ControllerID:      ControllerID,
@@ -262,6 +265,26 @@ func (c *Controller) claimedIdentity(ctx context.Context, claimed string) (strin
 	return agents.ClaimedIdentity(ctx, claimed)
 }
 
+// certIdentity is agents.PeerCertIdentity, and it refuses a revoked identity.
+// The handshake checks a certificate once, so without this an agent whose
+// connection was open at the revocation could register again on it. An
+// expired certificate is left to the manager, which lets a running plan
+// finish.
+func (c *Controller) certIdentity(ctx context.Context, claimed string) (string, error) {
+	id, err := agents.PeerCertIdentity(ctx, claimed)
+	if err != nil {
+		return "", err
+	}
+	if p, ok := peer.FromContext(ctx); ok {
+		if info, ok := p.AuthInfo.(credentials.TLSInfo); ok && len(info.State.VerifiedChains) > 0 {
+			if err := c.PKI.Authorize(info.State.VerifiedChains[0][0]); errors.Is(err, pki.ErrRevoked) {
+				return "", err
+			}
+		}
+	}
+	return id, nil
+}
+
 // openPKI opens the certificate authority and builds the two server TLS
 // configurations. The authority calls endSession when an operator revokes an
 // identity.
@@ -270,7 +293,7 @@ func (c *Controller) openPKI(clock agents.Clock) error {
 	if dir == "" {
 		c.logger.Warn("neither pki_dir nor data_dir is set, so the certificate authority ends with the process and every agent must enroll again")
 	}
-	pa, err := pki.Open(pki.Config{Dir: dir, Now: clock.Now, OnRevoke: c.endSession})
+	pa, err := pki.Open(pki.Config{Dir: dir, Now: clock.Now, OnRevoke: c.endSession, OnEnroll: c.admitEnrolled})
 	if err != nil {
 		return fmt.Errorf("open certificate authority: %w", err)
 	}
@@ -291,6 +314,15 @@ func (c *Controller) endSession(agentID string) {
 	if c.Agents != nil && c.Agents.EndSession(agentID) {
 		c.logger.Warn("ended the session of a revoked agent", "agent_id", agentID)
 	}
+}
+
+// admitEnrolled adds an identity that just enrolled to the inventory. Minting
+// its token added it too, but the inventory lives in memory, so a restart
+// between the two lost it (bug #1031). Seed leaves a known agent as it is. The
+// authority holds its lock here, so this takes only the lock of the agent
+// manager, which never calls the authority while it holds that lock.
+func (c *Controller) admitEnrolled(agentID string) {
+	c.Agents.Seed([]string{agentID})
 }
 
 // authenticator builds the token check from the token settings.

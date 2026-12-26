@@ -13,7 +13,7 @@ import "slices"
 // that renews an expired certificate after a restart is still in the
 // inventory; until it has renewed, Authorize keeps refusing it. An identity
 // with only an unused enrollment token is not listed, because it holds no
-// certificate.
+// certificate; it joins the inventory when it enrolls (Config.OnEnroll).
 func (a *Authority) ValidIdentities() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()

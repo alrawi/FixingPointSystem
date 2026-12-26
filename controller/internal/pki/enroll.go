@@ -180,6 +180,9 @@ func (a *Authority) Enroll(token string, csrDER []byte) (*Issued, error) {
 		}
 		return nil, err
 	}
+	if a.cfg.OnEnroll != nil {
+		a.cfg.OnEnroll(rec.AgentID)
+	}
 	return issued, nil
 }
 
