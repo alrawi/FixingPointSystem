@@ -204,9 +204,17 @@ fps status
 
 ![The answer of fps status, with controller and agent running](images/install/terminal-status.png)
 
-Both lines must say `running`, and `local` must be `online`. It is the same after a restart of the computer. Run the first test again with `fps demo`, and get the password for the web page with `fps token`. It is a new one, so the token of the trial no longer works.
+Both lines must say `running`, and `local` must be `online`. It is the same after you restart the computer. Run the first test again with `fps demo`, and get the password for the web page with `fps token`. It is a new one, so the token of the trial no longer works.
 
-You can delete the directory `~/Downloads/fixingpoint` now.
+Keep the directory `~/Downloads/fixingpoint`: you need it for the repair that the next lines describe.
+
+> **Was the computer off, or asleep, for more than 8 hours, for example over night?** Then `fps status` can show `local` as offline after the start, and it stays so. This is a fault of version 1.1 ([#1015](https://github.com/alrawi/FixingPointSystem/issues/1015)), and the next version repairs it. Until then, these commands bring it back and keep your tests and reports:
+>
+> ```bash
+> sudo /usr/local/bin/fps uninstall
+> cd ~/Downloads/fixingpoint
+> sudo ./fps setup --operator "$USER"
+> ```
 
 ### Update to a newer version
 
@@ -261,6 +269,7 @@ The program says what is wrong and what to do. These are the usual cases.
 | `FixingPointSystem is not running` | It was stopped, or the computer was restarted | `./fps up` |
 | `port 8443 is in use by ...` | Another program uses the same port | Stop that program, or use `./fps up --port 9443` and open that port in the browser |
 | `this computer has a permanent install` | You did part 3 already | Use `fps` without `./` |
+| `local` is offline after the computer was off for the night or longer | A fault of version 1.1 | [The three commands of step 4](#step-4-check-it) |
 | `fps: command not found` | There is no permanent install yet, or it was removed | Use `./fps` in the directory `fixingpoint`, or do part 3 |
 | The browser cannot open the page | The program does not run, or it runs on another computer | `./fps status`, then see [the tunnel](#open-the-web-page-from-another-computer) |
 | `The controller rejected this token` | The token is not complete, or it belongs to another install | Copy the whole line of `./fps token` again. After part 3 use `fps token` |
