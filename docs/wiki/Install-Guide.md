@@ -41,7 +41,7 @@ On a computer without a browser, this command does the same:
 
 ```bash
 mkdir -p ~/Downloads && cd ~/Downloads
-wget https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
+wget -O fixingpoint-linux-x86_64.tar.gz https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
 ```
 
 ### Step 2: unpack
@@ -239,7 +239,7 @@ Leave that terminal open, and open <http://127.0.0.1:8443/> in your browser. The
 
 ```bash
 cd ~/Downloads/fixingpoint && ./fps down
-cd ~ && rm -r ~/.local/state/fixingpoint ~/.local/state/fps ~/Downloads/fixingpoint
+cd ~ && rm -rf ~/.local/state/fixingpoint ~/.local/state/fps ~/Downloads/fixingpoint
 ```
 
 **The permanent install of part 3:** choose one of two ways. This one keeps your tests and reports for a later install:

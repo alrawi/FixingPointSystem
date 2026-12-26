@@ -9,7 +9,7 @@ FixingPointSystem is an open source, modular generator of realistic application 
 You need a computer with x86_64 Linux and kernel 6.3 or newer, for example Ubuntu 24.04. This downloads one file (a browser does it too), starts the program without root, and runs a first test inside your computer:
 
 ```bash
-wget https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
+wget -O fixingpoint-linux-x86_64.tar.gz https://github.com/alrawi/FixingPointSystem/releases/latest/download/fixingpoint-linux-x86_64.tar.gz
 tar -xzf fixingpoint-linux-x86_64.tar.gz
 cd fixingpoint
 ./fps up
