@@ -338,6 +338,14 @@ mod tests {
         assert_eq!(FailureKind::Invalid("x".into()).reason(), Reason::Internal);
     }
 
+    /// Issue 760: a refusal at a memory limit is not a fault of the engine,
+    /// so it does not count as `internal`.
+    #[test]
+    fn a_lack_of_memory_is_not_an_internal_failure() {
+        let refused = FailureKind::from_io(io::Error::from(io::ErrorKind::OutOfMemory));
+        assert_ne!(refused.reason(), Reason::Internal);
+    }
+
     /// Clippy's `result_large_err` rejects error types above 128 bytes, and
     /// older local toolchains do not run that lint, so we pin the size here.
     #[test]

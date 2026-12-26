@@ -118,6 +118,19 @@ fn an_overload_is_refused_counted_and_ends_with_a_verdict() {
     // The client side counts the refusals as failed sessions, not silently.
     let client = summary.client.expect("client totals");
     assert!(client.counter_total(fps_stats::metric::SESSIONS_FAILED) > 0);
+    // Issue 760: the computer was too small, which is not an internal fault.
+    let internal: u64 = client
+        .iter()
+        .filter(|(key, _)| {
+            key.metric() == fps_stats::metric::SESSIONS_FAILED
+                && key.labels().iter().any(|(k, v)| *k == "reason" && v == "internal")
+        })
+        .filter_map(|(_, value)| match value {
+            fps_stats::SeriesValue::Count(n) => Some(*n),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(internal, 0, "{log}");
     assert!(summary.lines > 0, "the run wrote its final snapshot line");
 }
 
