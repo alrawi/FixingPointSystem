@@ -70,17 +70,17 @@ func TestMemoryLimitFailsTheRun(t *testing.T) {
 		a, b []*agentpb.CounterValue
 		want string
 	}{
-		{"not started", []*agentpb.CounterValue{passing("client"), count("sessions.not_started", 380)}, nil,
+		{"not started", []*agentpb.CounterValue{passing("client"), sided("sessions.not_started", "client", 380)}, nil,
 			"The agent agent-a kept 380 sessions of this test from starting, to stay inside its memory limit." + advice},
 		{"one refused connection", []*agentpb.CounterValue{passing("client")},
-			[]*agentpb.CounterValue{count("sessions.accepts_refused", 1)},
+			[]*agentpb.CounterValue{sided("sessions.accepts_refused", "server", 1)},
 			"The agent agent-b refused 1 connection on the server side, to stay inside its memory limit." + advice},
-		{"both agents", []*agentpb.CounterValue{passing("client"), count("sessions.not_started", 1)},
-			[]*agentpb.CounterValue{count("sessions.accepts_refused", 5)},
+		{"both agents", []*agentpb.CounterValue{passing("client"), sided("sessions.not_started", "client", 1)},
+			[]*agentpb.CounterValue{sided("sessions.accepts_refused", "server", 5)},
 			"The agent agent-a kept 1 session of this test from starting, to stay inside its memory limit. " +
 				"The agent agent-b refused 5 connections on the server side, to stay inside its memory limit." + advice},
 		{"refused connects", []*agentpb.CounterValue{
-			sided("sessions.attempted", "client", 1000), limit(2), count("sessions.not_started", 3)}, nil,
+			sided("sessions.attempted", "client", 1000), limit(2), sided("sessions.not_started", "client", 3)}, nil,
 			"The agent agent-a kept 5 sessions of this test from starting, to stay inside its memory limit." + advice},
 	}
 	for _, tc := range cases {
@@ -110,7 +110,7 @@ func TestMemoryReasonFollowsTheCriteria(t *testing.T) {
 func TestNoMemoryCountersAndZeroPass(t *testing.T) {
 	for name, a := range map[string][]*agentpb.CounterValue{
 		"older agent": {passing("client")},
-		"zero":        {passing("client"), count("sessions.not_started", 0), count("sessions.accepts_refused", 0)},
+		"zero":        {passing("client"), sided("sessions.not_started", "client", 0), sided("sessions.accepts_refused", "server", 0)},
 		"unknown": {passing("client"), count("sessions.from_a_newer_agent", 7),
 			labeled("sessions.failed", 1, scenario("client", "reason", "from_a_newer_agent"))},
 	} {

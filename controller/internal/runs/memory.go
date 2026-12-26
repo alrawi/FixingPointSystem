@@ -30,10 +30,10 @@ func memoryReason(perAgent map[string]map[string]Series) string {
 		var kept, refused float64
 		for _, s := range perAgent[id] {
 			switch {
-			case s.Metric == metricNotStarted && len(s.Labels) == 0,
+			case s.Metric == metricNotStarted,
 				s.Metric == MetricSessionsFailed && s.Labels[LabelReason] == reasonResourceLimit:
 				kept += s.Value
-			case s.Metric == metricAcceptsRefused && len(s.Labels) == 0:
+			case s.Metric == metricAcceptsRefused:
 				refused += s.Value
 			}
 		}

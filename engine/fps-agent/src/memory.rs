@@ -78,7 +78,7 @@ use fps_runtime::transport::{
 };
 use fps_runtime::{KernelTransport, Role, WorkerConfig};
 use fps_sched::{CapPolicy, Objective, ScheduleConfig};
-use fps_stats::{metric, Shard, Snapshot, StatsError};
+use fps_stats::{metric, Shard, Side, Snapshot, StatsError};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::assemble::Sides;
@@ -423,11 +423,11 @@ impl Guard {
         let not_started = guard.map_or(0, |g| read(&g.unstarted) + read(&g.held_back));
         let refused = guard.map_or(0, |g| read(&g.refused_accepts));
         let mut shard = Shard::new(0);
-        for (metric, n) in [
-            (metric::SESSIONS_NOT_STARTED, not_started),
-            (metric::SESSIONS_ACCEPTS_REFUSED, refused),
+        for (metric, side, n) in [
+            (metric::SESSIONS_NOT_STARTED, Side::Client, not_started),
+            (metric::SESSIONS_ACCEPTS_REFUSED, Side::Server, refused),
         ] {
-            let id = shard.counter(metric, &[])?;
+            let id = shard.counter(metric, &[("side", side.as_str())])?;
             shard.add(id, n);
         }
         Ok(shard.snapshot())

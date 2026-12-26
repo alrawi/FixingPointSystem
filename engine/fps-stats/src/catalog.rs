@@ -551,13 +551,13 @@ pub const CATALOG: &[MetricDef] = &[
         name: "sessions.not_started",
         kind: MetricKind::Counter,
         unit: "sessions",
-        labels: &[],
+        labels: &["side"],
     },
     MetricDef {
         name: "sessions.accepts_refused",
         kind: MetricKind::Counter,
         unit: "sessions",
-        labels: &[],
+        labels: &["side"],
     },
 ];
 
