@@ -34,6 +34,7 @@ const (
 var failureReasons = []string{
 	"connect_timeout", "connect_refused", "expect_timeout", "pattern_mismatch", "unexpected_reset", "peer_closed",
 	"tls_failure", abortedReason, "internal", "datagram_rejected", "template_error", "extension_error",
+	"resource_limit",
 }
 
 const abortedReason = "aborted"

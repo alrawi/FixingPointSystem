@@ -30,6 +30,6 @@ def test_a_run_with_the_emitted_names_passes(tmp_path: Path) -> None:
 def test_a_missing_or_an_extra_name_fails(tmp_path: Path) -> None:
     for names in (
         names_of_a_run() - {"sessions.rate"},
-        names_of_a_run() | {"sessions.response_time.p99"},
+        names_of_a_run() | {"tcp.rtt.p99"},
     ):
         assert metric_names.main([str(CATALOG), write(tmp_path, names)]) == 1

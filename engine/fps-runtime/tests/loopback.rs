@@ -655,3 +655,67 @@ fn a_paused_worker_wakes_within_the_poll_interval_of_a_resume() {
     let report = client.join();
     assert!(report.workers.values().all(Result::is_ok));
 }
+
+/// A server that answers 200 ms after the request.
+const WAITS: &str = r#"
+scenario: waits
+flows:
+  - id: w
+    module: http1
+    client:
+      - connect: { port: 8080 }
+      - send: "GET / HTTP/1.1\r\n\r\n"
+      - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+      - close: fin
+    server:
+      - accept: { port: 8080 }
+      - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+      - delay: { ms: 200 }
+      - send: "HTTP/1.1 204 No Content\r\n\r\n"
+      - close: fin
+"#;
+
+/// The response time over a real clock and real sockets holds a known delay
+/// (BUG-1036). The upper bound leaves room for a loaded runner.
+#[test]
+fn the_response_time_holds_the_delay_of_the_server() {
+    let scenario = compile(WAITS);
+    let servers = start_servers(&scenario, &[v4(70, 0, 1)], 10);
+    let addrs = servers.listen_addrs();
+    let workers = clients(
+        &scenario,
+        &addrs,
+        71,
+        20.0,
+        Duration::from_secs(1),
+        Limits::default(),
+    );
+    let client = Runtime::start(RuntimeConfig::new(SEED, workers)).unwrap();
+    let client = join_within(client, Duration::from_secs(10));
+    servers.stop(Duration::from_secs(2));
+    let server = join_within(servers, Duration::from_secs(5));
+    assert_all_workers_ok(&client);
+    assert_all_workers_ok(&server);
+    let c = total(&client, Side::Client);
+    assert_eq!(count(&c, metric::TRANSACTIONS_ATTEMPTED), 20);
+    assert_eq!(count(&c, metric::TRANSACTIONS_SUCCEEDED), 20);
+    let h = c
+        .iter()
+        .find_map(|(k, v)| match v {
+            fps_stats::SeriesValue::Histogram(h)
+                if k.metric() == metric::SESSIONS_RESPONSE_TIME =>
+            {
+                Some(h.clone())
+            }
+            _ => None,
+        })
+        .expect("a response time series");
+    assert_eq!(h.len(), 20);
+    assert!(h.min() >= 199_000, "min {} us", h.min());
+    let p50 = h.value_at_quantile(0.5);
+    assert!((200_000..400_000).contains(&p50), "p50 {p50} us");
+    let s = total(&server, Side::Server);
+    assert!(s
+        .iter()
+        .all(|(k, _)| k.metric() != metric::SESSIONS_RESPONSE_TIME));
+}

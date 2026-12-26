@@ -666,6 +666,7 @@ Two limits follow. An agent counts the bytes of a session when the session ends,
 | A criterion fails or is invalid | `criteria failed: ` and up to three failed criteria, each as the metric and its reason, then `; and N more` for the rest |
 | A failing verdict without a failed criterion, as when every agent failed | `every agent failed`, or `criteria failed` when an agent survived |
 | Every agent failed during the run | `every agent failed` |
+| An agent kept sessions from running to stay inside its memory limit (CON-760) | For example `The agent agent-a kept 380 sessions of this test from starting, to stay inside its memory limit. Lower the load, use a computer with more memory, or raise the limit of the agent (--memory-limit).` The server side reads `refused 1 connection on the server side`. After failed criteria the sentence follows `criteria failed: ...`. With all criteria passed it stands alone, and `Verdict.passed` is false. At most three agents are named |
 | A prepare or start command failed | `prepare: ` or `start: ` and the error |
 | A stop request | `stopped by request`, `stopped before preparing`, `stopped while preparing`, or `stopped while starting` |
 | The shutdown of the controller | `controller shutdown` |

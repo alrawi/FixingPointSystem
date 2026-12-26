@@ -202,6 +202,10 @@ pub mod metric {
     pub const REALISM_STRUCTURE_FAILURES: MetricId = MetricId(53);
     /// `realism.transport_deviations`, a gauge in `packets`.
     pub const REALISM_TRANSPORT_DEVIATIONS: MetricId = MetricId(54);
+    /// `sessions.not_started`, a counter in `sessions`.
+    pub const SESSIONS_NOT_STARTED: MetricId = MetricId(55);
+    /// `sessions.accepts_refused`, a counter in `sessions`.
+    pub const SESSIONS_ACCEPTS_REFUSED: MetricId = MetricId(56);
 }
 
 /// Every metric of the catalog, in catalog order.
@@ -543,6 +547,18 @@ pub const CATALOG: &[MetricDef] = &[
         unit: "packets",
         labels: &["property", "side"],
     },
+    MetricDef {
+        name: "sessions.not_started",
+        kind: MetricKind::Counter,
+        unit: "sessions",
+        labels: &["side"],
+    },
+    MetricDef {
+        name: "sessions.accepts_refused",
+        kind: MetricKind::Counter,
+        unit: "sessions",
+        labels: &["side"],
+    },
 ];
 
 /// The labels whose values the catalog enumerates, with those values.
@@ -571,6 +587,7 @@ pub const LABEL_VALUES: &[(&str, &[&str])] = &[
             "datagram_rejected",
             "template_error",
             "extension_error",
+            "resource_limit",
         ],
     ),
     ("classifier", &["ndpi", "zeek"]),
