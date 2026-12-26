@@ -995,6 +995,9 @@ impl Shared {
                             dropped_overflow: Some(d.dropped_overflow),
                             dropped_oversize: Some(d.dropped_oversize),
                             cut_at_stop: Some(d.cut_at_stop),
+                            sessions_truncated: Some(d.sessions_truncated),
+                            bytes_truncated: Some(d.bytes_truncated),
+                            session_limit_bytes: Some(d.session_limit_bytes),
                         }),
                     ),
                     // Not INTERNAL, which would move a healthy run to FAILED.

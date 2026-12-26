@@ -20,7 +20,8 @@ use common::{
     SYN,
 };
 use fps_capture::{
-    Capture, CaptureConfig, FlowEndpoints, KeyLogMode, RingConfig, SamplePolicy, Side, Transport,
+    pcapng, Capture, CaptureConfig, FlowEndpoints, KeyLogMode, RingConfig, SamplePolicy, Side,
+    Transport,
 };
 use fps_io::memory::{datagram_pair, duplex};
 use fps_io::{DatagramIoExt, SessionIo};
@@ -362,6 +363,96 @@ async fn long_sessions_are_truncated_at_the_limit() {
         "the stream keeps its prefix"
     );
     assert_eq!(conn.fins, 2, "a truncated session still closes");
+}
+
+/// Returns the frame index and the missing bytes of every block of `file`
+/// that carries the truncation mark, and the number of packet blocks.
+fn marks(file: &Path) -> (Vec<(usize, u64)>, usize) {
+    let data = std::fs::read(file).unwrap();
+    let (mut at, mut frame, mut found) = (0, 0, Vec::new());
+    while at < data.len() {
+        let kind = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let len = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+        if kind == pcapng::EPB_TYPE {
+            if let Some(missing) = pcapng::truncated_bytes(&data[at..at + len]) {
+                found.push((frame, missing));
+            }
+            frame += 1;
+        }
+        at += len;
+    }
+    (found, frame)
+}
+
+/// Bug #986. A truncated session closes like a whole one, so the file must say
+/// that it is truncated, and by how much. The limit counts both directions.
+#[tokio::test]
+async fn a_cut_session_says_so_in_the_file() {
+    let dir = fresh_dir("cut-says-so");
+    let mut cfg = config(&dir, SamplePolicy::Rate(1.0));
+    cfg.max_session_bytes = 1_000;
+    let capture = start(cfg);
+    exchange(&capture, 1, v4(40_000, 80), REQUEST, &body(5_000, 3)).await;
+    exchange(&capture, 2, v4(40_001, 80), REQUEST, &body(100, 3)).await;
+    let files = capture.flush();
+    capture.stop();
+    let missing = (REQUEST.len() + 5_000 - 1_000) as u64;
+    let (found, frames) = marks(&files[0]);
+    assert_eq!(found, [(0, missing)], "one mark, on the first frame");
+    assert!(frames > 1);
+}
+
+#[tokio::test]
+async fn the_missing_bytes_count_both_directions_of_a_stream_and_every_datagram() {
+    let dir = fresh_dir("missing");
+    let mut cfg = config(&dir, SamplePolicy::Rate(1.0));
+    cfg.max_session_bytes = 100;
+    let capture = start(cfg);
+    let tcp = capture
+        .begin(1, v4(40_000, 80), Transport::Tcp, Side::Client)
+        .unwrap();
+    tcp.record_out(&[1; 60]);
+    tcp.record_in(&[2; 60]); // 20 are missing here,
+    tcp.record_out(&[3; 30]); // and all of what follows,
+    tcp.record_in(&[4; 7]); // in both directions.
+    tcp.record_out(&[]);
+    drop(tcp);
+    let udp = capture
+        .begin(2, v4(40_001, 53), Transport::Udp, Side::Client)
+        .unwrap();
+    udp.record_out(&[1; 60]);
+    udp.record_in(&[2; 60]); // A datagram is kept whole or not at all.
+    udp.record_out(&[3; 10]);
+    drop(udp);
+    let files = capture.flush();
+    let stats = capture.stop();
+    assert_eq!(stats.sessions_truncated, 2);
+    let missing: Vec<u64> = marks(&files[0]).0.iter().map(|m| m.1).collect();
+    assert_eq!(missing, [20 + 30 + 7, 60 + 10]);
+}
+
+/// A capture without a truncated session is the same file, byte for byte, as
+/// before the mark existed: a session below the limit and one exactly at it.
+#[tokio::test]
+async fn a_capture_without_a_truncated_session_has_no_option_on_any_packet() {
+    let dir = fresh_dir("unmarked");
+    let mut cfg = config(&dir, SamplePolicy::Rate(1.0));
+    cfg.max_session_bytes = REQUEST.len() + 100;
+    let capture = start(cfg);
+    exchange(&capture, 1, v4(40_000, 80), REQUEST, &body(100, 3)).await;
+    exchange(&capture, 2, v4(40_001, 80), REQUEST, &body(99, 3)).await;
+    let files = capture.flush();
+    assert_eq!(capture.stop().sessions_truncated, 0);
+    let data = std::fs::read(&files[0]).unwrap();
+    let mut at = 0;
+    while at < data.len() {
+        let len = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+        if data[at..at + 4] == pcapng::EPB_TYPE.to_le_bytes() {
+            let captured = u32::from_le_bytes(data[at + 20..at + 24].try_into().unwrap()) as usize;
+            assert_eq!(len, 32 + captured.next_multiple_of(4), "an option");
+        }
+        at += len;
+    }
 }
 
 #[tokio::test]
