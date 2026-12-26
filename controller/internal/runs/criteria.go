@@ -23,6 +23,10 @@ const (
 	MetricBytesRx             = "bytes.rx"
 	MetricSessionsRate        = "sessions.rate"
 	MetricThroughput          = "throughput.bps"
+
+	MetricTransactionsAttempted = "transactions.attempted"
+	MetricTransactionsSucceeded = "transactions.succeeded"
+	MetricResponseTime          = "sessions.response_time"
 )
 
 // Label names and values of the catalog that the orchestrator reads. The
@@ -101,8 +105,9 @@ type CriterionResult struct {
 	// Passed is true when the observed value satisfies the rule.
 	Passed bool
 	// Invalid is true when the criterion cannot be evaluated, for example
-	// because it names no catalog metric. It fails the run, and the API
-	// shows passed false without an observed value.
+	// because it names no catalog metric, or when its requests got no answer
+	// to time. It fails the run, and the API shows passed false without an
+	// observed value.
 	Invalid bool
 	// Reason says in words why the criterion passed, failed, or has no
 	// result.

@@ -29,6 +29,9 @@ flows:
       - set: { tag: "{{ imap.next(vars.tag) }}" }
       - send: "{{ vars.tag }} IDLE\r\n"
       - expect: { pattern: "\r\n", timeout_ms: 5000 }
+      # The pause ends the transaction of IDLE, so the push that follows is in
+      # no response time.
+      - delay: { ms: 1 }
       - expect: { pattern: " RECENT\r\n", timeout_ms: 30000 }
       - send: "DONE\r\n"
       - expect: { pattern: "secs).\r\n", timeout_ms: 5000 }

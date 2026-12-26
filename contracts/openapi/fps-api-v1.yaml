@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FixingPointSystem Controller API
-  version: 0.16.0
+  version: 0.18.0
   summary: Contract v0.2 for the controller REST API.
   description: >
     The controller stores test configurations, installs modules, starts runs on
@@ -1061,6 +1061,37 @@ components:
         throughput_bps: { type: number, x-fps-metric: throughput.bps }
         sessions_per_second: { type: number, x-fps-metric: sessions.rate }
         concurrent_sessions: { type: integer, x-fps-metric: sessions.concurrent }
+        transactions_attempted:
+          type: integer
+          minimum: 0
+          x-fps-metric: transactions.attempted
+          description: >
+            Requests of the client side that ended, answered or not. 0 when the
+            scenarios sent none. It counts only the agents that measure the
+            response time: an older agent in the run adds sessions but no
+            transactions. Absent when no agent measures it, and from a
+            controller older than 0.18.0.
+        transactions_succeeded:
+          type: integer
+          minimum: 0
+          x-fps-metric: transactions.succeeded
+          description: Requests that were answered in full. Present and absent as `transactions_attempted`.
+        response_time_p50_us:
+          type: number
+          x-fps-metric: sessions.response_time.p50
+          description: >
+            Median response time of the answered requests of the whole run, in
+            microseconds, over the whole run so far; a late stall moves it
+            little. Unanswered requests are not in it. Absent when no
+            request was answered, and from a controller older than 0.18.0.
+        response_time_p90_us:
+          type: number
+          x-fps-metric: sessions.response_time.p90
+          description: The 90th percentile, as `response_time_p50_us`.
+        response_time_p99_us:
+          type: number
+          x-fps-metric: sessions.response_time.p99
+          description: The 99th percentile, as `response_time_p50_us`.
         server_sessions_arrived:
           type: integer
           minimum: 0

@@ -67,7 +67,7 @@ func TestFromReport(t *testing.T) {
 			t.Error("summary holds a metric outside its list")
 		}
 	}
-	if len(p.Summary) != 4 || p.Summary[3].Value != "610M bit/s" {
+	if len(p.Summary) != 5 || p.Summary[3].Value != "610M bit/s" || p.Summary[4] != (KV{"Response time", report.NotMeasured}) {
 		t.Errorf("summary = %v", p.Summary)
 	}
 	want := []struct{ status, observed, where string }{

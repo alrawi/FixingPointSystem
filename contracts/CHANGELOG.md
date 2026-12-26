@@ -1,5 +1,13 @@
 # Contracts changelog
 
+## Response time in the run summary (2026-12-26)
+
+- UI-1036: REST 0.18.0 adds `transactions_attempted`, `transactions_succeeded`, and the response time at p50, p90, and p99 to `RunSummary`. Additive.
+
+## Response time (2026-12-26)
+
+- BUG-1036: Catalog 0.11.0 redefines `sessions.response_time`, `transactions.attempted`, and `transactions.succeeded`, which the client side of an agent now records. No recorded data exists under the old definitions. No REST or protocol change.
+
 ## Contracts of v1.1 (2026-12-25)
 
 The versions of v1.1 are the REST API 0.15.0 and the agent protocol 0.2.10. The metric catalog 0.8.0, the module manifest v0.5, the test configuration v0.4, and the scenario contract v0.6 are those of v1. CON-38 changes how a stored value reads, and the other changes are additive. The protocol version 0.2.9 was never released.

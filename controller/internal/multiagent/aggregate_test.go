@@ -179,3 +179,18 @@ func TestCollectorFinal(t *testing.T) {
 		t.Fatal("Final does not follow the final snapshots")
 	}
 }
+
+// TestByAgentKeepsTheAgentsApart covers issue 760: the controller must say
+// which agent refused, which a sum over the agents hides.
+func TestByAgentKeepsTheAgentsApart(t *testing.T) {
+	c := multiagent.NewCollector(nil)
+	for id, n := range map[string]uint64{"agent-a": 3, "agent-b": 0} {
+		c.Add(id, &agentpb.CounterSnapshot{Sequence: 1, Aggregate: true, IsFinal: true, Counters: []*agentpb.CounterValue{
+			{Metric: "sessions.not_started", Value: &agentpb.CounterValue_Count{Count: n}},
+		}})
+	}
+	got := c.ByAgent()
+	if len(got["agent-a"]) != 1 || got["agent-a"][0].Count != 3 || len(got["agent-b"]) != 1 || got["agent-b"][0].Count != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

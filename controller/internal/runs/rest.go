@@ -362,6 +362,11 @@ func summary(t map[string]float64) *api.RunSummary {
 	}
 	s.SessionsPerSecond = gauge(MetricSessionsRate)
 	s.ThroughputBps = gauge(MetricThroughput)
+	s.TransactionsAttempted = count(MetricTransactionsAttempted)
+	s.TransactionsSucceeded = count(MetricTransactionsSucceeded)
+	s.ResponseTimeP50Us = gauge(MetricResponseTime + ".p50")
+	s.ResponseTimeP90Us = gauge(MetricResponseTime + ".p90")
+	s.ResponseTimeP99Us = gauge(MetricResponseTime + ".p99")
 	return s
 }
 

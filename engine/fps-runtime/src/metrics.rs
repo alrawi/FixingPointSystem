@@ -40,6 +40,7 @@ pub(crate) fn stats_reason(reason: Reason) -> FailureReason {
         Reason::DatagramRejected => FailureReason::DatagramRejected,
         Reason::TemplateError => FailureReason::TemplateError,
         Reason::ExtensionError => FailureReason::ExtensionError,
+        Reason::ResourceLimit => FailureReason::ResourceLimit,
     }
 }
 
@@ -55,6 +56,11 @@ impl SessionMetrics {
         Ok(Self {
             counters: SessionCounters::register(shard, application, scenario, stats_side(side))?,
         })
+    }
+
+    /// Records one ended transaction of a client side.
+    pub(crate) fn transaction(&self, shard: &mut Shard, response_us: Option<u64>) {
+        self.counters.transaction(shard, response_us);
     }
 
     /// Records the start of a session.

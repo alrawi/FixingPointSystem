@@ -39,6 +39,7 @@ type chartView struct {
 	SVG    template.HTML
 	Legend []legendItem
 	Stats  string
+	Note   string
 }
 
 type legendItem struct{ Class, Name string }
@@ -58,7 +59,7 @@ func Render(p Page) ([]byte, error) {
 		if svg == "" {
 			continue
 		}
-		cv := chartView{Title: c.Title, Unit: c.Unit, SVG: svg, Stats: chartStats(c)}
+		cv := chartView{Title: c.Title, Unit: c.Unit, SVG: svg, Stats: chartStats(c), Note: c.Note}
 		for i, s := range c.Series {
 			cv.Legend = append(cv.Legend, legendItem{Class: fmt.Sprintf("l%d", i%maxLines), Name: s.Name})
 		}

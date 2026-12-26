@@ -121,12 +121,16 @@ func (r *Run) outcome() error {
 }
 
 // fmtNum formats a metric value without noise: whole numbers print as
-// integers and others with four significant digits.
+// integers and others with four significant digits, or without decimals from
+// 1000 on, so that a throughput does not print as 3.72e+06.
 func fmtNum(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return strconv.FormatFloat(v, 'g', -1, 64)
 	}
 	if v == math.Trunc(v) && math.Abs(v) < 1e15 {
+		return strconv.FormatFloat(v, 'f', 0, 64)
+	}
+	if math.Abs(v) >= 1000 {
 		return strconv.FormatFloat(v, 'f', 0, 64)
 	}
 	return strconv.FormatFloat(v, 'g', 4, 64)
@@ -206,6 +210,9 @@ func writeRun(w io.Writer, r *Run) {
 			}
 		}
 		_ = tw.Flush()
+		if _, ok := r.Summary["sessions_attempted"]; ok {
+			writeResponseTime(w, r.Summary)
+		}
 	}
 	if r.Verdict != nil && len(r.Verdict.Criteria) > 0 {
 		_, _ = fmt.Fprintln(w, "\nCriteria:")

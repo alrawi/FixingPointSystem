@@ -14,6 +14,9 @@ run,module.http1,,,0.1.0,,
 run,agents,,,agent-a agent-b,,
 run,failed_agents,,,agent-b,,
 run,verdict,,,fail,,
+run,response_time_p50_ms,,,8.8,,
+run,response_time_p90_ms,,,33.6,,
+run,response_time_p99_ms,,,48,,
 criterion,sessions.failed_ratio,<,0.001,0.005333333333333333,fail,observed 0.005333333333333333 < 0.001 does not hold
 criterion,sessions.failed_ratio,<,0.01,0.005333333333333333,pass,observed 0.005333333333333333 < 0.01 holds
 criterion,sessions.response_time.p99,<=,50000,48000,pass,observed 48000 <= 50000 holds

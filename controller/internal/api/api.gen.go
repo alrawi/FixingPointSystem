@@ -732,6 +732,15 @@ type RunSummary struct {
 	BytesTx            *int `json:"bytes_tx,omitempty"`
 	ConcurrentSessions *int `json:"concurrent_sessions,omitempty"`
 
+	// ResponseTimeP50Us Median response time of the answered requests of the whole run, in microseconds, over the whole run so far; a late stall moves it little. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.18.0.
+	ResponseTimeP50Us *float32 `json:"response_time_p50_us,omitempty"`
+
+	// ResponseTimeP90Us The 90th percentile, as `response_time_p50_us`.
+	ResponseTimeP90Us *float32 `json:"response_time_p90_us,omitempty"`
+
+	// ResponseTimeP99Us The 99th percentile, as `response_time_p50_us`.
+	ResponseTimeP99Us *float32 `json:"response_time_p99_us,omitempty"`
+
 	// ServerSessionsArrived Sessions that reached the servers, which is `sessions.attempted` with `side: server`. A server counts a session when it accepts the TCP connection of the entry flow, before any TLS handshake, or when it receives the first UDP datagram. Compare it with `sessions_attempted`, which counts the client side. A connection from another program counts too. 0 when an agent of the run serves and nothing arrived. Absent when no agent of the run runs servers, and from a controller older than 0.15.0.
 	ServerSessionsArrived *int `json:"server_sessions_arrived,omitempty"`
 
@@ -742,6 +751,12 @@ type RunSummary struct {
 	SessionsPerSecond      *float32 `json:"sessions_per_second,omitempty"`
 	SessionsSucceeded      *int     `json:"sessions_succeeded,omitempty"`
 	ThroughputBps          *float32 `json:"throughput_bps,omitempty"`
+
+	// TransactionsAttempted Requests of the client side that ended, answered or not. 0 when the scenarios sent none. It counts only the agents that measure the response time: an older agent in the run adds sessions but no transactions. Absent when no agent measures it, and from a controller older than 0.18.0.
+	TransactionsAttempted *int `json:"transactions_attempted,omitempty"`
+
+	// TransactionsSucceeded Requests that were answered in full. Present and absent as `transactions_attempted`.
+	TransactionsSucceeded *int `json:"transactions_succeeded,omitempty"`
 }
 
 // RunVerdict Outcome of the pass and fail criteria of the test configuration.

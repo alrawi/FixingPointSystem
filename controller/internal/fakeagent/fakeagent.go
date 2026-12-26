@@ -419,6 +419,17 @@ func (a *Agent) Snapshot(counters ...*agentpb.CounterValue) (uint64, error) {
 	return snap.GetSequence(), a.send(stream, &agentpb.SessionRequest{Body: &agentpb.SessionRequest_Snapshot{Snapshot: snap}})
 }
 
+// SnapshotHistograms is Snapshot with histograms.
+func (a *Agent) SnapshotHistograms(histograms []*agentpb.HistogramValue, counters ...*agentpb.CounterValue) (uint64, error) {
+	stream, _, err := a.current()
+	if err != nil {
+		return 0, err
+	}
+	snap := a.nextSnapshot(false, counters)
+	snap.Histograms = histograms
+	return snap.GetSequence(), a.send(stream, &agentpb.SessionRequest{Body: &agentpb.SessionRequest_Snapshot{Snapshot: snap}})
+}
+
 // SendSnapshot sends snap unchanged, for example to repeat a sequence number.
 func (a *Agent) SendSnapshot(snap *agentpb.CounterSnapshot) error {
 	stream, _, err := a.current()
