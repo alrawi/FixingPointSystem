@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -87,8 +88,8 @@ func TestAgentAdd(t *testing.T) {
 	cfg := f.read(configPath)
 	wantAll(t, cfg, `listen: "127.0.0.1:8443"`, `grpc_listen: "0.0.0.0:8444"`, `enroll_listen: "0.0.0.0:8445"`,
 		`tls_names: [localhost, 127.0.0.1, "::1", 10.10.0.1]`)
-	if f.read(configBefore) != old || f.restarts() != 1 {
-		t.Errorf("copy or restarts %d", f.restarts())
+	if old == cfg || exists(filepath.Join(f.root, configBefore)) || f.restarts() != 1 {
+		t.Errorf("the copy stayed, or restarts %d", f.restarts())
 	}
 
 	// Again, for a lost file: a new file and no restart.
@@ -166,6 +167,7 @@ func TestAgentAddRefuses(t *testing.T) {
 	}{
 		{add("local", "--address", "10.10.0.1"), "belongs to the agent of this computer", nil},
 		{add("a b", "--address", "10.10.0.1"), "does not work", nil},
+		{append(add("--address", "10.10.0.1"), "--", "-x"), "does not work", nil},
 		{add("agent-b"), "needs --address", nil},
 		{add("agent-b", "--address", "fe80::1"), "IPv6", nil},
 		{add("agent-b", "--address", "127.0.0.1"), "cannot reach", nil},
@@ -211,5 +213,88 @@ func TestAgentRemove(t *testing.T) {
 	wantAll(t, f.must(b, "1.2.0", "agent", "remove", "x"), "no certificate for x")
 	if code, out := f.exec(b, "1.2.0", "agent", "remove", "local"); code != ExitUsage {
 		t.Errorf("remove local: exit %d\n%s", code, out)
+	}
+}
+
+// A kill or a loss of power between the new file and its check leaves the copy.
+func TestAgentAddAfterAKill(t *testing.T) {
+	for name, address := range map[string]string{"the same address": "10.10.0.1", "another address": "10.20.0.1"} {
+		t.Run(name, func(t *testing.T) {
+			f, b, file := computerA(t)
+			before := f.tree()
+			old := f.read(configPath)
+			opened, err := openConfig([]byte(old), []string{"10.10.0.1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for p, data := range map[string]string{configBefore: old, configPath: string(opened.data)} {
+				if err := os.WriteFile(filepath.Join(f.root, p), []byte(data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The controller cannot take the ports, so it is down.
+			f.down, f.failOpen, f.failDial = true, true, true
+			code, out := f.exec(b, "1.2.0", "agent", "add", "agent-b", "--address", address, "--out", file)
+			if code != ExitFailed {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			wantAll(t, out, "did not finish", "old configuration is back")
+			wantSame(t, "after the undo", before, f.tree())
+			if f.restarts() != 1 {
+				t.Errorf("%d restarts", f.restarts())
+			}
+		})
+	}
+	// The change works: only the copy goes.
+	f, b, file := computerA(t)
+	f.must(b, "1.2.0", "agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file)
+	if err := os.WriteFile(filepath.Join(f.root, configBefore), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.must(b, "1.2.0", "agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file)
+	if exists(filepath.Join(f.root, configBefore)) {
+		t.Error("the copy stayed")
+	}
+}
+
+func TestAgentOutputHasNoControlCharacters(t *testing.T) {
+	f, b, file := computerA(t)
+	f.activeRun = "r7\x1b[2J\u009b\r"
+	_, out := f.exec(b, "1.2.0", "agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file)
+	wantAll(t, out, "the run r7[2J is active")
+	f.activeRun, f.runAsErr = "", errors.New("fps-controller: exit status 1: \x1b]0;x\aboom\nmore")
+	for _, args := range [][]string{{"agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file}, {"agent", "remove", "agent-b"}} {
+		_, out = f.exec(b, "1.2.0", args...)
+		wantAll(t, out, "]0;xboom more")
+		if strings.ContainsAny(out, "\x1b\a\r\u009b") {
+			t.Errorf("control characters in %q", out)
+		}
+	}
+}
+
+func TestAgentAddSaysThatThePortsStayOpen(t *testing.T) {
+	for name, fail := range map[string]func(f *fakeHost, file string){
+		"no token": func(f *fakeHost, _ string) { f.runAsErr = errors.New("boom") },
+		"no file": func(f *fakeHost, file string) {
+			ops := f.ops()
+			ops.rename = func(oldpath, newpath string) error {
+				if newpath == file {
+					return errors.New("disk full")
+				}
+				return os.Rename(oldpath, newpath)
+			}
+			f.hostOps = ops
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, b, file := computerA(t)
+			fail(f, file)
+			code, out := f.exec(b, "1.2.0", "agent", "add", "agent-b", "--address", "10.10.0.1", "--out", file)
+			if code != ExitFailed {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			wantAll(t, out, "ports 8444 and 8445 of this computer stay open", `grpc_listen: "127.0.0.1:8444"`,
+				`enroll_listen: "127.0.0.1:8445"`, "sudo systemctl restart "+controllerUnit)
+		})
 	}
 }

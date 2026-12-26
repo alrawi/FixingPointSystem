@@ -138,7 +138,7 @@ sudo fps agent remove agent-b                    # later, to end its access
 
 **When it refuses.** The address must be an IPv4 address of computer A. A run must not be active when the controller has to restart. No agent of that name may be online. `add` also leaves a configuration alone that it cannot change for sure, such as `tls_names` as a list over several lines, and prints the lines to write by hand.
 
-**When the controller does not come up** with the change, `add` puts the old file back and restarts. The file as it was before the last change stays in `/etc/fps/controller.yaml.fps-before`, and `uninstall` removes it.
+**When the controller does not come up** with the change, `add` puts the old file back and restarts. Until the change is checked, the old file is in `/etc/fps/controller.yaml.fps-before`. If `add` was killed in between, run it again: it uses the change if the controller works with it, and else puts the old file back. `add` also refuses a controller with `insecure_plain_grpc` on. When the ports are open but the file for computer B could not be made, `add` says how to close them.
 
 **The join file** holds the certificate authority of the controller and a token that works once, for one hour (`--ttl`, up to 7 days). Whoever has it can enroll one agent under that name, and gets no access to the API. Only its owner can read it (mode 0600). `add` writes it only to a folder that only you and root can change, so not to `/tmp`. For a lost or expired file, run `add` again: it makes a new one and restarts nothing. `--dry-run` prints the steps and changes nothing.
 

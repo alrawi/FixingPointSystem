@@ -8,6 +8,7 @@ package fpscli
 // open something that the owner of the file did not mean to open.
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -24,7 +25,14 @@ var (
 	tlsName  = regexp.MustCompile(`^("[A-Za-z0-9._:-]+"|'[A-Za-z0-9._:-]+'|[A-Za-z0-9._-]+)$`)
 )
 
-var editedKeys = []string{"grpc_listen", "enroll_listen", "tls_names"}
+// plainKey is read and never changed.
+const plainKey = "insecure_plain_grpc"
+
+var editedKeys = []string{"grpc_listen", "enroll_listen", "tls_names", plainKey}
+
+// errPlainGRPC: without TLS the controller believes the name that an agent
+// gives, so it must not listen for other computers.
+var errPlainGRPC = errors.New(plainKey + " is on")
 
 // openedConfig is the configuration that lets another computer in.
 type openedConfig struct {
@@ -42,7 +50,14 @@ func openConfig(cfg []byte, addrs []string) (*openedConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if i, ok := at[plainKey]; ok {
+		line, _ := cutCR(lines[i])
+		if m := scalarLine.FindStringSubmatch(line); m == nil || !slices.Contains([]string{"false", "False", "FALSE"}, m[2]) {
+			return nil, errPlainGRPC
+		}
+	}
 	out := &openedConfig{}
+	var own []string // hosts that only grpc_listen or enroll_listen name
 	for _, k := range []struct {
 		key  string
 		port *int
@@ -62,12 +77,29 @@ func openConfig(cfg []byte, addrs []string) (*openedConfig, error) {
 			return nil, fmt.Errorf("line %d (%s) has no address with a port", i+1, k.key)
 		}
 		*k.port = n
+		if ip := net.ParseIP(host); host != "" && host != "localhost" && (ip == nil || !ip.IsUnspecified() && !ip.IsLoopback()) {
+			own = append(own, host)
+		}
 		if host != "0.0.0.0" {
 			lines[i] = m[1] + quote(net.JoinHostPort("0.0.0.0", port)) + m[3] + end
 		}
 	}
 
+	// Without a list, the certificate also carries the host that a service
+	// listens on. It keeps that name when the host becomes 0.0.0.0.
 	standard := append([]string{"localhost", "127.0.0.1", `"::1"`}, addrs...)
+	for _, host := range own {
+		item := host
+		if strings.Contains(host, ":") {
+			item = quote(host)
+		}
+		if !tlsName.MatchString(item) {
+			return nil, fmt.Errorf("the host %q of grpc_listen or enroll_listen cannot be kept as a name of the certificate", host)
+		}
+		if !slices.Contains(standard, item) {
+			standard = append(standard, item)
+		}
+	}
 	i, ok := at["tls_names"]
 	if !ok {
 		text := strings.Join(lines, "\n")

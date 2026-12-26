@@ -10,6 +10,7 @@ package fpscli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -53,6 +54,12 @@ type fakeHost struct {
 	activeRun          string
 	failOpen, failDial bool
 	revoked            string
+	// down is a controller that does not run, and runAsErr fails a command
+	// that runs as another user.
+	// hostOps replaces ops() when a test changes one of them.
+	hostOps  *hostOps
+	down     bool
+	runAsErr error
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -179,6 +186,9 @@ func (f *fakeHost) ops() *hostOps {
 			if u := f.users[ctlUser]; uid != u.uid || gid != u.gid {
 				return nil, fmt.Errorf("%s ran as %d:%d and not as the user fps", name, uid, gid)
 			}
+			if f.runAsErr != nil {
+				return nil, f.runAsErr
+			}
 			return f.run(ctx, name, args...)
 		},
 		chown: func(*os.File, int, int) error { return nil },
@@ -192,6 +202,9 @@ func (f *fakeHost) ops() *hostOps {
 			return []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("10.10.0.1"), net.ParseIP("10.20.0.1"), net.ParseIP("fe80::1")}, nil
 		},
 		controllerState: func(context.Context, *record) ([]string, string, error) {
+			if f.down {
+				return nil, "", errors.New("the controller of the permanent install does not run")
+			}
 			return f.online, f.activeRun, nil
 		},
 		dialTLS: func(context.Context, string, []byte) error {
@@ -289,7 +302,7 @@ func (f *fakeHost) exec(bundle, version string, args ...string) (int, string) {
 			}
 			return ""
 		},
-		root: f.root, host: f.ops(),
+		root: f.root, host: cmp.Or(f.hostOps, f.ops()),
 	})
 	return code, out.String()
 }

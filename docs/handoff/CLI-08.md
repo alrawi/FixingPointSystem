@@ -42,7 +42,7 @@ The pull request is not merged before release 1.1.1 is tagged, and needs a secur
 - `ca_sha256` is the SHA-256 of the first certificate (DER), as `CAFingerprint` of the controller.
 - `--out` must end in `.fpsjoin`, so that a typing error replaces no other file.
 - `add` waits for the agent `local` after the restart only when it was online before.
-- `controller.yaml.fps-before` is not in the record, so that deleting it by hand breaks nothing; `uninstall` removes it by name.
+- `controller.yaml.fps-before` is there only while a change is not checked. It is not in the record; `uninstall` removes a left over one by name.
 - The three host questions of `add` (addresses, state of the controller, TLS dial) are in `hostOps`.
 
 ## Pitfalls
@@ -60,3 +60,4 @@ cd cli && GOWORK=off GOPROXY=off go test ./internal/fpscli/...   # passes
 | Time (UTC) | Agent | Event | Commit | Note |
 |---|---|---|---|---|
 | 2026-12-25 | claude-3e5e2c | start, P1 done | first commit of the branch | no lease |
+| 2026-12-25 | claude-3e5e2c | security review changes | second commit | P2 waits for the coordinator; its review points are in the work order |

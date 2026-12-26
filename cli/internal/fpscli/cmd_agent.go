@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // configBefore keeps the configuration as it was, so that there is a way back
@@ -47,7 +48,7 @@ func nameArg(cmd string, pos []string) (string, error) {
 		return "", err
 	}
 	if !agentIDPattern.MatchString(pos[0]) {
-		return "", usagef("the name %q does not work: use up to 64 letters, digits, - and _", pos[0])
+		return "", usagef("the name %q does not work: use up to 64 letters, digits, - and _, and start with a letter or a digit", pos[0])
 	}
 	return pos[0], nil
 }
@@ -153,6 +154,12 @@ func (a *app) agentAdd(ctx context.Context, args []string) error {
 		GRPCPort: opened.grpcPort, EnrollPort: opened.enrollPort,
 		CAPEM: string(ca), CASHA256: fingerprint, Version: rec.Version,
 	}
+	// From here on the ports are open, so a failure says so.
+	stayOpen := func(err error) error {
+		a.eprintf("fps: the ports %d and %d of this computer stay open. Run this command again to make the file.\nTo close them instead, write these two lines in %s:\n  grpc_listen: %s\n  enroll_listen: %s\nThen run: sudo systemctl restart %s\n",
+			opened.grpcPort, opened.enrollPort, a.at(configPath), quote(loopback(opened.grpcPort)), quote(loopback(opened.enrollPort)), controllerUnit)
+		return err
+	}
 	err = s.do(ctx, "make a token for "+name+" that works once", func() error {
 		// Before the token is made, so that the file never promises more.
 		join.Expires = a.env.Now().Add(*ttl).UTC().Truncate(time.Second)
@@ -161,7 +168,7 @@ func (a *app) agentAdd(ctx context.Context, args []string) error {
 		return err
 	})
 	if err != nil {
-		return err
+		return stayOpen(err)
 	}
 	err = s.do(ctx, "write "+file, func() error {
 		data, err := join.encode()
@@ -171,7 +178,7 @@ func (a *app) agentAdd(ctx context.Context, args []string) error {
 		return a.writeFile(file, data, 0o600, uid, gid)
 	})
 	if err != nil {
-		return err
+		return stayOpen(err)
 	}
 	if s.dry {
 		a.printf("\nThis was a dry run: nothing was changed.\n")
@@ -245,7 +252,8 @@ func (a *app) joinPath(ctx context.Context, out string, uids []int) (string, err
 
 // open changes the configuration of the controller, if it has to, and checks
 // that computer B can then reach it. A controller that does not come up with
-// the change gets its old file back.
+// the change gets its old file back. The copy of that file is there only while
+// a change is not checked yet.
 func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 	s, a := d.s, d.s.a
 	path := a.at(configPath)
@@ -258,23 +266,36 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 		return nil, err
 	}
 	opened, err := openConfig(before, d.addrs)
+	if errors.Is(err, errPlainGRPC) {
+		return nil, fmt.Errorf("nothing was changed. %s has insecure_plain_grpc on, so every computer that reaches the port could act as any agent.\nRemove that line, run: sudo systemctl restart %s\nand run this command again", path, controllerUnit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("nothing was changed, because fps does not change %s: %w.\nOpen that file and write these three lines yourself, in place of the old ones:\n%s\nThen run: sudo systemctl restart %s\nand run this command again", path, err, byHand(d.rec.Port, d.addrs), controllerUnit)
 	}
 	change := string(before) != string(opened.data)
-
-	online, run, err := s.h.controllerState(ctx, d.rec)
-	switch {
-	case err != nil && s.dry:
-		a.eprintf("fps: the dry run cannot ask the controller which agents are online: %v\n", err)
-	case err != nil:
-		return nil, err
-	case slices.Contains(online, d.name):
-		return nil, fmt.Errorf("an agent with the name %s is online now. Choose another name, or remove that one first with: sudo %s agent remove %s", d.name, linkPath, d.name)
-	case change && run != "":
-		return nil, fmt.Errorf("the run %s is active, and the controller has to restart. Wait for its end, or stop it with: %s run stop %s", run, linkPath, run)
+	uid, gid, _ := owner(st)
+	write := func(p string, data []byte) error { return a.writeFile(p, data, st.Mode().Perm(), uid, gid) }
+	restart := func(ctx context.Context) error {
+		if err := s.startUnit(ctx, controllerUnit); err != nil {
+			return err
+		}
+		return s.h.waitController(ctx, d.rec)
 	}
-
+	// undo puts the old file back, restarts, and removes the copy.
+	undo := func(old []byte) error {
+		a.eprintf("fps: putting the old configuration back\n")
+		err := write(path, old)
+		if err == nil {
+			err = restart(context.WithoutCancel(ctx)) // also after Ctrl-C
+		}
+		if err != nil {
+			return fmt.Errorf("could not put everything back: %w\nRun: sudo cp %s %s\nThen: sudo systemctl restart %s", printableError(err), a.at(configBefore), path, controllerUnit)
+		}
+		if err := a.removeIfThere(configBefore); err != nil {
+			a.eprintf("fps: %v\n", err)
+		}
+		return fmt.Errorf("computer B was not added. Nothing was changed: the old configuration is back and the controller runs. See why with: journalctl -u %s", controllerUnit)
+	}
 	dial := func() error {
 		for _, addr := range d.addrs {
 			at := net.JoinHostPort(addr, strconv.Itoa(opened.enrollPort))
@@ -284,28 +305,48 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 		}
 		return nil
 	}
+
+	online, run, err := s.h.controllerState(ctx, d.rec)
+	// A copy that is still there is of a change that was never checked: fps was
+	// killed, or the computer lost power.
+	if !s.dry && exists(a.at(configBefore)) && (err != nil || !change && dial() != nil) {
+		old, errRead := readSmall(a.at(configBefore))
+		if errRead != nil {
+			return nil, errRead
+		}
+		a.eprintf("fps: an earlier agent add did not finish, and the controller does not work with its change\n")
+		return nil, undo(old)
+	}
+	switch {
+	case err != nil && s.dry:
+		a.eprintf("fps: the dry run cannot ask the controller which agents are online: %v\n", printableError(err))
+	case err != nil:
+		return nil, printableError(err)
+	case slices.Contains(online, d.name):
+		return nil, fmt.Errorf("an agent with the name %s is online now. Choose another name, or remove that one first with: sudo %s agent remove %s", d.name, linkPath, d.name)
+	case change && run != "":
+		run = printable(run) // it comes from the controller
+		return nil, fmt.Errorf("the run %s is active, and the controller has to restart. Wait for its end, or stop it with: %s run stop %s", run, linkPath, run)
+	}
+
 	if !change {
-		return opened, s.do(ctx, "check that the controller answers on "+strings.Join(d.addrs, " and ")+" (no restart is needed)", func() error {
+		err := s.do(ctx, "check that the controller answers on "+strings.Join(d.addrs, " and ")+" (no restart is needed)", func() error {
 			if err := dial(); err != nil {
 				return fmt.Errorf("%w. Restart it with: sudo systemctl restart %s", err, controllerUnit)
 			}
 			return nil
 		})
+		if err != nil || s.dry {
+			return opened, err
+		}
+		return opened, a.removeIfThere(configBefore)
 	}
 
-	uid, gid, _ := owner(st)
-	write := func(p string, data []byte) error { return a.writeFile(p, data, st.Mode().Perm(), uid, gid) }
-	err = s.do(ctx, "keep a copy of the configuration in "+configBefore, func() error {
+	err = s.do(ctx, "keep a copy of the configuration in "+configBefore+" until the change is checked", func() error {
 		return write(a.at(configBefore), before)
 	})
 	if err != nil {
 		return nil, err
-	}
-	restart := func(ctx context.Context) error {
-		if err := s.startUnit(ctx, controllerUnit); err != nil {
-			return err
-		}
-		return s.h.waitController(ctx, d.rec)
 	}
 	changed := false
 	err = s.do(ctx, "open the ports of the agents in "+configPath, func() error {
@@ -315,11 +356,11 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 	if err == nil {
 		err = s.do(ctx, "restart "+controllerUnit+" and wait until it answers", func() error {
 			if err := restart(ctx); err != nil {
-				return err
+				return printableError(err)
 			}
 			// An agent that was not online before is no sign of this change.
 			if slices.Contains(online, localAgentID) {
-				return s.h.waitAgent(ctx, d.rec)
+				return printableError(s.h.waitAgent(ctx, d.rec))
 			}
 			return nil
 		})
@@ -327,26 +368,16 @@ func (d *adder) open(ctx context.Context, ca []byte) (*openedConfig, error) {
 	if err == nil {
 		err = s.do(ctx, "check that the controller answers on "+strings.Join(d.addrs, " and "), dial)
 	}
-	if err == nil {
+	switch {
+	case err == nil && s.dry:
 		return opened, nil
-	}
-	if !changed {
+	case err == nil:
+		return opened, a.removeIfThere(configBefore)
+	case !changed:
 		return nil, err
 	}
-	a.eprintf("fps: %v\nfps: putting the old configuration back\n", err)
-	// Also after Ctrl-C.
-	back := context.WithoutCancel(ctx)
-	undo := write(path, before)
-	if undo == nil {
-		undo = restart(back)
-	}
-	if undo != nil {
-		return nil, fmt.Errorf("could not put everything back: %w\nRun: sudo cp %s %s\nThen: sudo systemctl restart %s", undo, a.at(configBefore), path, controllerUnit)
-	}
-	if err := a.removeIfThere(configBefore); err != nil {
-		a.eprintf("fps: %v\n", err)
-	}
-	return nil, fmt.Errorf("computer B was not added. Nothing was changed: the old configuration is back and the controller runs. See why with: journalctl -u %s", controllerUnit)
+	a.eprintf("fps: %v\n", err)
+	return nil, undo(before)
 }
 
 // asController runs an admin command of the controller as its user: the socket
@@ -359,7 +390,34 @@ func (d *adder) asController(ctx context.Context, cmd string, args ...string) ([
 		return nil, err
 	}
 	args = append([]string{cmd, "-admin-socket", a.at(ctlData + "/pki/admin.sock"), "-agent-id", d.name}, args...)
-	return s.h.runAs(ctx, uid, gid, a.at(currentDir+"/"+controllerName), args...)
+	out, err := s.h.runAs(ctx, uid, gid, a.at(currentDir+"/"+controllerName), args...)
+	return out, printableError(err)
+}
+
+// printable drops the control characters of a text of another program: it goes
+// to the terminal of root, which would obey them.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return ' '
+		case !unicode.IsPrint(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+type cleanedError struct{ err error }
+
+func (e *cleanedError) Error() string { return printable(e.err.Error()) }
+func (e *cleanedError) Unwrap() error { return e.err }
+
+func printableError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &cleanedError{err}
 }
 
 var revokedCount = regexp.MustCompile(`^revoked (\d+) certificate`)

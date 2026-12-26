@@ -29,7 +29,12 @@ func TestOpenConfig(t *testing.T) {
 		"listed already":   {openServices + "tls_names: ['10.0.0.5']\n", openServices + "tls_names: ['10.0.0.5']\n", nil},
 		"an empty list":    {openServices + "tls_names: []\n", openServices + made, nil},
 		"unquoted, one up": {"grpc_listen: :9001 # agents\nenroll_listen: localhost:9002\n" + made, "grpc_listen: \"0.0.0.0:9001\" # agents\nenroll_listen: \"0.0.0.0:9002\"\n" + made, nil},
-		"Windows lines":    {strings.ReplaceAll(openServices+made, "\n", "\r\n"), strings.ReplaceAll(openServices+made, "\n", "\r\n"), nil},
+		"a host of its own": {
+			"grpc_listen: \"10.0.0.9:9001\"\nenroll_listen: \"[fd00::9]:9002\"\n",
+			"grpc_listen: \"0.0.0.0:9001\"\nenroll_listen: \"0.0.0.0:9002\"\ntls_names: [localhost, 127.0.0.1, \"::1\", 10.0.0.5, 10.0.0.9, \"fd00::9\"]\n", nil,
+		},
+		"plain gRPC off": {openServices + made + "insecure_plain_grpc: false\n", openServices + made + "insecure_plain_grpc: false\n", nil},
+		"Windows lines":  {strings.ReplaceAll(openServices+made, "\n", "\r\n"), strings.ReplaceAll(openServices+made, "\n", "\r\n"), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			addrs := c.addrs
@@ -52,6 +57,8 @@ func TestOpenConfigRefuses(t *testing.T) {
 		"a block list":        closedServices + "tls_names:\n  - a\n",
 		"a block list, flat":  closedServices + "tls_names:\n- a\n",
 		"a list on two lines": closedServices + "tls_names: [a,\n  b]\n",
+		"plain gRPC":          closedServices + "insecure_plain_grpc: true\n",
+		"plain gRPC, quoted":  closedServices + "\"insecure_plain_grpc\": false\n",
 		"a double key":        closedServices + "grpc_listen: \"127.0.0.1:9001\"\n",
 		"a quoted key":        closedServices + "\"tls_names\": [a]\n",
 		"a space before :":    closedServices + "tls_names : [a]\n",

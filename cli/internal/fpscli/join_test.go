@@ -63,6 +63,9 @@ func TestJoinFileRefuses(t *testing.T) {
 		"text before":      func(j *joinFile) { j.CAPEM = "hello\n" + j.CAPEM },
 		"text after":       func(j *joinFile) { j.CAPEM += "hello\n" },
 		"another CA":       func(j *joinFile) { j.CAPEM = string(testCA(t)) },
+		"a second CA":      func(j *joinFile) { j.CAPEM += string(testCA(t)) },
+		"a broken block":   func(j *joinFile) { j.CAPEM = "-----BEGIN X-----\nanything\n" + j.CAPEM },
+		"a leading -":      func(j *joinFile) { j.AgentID = "-x" },
 	} {
 		j := testJoin(t)
 		change(j)

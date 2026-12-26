@@ -31,7 +31,7 @@ const (
 // Both go into the unit of the agent and into file names on the second
 // computer, so they hold no character that means something there.
 var (
-	agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	tokenPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,256}$`)
 )
 
@@ -49,37 +49,20 @@ type joinFile struct {
 	Version  string    `json:"version"`
 }
 
-// parseCA takes certificates only, so that nothing else, such as a private
-// key, travels in the file or lands among the files that everyone reads. It
-// returns them encoded anew, and the fingerprint of the first.
+// parseCA takes one certificate and nothing after it, so that no private key
+// and no second authority travels in the file or lands among the files that
+// everyone reads. It returns the certificate encoded anew, without what may
+// have stood before it, and its fingerprint.
 func parseCA(data []byte) (clean []byte, fingerprint string, err error) {
-	rest := data
-	for {
-		block, after := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		// Decode skips what stands before a block.
-		if before := rest[:len(rest)-len(after)]; !strings.HasPrefix(strings.TrimSpace(string(before)), "-----BEGIN ") {
-			return nil, "", errors.New("the certificate authority has text that is not a certificate")
-		}
-		if block.Type != "CERTIFICATE" || len(block.Headers) > 0 {
-			return nil, "", errors.New("the certificate authority holds something that is not a certificate")
-		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return nil, "", fmt.Errorf("the certificate authority is damaged: %w", err)
-		}
-		if fingerprint == "" {
-			sum := sha256.Sum256(block.Bytes)
-			fingerprint = hex.EncodeToString(sum[:])
-		}
-		clean = append(clean, pem.EncodeToMemory(&pem.Block{Type: block.Type, Bytes: block.Bytes})...)
-		rest = after
+	block, rest := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 || strings.TrimSpace(string(rest)) != "" {
+		return nil, "", errors.New("the certificate authority is not one certificate")
 	}
-	if fingerprint == "" || strings.TrimSpace(string(rest)) != "" {
-		return nil, "", errors.New("the certificate authority is not a certificate")
+	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+		return nil, "", fmt.Errorf("the certificate authority is damaged: %w", err)
 	}
-	return clean, fingerprint, nil
+	sum := sha256.Sum256(block.Bytes)
+	return pem.EncodeToMemory(&pem.Block{Type: block.Type, Bytes: block.Bytes}), hex.EncodeToString(sum[:]), nil
 }
 
 // joinAddress checks an address under which a second computer reaches this one.
@@ -128,9 +111,13 @@ func (j *joinFile) validate() error {
 			return bad(err.Error())
 		}
 	}
-	_, fingerprint, err := parseCA([]byte(j.CAPEM))
+	clean, fingerprint, err := parseCA([]byte(j.CAPEM))
 	if err != nil {
 		return bad(err.Error())
+	}
+	// pem.Decode skips what it cannot read, so the bytes are compared too.
+	if string(clean) != j.CAPEM {
+		return bad("the certificate authority has bytes that are not its certificate")
 	}
 	if fingerprint != j.CASHA256 {
 		return bad("the certificate does not match its fingerprint")
