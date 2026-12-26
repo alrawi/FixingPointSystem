@@ -119,7 +119,7 @@ LimitMEMLOCK=infinity
 
 **A damaged or missing record.** `uninstall` then stops both services and removes the fixed paths of what setup writes, and says so. Of the directories below `/opt/fixingpoint` it removes those that setup marked with `.made-by-fps-setup` and names the others. The data stays without `--purge`. setup names this command when it meets such an install.
 
-**An agent that was off** comes back by itself from 1.1.1 on. Its certificate lasts 24 hours, and the controller renews an expired one for 30 days. After more than 30 days, run `sudo ./fps setup` from the download again: it enrolls the agent `local` again and keeps the data. An agent on another computer then needs a new token. A revoked agent stays out. With version 1.1.0, update, and the agent comes back by itself.
+**An agent that was off** comes back by itself from 1.1.1 on. Its certificate lasts 24 hours, and the controller renews an expired one for 30 days. After more than 30 days, run `sudo ./fps setup` from the download again: it enrolls the agent `local` again and keeps the data. An agent on another computer then needs a new token. A revoked agent stays out. Version 1.1.0 does not renew an expired certificate: there, `sudo /usr/local/bin/fps uninstall` and `sudo ./fps setup` from the download enroll it again and keep the data.
 
 ## Modules
 

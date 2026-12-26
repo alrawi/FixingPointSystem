@@ -1369,3 +1369,59 @@ async fn a_new_token_comes_before_the_renewal_of_an_expired_certificate() {
     assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 0);
     agent.shutdown().await;
 }
+
+// The power can be lost between the writes of a renewal. The certificate is
+// written first, so what stays is old metadata, which renews again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renewal_that_stops_between_two_writes_renews_again() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    let dir = TestDir::new("torn");
+    let old = pki.expired_client(AGENT);
+    seed_expired(&dir.path("pki"), &old);
+    let meta = std::fs::read_to_string(dir.path("pki/identity.json")).expect("meta");
+    // A directory in the place of the temporary file fails that one write.
+    std::fs::create_dir_all(dir.path("pki/identity.tmp/x")).expect("blocker");
+    let identity = Identity::new(settings(&dir, &pki, enroll.addr), AGENT.into());
+    let err = identity.client_tls().await.expect_err("the write fails");
+    assert!(!err.is_permanent(), "{err}");
+    assert_ne!(
+        std::fs::read_to_string(dir.path("pki/agent.crt")).expect("cert"),
+        old.cert_pem
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path("pki/identity.json")).expect("meta"),
+        meta
+    );
+    std::fs::remove_dir_all(dir.path("pki/identity.tmp")).expect("unblock");
+    identity.client_tls().await.expect("renewed again");
+    assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dial_and_the_renewal_task_renew_an_expired_certificate_once() {
+    let pki = Arc::new(Pki::new("test ca"));
+    let enroll = renewing_enroller(&pki, &[]).await;
+    enroll.state.hold_renewals();
+    let dir = TestDir::new("together");
+    seed_expired(&dir.path("pki"), &pki.expired_client(AGENT));
+    let identity = Arc::new(Identity::new(
+        settings(&dir, &pki, enroll.addr),
+        AGENT.into(),
+    ));
+    let task = tokio::spawn({
+        let identity = Arc::clone(&identity);
+        async move { identity.run_renewals().await }
+    });
+    let dial = tokio::spawn({
+        let identity = Arc::clone(&identity);
+        async move { identity.client_tls().await.map(|_| ()) }
+    });
+    // Both are under way while the endpoint holds the first request.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    enroll.state.release_renewals();
+    dial.await.expect("the dial").expect("renewed");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(enroll.state.renews.load(Ordering::SeqCst), 1);
+    task.abort();
+}

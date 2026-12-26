@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -311,6 +312,114 @@ func TestRenewAttacks(t *testing.T) {
 		}
 		wantRenew(t, base, a, clk, junk, "agent-a", 401)
 	})
+}
+
+// An agent that renews again and again, for example because it cannot store
+// the answer, leaves no more records than are still of use.
+func TestReplacedExpiredRecordsAreDropped(t *testing.T) {
+	clk := newClock()
+	a, err := Open(Config{Dir: t.TempDir(), Now: clk.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, iss := enrollAgent(t, a, "agent-a")
+	enrollAgent(t, a, "agent-off") // expires and is not replaced, so it stays
+	cert := parseCert(t, iss.CertPEM)
+	_, csr, err := NewCSR("agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 10 * 24 { // ten days, a renewal every hour
+		clk.Advance(time.Hour)
+		next, err := a.Renew(cert, csr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert = parseCert(t, next.CertPEM)
+	}
+	// Those of the last 24 hours are not expired, and one more may be kept.
+	if n := a.certCount("agent-a"); n > 26 {
+		t.Fatalf("%d records of one agent", n)
+	}
+	if n := a.certCount("agent-off"); n != 1 {
+		t.Fatalf("%d records of the agent that was off, want 1", n)
+	}
+}
+
+// A clock that was set back makes a newer certificate look as if it came from
+// the future. It must still end the use of the expired one.
+func TestRenewAfterTheClockWasSetBack(t *testing.T) {
+	clk := newClock()
+	a := newAuthority(t, clk)
+	_, iss := enrollAgent(t, a, "agent-a")
+	old := parseCert(t, iss.CertPEM)
+	_, csr, err := NewCSR("agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(3 * day)
+	if _, err := a.Renew(old, csr); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(-time.Hour)
+	if _, err := a.Renew(old, csr); !errors.Is(err, ErrCertificateInvalid) {
+		t.Fatalf("Renew with a newer certificate from the future = %v", err)
+	}
+}
+
+// The grace does not stretch the CA.
+func TestRenewAfterTheCAExpired(t *testing.T) {
+	clk := newClock()
+	a := newAuthority(t, clk)
+	clk.Advance(a.caCert.NotAfter.Sub(clk.Now()) - time.Hour)
+	_, iss := enrollAgent(t, a, "agent-a") // capped at the end of the CA
+	_, csr, err := NewCSR("agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(2 * time.Hour)
+	if _, err := a.Renew(parseCert(t, iss.CertPEM), csr); !errors.Is(err, ErrCertificateInvalid) {
+		t.Fatalf("Renew under an expired CA = %v", err)
+	}
+}
+
+// Two renewals of one expired certificate at the same time both pass the first
+// check, and both fall in the window of a lost reply. After it the certificate
+// is refused.
+func TestConcurrentRenewalsOfAnExpiredCertificate(t *testing.T) {
+	clk := newClock()
+	a := newAuthority(t, clk)
+	_, iss := enrollAgent(t, a, "agent-a")
+	old := parseCert(t, iss.CertPEM)
+	_, csr, err := NewCSR("agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(2 * day)
+	var both sync.WaitGroup
+	both.Add(2)
+	renewHook = func() { both.Done(); both.Wait() }
+	t.Cleanup(func() { renewHook = nil })
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := a.Renew(old, csr)
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if n := a.certCount("agent-a"); n != 3 {
+		t.Errorf("%d records, want 3", n)
+	}
+	renewHook = nil
+	clk.Advance(11 * time.Minute)
+	if _, err := a.Renew(old, csr); !errors.Is(err, ErrCertificateInvalid) {
+		t.Errorf("Renew after the window = %v", err)
+	}
 }
 
 // An authority that restarts after the expiry still knows the certificate,

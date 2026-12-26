@@ -187,6 +187,12 @@ func (a *Authority) Enroll(token string, csrDER []byte) (*Issued, error) {
 // it may ask again, because the answer can get lost on the way.
 const lostReply = 10 * time.Minute
 
+// settled reports that a certificate was issued too long ago for an older,
+// expired one of the identity to renew as the retry of a lost reply.
+func settled(r certRec, now time.Time) bool {
+	return r.NotBefore.IsZero() || now.Sub(r.NotBefore.Add(clockSkew)) >= lostReply
+}
+
 // renewHook runs in Renew between the authorization of the presented
 // certificate and issuance. Only tests set it, to run a revocation in that gap.
 var renewHook func()
@@ -297,8 +303,10 @@ func (a *Authority) renewableLocked(c *x509.Certificate) error {
 		if s == serial || other.AgentID != rec.AgentID || !other.NotAfter.After(rec.NotAfter) {
 			continue
 		}
-		issuedAt := other.NotBefore.Add(clockSkew)
-		if other.NotBefore.IsZero() || now.Sub(issuedAt) >= lostReply {
+		// A certificate from the future, on a clock that was set back, is
+		// not young either: its negative age would pass for ever.
+		age := now.Sub(other.NotBefore.Add(clockSkew))
+		if settled(other, now) || age < -clockSkew {
 			return fmt.Errorf("%w: expired, and a newer certificate of this identity exists", ErrCertificateInvalid)
 		}
 	}
@@ -496,9 +504,20 @@ func (a *Authority) saveLocked() error {
 		}
 		st.Tokens = append(st.Tokens, *t)
 	}
+	// The latest expiry of the settled certificates of each identity.
+	newest := map[string]time.Time{}
+	for _, c := range a.certs {
+		if settled(c, now) && c.NotAfter.After(newest[c.AgentID]) {
+			newest[c.AgentID] = c.NotAfter
+		}
+	}
 	for s, c := range a.certs {
-		// Kept past the expiry, because /renew needs the record.
-		if now.After(c.NotAfter.Add(a.cfg.RenewGrace)) {
+		// Kept past the expiry, because /renew needs the record. An expired
+		// one that a settled certificate replaced never renews again
+		// (renewableLocked), so it goes, or an agent that renews often would
+		// leave a month of records.
+		replaced := now.After(c.NotAfter) && newest[c.AgentID].After(c.NotAfter)
+		if replaced || now.After(c.NotAfter.Add(a.cfg.RenewGrace)) {
 			delete(a.certs, s)
 			continue
 		}

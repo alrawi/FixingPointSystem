@@ -49,6 +49,9 @@ type fakeHost struct {
 	// lockedOut is an agent whose certificate the controller refuses: it is
 	// online again only after a start with an enrollment token.
 	lockedOut bool
+	// apiDown makes the look at the agent fail until the controller is
+	// waited for.
+	apiDown bool
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -182,6 +185,7 @@ func (f *fakeHost) ops() *hostOps {
 			return ""
 		},
 		waitController: func(context.Context, *record) error {
+			f.apiDown = false
 			// A new version may change the data.
 			pki := filepath.Join(f.root, ctlData, "pki")
 			if err := os.MkdirAll(pki, 0o755); err != nil {
@@ -203,6 +207,9 @@ func (f *fakeHost) ops() *hostOps {
 			return nil
 		},
 		waitAgent: func(context.Context, *record) error {
+			if f.apiDown {
+				return errors.New("the API does not answer")
+			}
 			if f.current() == f.failAgent {
 				return errors.New("the agent is not online")
 			}
@@ -244,7 +251,9 @@ func fakeBundle(t *testing.T, version string) string {
 		"modules/http1/scen/a.yaml":   "a " + version,
 	}
 	var sums strings.Builder
-	for name, content := range files {
+	// Sorted, so that the same version twice gives the same SHA256SUMS.
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		content := files[name]
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -459,6 +468,18 @@ func TestSetupEnrollsALockedOutAgentAgain(t *testing.T) {
 				t.Error("the enrollment token is left")
 			}
 		})
+	}
+}
+
+// The controller is stopped and the agent is fine: the second setup starts the
+// controller and leaves the agent alone.
+func TestSetupLeavesAHealthyAgentAlone(t *testing.T) {
+	f, b := newFakeHost(t), fakeBundle(t, "1.1.0")
+	f.must(b, "1.1.0", "setup")
+	f.apiDown, f.calls = true, nil
+	out := f.must(b, "1.1.0", "setup")
+	if strings.Contains(out, "enroll the agent") || slices.Contains(f.calls, "systemctl restart "+agentUnit) {
+		t.Errorf("a healthy agent was touched:\n%s\n%v", out, f.calls)
 	}
 }
 

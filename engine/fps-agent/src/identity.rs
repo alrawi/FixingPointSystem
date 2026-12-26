@@ -445,6 +445,17 @@ impl Identity {
                         "the renewal answered HTTP {status}"
                     )));
                 }
+                // Also transient. A controller before 1.1.1 can reset the
+                // connection before its refusal is read, so say what helps.
+                Err(e @ IdentityError::Network { .. }) => {
+                    tracing::warn!(
+                        error = %chain(&e),
+                        "the expired certificate was not renewed, trying again. If this repeats \
+                         while the controller runs, mint a token with `fps-controller token \
+                         -agent-id <id>` and pass it through --enroll-token-file"
+                    );
+                    return Err(e);
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -703,8 +714,12 @@ impl Identity {
         };
         let meta_json =
             serde_json::to_vec(&meta).map_err(|e| IdentityError::Answer(e.to_string()))?;
-        write_atomic(&dir.join(META_FILE), &meta_json, 0o644)?;
+        // The certificate first: `load` takes the validity from the metadata,
+        // so a crash between the two leaves old metadata, and the agent
+        // renews with the new certificate. The other order would make it
+        // trust an expired one.
         write_atomic(&cert_path, issued.certificate_pem.as_bytes(), 0o644)?;
+        write_atomic(&dir.join(META_FILE), &meta_json, 0o644)?;
         Ok(Stored {
             cert_pem: issued.certificate_pem.clone().into_bytes(),
             key_pem,

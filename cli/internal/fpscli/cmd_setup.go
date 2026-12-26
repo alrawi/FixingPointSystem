@@ -1280,6 +1280,11 @@ func (s *installer) repairAgent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The API did not answer until now, so this may be the first real look at
+	// the agent. A healthy one is not touched.
+	if s.h.waitAgent(ctx, s.old) == nil {
+		return nil
+	}
 	// A spent or unused token must not stay, also when this fails.
 	defer func() { _ = os.Remove(s.a.at(enrollTokenPath)) }()
 	return s.enrollLocal(ctx, ctlUID, ctlGID, agentUID, agentGID)
