@@ -39,6 +39,7 @@ import { useSignOutWhenUnauthorized } from "./modulesQuery";
 import { useRunReport } from "./reportQuery";
 import { StateBadge } from "./StateBadge";
 import { useHeadingFocus } from "./useHeadingFocus";
+import { warmupSentence } from "../runs/warmup";
 
 /** The report of one run: verdict, criteria, realism results, and totals. */
 export function ReportPage() {
@@ -325,6 +326,7 @@ function TotalsSection({ run }: { run: Run }) {
   return (
     <section aria-labelledby="totals-heading">
       <h2 id="totals-heading">Totals</h2>
+      {warmupSentence(run) !== undefined && <p>{warmupSentence(run)}</p>}
       {run.summary === undefined ? (
         <p>The run has no totals yet.</p>
       ) : (
