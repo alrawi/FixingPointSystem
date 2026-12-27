@@ -1192,6 +1192,8 @@ struct DatapathStack {
     server: IpAddr,
     listeners: Arc<Mutex<HashMap<u16, Arc<tokio::sync::Mutex<fps_datapath::Listener>>>>>,
     dropped: Arc<AtomicU64>,
+    /// The last value of `dropped` that `stats` returned.
+    last_read: Arc<AtomicU64>,
 }
 
 impl TcpStack for DatapathStack {
@@ -1253,8 +1255,10 @@ impl TcpStack for DatapathStack {
     fn poll_once(&self) {}
 
     fn stats(&self) -> StackStats {
+        let link_lost = self.dropped.load(Ordering::Relaxed);
+        self.last_read.store(link_lost, Ordering::Relaxed);
         StackStats {
-            link_lost: self.dropped.load(Ordering::Relaxed),
+            link_lost,
             ..StackStats::default()
         }
     }
@@ -1263,6 +1267,9 @@ impl TcpStack for DatapathStack {
 /// What a loss run showed.
 struct LossResult {
     run: LossRun,
+    /// What the queues had dropped when the workload read their counter. The
+    /// datapath still sends after that, such as the acknowledgment of a close,
+    /// and the queues can drop that too, so a second reading can be higher.
     dropped: u64,
     bytes: u64,
     tcp_frames: u64,
@@ -1294,6 +1301,7 @@ async fn loss_over(
         datapath: Arc::clone(&datapath),
         listeners: Arc::default(),
         dropped: Arc::clone(&dropped),
+        last_read: Arc::default(),
     };
     let bytes = kib * 1024;
     let config = LossConfig {
@@ -1305,7 +1313,7 @@ async fn loss_over(
     let lane = datapath.stats().remove(0);
     LossResult {
         run,
-        dropped: dropped.load(Ordering::Relaxed),
+        dropped: stack.last_read.load(Ordering::Relaxed),
         bytes,
         tcp_frames: lane.client.tcp + lane.server.tcp,
     }
