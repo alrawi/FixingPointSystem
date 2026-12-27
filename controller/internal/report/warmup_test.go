@@ -84,3 +84,15 @@ func TestWarmupMissedFailsTheReport(t *testing.T) {
 		t.Fatalf("passed: %+v", rep.Run.Verdict)
 	}
 }
+
+func TestWarmupNote(t *testing.T) {
+	for seconds, want := range map[float64]string{
+		0:     "",
+		5:     "The first 5 s were warm up and do not count.",
+		5.537: "The first 5.5 s were warm up and do not count.",
+	} {
+		if got := WarmupNote(seconds); got != want {
+			t.Errorf("%v: %q", seconds, got)
+		}
+	}
+}
