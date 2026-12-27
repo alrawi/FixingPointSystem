@@ -83,6 +83,7 @@ figure .stats { color: var(--muted); font-size: 0.85em; margin: 4px 0 0; }
 svg.chart { display: block; width: 100%; height: auto; }
 svg.chart .grid { stroke: var(--line); stroke-width: 1; }
 svg.chart .axis { stroke: var(--muted); stroke-width: 1; }
+svg.chart .warmup { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
 svg.chart .tick { fill: var(--muted); font: 11px system-ui, sans-serif; }
 svg.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 svg.chart .l0 { stroke: var(--c0); fill: var(--c0); }
@@ -123,7 +124,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 <div class="note{{if .Conclusion}} warn{{end}}" role="note">Arrived at the servers: {{.Arrived}} of {{.Started}} sessions<br>Finished at the servers: {{.Finished}} sessions{{if .Conclusion}}<br><strong>{{.Conclusion}}</strong>{{end}}</div>{{end}}
 
 <section aria-labelledby="summary">
-<h2 id="summary">Summary</h2>
+<h2 id="summary">Summary</h2>{{with .Warmup}}
+<p class="note" role="note">{{.}}</p>{{end}}
 <div class="cols">
 <dl class="facts">
   <dt>Run</dt><dd><code>{{.RunID}}</code></dd>
@@ -194,8 +196,28 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 {{else}}<p class="empty">The run reported no realism results.</p>{{end}}
 </section>
 
-<section aria-labelledby="charts">
-<h2 id="charts">Charts</h2>
+{{if .Captures}}<section aria-labelledby="captures">
+<h2 id="captures">Captures</h2>
+<div class="wrap">
+<table>
+  <thead><tr><th>Capture</th><th>State</th><th class="r">Packets</th><th class="r">Size</th><th>What happened</th></tr></thead>
+  <tbody>
+  {{range .Captures}}<tr>
+    <td class="rule"><code>{{.Capture}}</code><span class="where">port {{.Port}}, agent {{.Agent}}</span></td>
+    <td>{{.State}}</td>
+    <td class="r num">{{if .Packets}}{{.Packets}}{{else}}-{{end}}</td>
+    <td class="r num rule">{{if .Size}}{{.Size}}{{else}}-{{end}}</td>
+    <td class="reason">{{if .Error}}Not started: {{.Error}}{{end}}{{.Note}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+</section>
+
+{{end}}<section aria-labelledby="charts">
+<h2 id="charts">Charts</h2>{{with .Warmup}}
+<p class="stats">{{.}} The dashed line marks the end of the warm up.</p>{{end}}
 {{range .ChartViews}}
 <figure class="chartbox">
   <figcaption>{{.Title}}{{if .Unit}} <span class="unit">({{.Unit}})</span>{{end}}</figcaption>

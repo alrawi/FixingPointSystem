@@ -928,7 +928,38 @@ take_capture dns_none 9 false 9
 take_capture dns_name server0 false 18681
 [[ $(json_field packets <<<"$report") -gt 0 && $(json_field tcp <<<"$report") == 0 ]] ||
   fail "the capture of the port server0 holds no dns packet: $report"
+# Issue #1023: the report of the run says why each capture ended. One capture
+# ends by itself at 4096 bytes and one is left running, and nobody stops them.
+# The controller shows the first as running until the run ends.
+limited=$(call POST "/v1/runs/$run/captures" "$runner" -H 'Content-Type: application/json' \
+  -d '{"port":"18681","max_bytes":4096}' | json_field id)
+# The agent runs one capture at a time. At 40 lookups a second the first one
+# reaches its limit within a second, and the next one can then start.
+sleep 3
+left=$(call POST "/v1/runs/$run/captures" "$runner" -H 'Content-Type: application/json' \
+  -d '{"port":"18681"}' | json_field id)
+[[ -n $limited && -n $left ]] || fail "no capture id for the captures of the report"
+sleep 3
 end_run
+run_report=$(call GET "/v1/runs/$run/report" "$runner")
+python3 -I - "$limited" "$left" "$run_report" <<'EOF' || fail "the report does not say why the captures ended: $run_report"
+import json, sys
+
+limited, left, report = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+files = {c["id"]: c["files"][0] for c in report["captures"]}
+for capture, cause, sentence in (
+    (limited, "max_bytes", "It ended by itself at its size limit of 4 KiB."),
+    (left, "run_end", "It ran until the test ended."),
+):
+    f = files[capture]
+    assert f.get("ended_by") == cause, (capture, f)
+    assert f["note"].startswith(sentence), (capture, f)
+    assert f["packets"] > 0, (capture, f)
+EOF
+call GET "/v1/runs/$run/captures/$limited" "$runner" -o "$work/capture-limited.pcapng"
+report=$(pcap_report "$work/capture-limited.pcapng" 18681) || fail "the limited capture is not a valid pcapng file"
+[[ $(json_field packets <<<"$report") -gt 0 && $(json_field on_port <<<"$report") == "$(json_field packets <<<"$report")" ]] ||
+  fail "the capture with max_bytes holds no packet, or packets of another port: $report"
 echo "controller_e2e: run $run captured $dns_packets dns packets of port 18681 through the REST API, and the digest, size, and packet count of Capture.files held"
 
 # rtp_count FILE prints the number of RTP packets of the pcapng FILE: UDP

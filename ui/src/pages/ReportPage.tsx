@@ -7,6 +7,7 @@ import {
   ApiError,
   isFinalRunState,
   type CriterionResult,
+  type Capture,
   type RealismResult,
   type Run,
   type ScenarioTotals,
@@ -39,6 +40,7 @@ import { useSignOutWhenUnauthorized } from "./modulesQuery";
 import { useRunReport } from "./reportQuery";
 import { StateBadge } from "./StateBadge";
 import { useHeadingFocus } from "./useHeadingFocus";
+import { warmupSentence } from "../runs/warmup";
 
 /** The report of one run: verdict, criteria, realism results, and totals. */
 export function ReportPage() {
@@ -74,6 +76,7 @@ export function ReportPage() {
           <RunFacts run={report.data.run} />
           <CriteriaSection run={report.data.run} />
           <RealismSection results={report.data.realism} run={report.data.run} />
+          <CapturesSection captures={report.data.captures} />
           <ScenariosSection scenarios={report.data.scenarios} run={report.data.run} />
           <TotalsSection run={report.data.run} />
           <ReportResponseTime run={report.data.run} scenarios={report.data.scenarios} />
@@ -252,6 +255,33 @@ function RealismSection({ results, run }: { results: RealismResult[]; run: Run }
   );
 }
 
+/** A line and the note of each file of each capture of the run. */
+function CapturesSection({ captures }: { captures: Capture[] | undefined }) {
+  if (captures === undefined || captures.length === 0) return null;
+  return (
+    <section aria-labelledby="captures-heading">
+      <h2 id="captures-heading">Captures</h2>
+      <ul>
+        {captures.flatMap((capture) =>
+          (capture.files ?? []).map((file) => (
+            <li key={`${capture.id} ${file.agent}`}>
+              <span>{captureLine(capture, file)}</span>
+              {file.note !== undefined && <p>{file.note}</p>}
+            </li>
+          )),
+        )}
+      </ul>
+    </section>
+  );
+}
+
+function captureLine(capture: Capture, file: NonNullable<Capture["files"]>[number]): string {
+  const parts = [file.error === undefined ? capture.state : `not started: ${file.error}`];
+  if (file.packets !== undefined) parts.push(`${String(file.packets)} packets`);
+  if (file.bytes !== undefined) parts.push(formatBytes(file.bytes));
+  return `${capture.id}, port ${capture.port}, agent ${file.agent}: ${parts.join(", ")}`;
+}
+
 function ScenariosSection({
   scenarios,
   run,
@@ -325,6 +355,7 @@ function TotalsSection({ run }: { run: Run }) {
   return (
     <section aria-labelledby="totals-heading">
       <h2 id="totals-heading">Totals</h2>
+      {warmupSentence(run) !== undefined && <p>{warmupSentence(run)}</p>}
       {run.summary === undefined ? (
         <p>The run has no totals yet.</p>
       ) : (

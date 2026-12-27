@@ -82,9 +82,11 @@ type Agents interface {
 	FetchCapture(ctx context.Context, id string, cmd *agentpb.FetchCaptureCommand, sink agents.CaptureSink) (*agentpb.FetchCaptureResult, *agents.Transfer, error)
 }
 
-// RunSource returns runs by id. *runs.Orchestrator satisfies it.
+// RunSource returns runs by id and tells when one ends. *runs.Orchestrator
+// satisfies it.
 type RunSource interface {
 	Get(id string) (runs.Run, error)
+	BeforeRelease(id string, f func()) bool
 }
 
 var (
@@ -110,6 +112,9 @@ type Config struct {
 	Runs RunSource
 	// Dir is the capture directory. The service creates it with mode 0700.
 	Dir string
+	// Records keeps what the captures of each run were. Nil keeps them in
+	// memory.
+	Records Records
 	// Logger receives structured logs. Nil discards them.
 	Logger *slog.Logger
 	// NewID returns a fresh capture id of 1 to 128 letters, digits, dots,
@@ -174,6 +179,12 @@ type AgentFile struct {
 	DroppedOverflow *uint64
 	DroppedOversize *uint64
 	CutAtStop       *uint64
+	// EndedBy says what ended the capture, and DroppedMemory and
+	// DroppedEvicted are two more causes of Dropped. They are nil for an agent
+	// older than protocol 0.2.13.
+	EndedBy        *api.CaptureFileEndedBy
+	DroppedMemory  *uint64
+	DroppedEvicted *uint64
 	// SessionsTruncated, BytesTruncated, and SessionLimitBytes say what the
 	// file lacks of the sessions that it holds. They are nil for an agent
 	// older than protocol 0.2.12.
@@ -222,6 +233,9 @@ type capture struct {
 	mu   sync.Mutex
 	// files is ordered by agent identity.
 	files []*AgentFile
+	// asked is true once a user asked to stop the capture of a run that had
+	// not ended. mu guards it.
+	asked bool
 	// users counts the downloads that hold files of the capture open, and
 	// removed is true once the sweep deleted the capture. mu guards both.
 	users   int
@@ -265,6 +279,8 @@ type Service struct {
 
 	mu    sync.Mutex
 	byRun map[string][]*capture
+	// recording serializes the changes of the records.
+	recording sync.Mutex
 
 	stop      context.CancelFunc
 	sweepDone chan struct{}
@@ -290,6 +306,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.MaxFileBytes == 0 {
 		cfg.MaxFileBytes = DefaultMaxFileBytes
+	}
+	if cfg.Records == nil {
+		cfg.Records = NewMemoryRecords()
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
@@ -437,6 +456,11 @@ func (s *Service) Start(ctx context.Context, runID string, req StartRequest) (Ca
 	s.byRun[runID] = append(s.byRun[runID], c)
 	s.mu.Unlock()
 	s.log.Info("capture started", "run_id", runID, "capture_id", id, "port", req.Port, "agents", started)
+	s.record(c)
+	if !s.cfg.Runs.BeforeRelease(runID, func() { s.settle(c) }) {
+		// The run is ending already.
+		s.settle(c)
+	}
 	return c.view(), nil
 }
 
@@ -518,6 +542,7 @@ func (s *Service) List(ctx context.Context, runID string) ([]Capture, error) {
 // limit or the end of the run. An agent that has no answer for a final run, or
 // does not know the capture, is marked lost. The caller holds c.work.
 func (s *Service) stopAll(ctx context.Context, c *capture, runFinal bool) {
+	defer s.record(c)
 	for _, f := range c.files {
 		c.mu.Lock()
 		skip := !f.Started || f.Stopped || f.Lost
@@ -534,6 +559,8 @@ func (s *Service) stopAll(ctx context.Context, c *capture, runFinal bool) {
 			f.Packets, f.Bytes, f.Dropped, f.Digest = res.GetPackets(), res.GetBytes(), res.GetDropped(), res.GetDigest()
 			f.DroppedOverflow, f.DroppedOversize, f.CutAtStop = res.DroppedOverflow, res.DroppedOversize, res.CutAtStop
 			f.SessionsTruncated, f.BytesTruncated, f.SessionLimitBytes = res.SessionsTruncated, res.BytesTruncated, res.SessionLimitBytes
+			f.DroppedMemory, f.DroppedEvicted = res.DroppedMemory, res.DroppedEvicted
+			f.EndedBy = endedBy(res.EndedBy, runFinal && !c.asked)
 		} else {
 			f.Error = err.Error()
 			var cerr *agents.CommandError
@@ -547,6 +574,42 @@ func (s *Service) stopAll(ctx context.Context, c *capture, runFinal bool) {
 			s.log.Warn("stop capture failed", "run_id", c.runID, "capture_id", c.id, "agent_id", f.Agent, "error", err)
 		}
 	}
+}
+
+// endedBy returns the REST form of the cause that an agent reported, or nil.
+// runEnd is true when the stop command was sent because the run ended and not
+// because a user asked. The agent answers the stop of its run before it ends
+// its captures, so it may then name the command of the controller as the cause,
+// which is the end of the run.
+func endedBy(c *agentpb.CaptureEndCause, runEnd bool) *api.CaptureFileEndedBy {
+	if c == nil {
+		return nil
+	}
+	var out api.CaptureFileEndedBy
+	switch *c {
+	case agentpb.CaptureEndCause_CAPTURE_END_CAUSE_STOP:
+		out = api.CaptureFileEndedByStop
+		if runEnd {
+			out = api.CaptureFileEndedByRunEnd
+		}
+	case agentpb.CaptureEndCause_CAPTURE_END_CAUSE_MAX_BYTES:
+		out = api.CaptureFileEndedByMaxBytes
+	case agentpb.CaptureEndCause_CAPTURE_END_CAUSE_MAX_DURATION:
+		out = api.CaptureFileEndedByMaxDuration
+	case agentpb.CaptureEndCause_CAPTURE_END_CAUSE_RUN_END:
+		out = api.CaptureFileEndedByRunEnd
+	default:
+		return nil
+	}
+	return &out
+}
+
+// userAsks notes that a user asked to stop the capture of a run that has not
+// ended.
+func (c *capture) userAsks(state runs.State) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.asked = c.asked || !runs.Final(state)
 }
 
 // Stop ends the capture on every agent that has not reported an end, without
@@ -575,6 +638,7 @@ func (s *Service) Stop(ctx context.Context, runID, captureID string) (Capture, e
 	if gone {
 		return Capture{}, fmt.Errorf("capture %s of run %s: expired: %w", captureID, runID, ErrCaptureNotFound)
 	}
+	c.userAsks(run.State)
 	s.stopAll(ctx, c, runs.Final(run.State))
 	v := c.view()
 	if v.State == api.CaptureStateRunning {
@@ -664,6 +728,9 @@ func (s *Service) Prepare(ctx context.Context, runID, captureID string, mayStop 
 	}
 	if !mayStop && !runs.Final(run.State) && c.active() {
 		return nil, fmt.Errorf("capture %s of run %s: %w", captureID, runID, ErrCaptureRunning)
+	}
+	if mayStop && c.active() {
+		c.userAsks(run.State)
 	}
 	s.stopAll(ctx, c, runs.Final(run.State))
 	var firstErr error

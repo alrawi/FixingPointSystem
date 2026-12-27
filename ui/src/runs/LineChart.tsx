@@ -43,6 +43,8 @@ export interface LineChartProps {
   empty?: EmptyChart;
   /** How to read the chart, below its title. */
   note?: string;
+  /** The time at which the warm up ended, drawn as a dashed line when the chart reaches it. */
+  mark?: number | undefined;
 }
 
 const WIDTH = 640;
@@ -87,6 +89,12 @@ export function plot(series: ChartSeries[], window: number) {
   return { lines, tMin, tMax, vMax, visible };
 }
 
+/** Where a time stands on the x axis, as plot() places the points. */
+function markX(t: number, tMin: number, tMax: number): number {
+  const plotW = WIDTH - PAD.left - PAD.right;
+  return round(PAD.left + (tMax === tMin ? plotW : ((t - tMin) / (tMax - tMin)) * plotW));
+}
+
 function round(value: number): number {
   return Math.round(value * 10) / 10;
 }
@@ -108,6 +116,7 @@ export function LineChart({
   tableRows = 10,
   empty = "waiting",
   note,
+  mark,
 }: LineChartProps) {
   const id = useId();
   const drawn = series.filter((line) => line.points.length > 0);
@@ -157,6 +166,20 @@ export function LineChart({
         <text x={WIDTH - PAD.right} y={HEIGHT - 6} textAnchor="end" className="chart-label">
           {formatClock(tMax)}
         </text>
+        {mark !== undefined && mark >= tMin && mark <= tMax && (
+          <g>
+            <line
+              x1={markX(mark, tMin, tMax)}
+              x2={markX(mark, tMin, tMax)}
+              y1={PAD.top}
+              y2={HEIGHT - PAD.bottom}
+              className="chart-mark"
+            />
+            <text x={markX(mark, tMin, tMax) + 4} y={PAD.top + 10} className="chart-label">
+              warm up ends
+            </text>
+          </g>
+        )}
         {lines.map((line, index) => {
           const stroke = STROKES[index % STROKES.length] ?? STROKES[0];
           const values = visible[index]?.points.map((p) => p.v) ?? [];

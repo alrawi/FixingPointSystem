@@ -86,6 +86,13 @@ export interface MockRunOptions {
   verdictStates?: boolean;
   /** When true, a run names no role and counts no server side, as before REST 0.15.0. */
   beforeCon42?: boolean;
+  /**
+   * The warm up in ticks that a finished run leaves out of its summary, as the controller does from
+   * REST 0.19.0. None by default.
+   */
+  warmupExcludedS?: number;
+  /** The captures that the report of every run names, from REST 0.20.0. None by default. */
+  captures?: NonNullable<RunReport["captures"]>;
 }
 
 /** The values of one application at a tick, keyed by the names of the metric catalog. */
@@ -184,6 +191,22 @@ function summaryAt(apps: MockRun["apps"], tick: number): RunSummary {
   };
 }
 
+/** The summary without the sessions and bytes of the first `ticks` ticks. */
+function withoutWarmup(summary: RunSummary, apps: MockRun["apps"], ticks: number): RunSummary {
+  const first = summaryAt(apps, ticks);
+  const out = { ...summary };
+  for (const key of [
+    "sessions_attempted",
+    "sessions_succeeded",
+    "sessions_failed",
+    "bytes_tx",
+    "bytes_rx",
+  ] as const) {
+    out[key] = (summary[key] ?? 0) - (first[key] ?? 0);
+  }
+  return out;
+}
+
 /** The scenario name of a reference such as `http1/web_get`, which is `web_get`. */
 function scenarioName(ref: string): string {
   return ref.includes("/") ? ref.slice(ref.indexOf("/") + 1) : ref;
@@ -266,6 +289,8 @@ export class MockRuns {
   private readonly failedEvery: (ordinal: number, configId: string) => number;
   private readonly verdictStates: boolean;
   private readonly beforeCon42: boolean;
+  private readonly warmupExcludedS: number;
+  private readonly captures: RunReport["captures"];
 
   constructor(options: MockRunOptions = {}) {
     this.now = options.now ?? (() => Date.now());
@@ -274,6 +299,8 @@ export class MockRuns {
     this.failedEvery = options.failedEvery ?? (() => DEFAULT_FAILED_EVERY);
     this.verdictStates = options.verdictStates ?? false;
     this.beforeCon42 = options.beforeCon42 ?? false;
+    this.warmupExcludedS = options.warmupExcludedS ?? 0;
+    this.captures = options.captures;
     this.origin = this.now();
   }
 
@@ -395,10 +422,15 @@ export class MockRuns {
     if (state === "aborted") out.reason = "stopped by request";
     if (failedVerdict) out.reason = failureReason(verdict.criteria ?? []);
     if (summary !== undefined) out.summary = summary;
+    // REST 0.19.0. The counts of the servers below stay whole.
+    if (final && summary !== undefined && this.warmupExcludedS > 0) {
+      out.summary = withoutWarmup(summary, run.apps, this.warmupExcludedS);
+      out.warmup_excluded_s = this.warmupExcludedS;
+    }
     // REST 0.15.0 (CON-42). The sessions that failed never reached a server here.
     if (summary !== undefined && !this.beforeCon42) {
       out.summary = {
-        ...summary,
+        ...out.summary,
         server_sessions_arrived: (summary.sessions_attempted ?? 0) - (summary.sessions_failed ?? 0),
         server_sessions_finished: summary.sessions_succeeded ?? 0,
       };
@@ -419,6 +451,7 @@ export class MockRuns {
       run: verdict === undefined ? view : { ...view, verdict },
       scenarios,
       realism: final ? realismResults(failures) : [],
+      ...(this.captures === undefined ? {} : { captures: this.captures }),
     };
   }
 

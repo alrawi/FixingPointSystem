@@ -126,7 +126,7 @@ func ToAPI(c Capture) api.Capture {
 	}
 	files := make([]api.CaptureFile, len(c.Agents))
 	for i, f := range c.Agents {
-		files[i] = fileToAPI(f)
+		files[i] = fileToAPI(f, c.MaxBytes)
 	}
 	out.Files = &files
 	return out
@@ -135,7 +135,7 @@ func ToAPI(c Capture) api.Capture {
 // fileToAPI returns the CaptureFile schema for f. The numbers and the digest
 // are known once the agent reported its end, and the error says why the agent
 // did not start.
-func fileToAPI(f AgentFile) api.CaptureFile {
+func fileToAPI(f AgentFile, maxBytes uint64) api.CaptureFile {
 	out := api.CaptureFile{Agent: f.Agent, Started: &f.Started}
 	if f.StartError != "" {
 		e := f.StartError
@@ -146,12 +146,13 @@ func fileToAPI(f AgentFile) api.CaptureFile {
 		out.Packets, out.Bytes, out.Dropped = &packets, &size, &dropped
 		out.DroppedOverflow, out.DroppedOversize, out.CutAtStop = count(f.DroppedOverflow), count(f.DroppedOversize), count(f.CutAtStop)
 		out.SessionsTruncated, out.BytesTruncated, out.SessionLimitBytes = count(f.SessionsTruncated), count(f.BytesTruncated), count(f.SessionLimitBytes)
-		out.Note = truncationNote(f.SessionsTruncated, f.BytesTruncated, f.SessionLimitBytes)
+		out.DroppedMemory, out.DroppedEvicted, out.EndedBy = count(f.DroppedMemory), count(f.DroppedEvicted), f.EndedBy
 		if f.Digest != "" {
 			digest := f.Digest
 			out.Digest = &digest
 		}
 	}
+	out.Note = note(f, maxBytes)
 	return out
 }
 

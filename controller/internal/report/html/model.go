@@ -62,8 +62,13 @@ type Page struct {
 	Criteria []Criterion
 	Realism  []Realism
 	Charts   []Chart
+	// Captures holds one line for each file of each capture of the run.
+	Captures []report.CaptureLine
 	// Notes stand under the summary and say how to read its response time.
 	Notes []string
+	// Warmup says how long the warm up was that the numbers leave out, or is
+	// empty. It stands with the summary and with the charts.
+	Warmup string
 	// NoChart says why the page has no chart of the response time, or is
 	// empty.
 	NoChart string
@@ -118,6 +123,9 @@ type Chart struct {
 	Series []Line
 	// Note says below the chart how to read it, and may be empty.
 	Note string
+	// WarmupEnd is where the warm up ended, in the seconds of the points, and
+	// 0 for no mark.
+	WarmupEnd float64
 }
 
 // Line is one series of a chart.

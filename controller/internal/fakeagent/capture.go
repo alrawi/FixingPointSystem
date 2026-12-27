@@ -42,6 +42,18 @@ type CaptureOptions struct {
 	// agent of protocol 0.2.12 does. Nil sends none of the three fields, as an
 	// older agent does.
 	Truncation *Truncation
+	// Ending is what stop_capture says about the end of the capture, as an
+	// agent of protocol 0.2.13 does. Nil sends none of the three fields, as an
+	// older agent does.
+	Ending *Ending
+}
+
+// Ending is the report of a fake capture about its end and two of its losses.
+// The dropped count of the result is their sum.
+type Ending struct {
+	Cause          agentpb.CaptureEndCause
+	DroppedMemory  uint64
+	DroppedEvicted uint64
 }
 
 // Truncation is the report of a fake capture about truncated sessions.
@@ -202,6 +214,10 @@ func (a *Agent) applyCapture(cmd *agentpb.SessionResponse, res *agentpb.CommandR
 		}
 		if tr := h.opts.Truncation; tr != nil {
 			stopped.SessionsTruncated, stopped.BytesTruncated, stopped.SessionLimitBytes = &tr.Sessions, &tr.Bytes, &tr.LimitBytes
+		}
+		if e := h.opts.Ending; e != nil {
+			stopped.EndedBy, stopped.DroppedMemory, stopped.DroppedEvicted = &e.Cause, &e.DroppedMemory, &e.DroppedEvicted
+			stopped.Dropped = e.DroppedMemory + e.DroppedEvicted
 		}
 		res.Result = &agentpb.CommandResult_StopCapture{StopCapture: stopped}
 	case *agentpb.SessionResponse_FetchCapture:

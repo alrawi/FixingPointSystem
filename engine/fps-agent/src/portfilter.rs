@@ -21,19 +21,14 @@
 //! # Where the filter acts
 //!
 //! The taps of the TCP sessions live in `fps-runtime`, which hands every
-//! session of a worker to the capture of the shared cell, and the capture
-//! records every sampled session into its ring. The filter therefore acts when
-//! the agent joins the ring into the file ([`FrameFilter`]): it reads the
-//! Ethernet frames that the capture synthesized, finds where a session starts,
-//! takes its server end from the first frame (the SYN of a TCP session, the
-//! first datagram of a UDP session, both sent by the client), and drops the
-//! frames of the sessions that do not match. A filtered file holds the matching
-//! sessions only, and its packet count, size, and digest describe that file.
-//! The ring itself still takes the other sessions, so its byte limit counts
-//! them, see `docs/wiki/Agent.md`.
+//! session of a worker to the capture of the shared cell. The agent gives the
+//! capture this filter, which the capture asks once when a session begins, with
+//! the client and server end of the session. A session that does not match is
+//! never recorded, so it takes no memory and does not count towards the limits
+//! of the capture, see `docs/wiki/Agent.md`.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -264,7 +259,7 @@ impl PortFilter {
         matches!(self.kind, Kind::All)
     }
 
-    fn matches(&self, client: IpAddr, server: IpAddr, server_port: u16) -> bool {
+    pub(crate) fn matches(&self, client: IpAddr, server: IpAddr, server_port: u16) -> bool {
         match &self.kind {
             Kind::All => true,
             Kind::ServerPorts(ranges) => ranges.iter().any(|r| r.contains(&server_port)),
@@ -307,108 +302,6 @@ fn parse_ports(spec: &str) -> Result<Vec<RangeInclusive<u16>>, String> {
             None => port(item).map(|p| p..=p),
         })
         .collect()
-}
-
-/// The part of an Ethernet frame that the filter reads.
-struct Ends {
-    tcp: bool,
-    src: (IpAddr, u16),
-    dst: (IpAddr, u16),
-    /// A TCP segment with SYN and without ACK, which opens a session.
-    opens: bool,
-}
-
-/// Reads the Ethernet, IP, and TCP or UDP headers of a frame that the capture
-/// synthesized, which has no VLAN tag and no IP extension header.
-fn ends_of(frame: &[u8]) -> Option<Ends> {
-    let ethertype = u16::from_be_bytes([*frame.get(12)?, *frame.get(13)?]);
-    let ip = frame.get(14..)?;
-    let (proto, src, dst, l4) = match ethertype {
-        0x0800 => {
-            let ihl = usize::from(ip.first()? & 0x0f) * 4;
-            let src = Ipv4Addr::from(<[u8; 4]>::try_from(ip.get(12..16)?).ok()?);
-            let dst = Ipv4Addr::from(<[u8; 4]>::try_from(ip.get(16..20)?).ok()?);
-            (*ip.get(9)?, src.into(), dst.into(), ip.get(ihl..)?)
-        }
-        0x86dd => {
-            let src = Ipv6Addr::from(<[u8; 16]>::try_from(ip.get(8..24)?).ok()?);
-            let dst = Ipv6Addr::from(<[u8; 16]>::try_from(ip.get(24..40)?).ok()?);
-            (*ip.get(6)?, src.into(), dst.into(), ip.get(40..)?)
-        }
-        _ => return None,
-    };
-    let sport = u16::from_be_bytes([*l4.first()?, *l4.get(1)?]);
-    let dport = u16::from_be_bytes([*l4.get(2)?, *l4.get(3)?]);
-    let tcp = match proto {
-        6 => true,
-        17 => false,
-        _ => return None,
-    };
-    let opens = tcp && l4.get(13).is_some_and(|f| f & 0x12 == 0x02);
-    Some(Ends {
-        tcp,
-        src: (src, sport),
-        dst: (dst, dport),
-        opens,
-    })
-}
-
-/// Decides frame by frame whether a [`PortFilter`] keeps the session that the
-/// frame belongs to.
-///
-/// The capture writes the frames of one session one after another, and the
-/// first frame of a session goes from the client to the server. A frame starts
-/// a new session when its two endpoints differ from those of the frame before,
-/// or when it is a TCP SYN. The decision of that first frame holds for the rest
-/// of the session.
-#[derive(Debug)]
-pub struct FrameFilter<'a> {
-    filter: &'a PortFilter,
-    current: Option<Current>,
-}
-
-/// The session that the last frame belonged to, and what the filter decided.
-#[derive(Debug, Clone, Copy)]
-struct Current {
-    tcp: bool,
-    ends: [(IpAddr, u16); 2],
-    keep: bool,
-}
-
-impl<'a> FrameFilter<'a> {
-    /// Returns a filter that starts at the first frame of a file.
-    pub fn new(filter: &'a PortFilter) -> Self {
-        Self {
-            filter,
-            current: None,
-        }
-    }
-
-    /// Returns true when the capture keeps `frame`. A frame that is no TCP or
-    /// UDP segment is kept by the filter that keeps everything, and dropped by
-    /// every other.
-    pub fn keep(&mut self, frame: &[u8]) -> bool {
-        if self.filter.is_all() {
-            return true;
-        }
-        let Some(e) = ends_of(frame) else {
-            return false;
-        };
-        if let Some(c) = self.current {
-            let continues =
-                c.tcp == e.tcp && (c.ends == [e.src, e.dst] || c.ends == [e.dst, e.src]);
-            if continues && !e.opens {
-                return c.keep;
-            }
-        }
-        let keep = self.filter.matches(e.src.0, e.dst.0, e.dst.1);
-        self.current = Some(Current {
-            tcp: e.tcp,
-            ends: [e.src, e.dst],
-            keep,
-        });
-        keep
-    }
 }
 
 impl fmt::Display for PortFilter {
@@ -471,28 +364,10 @@ mod tests {
         PortFilter::parse(spec, &plan_ports(), &pools())
     }
 
-    /// An Ethernet, IPv4, and TCP or UDP frame with no payload.
-    fn frame(tcp: bool, src: ([u8; 4], u16), dst: ([u8; 4], u16), flags: u8) -> Vec<u8> {
-        let mut f = vec![0u8; 12];
-        f.extend_from_slice(&[0x08, 0x00]);
-        let mut ip = vec![0u8; 20];
-        ip[0] = 0x45;
-        ip[9] = if tcp { 6 } else { 17 };
-        ip[12..16].copy_from_slice(&src.0);
-        ip[16..20].copy_from_slice(&dst.0);
-        f.extend_from_slice(&ip);
-        let mut l4 = vec![0u8; if tcp { 20 } else { 8 }];
-        l4[0..2].copy_from_slice(&src.1.to_be_bytes());
-        l4[2..4].copy_from_slice(&dst.1.to_be_bytes());
-        if tcp {
-            l4[13] = flags;
-        }
-        f.extend_from_slice(&l4);
-        f
+    /// Whether the filter keeps the session from `client` to `server`.
+    fn keeps(f: &PortFilter, client: ([u8; 4], u16), server: ([u8; 4], u16)) -> bool {
+        f.matches(client.0.into(), server.0.into(), server.1)
     }
-
-    const SYN: u8 = 0x02;
-    const ACK: u8 = 0x10;
 
     #[test]
     fn a_dhcp_pool_adds_no_prefix_and_marks_its_port_as_leased() {
@@ -568,42 +443,16 @@ mod tests {
             Arc::new(Held(Mutex::new(Some(Ipv4Addr::new(10, 201, 0, 100))))) as Arc<dyn LeaseIndex>,
         )]);
         let f = PortFilter::parse("client0", &plan_ports(), &pools).unwrap();
-        let mut ff = FrameFilter::new(&f);
-        // A leased client keeps its session, the frames of both directions.
-        assert!(ff.keep(&frame(
-            true,
-            ([10, 201, 0, 100], 40000),
-            ([48, 0, 0, 1], 80),
-            SYN
-        )));
-        assert!(ff.keep(&frame(
-            true,
-            ([48, 0, 0, 1], 80),
-            ([10, 201, 0, 100], 40000),
-            SYN | ACK
-        )));
-        // A session between two addresses that nobody holds is dropped.
-        assert!(!ff.keep(&frame(
-            true,
-            ([10, 201, 0, 77], 40001),
-            ([48, 0, 0, 1], 80),
-            SYN
-        )));
-        assert!(!ff.keep(&frame(
-            true,
-            ([48, 0, 0, 1], 80),
-            ([10, 201, 0, 77], 40001),
-            SYN | ACK
-        )));
+        let server = ([48, 0, 0, 1], 80);
+        assert!(keeps(&f, ([10, 201, 0, 100], 40000), server));
+        assert!(!keeps(&f, ([10, 201, 0, 77], 40001), server));
     }
 
     #[test]
     fn an_empty_port_keeps_everything() {
         let f = parse("").unwrap();
         assert!(f.is_all());
-        let mut ff = FrameFilter::new(&f);
-        assert!(ff.keep(&frame(true, ([1, 1, 1, 1], 1), ([2, 2, 2, 2], 2), SYN)));
-        assert!(ff.keep(&[0u8; 3]), "a filter for everything reads nothing");
+        assert!(keeps(&f, ([1, 1, 1, 1], 1), ([2, 2, 2, 2], 2)));
     }
 
     #[test]
@@ -661,72 +510,25 @@ mod tests {
     }
 
     #[test]
-    fn a_server_port_filter_judges_a_session_by_its_first_frame() {
+    fn a_server_port_filter_judges_a_session_by_its_server_end() {
         let f = parse("80,9000-9100").unwrap();
-        let mut ff = FrameFilter::new(&f);
         let (c, s) = ([10, 1, 0, 1], [10, 2, 0, 1]);
-        // A TCP session to port 80: the SYN opens it and the reverse frames follow.
-        assert!(ff.keep(&frame(true, (c, 40000), (s, 80), SYN)));
-        assert!(ff.keep(&frame(true, (s, 80), (c, 40000), SYN | ACK)));
-        assert!(ff.keep(&frame(true, (c, 40000), (s, 80), ACK)));
-        // A session to port 81 is skipped, whichever way its frames go.
-        assert!(!ff.keep(&frame(true, (c, 40001), (s, 81), SYN)));
-        assert!(!ff.keep(&frame(true, (s, 81), (c, 40001), SYN | ACK)));
+        assert!(keeps(&f, (c, 40000), (s, 80)));
+        assert!(!keeps(&f, (c, 40001), (s, 81)));
         // A client port of the filter does not count: only the server end does.
-        assert!(!ff.keep(&frame(true, (c, 80), (s, 8080), SYN)));
-        assert!(!ff.keep(&frame(true, (s, 8080), (c, 80), ACK)));
-        // The same four tuple again is a new session, because it starts with a SYN.
-        assert!(ff.keep(&frame(true, (c, 80), (s, 9050), SYN)));
-        // UDP uses the first datagram, which the client sent.
-        assert!(!ff.keep(&frame(false, (c, 5000), (s, 53), 0)));
-        assert!(!ff.keep(&frame(false, (s, 53), (c, 5000), 0)));
-        assert!(ff.keep(&frame(false, (c, 5001), (s, 9001), 0)));
-        assert!(ff.keep(&frame(false, (s, 9001), (c, 5001), 0)));
-        // A frame that is not IP is dropped.
-        assert!(!ff.keep(&[0u8; 60]));
+        assert!(!keeps(&f, (c, 80), (s, 8080)));
+        assert!(keeps(&f, (c, 80), (s, 9050)));
     }
 
     #[test]
     fn a_port_name_keeps_the_sessions_of_its_pools() {
         let f = parse("server0").unwrap();
-        let mut ff = FrameFilter::new(&f);
         // The server host sits in 10.2.0.0/24.
-        assert!(ff.keep(&frame(
-            true,
-            ([10, 9, 0, 1], 4000),
-            ([10, 2, 0, 7], 80),
-            SYN
-        )));
-        assert!(!ff.keep(&frame(
-            true,
-            ([10, 9, 0, 1], 4001),
-            ([10, 8, 0, 7], 80),
-            SYN
-        )));
+        assert!(keeps(&f, ([10, 9, 0, 1], 4000), ([10, 2, 0, 7], 80)));
+        assert!(!keeps(&f, ([10, 9, 0, 1], 4001), ([10, 8, 0, 7], 80)));
         // So does the client host of the other port.
         let f = parse("client0").unwrap();
-        let mut ff = FrameFilter::new(&f);
-        assert!(ff.keep(&frame(false, ([10, 1, 0, 5], 4000), ([10, 8, 0, 7], 53), 0)));
-        assert!(!ff.keep(&frame(false, ([10, 7, 0, 5], 4000), ([10, 8, 0, 7], 53), 0)));
-    }
-
-    #[test]
-    fn an_ipv6_frame_is_read_too() {
-        let mut f = vec![0u8; 12];
-        f.extend_from_slice(&[0x86, 0xdd]);
-        let mut ip = vec![0u8; 40];
-        ip[0] = 0x60;
-        ip[6] = 17;
-        ip[8..24].copy_from_slice(&Ipv6Addr::LOCALHOST.octets());
-        ip[24..40].copy_from_slice(&Ipv6Addr::LOCALHOST.octets());
-        f.extend_from_slice(&ip);
-        let mut l4 = vec![0u8; 8];
-        l4[0..2].copy_from_slice(&5000u16.to_be_bytes());
-        l4[2..4].copy_from_slice(&5300u16.to_be_bytes());
-        f.extend_from_slice(&l4);
-        let yes = parse("5300").unwrap();
-        let no = parse("5301").unwrap();
-        assert!(FrameFilter::new(&yes).keep(&f));
-        assert!(!FrameFilter::new(&no).keep(&f));
+        assert!(keeps(&f, ([10, 1, 0, 5], 4000), ([10, 8, 0, 7], 53)));
+        assert!(!keeps(&f, ([10, 7, 0, 5], 4000), ([10, 8, 0, 7], 53)));
     }
 }

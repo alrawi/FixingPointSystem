@@ -494,6 +494,8 @@ export interface components {
                 [key: string]: string;
             };
             summary?: components["schemas"]["RunSummary"];
+            /** @description The seconds at the start of the run that the verdict, the summary, and the scenario totals of the report leave out, because the test asked for a warm up with timeline.warmup_s. It is the time that was left out, which can differ from the configured time. Absent when nothing was left out, as for a run that a controller older than 0.19.0 stored. The metric streams always show the whole run. */
+            warmup_excluded_s?: number;
             verdict?: components["schemas"]["RunVerdict"];
             /** @description The changes of the calibration factor of a run with a throughput_bps objective, oldest first. Absent for any other objective and while the factor stays at one. The controller keeps the newest 256 steps of a run. */
             calibration?: components["schemas"]["CalibrationStep"][];
@@ -612,7 +614,7 @@ export interface components {
              */
             reason?: string;
         };
-        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. */
+        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. The totals of a run with Run.warmup_excluded_s leave the warm up out. The server side session counts stay whole. */
         RunSummary: {
             sessions_attempted?: number;
             sessions_succeeded?: number;
@@ -668,6 +670,8 @@ export interface components {
             scenarios?: components["schemas"]["ScenarioTotals"][];
             /** @description The realism results that the controller holds for the run, in the order of the realism report that carried them. The controller does not measure realism itself. The realism runner (`python3 -m realism score`, whose report format is `realism/schema/realism-report.schema.json`) scores the capture of the run with independent classifiers and parsers, and each metric of a check of its report, with the verdict of the check, becomes one entry here. The same values are the `realism.` gauges of the metric view `realism`, and `mix.` gauges with `source: classifier`, when the controller holds them as series. Until the controller receives such a report for the run the array is empty, which is also the answer for a run whose capture was never scored. The operation attachRealismReport (`PUT /runs/{id}/realism`) delivers the report, replaces an earlier one, and describes how its metrics become the entries. Every check of the report carries the metric `realism.check_failures`, so a failing check always adds an entry. */
             realism: components["schemas"]["RealismResult"][];
+            /** @description The captures of the run that the controller has on record, in the order that they started. The record is written when a capture starts and whenever it is stopped, and the controller stops every capture that still runs when the run ends. It outlives the files of the capture and, with `data_dir`, a restart of the controller. Absent when the run has no capture on record. A controller older than 0.20.0 does not send it. */
+            captures?: components["schemas"]["Capture"][];
         };
         /** @description The counts of one scenario of one application over the whole run. The property names follow RunSummary, and each names its metric in contracts/metrics/catalog.yaml through x-fps-metric. A count is 0 when the run recorded no event for it. */
         ScenarioTotals: {
@@ -730,7 +734,7 @@ export interface components {
             packets?: number;
             /** @description Size of the agent file, known once the agent reported the end. */
             bytes?: number;
-            /** @description Sessions, not packets, that the agent's capture did not record, known once the agent reported the end. It is the sum of `dropped_overflow`, `dropped_oversize`, and `cut_at_stop`, also when an agent of agent protocol 0.2.3 or earlier reports only the sum. */
+            /** @description Sessions, not packets, that the agent's capture did not record, known once the agent reported the end. It is the sum of every cause: `dropped_overflow`, `dropped_oversize`, `cut_at_stop`, `dropped_memory`, and `dropped_evicted`. An agent of agent protocol 0.2.3 or earlier reports only the sum, and an agent of 0.2.12 or earlier has neither of the last two causes. */
             dropped?: number;
             /** @description Sessions that ended while the writer queue of the capture was full, a loss of a capture that could not keep up. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.3 or earlier, which does not split `dropped`. A controller older than 0.11.0 does not send it. */
             dropped_overflow?: number;
@@ -744,7 +748,16 @@ export interface components {
             bytes_truncated?: number;
             /** @description The most payload bytes that the agent's capture records of one session, both directions together. Absent as `sessions_truncated` is. */
             session_limit_bytes?: number;
-            /** @description What the file lacks of its sessions, in words for an operator, not for parsing. Absent when no session is truncated, and when the agent does not say. */
+            /**
+             * @description What ended the capture on this agent, the first of its causes: a user stopped it, it reached its size limit, it reached its time limit, or the run ended. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.12 or earlier. A controller older than 0.20.0 does not send it.
+             * @enum {string}
+             */
+            ended_by?: "stop" | "max_bytes" | "max_duration" | "run_end";
+            /** @description Sessions that the capture did not record, because its memory was full. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.12 or earlier, so absent does not mean 0. A controller older than 0.20.0 does not send it. */
+            dropped_memory?: number;
+            /** @description Sessions that the capture wrote and then removed, the oldest first, to keep the file within its bound. Absent as `dropped_memory` is. */
+            dropped_evicted?: number;
+            /** @description What happened to the file of this agent, in plain sentences for an operator, not for parsing: why the capture ended and which sessions the file lacks. It speaks only of what the agent reported. Absent when there is nothing to say, as for an agent that did not start the capture. */
             note?: string;
             /** @description sha256: and 64 hex digits of the agent file, known once the agent reported the end. */
             digest?: string;
@@ -1028,6 +1041,7 @@ export interface components {
             timeline?: {
                 /** @description Seed of every random choice in the run. When the configuration has no seed, the controller chooses a random nonzero seed and records it in the run. */
                 seed?: number;
+                /** @description The warm up in seconds at the start of the load. The verdict, the run summary, and the report leave it out, and the charts show it. It must be shorter than the load. */
                 warmup_s?: number;
             };
             criteria?: {

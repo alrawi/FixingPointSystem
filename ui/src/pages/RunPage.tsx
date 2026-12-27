@@ -15,6 +15,7 @@ import {
   formatTimestamp,
 } from "../runs/format";
 import { LineChart } from "../runs/LineChart";
+import { warmupEnd, warmupSentence } from "../runs/warmup";
 import { RUN_VIEW, type MetricsStore, type Totals } from "../runs/metricsStore";
 import { ResponseTime } from "../runs/ResponseTime";
 import {
@@ -102,7 +103,7 @@ function RunView({ id }: { id: string }) {
           </p>
           <Counters run={run.data} store={metrics.store} />
           <ResponseSection run={run.data} store={metrics.store} />
-          <Charts store={metrics.store} finished={isFinished(run.data.state)} />
+          <Charts run={run.data} store={metrics.store} />
         </>
       )}
     </>
@@ -233,7 +234,10 @@ function Sides({ run }: { run: Run }) {
       </ul>
       {split && attempted !== undefined && arrived !== undefined && finished !== undefined && (
         <p>
-          {`Arrived at the servers: ${formatCount(arrived)} of ${formatCount(attempted)} sessions, ${formatCount(finished)} finished`}
+          {warmupSentence(run) === undefined
+            ? `Arrived at the servers: ${formatCount(arrived)} of ${formatCount(attempted)} sessions, ${formatCount(finished)} finished`
+            : // The servers count the whole run, so the two are not compared.
+              `Arrived at the servers: ${formatCount(arrived)} sessions, ${formatCount(finished)} finished, warm up included`}
         </p>
       )}
     </section>
@@ -244,16 +248,18 @@ function Sides({ run }: { run: Run }) {
 function currentTotals(run: Run, store: MetricsStore): Partial<Totals> {
   const latest = store.latest();
   const summary = run.summary;
+  // The samples hold the whole run, so a finished run that left its warm up out shows its summary.
+  const whole = warmupSentence(run) === undefined;
   // The last sample of a finished run is from the drain, where the rates are 0, so a finished run
   // shows the means of the summary.
-  if (latest !== undefined && isFinished(run.state)) {
+  if (latest !== undefined && isFinished(run.state) && whole) {
     return {
       ...latest,
       rate: summary?.sessions_per_second,
       throughputBps: summary?.throughput_bps,
     };
   }
-  if (latest !== undefined) return latest;
+  if (latest !== undefined && (whole || !isFinished(run.state))) return latest;
   if (summary === undefined) return {};
   return {
     attempted: summary.sessions_attempted,
@@ -287,6 +293,7 @@ function Counters({ run, store }: { run: Run; store: MetricsStore }) {
   return (
     <section aria-labelledby="counters-heading">
       <h2 id="counters-heading">Counters</h2>
+      {warmupSentence(run) !== undefined && <p>{warmupSentence(run)}</p>}
       <dl className="counters">
         {items.map(([label, value]) => (
           <div key={label} className="counter">
@@ -314,7 +321,10 @@ function ResponseSection({ run, store }: { run: Run; store: MetricsStore }) {
   );
 }
 
-function Charts({ store, finished }: { store: MetricsStore; finished: boolean }) {
+function Charts({ run, store }: { run: Run; store: MetricsStore }) {
+  const finished = isFinished(run.state);
+  const sentence = warmupSentence(run);
+  const mark = warmupEnd(run);
   const [chosen, setChosen] = useState("");
   const keys = store.keys();
   const key = keys.includes(chosen) ? chosen : (keys[0] ?? "");
@@ -344,6 +354,9 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
     <section aria-labelledby="charts-heading">
       <h2 id="charts-heading">Charts</h2>
       <p className="hint">{`Samples of the ${RUN_VIEW} view, client side. Counters and rates add up over applications. Latencies belong to one application.`}</p>
+      {sentence !== undefined && (
+        <p className="hint">{`${sentence} The charts show the whole run.`}</p>
+      )}
       {keys.length > 1 && (
         <div className="field">
           <label htmlFor="latency-app">Application for the latency charts</label>
@@ -364,6 +377,7 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
       )}
       <div className="charts">
         <LineChart
+          mark={mark}
           title={latencyTitle("Session duration")}
           note={SINCE_START}
           series={latency("sessions.duration")}
@@ -371,24 +385,28 @@ function Charts({ store, finished }: { store: MetricsStore; finished: boolean })
           empty={empty}
         />
         <LineChart
+          mark={mark}
           title="Sessions per second"
           series={[{ id: "rate", label: "rate", points: store.total("sessions.rate") }]}
           format={formatDecimal}
           empty={empty}
         />
         <LineChart
+          mark={mark}
           title="Concurrent sessions"
           series={[{ id: "concurrent", label: "open", points: store.total("sessions.concurrent") }]}
           format={formatCount}
           empty={empty}
         />
         <LineChart
+          mark={mark}
           title="Throughput"
           series={[{ id: "bps", label: "payload", points: store.total("throughput.bps") }]}
           format={formatBitsPerSecond}
           empty={empty}
         />
         <LineChart
+          mark={mark}
           title={latencyTitle("Response time")}
           note={SINCE_START}
           series={latency("sessions.response_time")}

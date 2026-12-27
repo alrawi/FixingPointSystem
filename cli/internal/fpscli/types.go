@@ -66,6 +66,9 @@ type Run struct {
 	Summary       map[string]float64 `json:"summary"`
 	Verdict       *Verdict           `json:"verdict"`
 	Agents        []reportAgent      `json:"agents"`
+	// WarmupExcludedS is the warm up that the summary and the verdict leave
+	// out, in seconds, or 0 (REST 0.19.0).
+	WarmupExcludedS float64 `json:"warmup_excluded_s"`
 }
 
 // RunReport is the JSON report of a run.
@@ -201,6 +204,9 @@ func writeRun(w io.Writer, r *Run) {
 		row("Verdict", verdictWord(r.Verdict))
 	}
 	_ = tw.Flush()
+	if r.WarmupExcludedS > 0 {
+		_, _ = fmt.Fprintf(w, "\nThe first %s s were warm up and do not count.\n", strconv.FormatFloat(math.Round(r.WarmupExcludedS*10)/10, 'f', -1, 64))
+	}
 	if len(r.Summary) > 0 {
 		_, _ = fmt.Fprintln(w, "\nTotals:")
 		tw = newTable(w)

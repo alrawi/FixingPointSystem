@@ -37,7 +37,7 @@ mod sampler;
 mod tap;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -92,6 +92,29 @@ impl CaptureClock for SystemClock {
 /// The default of [`CaptureConfig::max_session_bytes`], 1 MiB.
 pub const DEFAULT_SESSION_BYTES: usize = 1 << 20;
 
+/// The default of [`CaptureConfig::memory_budget`], 256 MiB.
+pub const DEFAULT_MEMORY_BUDGET: u64 = 256 << 20;
+
+/// What one recorded read, write or datagram costs beside its bytes.
+const EVENT_BYTES: u64 = 96;
+
+/// Says which sessions a capture records, see [`CaptureConfig::filter`].
+#[derive(Clone)]
+pub struct FlowFilter(Arc<dyn Fn(&FlowEndpoints) -> bool + Send + Sync>);
+
+impl FlowFilter {
+    /// A filter that keeps the sessions for which `keep` returns true.
+    pub fn new(keep: impl Fn(&FlowEndpoints) -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(keep))
+    }
+}
+
+impl std::fmt::Debug for FlowFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FlowFilter")
+    }
+}
+
 /// The settings of a capture.
 #[derive(Debug, Clone)]
 pub struct CaptureConfig {
@@ -116,6 +139,16 @@ pub struct CaptureConfig {
     /// The number of finished sessions that wait for the writer. A session that
     /// finds the queue full is dropped and counted in `sessions_dropped_overflow`.
     pub queue_depth: usize,
+    /// Which of the sampled sessions to record, asked once when a session
+    /// begins, or `None` for all of them. A session that it refuses gets no
+    /// recorder and counts nowhere.
+    pub filter: Option<FlowFilter>,
+    /// The most bytes that the sessions which are not yet written may hold in
+    /// memory, open and queued together: their recorded bytes and 96 bytes for
+    /// each read, write or datagram. A session that would pass it, or that
+    /// begins when it is full, is not recorded and counts in
+    /// `sessions_dropped_memory`.
+    pub memory_budget: u64,
 }
 
 impl CaptureConfig {
@@ -130,6 +163,8 @@ impl CaptureConfig {
             mtu: 1500,
             max_session_bytes: DEFAULT_SESSION_BYTES,
             queue_depth: 256,
+            filter: None,
+            memory_budget: DEFAULT_MEMORY_BUDGET,
         }
     }
 
@@ -176,6 +211,12 @@ pub struct CaptureStats {
     pub sessions_dropped_oversize: u64,
     /// Written sessions that were cut at `max_session_bytes`.
     pub sessions_truncated: u64,
+    /// Sampled sessions that were not recorded because the memory budget was
+    /// full, see [`CaptureConfig::memory_budget`].
+    pub sessions_dropped_memory: u64,
+    /// Written sessions that are gone again, because the ring removed their
+    /// file. They still count in `sessions_written`, `packets` and `bytes`.
+    pub sessions_evicted: u64,
     /// Packets written.
     pub packets: u64,
     /// Bytes of the packets written, without the pcapng framing.
@@ -196,6 +237,8 @@ struct Counters {
     cut_at_stop: AtomicU64,
     dropped_oversize: AtomicU64,
     truncated: AtomicU64,
+    dropped_memory: AtomicU64,
+    sessions_evicted: AtomicU64,
     packets: AtomicU64,
     bytes: AtomicU64,
     opened: AtomicU64,
@@ -216,6 +259,8 @@ impl Counters {
             sessions_cut_at_stop: cut,
             sessions_dropped_oversize: get(&self.dropped_oversize),
             sessions_truncated: get(&self.truncated),
+            sessions_dropped_memory: get(&self.dropped_memory),
+            sessions_evicted: get(&self.sessions_evicted),
             packets: get(&self.packets),
             bytes: get(&self.bytes),
             files_opened: get(&self.opened),
@@ -241,6 +286,16 @@ struct Record {
     keys: String,
     /// Payload bytes that the session carried past the limit.
     missing: u64,
+    /// The bytes that the session holds of the memory budget.
+    charged: u64,
+    held: Arc<AtomicU64>,
+}
+
+/// The bytes go back to the budget once the record is gone, written or not.
+impl Drop for Record {
+    fn drop(&mut self) {
+        self.held.fetch_sub(self.charged, Ordering::Relaxed);
+    }
 }
 
 enum Job {
@@ -253,6 +308,12 @@ struct Inner {
     sampler: Sampler,
     seed: u64,
     max_session_bytes: usize,
+    filter: Option<FlowFilter>,
+    budget: u64,
+    /// The bytes that the unwritten sessions hold, at most `budget`.
+    held: Arc<AtomicU64>,
+    /// Set by [`Capture::stop`], so sessions that are still open hold nothing.
+    stopped: AtomicBool,
     clock: Arc<dyn CaptureClock>,
     tx: SyncSender<Job>,
     counters: Arc<Counters>,
@@ -320,6 +381,10 @@ impl Capture {
                 sampler,
                 seed: config.seed,
                 max_session_bytes: config.max_session_bytes,
+                filter: config.filter,
+                budget: config.memory_budget,
+                held: Arc::new(AtomicU64::new(0)),
+                stopped: AtomicBool::new(false),
                 clock,
                 tx,
                 counters,
@@ -348,6 +413,17 @@ impl Capture {
     ) -> Option<SessionHandle> {
         let inner = self.inner.as_ref()?;
         if !inner.sampler.sample(session_id) {
+            return None;
+        }
+        if inner.filter.as_ref().is_some_and(|f| !(f.0)(&flow)) {
+            return None;
+        }
+        if inner.held.load(Ordering::Relaxed) >= inner.budget {
+            inner.counters.sampled.fetch_add(1, Ordering::Relaxed);
+            inner
+                .counters
+                .dropped_memory
+                .fetch_add(1, Ordering::Relaxed);
             return None;
         }
         Some(inner.start_session(session_id, flow, transport, side))
@@ -408,13 +484,15 @@ impl Capture {
     /// returns the final counters. A session that is still open finds no
     /// writer when it ends, and counts in `sessions_cut_at_stop`, which the
     /// counters returned here cannot hold yet: read [`Capture::stats`] once the
-    /// sessions have ended. Stopping twice is harmless.
+    /// sessions have ended. Such a session frees what it recorded at its next
+    /// read or write. Stopping twice is harmless.
     pub fn stop(&self) -> CaptureStats {
         let Some(inner) = &self.inner else {
             return CaptureStats::default();
         };
         let worker = lock(&inner.worker).take();
         if let Some(worker) = worker {
+            inner.stopped.store(true, Ordering::Relaxed);
             let _ = inner.tx.send(Job::Stop);
             let _ = worker.join();
         }
@@ -455,6 +533,49 @@ struct State {
     local_closed: bool,
     peer_closed: bool,
     reset: bool,
+    /// The bytes that the session holds of the memory budget.
+    charged: u64,
+    /// Why the session is not recorded any more.
+    lost: Option<Lost>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    /// It would have passed the memory budget.
+    Memory,
+    /// The capture stopped while it was open.
+    Stop,
+}
+
+impl Inner {
+    /// Takes `bytes` of the memory budget, unless that would pass it.
+    fn charge(&self, bytes: u64) -> bool {
+        let mut held = self.held.load(Ordering::Relaxed);
+        loop {
+            let Some(new) = held.checked_add(bytes).filter(|n| *n <= self.budget) else {
+                return false;
+            };
+            match self
+                .held
+                .compare_exchange_weak(held, new, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return true,
+                Err(now) => held = now,
+            }
+        }
+    }
+
+    /// Frees what the session holds and records nothing of it any more.
+    fn abandon(&self, st: &mut State, why: Lost) {
+        self.held.fetch_sub(st.charged, Ordering::Relaxed);
+        st.charged = 0;
+        st.events = Vec::new();
+        st.keys = String::new();
+        st.lost = Some(why);
+        if why == Lost::Memory {
+            self.counters.dropped_memory.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 struct Shared {
@@ -495,14 +616,21 @@ impl SessionHandle {
 
     fn push(&self, kind: EventKind) {
         let nanos = self.shared.inner.clock.now_nanos();
-        lock(&self.shared.state).events.push(Event { nanos, kind });
+        let mut st = lock(&self.shared.state);
+        if st.lost.is_none() {
+            st.events.push(Event { nanos, kind });
+        }
     }
 
     fn record_data(&self, bytes: &[u8], outgoing: bool) {
         let max = self.shared.inner.max_session_bytes;
         let mut st = lock(&self.shared.state);
         let room = max.saturating_sub(st.payload);
-        if bytes.is_empty() && self.shared.transport == Transport::Tcp {
+        if st.lost.is_some() || (bytes.is_empty() && self.shared.transport == Transport::Tcp) {
+            return;
+        }
+        if self.shared.inner.stopped.load(Ordering::Relaxed) {
+            self.shared.inner.abandon(&mut st, Lost::Stop);
             return;
         }
         // After the cut nothing is recorded, and the bytes still count.
@@ -521,6 +649,12 @@ impl SessionHandle {
                 return;
             }
         }
+        let cost = keep as u64 + EVENT_BYTES;
+        if !self.shared.inner.charge(cost) {
+            self.shared.inner.abandon(&mut st, Lost::Memory);
+            return;
+        }
+        st.charged += cost;
         st.payload += keep;
         let data = bytes[..keep].to_vec();
         let kind = if outgoing {
@@ -576,6 +710,9 @@ impl SessionHandle {
     /// contents here when the session ends. Treat the lines like a private key.
     pub fn add_key_lines(&self, nss_lines: &str) {
         let mut st = lock(&self.shared.state);
+        if st.lost.is_some() {
+            return;
+        }
         st.keys.push_str(nss_lines);
         if !nss_lines.ends_with('\n') {
             st.keys.push('\n');
@@ -586,6 +723,18 @@ impl SessionHandle {
 impl Drop for Shared {
     fn drop(&mut self) {
         let st = std::mem::take(&mut *lock(&self.state));
+        match st.lost {
+            // Counted when it was given up.
+            Some(Lost::Memory) => return,
+            Some(Lost::Stop) => {
+                self.inner
+                    .counters
+                    .cut_at_stop
+                    .fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            None => {}
+        }
         let record = Record {
             session_id: self.session_id,
             flow: self.flow,
@@ -596,6 +745,8 @@ impl Drop for Shared {
             events: st.events,
             keys: st.keys,
             missing: st.missing,
+            charged: st.charged,
+            held: Arc::clone(&self.inner.held),
         };
         match self.inner.tx.try_send(Job::Session(Box::new(record))) {
             Ok(()) => {}
@@ -696,6 +847,8 @@ impl Writer {
                 c.bytes.fetch_add(frame_bytes, Ordering::Relaxed);
                 c.opened.fetch_add(done.opened, Ordering::Relaxed);
                 c.evicted.fetch_add(done.evicted, Ordering::Relaxed);
+                c.sessions_evicted
+                    .fetch_add(done.sessions_evicted, Ordering::Relaxed);
                 if r.missing > 0 {
                     c.truncated.fetch_add(1, Ordering::Relaxed);
                 }
@@ -745,6 +898,10 @@ mod tests {
             sampler: Sampler::new(SamplePolicy::Rate(1.0), 1).unwrap(),
             seed: 1,
             max_session_bytes: 1 << 20,
+            filter: None,
+            budget: DEFAULT_MEMORY_BUDGET,
+            held: Arc::new(AtomicU64::new(0)),
+            stopped: AtomicBool::new(false),
             clock: Arc::new(Fixed),
             tx,
             counters: Arc::new(Counters::default()),
@@ -785,5 +942,136 @@ mod tests {
         assert_eq!(stats.sessions_dropped_overflow, 0, "{stats:?}");
         assert_eq!(stats.sessions_cut_at_stop, 2, "{stats:?}");
         assert_eq!(stats.sessions_dropped_queue, 2, "{stats:?}");
+    }
+
+    fn held(capture: &Capture) -> u64 {
+        capture.inner.as_ref().unwrap().held.load(Ordering::Relaxed)
+    }
+
+    /// A capture of every session that writes into a temporary ring.
+    fn capture_in(name: &str, change: impl FnOnce(&mut CaptureConfig)) -> (Capture, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("capture-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut config = CaptureConfig::new(RingConfig::new(&dir));
+        config.sample = SamplePolicy::Rate(1.0);
+        change(&mut config);
+        (Capture::start(config, Arc::new(Fixed)).unwrap(), dir)
+    }
+
+    #[test]
+    fn a_session_that_the_filter_refuses_gets_no_recorder() {
+        let (capture, dir) = capture_in("filter", |c| {
+            c.filter = Some(FlowFilter::new(|f| f.client().port() == 40_001));
+        });
+        assert!(capture
+            .begin(0, flow(0), Transport::Tcp, Side::Client)
+            .is_none());
+        begin(&capture, 1).record_out(b"x");
+        let stats = capture.stop();
+        assert_eq!(stats.sessions_sampled, 1, "{stats:?}");
+        assert_eq!(stats.sessions_written, 1, "{stats:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn open_sessions_stay_within_the_memory_budget_and_the_rest_counts() {
+        let budget = 1 << 20;
+        let (capture, dir) = capture_in("budget", |c| c.memory_budget = budget);
+        let chunk = vec![7u8; 30_000];
+        let open: Vec<_> = (0..100)
+            .filter_map(|id| {
+                let s = capture.begin(id, flow(id), Transport::Tcp, Side::Client)?;
+                s.record_out(&chunk);
+                assert!(held(&capture) <= budget, "{}", held(&capture));
+                Some(s)
+            })
+            .collect();
+        drop(open);
+        let stats = capture.stop();
+        // 34 sessions of 30,000 bytes and one event of 96 fit 1 MiB.
+        assert_eq!(stats.sessions_written, 34, "{stats:?}");
+        assert_eq!(stats.sessions_dropped_memory, 66, "{stats:?}");
+        assert_eq!(stats.sessions_sampled, 100, "{stats:?}");
+        assert_eq!(held(&capture), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn each_event_costs_96_bytes_and_a_full_budget_takes_no_new_session() {
+        let (capture, dir) = capture_in("events", |c| c.memory_budget = 970);
+        let session = begin(&capture, 0);
+        for _ in 0..10 {
+            session.record_out(b"x");
+        }
+        assert_eq!(held(&capture), 970);
+        assert!(capture
+            .begin(1, flow(1), Transport::Tcp, Side::Client)
+            .is_none());
+        assert_eq!(capture.stats().sessions_dropped_memory, 1);
+        // One byte more: the session goes, with all that it held.
+        session.record_out(b"x");
+        assert_eq!(held(&capture), 0);
+        session.record_out(b"x");
+        drop(session);
+        let stats = capture.stop();
+        assert_eq!(stats.sessions_dropped_memory, 2, "{stats:?}");
+        assert_eq!(stats.sessions_written, 0, "{stats:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_queued_session_stays_in_the_budget_until_it_is_gone() {
+        let (capture, rx) = capture_without_writer(2);
+        begin(&capture, 0).record_out(b"abcd");
+        assert_eq!(held(&capture), 100);
+        drop(rx.try_recv().unwrap());
+        assert_eq!(held(&capture), 0);
+        // A session that finds the queue full gives its bytes back too.
+        for id in 1..4 {
+            begin(&capture, id).record_out(b"abcd");
+        }
+        assert_eq!(capture.stats().sessions_dropped_overflow, 1);
+        assert_eq!(held(&capture), 200);
+        drop(rx);
+    }
+
+    #[test]
+    fn a_session_that_records_after_the_stop_is_freed_and_counts_as_cut() {
+        let (capture, dir) = capture_in("stopped", |_| {});
+        let session = begin(&capture, 0);
+        session.record_out(b"before");
+        capture.stop();
+        assert!(held(&capture) > 0);
+        session.record_out(b"after");
+        assert_eq!(held(&capture), 0);
+        drop(session);
+        let stats = capture.stats();
+        assert_eq!(stats.sessions_cut_at_stop, 1, "{stats:?}");
+        assert_eq!(stats.sessions_dropped_memory, 0, "{stats:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_ring_of_one_file_counts_the_sessions_that_it_evicted() {
+        let (capture, dir) = capture_in("evicted", |c| {
+            c.ring.max_files = 1;
+            c.ring.file_bytes = 2_000;
+        });
+        for id in 0..5 {
+            begin(&capture, id).record_out(&[7; 400]);
+        }
+        let stats = capture.stop();
+        let file = std::fs::read(dir.join("fps-capture-000000.pcapng"));
+        assert!(file.is_err(), "the first file is gone");
+        assert_eq!(stats.sessions_written, 5, "{stats:?}");
+        // Every file holds the sessions that fit it, and one file stays.
+        let per_file = 5 / stats.files_opened;
+        assert!(stats.files_opened > 1, "{stats:?}");
+        assert_eq!(
+            stats.sessions_evicted,
+            (stats.files_opened - 1) * per_file,
+            "{stats:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

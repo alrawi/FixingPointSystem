@@ -173,6 +173,38 @@ missing_address() {
   on a ip route add local "${CLIENTS}" dev lo
 }
 
+# A device that needs a moment before it lets traffic pass, as one that learns a
+# route: the firewall rejects the test for 2 s from the first packet. With a
+# warm up of 5 s the test passes, and without one it fails (issue #1038).
+warm_up() {
+  local name seen opener
+  for name in warm-up warm-up-control; do
+    MIX='    - { scenario: http1/single_fetch, weight: 1 }' SECONDS_=10 test_file "${name}"
+    if [[ "${name}" == warm-up ]]; then
+      sed -i 's/^timeline: { seed: 7 }$/timeline: { seed: 7, warmup_s: 5 }/' "${OUT}/${name}/test.yaml"
+      grep -q 'warmup_s: 5' "${OUT}/${name}/test.yaml" || die "${name}: the test has no warm up"
+    fi
+    forward "tcp dport 8080 counter reject with tcp reset"
+    (
+      for _ in $(seq 600); do
+        seen="$(on fw nft list table inet case)"
+        if grep -q 'counter packets [1-9]' <<<"${seen}"; then
+          sleep 2
+          fw_clear
+          exit 0
+        fi
+        sleep 0.2
+      done
+      exit 1
+    ) &
+    opener=$!
+    run_file "${name}"
+    wait "${opener}" || die "${name}: no test packet reached the firewall"
+    python3 -I "${HERE}/check.py" "${OUT}/${name}" "${name}" || die "${name}: see ${OUT}/${name}"
+    mgmt_is_clean
+  done
+}
+
 # The answers of the servers' computer would go around the firewall through its
 # default route, so its agent refuses the run and names the command (bug #1006).
 noway_default() {
@@ -260,6 +292,7 @@ NFT
   saw_packets ip || die "nat: nothing was translated"
   fw_clear
 
+  warm_up
   long_sessions
   missing_address
   both_directions
