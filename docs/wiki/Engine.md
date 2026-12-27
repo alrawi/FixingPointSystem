@@ -796,7 +796,7 @@ The synthesis is a pure function of the events, the seed, and the session id.
 | TCP | A three way handshake with an MSS option, sequence numbers from the seed and session id, segments of at most MTU minus 40 or 60 bytes with PSH on the last, FIN with ACK in both directions, or RST when a side aborts, and a close of both sides when the session ends without one |
 | UDP | One frame per datagram, an empty datagram included, with the checksum that IPv6 requires, and no fragmentation |
 
-A session records at most `max_session_bytes` of payload, 1 MiB by default. A stream keeps its prefix and still closes, a datagram is kept whole or not at all, and the session counts in `sessions_truncated`.
+A session records at most `max_session_bytes` of payload, 1 MiB by default, both directions together. A stream keeps its prefix and still closes, a datagram is kept whole or not at all, and the session counts in `sessions_truncated`. A truncated session therefore looks like a short whole one to a decoder: the close is normal and no sequence number is missing. From 1.2 the first frame of such a session has a packet comment, `fps: truncated, N bytes of this session are not in this file`, which `pcapng::push_truncated_packet` writes and `pcapng::truncated_bytes` reads (BUG-986). A UDP session whose first datagram is above the limit has no frame and so no comment, which cannot happen with a limit of 65,507 bytes or more.
 
 ### The ring
 

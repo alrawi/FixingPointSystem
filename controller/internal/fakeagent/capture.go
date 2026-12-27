@@ -38,6 +38,17 @@ type CaptureOptions struct {
 	// NoUpload answers fetch_capture but never opens UploadCapture, so a test
 	// can drive the call by hand or let the controller time out.
 	NoUpload bool
+	// Truncation is what stop_capture says about truncated sessions, as an
+	// agent of protocol 0.2.12 does. Nil sends none of the three fields, as an
+	// older agent does.
+	Truncation *Truncation
+}
+
+// Truncation is the report of a fake capture about truncated sessions.
+type Truncation struct {
+	Sessions   uint64
+	Bytes      uint64
+	LimitBytes uint64
 }
 
 // DefaultCaptureBytes is the file size of a fake capture without CaptureOptions.
@@ -186,9 +197,13 @@ func (a *Agent) applyCapture(cmd *agentpb.SessionResponse, res *agentpb.CommandR
 			fc.digest = "sha256:" + hex.EncodeToString(sum[:])
 			fc.stopped = true
 		}
-		res.Result = &agentpb.CommandResult_StopCapture{StopCapture: &agentpb.StopCaptureResult{
-			CaptureId: c.GetCaptureId(), Packets: uint64(len(fc.data) / 100), Bytes: uint64(len(fc.data)), Digest: fc.digest,
-		}}
+		stopped := &agentpb.StopCaptureResult{
+			CaptureId: c.GetCaptureId(), Packets: uint64(len(fc.data) / 100), Bytes: uint64(len(fc.data)), Digest: fc.digest, //nolint:gosec // G115: a length is not negative
+		}
+		if tr := h.opts.Truncation; tr != nil {
+			stopped.SessionsTruncated, stopped.BytesTruncated, stopped.SessionLimitBytes = &tr.Sessions, &tr.Bytes, &tr.LimitBytes
+		}
+		res.Result = &agentpb.CommandResult_StopCapture{StopCapture: stopped}
 	case *agentpb.SessionResponse_FetchCapture:
 		c := body.FetchCapture
 		h.mu.Lock()
