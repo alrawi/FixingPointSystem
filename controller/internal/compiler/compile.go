@@ -457,6 +457,9 @@ func ownsHosts(ranges []HostRange, pool string) bool {
 	return false
 }
 
+// formatSeconds writes a number of seconds for a message.
+func formatSeconds(s float64) string { return strconv.FormatFloat(s, 'f', -1, 64) }
+
 func invalid(path, format string, args ...any) error {
 	return fmt.Errorf("%w: %s: %s", ErrInvalidConfig, path, fmt.Sprintf(format, args...))
 }
@@ -968,6 +971,15 @@ func (c *compiled) loadAndCriteria(cfg Config) error {
 		return invalid("timeline.warmup_s", "%v", err)
 	}
 	c.warmup = warmup
+	// The warm up is left out of every result, so it must end before the
+	// load does.
+	load := 0.0
+	for _, ph := range cfg.Load.Phases {
+		load += ph.DurationS
+	}
+	if w := cfg.Timeline.WarmupS; w >= load {
+		return invalid("timeline.warmup_s", "the warm up of %s s does not end before the load of %s s does, so nothing would be measured. Make the warm up shorter than the load, or make the load longer.", formatSeconds(w), formatSeconds(load))
+	}
 	for i, cr := range cfg.Criteria {
 		path := fmt.Sprintf("criteria[%d]", i)
 		op, ok := criterionOps[cr.Op]

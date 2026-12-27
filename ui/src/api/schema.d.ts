@@ -494,6 +494,8 @@ export interface components {
                 [key: string]: string;
             };
             summary?: components["schemas"]["RunSummary"];
+            /** @description The seconds at the start of the run that the verdict, the summary, and the scenario totals of the report leave out, because the test asked for a warm up with timeline.warmup_s. It is the time that was left out, which can differ from the configured time. Absent when nothing was left out, as for a run that a controller older than 0.19.0 stored. The metric streams always show the whole run. */
+            warmup_excluded_s?: number;
             verdict?: components["schemas"]["RunVerdict"];
             /** @description The changes of the calibration factor of a run with a throughput_bps objective, oldest first. Absent for any other objective and while the factor stays at one. The controller keeps the newest 256 steps of a run. */
             calibration?: components["schemas"]["CalibrationStep"][];
@@ -612,7 +614,7 @@ export interface components {
              */
             reason?: string;
         };
-        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. */
+        /** @description Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. The totals of a run with Run.warmup_excluded_s leave the warm up out. The server side session counts stay whole. */
         RunSummary: {
             sessions_attempted?: number;
             sessions_succeeded?: number;
@@ -1028,6 +1030,7 @@ export interface components {
             timeline?: {
                 /** @description Seed of every random choice in the run. When the configuration has no seed, the controller chooses a random nonzero seed and records it in the run. */
                 seed?: number;
+                /** @description The warm up in seconds at the start of the load. The verdict, the run summary, and the report leave it out, and the charts show it. It must be shorter than the load. */
                 warmup_s?: number;
             };
             criteria?: {

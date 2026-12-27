@@ -6,7 +6,7 @@ These files define the interfaces between FixingPointSystem workstreams. Impleme
 
 | File | Defines |
 |---|---|
-| `openapi/fps-api-v1.yaml` | Controller REST API (OpenAPI 3.1, version 0.18.0) |
+| `openapi/fps-api-v1.yaml` | Controller REST API (OpenAPI 3.1, version 0.19.0) |
 | `schemas/module-manifest.schema.json` | Module manifest (v0.5), including the template function catalog |
 | `schemas/scenario.schema.json` | Scenarios and flow program actions (scenario contract v0.6) |
 | `schemas/test-config.schema.json` | Test configuration (v0.5) |
