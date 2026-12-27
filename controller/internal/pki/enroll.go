@@ -339,6 +339,30 @@ func (a *Authority) Authorize(c *x509.Certificate) error {
 	return nil
 }
 
+// Revoked reports whether a revocation ended the certificate c of a connection
+// that is open. The handshake checks a certificate once, so each call of an
+// agent asks again. It does not look at the validity, which is the matter of
+// the caller. saveLocked forgets an expired certificate that a newer one
+// replaced, and a long run can still use its connection, so an expired one that
+// is not on record is revoked only when its identity has no certificate left.
+func (a *Authority) Revoked(c *x509.Certificate) bool {
+	id := AgentID(c)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if rec, ok := a.certs[serialHex(c)]; ok {
+		return rec.AgentID != id
+	}
+	if !a.now().After(c.NotAfter) {
+		return true
+	}
+	for _, rec := range a.certs {
+		if rec.AgentID == id {
+			return false
+		}
+	}
+	return true
+}
+
 // Revoke ends an agent identity. Every certificate of the identity stops being
 // accepted at once, its unused tokens are deleted, and it cannot renew. The
 // agent can enroll again only with a token that NewToken creates afterwards.
