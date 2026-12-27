@@ -83,6 +83,11 @@ func (s *Service) Recorded(runID string) []api.Capture {
 // settle ends a capture that still runs, because its run ends. The agents are
 // still held by the run here, so no other run has made them forget it.
 func (s *Service) settle(c *capture) {
+	if c.view().State != api.CaptureStateRunning {
+		// A download of the ended capture may hold work for long, and the end
+		// of the run must not wait for it.
+		return
+	}
 	c.work.Lock()
 	defer c.work.Unlock()
 	if c.view().State == api.CaptureStateRunning {

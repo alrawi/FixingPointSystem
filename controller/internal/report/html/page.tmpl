@@ -206,7 +206,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
     <td class="rule"><code>{{.Capture}}</code><span class="where">port {{.Port}}, agent {{.Agent}}</span></td>
     <td>{{.State}}</td>
     <td class="r num">{{if .Packets}}{{.Packets}}{{else}}-{{end}}</td>
-    <td class="r num rule">{{if .Bytes}}{{.Bytes}} bytes{{else}}-{{end}}</td>
+    <td class="r num rule">{{if .Size}}{{.Size}}{{else}}-{{end}}</td>
     <td class="reason">{{if .Error}}Not started: {{.Error}}{{end}}{{.Note}}</td>
   </tr>
   {{end}}

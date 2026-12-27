@@ -23,7 +23,7 @@ func TestCapturesSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(out)
-	for _, want := range []string{">Captures</h2>", "cap-1", "local", "18681", ">40<", "5300 bytes", note, "Not started: no &lt;b&gt;port&lt;/b&gt;"} {
+	for _, want := range []string{">Captures</h2>", "cap-1", "local", "18681", ">40<", "5.3 kB", note, "Not started: no &lt;b&gt;port&lt;/b&gt;"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %q in the page", want)
 		}

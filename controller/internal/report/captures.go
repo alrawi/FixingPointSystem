@@ -23,6 +23,8 @@ type CaptureLine struct {
 	Capture, Port, State, Agent string
 	// Packets and Bytes are empty while the agent has not reported an end.
 	Packets, Bytes string
+	// Size is Bytes for people, such as "12.4 MB".
+	Size string
 	// Note says why the capture ended and what the file lacks, and Error why
 	// the agent did not start it. Either may be empty.
 	Note, Error string
@@ -41,7 +43,7 @@ func (r Report) CaptureLines() []CaptureLine {
 				l.Packets = strconv.Itoa(*f.Packets)
 			}
 			if f.Bytes != nil {
-				l.Bytes = strconv.Itoa(*f.Bytes)
+				l.Bytes, l.Size = strconv.Itoa(*f.Bytes), size(*f.Bytes)
 			}
 			if f.Note != nil {
 				l.Note = *f.Note
@@ -72,4 +74,18 @@ func (r Report) captureRows() [][]string {
 		rows = append(rows, []string{"capture", cellText(l.Capture + " " + l.Agent), "", "", l.Packets, l.State, cellText(detail)})
 	}
 	return rows
+}
+
+// size renders a number of bytes with one decimal and decimal units, as the
+// web UI does.
+func size(n int) string {
+	units := []string{"bytes", "kB", "MB", "GB", "TB"}
+	v, i := float64(n), 0
+	for v >= 999.95 && i < len(units)-1 {
+		v, i = v/1000, i+1
+	}
+	if i == 0 {
+		return strconv.Itoa(n) + " bytes"
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[i]
 }
