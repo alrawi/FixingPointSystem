@@ -283,6 +283,6 @@ Nothing fits? Look at the logs, whose place `./fps status` shows, and [open an i
 
 ## What next
 
-- **Test a firewall:** [Test a firewall with two computers](Two-Machines.md) puts the device between two computers.
+- **Test a firewall:** [Test a firewall with two computers](Two-Machines.md) puts the device between two computers. From version 1.2, the second computer needs one file from the first one and one command.
 - **All commands:** [CLI](CLI.md), with the details of [the permanent install](CLI.md#the-permanent-install).
 - **Other protocols:** [Modules](Modules.md) lists the traffic that comes with the program, and [Module Development](Module-Development.md) shows how to add your own.

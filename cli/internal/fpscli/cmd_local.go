@@ -129,6 +129,9 @@ func (a *app) statusCmd(ctx context.Context, args []string) error {
 		if p := a.permanent(); p != nil {
 			return a.systemStatusCmd(ctx, p)
 		}
+		if r, err := a.readRecord(); err == nil && r != nil && r.Role == roleAgent {
+			return a.agentStatusCmd(ctx, r)
+		}
 	}
 	if s == nil {
 		return &outcomeError{msg: "nothing runs, FixingPointSystem was not started yet" + startWith(s)}

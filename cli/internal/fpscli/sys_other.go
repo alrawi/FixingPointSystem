@@ -38,3 +38,5 @@ func notForCopy(error) bool { return false }
 func links(os.FileInfo) uint64 { return 0 }
 
 func asUser(*exec.Cmd, int, int) {}
+
+func isInputTerminal(*os.File) bool { return false }
