@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -108,6 +109,9 @@ type Controller struct {
 	captures *captures.Service
 	// history keeps the runs below data_dir. It is nil without data_dir.
 	history *runstore.Store
+	// metrics is the aggregator of UseMetrics, which takes the baseline of a
+	// run at the end of its warm up.
+	metrics atomic.Pointer[metrics.Aggregator]
 
 	grpcTLS   *tls.Config
 	enrollTLS *tls.Config
@@ -221,6 +225,11 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 		Clocks:         multiagent.HeartbeatClocks{Agents: c.Agents},
 		MaxClockOffset: time.Duration(cfg.MaxClockOffset),
 		Logger:         logger,
+		Baseline: func(agentID string, snap *agentpb.CounterSnapshot) {
+			if agg := c.metrics.Load(); agg != nil {
+				agg.Mark(agentID, snap)
+			}
+		},
 	}); err != nil {
 		return nil, fmt.Errorf("create run orchestrator: %w", err)
 	}
@@ -368,10 +377,11 @@ func (c *Controller) SetMetrics(h MetricsHandler) {
 	c.API.metrics = h
 }
 
-// UseMetrics stores the metrics of every ended run with the run and lets agg
-// read them back, when data_dir is set. Call it after agg.Observe was added
-// to the observers.
+// UseMetrics gives agg the baseline of every run with a warm up, and, when
+// data_dir is set, stores the metrics of every ended run with the run and lets
+// agg read them back. Call it after agg.Observe was added to the observers.
 func (c *Controller) UseMetrics(agg *metrics.Aggregator) {
+	c.metrics.Store(agg)
 	if c.history == nil {
 		return
 	}

@@ -67,14 +67,14 @@ func (e *Evaluator) outcomeData(o runs.Outcome) Data {
 	if src := e.source(); src != nil && o.RunID != "" {
 		// An error means that the source holds no metrics of the run, and
 		// the counters of the orchestrator then stand alone.
-		if ss, err := src.Series(o.RunID); err == nil {
+		if ss, err := seriesOf(src, o.RunID, o.WarmupExcluded); err == nil {
 			agg, found = ss, true
 		}
 	}
 	if !found && len(o.Series) == 0 {
 		return Data{Totals: o.Totals}
 	}
-	return Data{Series: e.mergeSeries(agg, o.Series, o.Totals), Labeled: true}
+	return Data{Series: e.mergeSeries(agg, o.Series, o.Totals), Labeled: true, WarmupExcluded: o.WarmupExcluded}
 }
 
 // ToVerdict converts an Evaluation to the verdict type of internal/runs. A

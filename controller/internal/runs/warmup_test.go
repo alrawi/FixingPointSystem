@@ -28,7 +28,10 @@ func warmHarness(t *testing.T, seconds float64, mutate func(*runs.Config)) (*har
 		if mutate != nil {
 			mutate(c)
 		}
-		m := c.Store.(memStore)
+		m, ok := c.Store.(memStore)
+		if !ok {
+			t.Fatal("the store is not a memStore")
+		}
 		cfg := strings.Replace(m["cfg-1"], "seed: 7", fmt.Sprintf("seed: 7, warmup_s: %v", seconds), 1)
 		c.Store = memStore{"cfg-1": cfg}
 		c.Baseline = func(agentID string, _ *agentpb.CounterSnapshot) {
