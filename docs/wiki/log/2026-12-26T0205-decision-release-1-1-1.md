@@ -8,6 +8,7 @@ The release holds #1015, #1013, #1007, #943 and #927. The [Install guide](../Ins
 - A build of `release.yml` from a branch calls itself `0.0.0-dryrun`, so `fps setup` takes it for an older version and refuses the update. The trial used the agent of that build with a controller and an `fps` built with the version 1.1.1.
 - `wget` keeps an older download and saves the new one as `.tar.gz.1`, so the pages use `wget -O`.
 - With real values the reports showed a rate with 17 digits and the command line a throughput as `3.72e+06`. Both print short numbers now, and an observed value keeps its digits when rounding would contradict its rule.
+- A revoked agent could register again on an open connection (#1034, found in #1031). `pki.Authority.Revoked` answers for each call. A certificate that expired in a long run and was replaced is no longer on record, and it is not a revoked one, so the check looks at the identity then.
 
 ### Shared page notes
 

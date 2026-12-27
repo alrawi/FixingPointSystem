@@ -167,7 +167,7 @@ On computer B, in the directory of the download, start the agent:
 sudo ./fps-agent connect --controller https://10.10.0.1:8444 --enroll-address 10.10.0.1:8445 --agent-id agent-b --modules ./modules --backend kernel --cert-dir ./agent-pki --tls-ca ./ca.crt --enroll-token-file ./agent-b.token
 ```
 
-Leave its window open while you test. Ctrl-C stops it. The same command starts it again later. It is not started at boot. Do this again, with a new token, when the agent was off for more than 30 days, or when version 1.1.0 locked it out.
+Leave its window open while you test. Ctrl-C stops it. The same command starts it again later. It is not started at boot. Do this again, with a new token, when the agent was off for more than 30 days, or when version 1.1.0 locked it out, which it did after about 8 hours.
 
 ## Step 5: the test file
 

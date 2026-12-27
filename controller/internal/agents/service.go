@@ -73,6 +73,18 @@ func (m *Manager) Register(ctx context.Context, req *agentpb.RegisterRequest) (*
 	r.token = token
 	ev := Event{Kind: EventRegistered, AgentID: id, Time: m.cfg.Clock.Now(), AgentState: r.agentState, PlanID: r.planID}
 	m.mu.Unlock()
+	// A revocation between the first check and the lock found no token to
+	// forget. The authority is asked outside the lock, because it calls the
+	// manager under its own. Only the token of this call goes: the name can
+	// belong to a new enrollment by now.
+	if _, err := m.cfg.Identity(ctx, id); err != nil {
+		m.mu.Lock()
+		if r.token == token {
+			r.token = ""
+		}
+		m.mu.Unlock()
+		return nil, status.Errorf(codes.Unauthenticated, "agent identity: %v", err)
+	}
 	m.log.Info("agent registered", "agent_id", id, "state", req.GetState().String(), "plan_id", req.GetPlanId(), "engine_api", engine)
 	m.emit(ev)
 	return &agentpb.RegisterResponse{
