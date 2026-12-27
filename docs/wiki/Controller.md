@@ -715,6 +715,26 @@ Not kept: captures lose their records at a restart while their files stay (see [
 ### Tests of the orchestrator
 
 `seed_test.go` checks that the run record takes its seed from the compiled plans, which is the seed of the configuration, then `Config.Seed`, and otherwise one that the compiler draws, and that a plan without a seed fails `Create`. `state_test.go` checks all 49 pairs of states against the allowed table. `reasons_test.go` checks the reason of every way that a run fails or aborts, the client side totals over labeled counters of both sides, the aborted failures of a crashed agent, and the criterion fields of `GET /v1/runs/{id}`. The orchestrator tests use the real agent manager, fake agents, the real compiler, an in memory store, and a fake clock. `TestFailingAgentEndsRunByCriteria` lets one of two agents fail or crash under way and checks that a failure ratio of 0.5% completes the degraded run and a ratio of 30% fails it against the criterion of 10%. Other tests cover finishing agents, missed heartbeats, a graceful stop, forced stops while preparing, running, and ramping down, a prepare error, operator reservations, create errors, and `Close`. The REST tests validate every exchange against the OpenAPI document.
+## Warm up
+
+From 1.2, `timeline.warmup_s` is left out of the verdict, the run summary, and the report, including its scenario table (issue #1038). The live views, the time series, Prometheus, and the throughput calibration keep the whole run.
+
+The orchestrator decides once for each agent where the warm up ends: at the first counter snapshot that is not the final one and whose time is at least `warmup_s` after the start of the load on the clock of the agent. That start is `started_at` of the start result on one agent, and the common start instant plus the clock offset of the agent on several. At that snapshot it keeps the counters as the baseline and calls `runs.Config.Baseline`, which `internal/wiring` passes to `metrics.Aggregator.Mark`, so both take the baseline at the same snapshot.
+
+When the run stops, the orchestrator subtracts the baselines from its sums, after it counted the open sessions of failed agents. `Aggregator.Measured` gives the series of the aggregator without the warm up: counters and histograms minus the baselines, rates as means from the baseline on, and ratios of the differences. `Aggregator.Series` stays whole. `Aggregator.Totals` is measured, and the archive of a run stores the measured series beside the whole ones. An archive without them, as 1.1 wrote it, reads as before.
+
+| Case | Result |
+|---|---|
+| A counter below its baseline, so the agent restarted | The baseline of that series is dropped |
+| An agent that failed before its warm up ended | It counts whole |
+| `sessions.not_started` and `sessions.accepts_refused` | Whole, so the memory reason of a run still holds |
+| Sessions at the servers and the arrival of a split run | Whole: the run stores what it subtracted (`Run.WarmupBase`) |
+| More sessions failed than started after the warm up | `sessions.failed_ratio` is 1 |
+| No session started after the warm up | A rule on the ratio is invalid |
+| No agent reached a baseline | Nothing is subtracted, and the run fails: the test ended before the warm up was over |
+
+`Run.warmup_excluded_s` (REST 0.19.0) is the time that was left out, the longest of any agent. The compiler refuses a `warmup_s` that is as long as the load or longer.
+
 ## Captures
 
 The package `internal/captures` starts packet captures on the agents of a run and serves the pcapng files. CTL-14 added it. `captures.API` embeds `api.Unimplemented` and implements `listCaptures`, `startCapture`, `stopCapture` (CTL-36), and `downloadCapture`, and `wiring.New` builds a `captures.Service` over the agent manager and the orchestrator and hands the API to the combined server.

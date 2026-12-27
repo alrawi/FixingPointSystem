@@ -80,6 +80,11 @@ func chartSVG(c Chart) template.HTML {
 	fmt.Fprintf(&b, `<line class="axis" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, marginLeft, chartW-marginRight, y(lo), y(lo))
 	fmt.Fprintf(&b, `<line class="axis" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, marginLeft, marginLeft, marginTop, y(lo))
 
+	if c.WarmupEnd > 0 && c.WarmupEnd <= maxT {
+		fmt.Fprintf(&b, `<line class="warmup" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"><title>End of the warm up</title></line>`, x(c.WarmupEnd), x(c.WarmupEnd), marginTop, y(lo))
+		fmt.Fprintf(&b, `<text class="tick" x="%.1f" y="%.1f">warm up ends</text>`, x(c.WarmupEnd)+4, marginTop+9)
+	}
+
 	for i, pts := range lines {
 		if len(pts) == 0 {
 			continue

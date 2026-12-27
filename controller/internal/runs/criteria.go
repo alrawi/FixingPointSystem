@@ -92,6 +92,8 @@ type Outcome struct {
 	// number that failed during the run.
 	Agents       int
 	FailedAgents int
+	// WarmupExcluded is true when Series and Totals leave the warm up out.
+	WarmupExcluded bool
 }
 
 // CriterionResult is the verdict of one criterion.

@@ -561,7 +561,7 @@ fn leases_of(pools: &[PortNets]) -> Option<portfilter::LeaseCell> {
         .map(|p| p.lease_cell().clone())
 }
 
-/// Maps a capture error to the error code of the contract.
+/// Maps the end of a capture to the enum of the contract.
 fn capture_end(cause: EndedBy) -> pb::CaptureEndCause {
     match cause {
         EndedBy::Stop => pb::CaptureEndCause::Stop,
@@ -571,6 +571,7 @@ fn capture_end(cause: EndedBy) -> pb::CaptureEndCause {
     }
 }
 
+/// Maps a capture error to the error code of the contract.
 fn capture_code(e: &CaptureError) -> ErrorCode {
     match e {
         CaptureError::Invalid(_) => ErrorCode::InvalidArgument,

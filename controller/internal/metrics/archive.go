@@ -33,6 +33,9 @@ type storedRun struct {
 	Dropped int
 	Series  []storedSeries
 	Points  int
+	// Measured holds the series without the warm up. It is nil for a run
+	// that left nothing out, and in a file of an older controller.
+	Measured []storedSeries
 }
 
 type storedSeries struct {
@@ -61,8 +64,44 @@ type storedView struct {
 	Samples []map[string]float64
 }
 
+// store converts series to their stored form, and gives nil for none.
+func store(series []*Series) []storedSeries {
+	var out []storedSeries
+	for _, s := range series {
+		x := storedSeries{Metric: s.Metric.Name, Labels: s.Labels, Count: s.Count, Gauge: s.Gauge, N: s.n, Total: s.Hist.total, Mean: s.Mean, HasMean: s.hasMean, Derived: s.derived}
+		for _, b := range s.Hist.buckets {
+			x.Indexes, x.Counts = append(x.Indexes, b.index), append(x.Counts, b.count)
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// restore reads stored series. A series of a metric that the catalog no
+// longer has is left out.
+func (a *Aggregator) restore(stored []storedSeries) ([]*Series, error) {
+	out := []*Series{}
+	for _, x := range stored {
+		m := a.cfg.Catalog.Lookup(x.Metric)
+		if m == nil {
+			continue
+		}
+		if len(x.Indexes) != len(x.Counts) {
+			return nil, errors.New("histogram indexes and counts differ in length")
+		}
+		s := &Series{Metric: m, Labels: x.Labels, Count: x.Count, Gauge: x.Gauge, n: x.N, key: seriesKey(x.Metric, x.Labels),
+			Mean: x.Mean, hasMean: x.HasMean, derived: x.Derived}
+		s.Hist.total = x.Total
+		for i := range x.Indexes {
+			s.Hist.buckets = append(s.Hist.buckets, bucket{index: x.Indexes[i], count: x.Counts[i]})
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 // Export writes everything that the queries of a run answer from: the merged
-// series and the views of every second. It returns ErrRunUnknown for a run
+// series, the measured ones when they differ, and the views of every second. It returns ErrRunUnknown for a run
 // that the aggregator holds no metrics of.
 func (a *Aggregator) Export(runID string, w io.Writer) error {
 	a.mu.Lock()
@@ -73,19 +112,17 @@ func (a *Aggregator) Export(runID string, w io.Writer) error {
 	}
 	a.finalize(r)
 	merged := a.mergedLocked(r)
+	var measured []*Series
+	if r.marked {
+		measured = a.measuredLocked(r)
+	}
 	// A finalized point never changes its map, so a copy of the slice is
 	// enough to encode outside the lock.
 	points := slices.Clone(r.points)
 	head := storedRun{Updated: r.updated, Dropped: r.dropped, Points: len(points)}
 	a.mu.Unlock()
 
-	for _, s := range merged {
-		x := storedSeries{Metric: s.Metric.Name, Labels: s.Labels, Count: s.Count, Gauge: s.Gauge, N: s.n, Total: s.Hist.total, Mean: s.Mean, HasMean: s.hasMean, Derived: s.derived}
-		for _, b := range s.Hist.buckets {
-			x.Indexes, x.Counts = append(x.Indexes, b.index), append(x.Counts, b.count)
-		}
-		head.Series = append(head.Series, x)
-	}
+	head.Series, head.Measured = store(merged), store(measured)
 	enc := gob.NewEncoder(w)
 	if err := enc.Encode(head); err != nil {
 		return fmt.Errorf("export metrics of run %s: %w", runID, err)
@@ -112,30 +149,23 @@ func (a *Aggregator) Export(runID string, w io.Writer) error {
 	return nil
 }
 
-// decode reads what Export wrote. A series of a metric that the catalog no
-// longer has is left out.
+// decode reads what Export wrote.
 func (a *Aggregator) decode(runID string, rd io.Reader) (*runMetrics, error) {
 	dec := gob.NewDecoder(rd)
 	var head storedRun
 	if err := dec.Decode(&head); err != nil {
 		return nil, err
 	}
-	r := &runMetrics{id: runID, restored: true, updated: head.Updated, dropped: head.Dropped, merged: []*Series{}}
-	for _, x := range head.Series {
-		m := a.cfg.Catalog.Lookup(x.Metric)
-		if m == nil {
-			continue
+	r := &runMetrics{id: runID, restored: true, updated: head.Updated, dropped: head.Dropped}
+	var err error
+	if r.merged, err = a.restore(head.Series); err != nil {
+		return nil, err
+	}
+	if head.Measured != nil {
+		r.marked = true
+		if r.measured, err = a.restore(head.Measured); err != nil {
+			return nil, err
 		}
-		if len(x.Indexes) != len(x.Counts) {
-			return nil, errors.New("histogram indexes and counts differ in length")
-		}
-		s := &Series{Metric: m, Labels: x.Labels, Count: x.Count, Gauge: x.Gauge, n: x.N, key: seriesKey(x.Metric, x.Labels),
-			Mean: x.Mean, hasMean: x.HasMean, derived: x.Derived}
-		s.Hist.total = x.Total
-		for i := range x.Indexes {
-			s.Hist.buckets = append(s.Hist.buckets, bucket{index: x.Indexes[i], count: x.Counts[i]})
-		}
-		r.merged = append(r.merged, s)
 	}
 	for range head.Points {
 		var sp storedPoint

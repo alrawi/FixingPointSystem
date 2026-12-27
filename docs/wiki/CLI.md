@@ -301,6 +301,8 @@ The text report of a run on more than one agent (`fps report`) adds the role of 
 
 From 1.2, `fps run show`, `fps report`, and the end of a watch have a `Response time` block: p50, p90, p99, and `Answered:`, with a note when some request got no answer. Only answered requests count. A stalled device can hold back or drop requests without raising these numbers, so check Answered too. A test without requests says `No requests in this test`, and a run of agents older than 1.2 says `not measured by this agent`.
 
+**Warm up (from 1.2).** When a run left out a warm up (`timeline.warmup_s`), `fps run show`, `fps report`, and the end of a watch say `The first N s were warm up and do not count.` The totals and the verdict cover the time after it. The lines of a watch cover the whole run, and so do the sessions that arrived and finished at the servers, which the report of a run on two agents marks with `warm up included`. [Controller](Controller.md#warm-up) has the rules.
+
 A watch ends with the final run state, the totals, and the criteria of the verdict, and its exit code follows the outcome. Ctrl-C stops the watch and leaves the run running.
 
 ## Exit codes

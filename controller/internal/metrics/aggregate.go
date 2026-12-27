@@ -3,6 +3,7 @@
 package metrics
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -244,6 +245,61 @@ type source struct {
 	series    map[string]*Series
 	// tracks holds what the derived rates need of each rate series.
 	tracks map[string]*track
+	// base holds the counters and histograms at the end of the warm up, by
+	// series key, and is nil until Mark.
+	base map[string]*Series
+}
+
+// mark takes the baseline of the source: the newest counters and histograms,
+// and the newest reading of every rate as the start of its mean. The mean of
+// before is dropped, so a source that sends nothing more has none.
+func (src *source) mark() {
+	src.base = map[string]*Series{}
+	for key, s := range src.series {
+		switch {
+		case s.Metric.Kind != Gauge && !wholeRun(s.Metric.Name):
+			src.base[key] = s
+		case s.hasMean:
+			c := *s
+			c.Mean, c.hasMean = 0, false
+			src.series[key] = &c
+		}
+	}
+	for _, t := range src.tracks {
+		t.first, t.load, t.loaded = t.prev, reading{}, false
+	}
+}
+
+// wholeRun reports whether metric counts the whole run, warm up included: an
+// agent that kept sessions from running to stay inside its memory limit says
+// so however early it did. runs.WholeRunMetric is the same list.
+func wholeRun(metric string) bool {
+	return metric == "sessions.not_started" || metric == "sessions.accepts_refused"
+}
+
+// dropFallenBase forgets the baseline of a series that is now below it: the
+// agent restarted and counts from zero again.
+func (src *source) dropFallenBase(s *Series) {
+	if b := src.base[s.key]; b != nil && (s.Count < b.Count || s.Hist.Count() < b.Hist.Count()) {
+		delete(src.base, s.key)
+	}
+}
+
+// sinceBase returns the source with the baseline subtracted from its series.
+// A source without a baseline counts whole.
+func (src *source) sinceBase() *source {
+	out := &source{agentID: src.agentID, perWorker: src.perWorker, series: maps.Clone(src.series)}
+	for key, b := range src.base {
+		s := src.series[key]
+		if s == nil {
+			continue
+		}
+		c := *s
+		c.Count -= min(c.Count, b.Count)
+		c.Hist = s.Hist.sub(b.Hist)
+		out.series[key] = &c
+	}
+	return out
 }
 
 // absorb takes the series of snap, which is newer than every earlier snapshot
@@ -262,6 +318,7 @@ func (src *source) absorb(c *Catalog, snap *agentpb.CounterSnapshot, at time.Tim
 			}
 			added++
 		}
+		src.dropFallenBase(s)
 		src.series[s.key] = s
 	}
 	for _, cv := range snap.GetCounters() {

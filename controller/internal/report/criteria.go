@@ -66,9 +66,21 @@ type Evaluation struct {
 
 // SeriesSource returns the merged series of a run, with their labels.
 // *metrics.Aggregator satisfies it, and an error that matches
-// metrics.ErrRunUnknown means that it holds no metrics of the run.
+// metrics.ErrRunUnknown means that it holds no metrics of the run. Series
+// covers the whole run, and Measured leaves the warm up out.
 type SeriesSource interface {
 	Series(runID string) ([]*metrics.Series, error)
+	Measured(runID string) ([]*metrics.Series, error)
+}
+
+// seriesOf returns the series that the results of a run count: without the
+// warm up when the run left one out, and else whole, as for a run that did not
+// end and so never subtracted it.
+func seriesOf(src SeriesSource, runID string, warmupExcluded bool) ([]*metrics.Series, error) {
+	if warmupExcluded {
+		return src.Measured(runID)
+	}
+	return src.Series(runID)
 }
 
 var _ SeriesSource = (*metrics.Aggregator)(nil)
@@ -86,6 +98,9 @@ type Data struct {
 	Totals  map[string]float64
 	Series  []*metrics.Series
 	Labeled bool
+	// WarmupExcluded says that Series leaves the warm up out, so it holds
+	// differences between two readings.
+	WarmupExcluded bool
 }
 
 // Evaluator evaluates criteria with the metric names of a catalog.
@@ -252,6 +267,15 @@ func (e *Evaluator) one(c runs.Criterion, d Data, values map[string]float64) Res
 		return res
 	default:
 		obs, ok = values[c.Metric]
+	}
+	if d.WarmupExcluded && d.Labeled && m.Name == runs.MetricSessionsFailedRatio {
+		started, has := e.seriesValue(d.Series, e.cat.Lookup(runs.MetricSessionsAttempted), "", c.Where)
+		if has && started == 0 {
+			res.Status, res.NoValue, res.Reason = Fail, true, "no session started after the warm up"
+			return res
+		}
+		// A session that started in the warm up can fail after it.
+		obs = min(1, max(0, obs))
 	}
 	if !ok || math.IsNaN(obs) || math.IsInf(obs, 0) {
 		if m.Name == runs.MetricResponseTime {

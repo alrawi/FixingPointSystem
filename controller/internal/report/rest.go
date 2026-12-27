@@ -117,7 +117,7 @@ func (a *API) GetRunReport(w http.ResponseWriter, r *http.Request, id api.Id, pa
 	var series []*metrics.Series
 	labeled := len(run.Series) > 0
 	if ss, ok := a.totals.(SeriesSource); ok {
-		series, err = ss.Series(id)
+		series, err = seriesOf(ss, id, run.WarmupExcludedS > 0)
 		switch {
 		case err == nil:
 			labeled = true
