@@ -62,15 +62,35 @@ WantedBy=multi-user.target
 `
 }
 
-// agentUnitText runs the agent on the kernel backend. The one right that it
-// needs beyond those of any user is to listen on ports below 1024, which test
-// servers use.
+// agentTarget is the controller that an agent connects to, and its name there.
+type agentTarget struct {
+	controller string // https://host:port
+	enroll     string // host:port
+	id         string
+	// after is the unit of a controller on the same computer, or "".
+	after string
+}
+
+// agentUnitText is the unit of the agent of the computer with the controller.
 func agentUnitText(port int) string {
+	return unitForAgent(agentTarget{
+		controller: "https://" + loopback(port+1), enroll: loopback(port + 2),
+		id: localAgentID, after: controllerUnit,
+	})
+}
+
+// unitForAgent runs the agent on the kernel backend. The one right that it
+// needs beyond those of any user is to listen on ports below 1024, which test
+// servers use. The values of t hold no space and no character that systemd
+// reads as anything but itself: the caller checked them.
+func unitForAgent(t agentTarget) string {
 	args := []string{
 		currentDir + "/fps-agent", "connect",
-		"--controller", "https://" + loopback(port+1),
-		"--enroll-address", loopback(port + 2),
-		"--agent-id", localAgentID,
+		"--controller", t.controller,
+		"--enroll-address", t.enroll,
+		// fps-agent reads a flag and its value as two words, and takes the
+		// word after the flag as the value whatever it starts with.
+		"--agent-id", t.id,
 		"--modules", modulesDir,
 		"--backend", "${FPS_AGENT_BACKEND}",
 		"--cert-dir", agentData + "/pki",
@@ -78,8 +98,12 @@ func agentUnitText(port int) string {
 		"--enroll-token-file", enrollTokenPath,
 		"--capture-dir", agentData + "/captures",
 	}
-	return fmt.Sprintf(unitHeader, agentUnit, "agent") + `After=network-online.target ` + controllerUnit + `
-Wants=network-online.target ` + controllerUnit + `
+	after := "network-online.target"
+	if t.after != "" {
+		after += " " + t.after
+	}
+	return fmt.Sprintf(unitHeader, agentUnit, "agent") + `After=` + after + `
+Wants=` + after + `
 
 [Service]
 Type=simple

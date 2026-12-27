@@ -18,7 +18,8 @@
 # transparent firewall, no way back, and an agent forced to AF_XDP.
 # modules: every scenario of the first party modules once, with the firewall
 # open. scenarios.tsv lists those that need other params or fail.
-# guide: the commands of docs/wiki/Two-Machines.md (guide.sh).
+# guide: the commands of docs/wiki/Two-Machines.md (guide.sh), where computer B
+# is a container, and the cases that must not work (join.sh).
 #
 # Needs root, iproute2, nftables, curl, tar, and python3.
 set -euo pipefail
