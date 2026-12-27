@@ -239,10 +239,14 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("create config handler: %w", err)
 	}
-	if c.captures, err = captures.New(captures.Config{
+	captureConfig := captures.Config{
 		Agents: c.Agents, Runs: c.Runs, Dir: c.captureDir(), Logger: logger,
 		Retention: time.Duration(cfg.CaptureRetention), Clock: clock,
-	}); err != nil {
+	}
+	if c.history != nil {
+		captureConfig.Records = c.history
+	}
+	if c.captures, err = captures.New(captureConfig); err != nil {
 		return nil, fmt.Errorf("create captures service: %w", err)
 	}
 	c.API = NewServer(Handlers{
@@ -405,6 +409,9 @@ func (c *Controller) SetReport(h ReportHandler) {
 // With data_dir it keeps the realism reports in the run store.
 func (c *Controller) htmlReport(a *report.API) *report.API {
 	a.UseHTML(html.Renderer)
+	if c.captures != nil {
+		a.UseCaptures(c.captures)
+	}
 	if c.history != nil {
 		a.UseRealism(c.history)
 	}

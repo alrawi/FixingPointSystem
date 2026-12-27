@@ -10,7 +10,7 @@ import "testing"
 func TestFileToAPICarriesTheDropCauses(t *testing.T) {
 	u := func(n uint64) *uint64 { return &n }
 	newer := fileToAPI(AgentFile{Agent: "a", Started: true, Stopped: true, Dropped: 6,
-		DroppedOverflow: u(1), DroppedOversize: u(2), CutAtStop: u(3)})
+		DroppedOverflow: u(1), DroppedOversize: u(2), CutAtStop: u(3)}, 1)
 	if newer.Dropped == nil || *newer.Dropped != 6 {
 		t.Fatalf("dropped = %v", newer.Dropped)
 	}
@@ -20,7 +20,7 @@ func TestFileToAPICarriesTheDropCauses(t *testing.T) {
 			t.Errorf("%s = %v, want %d", name, got, want)
 		}
 	}
-	older := fileToAPI(AgentFile{Agent: "b", Started: true, Stopped: true, Dropped: 4})
+	older := fileToAPI(AgentFile{Agent: "b", Started: true, Stopped: true, Dropped: 4}, 1)
 	if older.DroppedOverflow != nil || older.DroppedOversize != nil || older.CutAtStop != nil {
 		t.Errorf("an agent without the causes gave %v %v %v", older.DroppedOverflow, older.DroppedOversize, older.CutAtStop)
 	}

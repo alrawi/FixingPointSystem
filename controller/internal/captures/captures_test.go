@@ -35,8 +35,40 @@ const contractPath = "../../../contracts/openapi/fps-api-v1.yaml"
 
 // runList is a RunSource over a fixed set of runs.
 type runList struct {
-	mu   sync.Mutex
-	runs map[string]runs.Run
+	mu     sync.Mutex
+	runs   map[string]runs.Run
+	ending map[string][]func()
+}
+
+func (l *runList) BeforeRelease(id string, f func()) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, ok := l.runs[id]
+	if !ok || runs.Final(r.State) {
+		return false
+	}
+	if l.ending == nil {
+		l.ending = map[string][]func(){}
+	}
+	l.ending[id] = append(l.ending[id], f)
+	return true
+}
+
+// end ends the run as the orchestrator does: the registered functions run
+// first, and the run is final after them.
+func (l *runList) end(id string) {
+	l.mu.Lock()
+	fs := l.ending[id]
+	delete(l.ending, id)
+	l.mu.Unlock()
+	for _, f := range fs {
+		f()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.runs[id]
+	r.State = runs.Completed
+	l.runs[id] = r
 }
 
 func (l *runList) Get(id string) (runs.Run, error) {

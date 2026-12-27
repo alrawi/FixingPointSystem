@@ -196,7 +196,26 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 {{else}}<p class="empty">The run reported no realism results.</p>{{end}}
 </section>
 
-<section aria-labelledby="charts">
+{{if .Captures}}<section aria-labelledby="captures">
+<h2 id="captures">Captures</h2>
+<div class="wrap">
+<table>
+  <thead><tr><th>Capture</th><th>State</th><th class="r">Packets</th><th class="r">Size</th><th>What happened</th></tr></thead>
+  <tbody>
+  {{range .Captures}}<tr>
+    <td class="rule"><code>{{.Capture}}</code><span class="where">port {{.Port}}, agent {{.Agent}}</span></td>
+    <td>{{.State}}</td>
+    <td class="r num">{{if .Packets}}{{.Packets}}{{else}}-{{end}}</td>
+    <td class="r num rule">{{if .Size}}{{.Size}}{{else}}-{{end}}</td>
+    <td class="reason">{{if .Error}}Not started: {{.Error}}{{end}}{{.Note}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+</section>
+
+{{end}}<section aria-labelledby="charts">
 <h2 id="charts">Charts</h2>{{with .Warmup}}
 <p class="stats">{{.}} The dashed line marks the end of the warm up.</p>{{end}}
 {{range .ChartViews}}

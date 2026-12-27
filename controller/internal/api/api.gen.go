@@ -212,6 +212,30 @@ func (e CaptureState) Valid() bool {
 	}
 }
 
+// Defines values for CaptureFileEndedBy.
+const (
+	CaptureFileEndedByMaxBytes    CaptureFileEndedBy = "max_bytes"
+	CaptureFileEndedByMaxDuration CaptureFileEndedBy = "max_duration"
+	CaptureFileEndedByRunEnd      CaptureFileEndedBy = "run_end"
+	CaptureFileEndedByStop        CaptureFileEndedBy = "stop"
+)
+
+// Valid indicates whether the value is a known member of the CaptureFileEndedBy enum.
+func (e CaptureFileEndedBy) Valid() bool {
+	switch e {
+	case CaptureFileEndedByMaxBytes:
+		return true
+	case CaptureFileEndedByMaxDuration:
+		return true
+	case CaptureFileEndedByRunEnd:
+		return true
+	case CaptureFileEndedByStop:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FindingSeverity.
 const (
 	FindingSeverityError   FindingSeverity = "error"
@@ -551,8 +575,14 @@ type CaptureFile struct {
 	// Digest sha256: and 64 hex digits of the agent file, known once the agent reported the end.
 	Digest *string `json:"digest,omitempty"`
 
-	// Dropped Sessions, not packets, that the agent's capture did not record, known once the agent reported the end. It is the sum of `dropped_overflow`, `dropped_oversize`, and `cut_at_stop`, also when an agent of agent protocol 0.2.3 or earlier reports only the sum.
+	// Dropped Sessions, not packets, that the agent's capture did not record, known once the agent reported the end. It is the sum of every cause: `dropped_overflow`, `dropped_oversize`, `cut_at_stop`, `dropped_memory`, and `dropped_evicted`. An agent of agent protocol 0.2.3 or earlier reports only the sum, and an agent of 0.2.12 or earlier has neither of the last two causes.
 	Dropped *int `json:"dropped,omitempty"`
+
+	// DroppedEvicted Sessions that the capture wrote and then removed, the oldest first, to keep the file within its bound. Absent as `dropped_memory` is.
+	DroppedEvicted *int `json:"dropped_evicted,omitempty"`
+
+	// DroppedMemory Sessions that the capture did not record, because its memory was full. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.12 or earlier, so absent does not mean 0. A controller older than 0.20.0 does not send it.
+	DroppedMemory *int `json:"dropped_memory,omitempty"`
 
 	// DroppedOverflow Sessions that ended while the writer queue of the capture was full, a loss of a capture that could not keep up. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.3 or earlier, which does not split `dropped`. A controller older than 0.11.0 does not send it.
 	DroppedOverflow *int `json:"dropped_overflow,omitempty"`
@@ -560,10 +590,13 @@ type CaptureFile struct {
 	// DroppedOversize Sessions that did not fit into one ring file of the capture and so were not recorded. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.3 or earlier. A controller older than 0.11.0 does not send it.
 	DroppedOversize *int `json:"dropped_oversize,omitempty"`
 
+	// EndedBy What ended the capture on this agent, the first of its causes: a user stopped it, it reached its size limit, it reached its time limit, or the run ended. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.12 or earlier. A controller older than 0.20.0 does not send it.
+	EndedBy *CaptureFileEndedBy `json:"ended_by,omitempty"`
+
 	// Error Why the agent did not start the capture. Absent when it started.
 	Error *string `json:"error,omitempty"`
 
-	// Note What the file lacks of its sessions, in words for an operator, not for parsing. Absent when no session is truncated, and when the agent does not say.
+	// Note What happened to the file of this agent, in plain sentences for an operator, not for parsing: why the capture ended and which sessions the file lacks. It speaks only of what the agent reported. Absent when there is nothing to say, as for an agent that did not start the capture.
 	Note *string `json:"note,omitempty"`
 
 	// Packets Packets written, known once the agent reported the end.
@@ -578,6 +611,9 @@ type CaptureFile struct {
 	// Started False when the agent did not start the capture.
 	Started *bool `json:"started,omitempty"`
 }
+
+// CaptureFileEndedBy What ended the capture on this agent, the first of its causes: a user stopped it, it reached its size limit, it reached its time limit, or the run ended. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.12 or earlier. A controller older than 0.20.0 does not send it.
+type CaptureFileEndedBy string
 
 // ConfigRef defines model for ConfigRef.
 type ConfigRef struct {
@@ -730,6 +766,9 @@ type Run struct {
 
 // RunReport defines model for RunReport.
 type RunReport struct {
+	// Captures The captures of the run that the controller has on record, in the order that they started. The record is written when a capture starts and whenever it is stopped, and the controller stops every capture that still runs when the run ends. It outlives the files of the capture and, with `data_dir`, a restart of the controller. Absent when the run has no capture on record. A controller older than 0.20.0 does not send it.
+	Captures *[]Capture `json:"captures,omitempty"`
+
 	// Realism The realism results that the controller holds for the run, in the order of the realism report that carried them. The controller does not measure realism itself. The realism runner (`python3 -m realism score`, whose report format is `realism/schema/realism-report.schema.json`) scores the capture of the run with independent classifiers and parsers, and each metric of a check of its report, with the verdict of the check, becomes one entry here. The same values are the `realism.` gauges of the metric view `realism`, and `mix.` gauges with `source: classifier`, when the controller holds them as series. Until the controller receives such a report for the run the array is empty, which is also the answer for a run whose capture was never scored. The operation attachRealismReport (`PUT /runs/{id}/realism`) delivers the report, replaces an earlier one, and describes how its metrics become the entries. Every check of the report carries the metric `realism.check_failures`, so a failing check always adds an entry.
 	Realism []RealismResult `json:"realism"`
 	Run     Run             `json:"run"`

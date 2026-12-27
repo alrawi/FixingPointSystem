@@ -91,6 +91,8 @@ export interface MockRunOptions {
    * REST 0.19.0. None by default.
    */
   warmupExcludedS?: number;
+  /** The captures that the report of every run names, from REST 0.20.0. None by default. */
+  captures?: NonNullable<RunReport["captures"]>;
 }
 
 /** The values of one application at a tick, keyed by the names of the metric catalog. */
@@ -288,6 +290,7 @@ export class MockRuns {
   private readonly verdictStates: boolean;
   private readonly beforeCon42: boolean;
   private readonly warmupExcludedS: number;
+  private readonly captures: RunReport["captures"];
 
   constructor(options: MockRunOptions = {}) {
     this.now = options.now ?? (() => Date.now());
@@ -297,6 +300,7 @@ export class MockRuns {
     this.verdictStates = options.verdictStates ?? false;
     this.beforeCon42 = options.beforeCon42 ?? false;
     this.warmupExcludedS = options.warmupExcludedS ?? 0;
+    this.captures = options.captures;
     this.origin = this.now();
   }
 
@@ -447,6 +451,7 @@ export class MockRuns {
       run: verdict === undefined ? view : { ...view, verdict },
       scenarios,
       realism: final ? realismResults(failures) : [],
+      ...(this.captures === undefined ? {} : { captures: this.captures }),
     };
   }
 

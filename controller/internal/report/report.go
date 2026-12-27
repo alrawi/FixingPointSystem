@@ -49,6 +49,9 @@ type Report struct {
 	// it holds none. API sends them as RunReport.realism. GetRunReport fills
 	// the field from the RealismStore that attachRealismReport writes (CTL-41).
 	Realism []api.RealismResult
+	// Captures holds the captures of the run that are on record, or nil. API
+	// sends them as RunReport.captures.
+	Captures []api.Capture
 	// Declared holds the arrival and size declarations of the test
 	// configuration, which are the targets of the realism check. It is nil
 	// when the test declares none or the report has no source for them.
@@ -175,6 +178,9 @@ func (r Report) API() api.RunReport {
 	scenarios := make([]api.ScenarioTotals, 0, len(r.ScenarioTotals))
 	out.Scenarios = ptr(append(scenarios, r.ScenarioTotals...))
 	out.Realism = append(make([]api.RealismResult, 0, len(r.Realism)), r.Realism...)
+	if len(r.Captures) > 0 {
+		out.Captures = ptr(slices.Clone(r.Captures))
+	}
 	return out
 }
 
@@ -199,7 +205,9 @@ var CSVHeader = []string{"kind", "name", "op", "threshold", "value", "result", "
 // of kind run describe the run in name and value, rows of kind criterion hold
 // one criterion with its observed value, result, and reason, and rows of
 // kind scenario hold one row of the scenarios table with the scenario in name,
-// the sessions in value, and the payload bytes as bytes=<n> in detail, and rows
+// the sessions in value, and the payload bytes as bytes=<n> in detail, rows of
+// kind capture hold one file of a capture with the capture and agent in name,
+// the packets in value, the state in result, and the note in detail, and rows
 // of kind metric hold one run total in catalog order.
 func (r Report) CSV() ([]byte, error) {
 	var buf bytes.Buffer
@@ -246,6 +254,7 @@ func (r Report) CSV() ([]byte, error) {
 	}
 	field("verdict", verdict)
 	rows = append(rows, r.responseRows()...)
+	rows = append(rows, r.captureRows()...)
 	if r.Evaluation != nil {
 		for _, res := range r.Evaluation.Results {
 			value := ""

@@ -436,6 +436,10 @@ type run struct {
 	forceCancel context.CancelFunc
 	wake        chan struct{}
 	done        chan struct{}
+	// ending holds the functions of BeforeRelease, and released is true once
+	// finish took them.
+	ending   []func()
+	released bool
 }
 
 // Orchestrator drives runs. It is safe for concurrent use.
@@ -1592,8 +1596,30 @@ func (o *Orchestrator) stopAgent(ctx context.Context, a *runAgent, r *run, mode 
 	return nil
 }
 
+// BeforeRelease registers f to run once, when the run with id ends and while
+// it still holds its agents, so that no other run can load a plan on them
+// before f returns. The end of the run waits for f. It returns false, and
+// keeps nothing, when the run is unknown or is ending already.
+func (o *Orchestrator) BeforeRelease(id string, f func()) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	r := o.runs[id]
+	if r == nil || r.released || Final(r.State) {
+		return false
+	}
+	r.ending = append(r.ending, f)
+	return true
+}
+
 // finish ends r in state to, releases its agents, and wakes the waiters.
 func (o *Orchestrator) finish(r *run, to State, reason string) {
+	o.mu.Lock()
+	ending := r.ending
+	r.ending, r.released = nil, true
+	o.mu.Unlock()
+	for _, f := range ending {
+		f()
+	}
 	o.mu.Lock()
 	from := r.State
 	next, err := Transition(from, to)

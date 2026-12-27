@@ -55,6 +55,9 @@ type API struct {
 	objectives   ObjectiveSource
 	declarations DeclarationSource
 
+	// captures tells which captures a run has on record. See captures.go.
+	captures CaptureSource
+
 	// realism keeps the realism reports that attachRealismReport receives,
 	// and realismCheck validates them. See realism_api.go.
 	realism      RealismStore
@@ -140,6 +143,9 @@ func (a *API) GetRunReport(w http.ResponseWriter, r *http.Request, id api.Id, pa
 		}
 	}
 	rep.Realism = a.realism.Results(id)
+	if a.captures != nil {
+		rep.Captures = a.captures.Recorded(id)
+	}
 	var body []byte
 	contentType := JSONContentType
 	switch format {
