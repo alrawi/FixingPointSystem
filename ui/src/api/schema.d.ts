@@ -622,6 +622,16 @@ export interface components {
             throughput_bps?: number;
             sessions_per_second?: number;
             concurrent_sessions?: number;
+            /** @description Requests of the client side that ended, answered or not. 0 when the scenarios sent none. It counts only the agents that measure the response time: an older agent in the run adds sessions but no transactions. Absent when no agent measures it, and from a controller older than 0.18.0. */
+            transactions_attempted?: number;
+            /** @description Requests that were answered in full. Present and absent as `transactions_attempted`. */
+            transactions_succeeded?: number;
+            /** @description Median response time of the answered requests of the whole run, in microseconds, over the whole run so far; a late stall moves it little. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.18.0. */
+            response_time_p50_us?: number;
+            /** @description The 90th percentile, as `response_time_p50_us`. */
+            response_time_p90_us?: number;
+            /** @description The 99th percentile, as `response_time_p50_us`. */
+            response_time_p99_us?: number;
             /** @description Sessions that reached the servers, which is `sessions.attempted` with `side: server`. A server counts a session when it accepts the TCP connection of the entry flow, before any TLS handshake, or when it receives the first UDP datagram. Compare it with `sessions_attempted`, which counts the client side. A connection from another program counts too. 0 when an agent of the run serves and nothing arrived. Absent when no agent of the run runs servers, and from a controller older than 0.15.0. */
             server_sessions_arrived?: number;
             /** @description Sessions in which the server side finished every action, which is `sessions.succeeded` with `side: server`. A device that lets the handshake pass and drops the data gives arrived sessions and none that finished. Present and absent as `server_sessions_arrived`. */
@@ -728,6 +738,14 @@ export interface components {
             dropped_oversize?: number;
             /** @description Sessions that were still open when the capture stopped, or that ended after its writer had ended. They are no loss of the writer, and a capture that stops at rest reports 0. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.3 or earlier. A controller older than 0.11.0 does not send it. */
             cut_at_stop?: number;
+            /** @description Sessions in the agent's file that carried more payload bytes than `session_limit_bytes`, so the file holds only the start of each. It is no part of `dropped`, which counts sessions that are not in the file. Sessions that the port filter left out do not count. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.11 or earlier, so absent does not mean 0. A controller older than 0.17.0 does not send it. */
+            sessions_truncated?: number;
+            /** @description Payload bytes, of both directions, that the truncated sessions of the file carried and the file lacks. It is no part of `dropped`. Absent as `sessions_truncated` is. */
+            bytes_truncated?: number;
+            /** @description The most payload bytes that the agent's capture records of one session, both directions together. Absent as `sessions_truncated` is. */
+            session_limit_bytes?: number;
+            /** @description What the file lacks of its sessions, in words for an operator, not for parsing. Absent when no session is truncated, and when the agent does not say. */
+            note?: string;
             /** @description sha256: and 64 hex digits of the agent file, known once the agent reported the end. */
             digest?: string;
         };

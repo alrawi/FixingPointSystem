@@ -174,7 +174,13 @@ type AgentFile struct {
 	DroppedOverflow *uint64
 	DroppedOversize *uint64
 	CutAtStop       *uint64
-	Digest          string
+	// SessionsTruncated, BytesTruncated, and SessionLimitBytes say what the
+	// file lacks of the sessions that it holds. They are nil for an agent
+	// older than protocol 0.2.12.
+	SessionsTruncated *uint64
+	BytesTruncated    *uint64
+	SessionLimitBytes *uint64
+	Digest            string
 	// Lost is true when the agent cannot report an end, because it is gone
 	// or does not know the capture, so the capture has no file of it.
 	Lost bool
@@ -527,6 +533,7 @@ func (s *Service) stopAll(ctx context.Context, c *capture, runFinal bool) {
 			f.Stopped, f.Error = true, ""
 			f.Packets, f.Bytes, f.Dropped, f.Digest = res.GetPackets(), res.GetBytes(), res.GetDropped(), res.GetDigest()
 			f.DroppedOverflow, f.DroppedOversize, f.CutAtStop = res.DroppedOverflow, res.DroppedOversize, res.CutAtStop
+			f.SessionsTruncated, f.BytesTruncated, f.SessionLimitBytes = res.SessionsTruncated, res.BytesTruncated, res.SessionLimitBytes
 		} else {
 			f.Error = err.Error()
 			var cerr *agents.CommandError

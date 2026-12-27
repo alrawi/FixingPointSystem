@@ -380,6 +380,23 @@ mod tests {
     }
 
     #[test]
+    fn a_server_only_agent_leaves_out_the_response_time() {
+        // An agent with servers only skips what `counts_client` accepts (BUG-1036).
+        for metric in [
+            "sessions.response_time.p99",
+            "transactions.attempted",
+            "transactions.succeeded",
+        ] {
+            assert!(
+                counts_client(&crit(metric, CriterionOp::Gt, 0.0)),
+                "{metric}"
+            );
+            let server = labeled(metric, CriterionOp::Gt, 0.0, &[("side", "server")]);
+            assert!(!counts_client(&server), "{metric}");
+        }
+    }
+
+    #[test]
     fn another_default_side_counts_the_server_series() {
         let both = both_sides();
         let c = [

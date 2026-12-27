@@ -36,6 +36,9 @@ flows:
           do:
             - expect: { bytes: "{{ mqtt.feed(last) }}", timeout_ms: 10000 }
       - set: { got: "{{ mqtt.recv('suback') }}" }
+      # A pause ends the transaction, so a message that the broker pushes is in
+      # no response time, here and after each PUBACK.
+      - delay: { ms: 1 }
       - loop:
           count: "{{ vars.pushes }}"
           do:
@@ -53,6 +56,7 @@ flows:
             - set: { got: "{{ mqtt.recv('publish:1') }}" }
             - delay: { ms: "{{ rand_int(1, 8) }}" }
             - send: "{{ mqtt.puback() }}"
+            - delay: { ms: 1 }
       - delay: { ms: "{{ rand_int(vars.push_min_ms, vars.push_max_ms) }}" }
       - send: "{{ mqtt.unsubscribe(vars.filters) }}"
       - expect: { bytes: 1, timeout_ms: 10000 }

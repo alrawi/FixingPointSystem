@@ -44,14 +44,17 @@ type Result struct {
 	// Status is the result.
 	Status Status
 	// Observed is the value of the metric. It is meaningful when Status is
-	// Pass or Fail.
+	// Pass or Fail and NoValue is false.
 	Observed float64
+	// NoValue is true for a Fail that compared no value, because no request
+	// was answered or sent. No view then shows an observed value.
+	NoValue bool
 	// Reason explains the status in one lowercase sentence.
 	Reason string
 }
 
 // Evaluated reports whether the criterion decided by comparing a value.
-func (r Result) Evaluated() bool { return r.Status == Pass || r.Status == Fail }
+func (r Result) Evaluated() bool { return (r.Status == Pass || r.Status == Fail) && !r.NoValue }
 
 // Evaluation is the result of the criteria of a run.
 type Evaluation struct {
@@ -251,6 +254,9 @@ func (e *Evaluator) one(c runs.Criterion, d Data, values map[string]float64) Res
 		obs, ok = values[c.Metric]
 	}
 	if !ok || math.IsNaN(obs) || math.IsInf(obs, 0) {
+		if m.Name == runs.MetricResponseTime {
+			return e.noResponseTime(res, d, values)
+		}
 		res.Status = Missing
 		if d.Labeled {
 			res.Reason = e.missingSeriesReason(d.Series, m, c.Where) + suffix
@@ -268,6 +274,56 @@ func (e *Evaluator) one(c runs.Criterion, d Data, values map[string]float64) Res
 		res.Reason = fmt.Sprintf("observed %s %s %s does not hold%s", FormatObserved(obs, c.Op, c.Value), c.Op, formatNumber(c.Value), suffix)
 	}
 	return res
+}
+
+// noResponseTime decides a criterion on the response time that has no value.
+// A run whose requests got no answer does not pass it. A run of agents that
+// measure no response time has no result, as for any metric that it lacks.
+func (e *Evaluator) noResponseTime(res Result, d Data, values map[string]float64) Result {
+	count := func(name string, where map[string]string) (float64, bool) {
+		if !d.Labeled {
+			v, ok := values[name]
+			return v, ok
+		}
+		m := e.cat.Lookup(name)
+		if m == nil {
+			return 0, false
+		}
+		return e.seriesValue(d.Series, m, "", where)
+	}
+	res.Status, res.Reason = Missing, "the run reported no value"
+	if _, ok := count(runs.MetricTransactionsAttempted, nil); !ok {
+		if !hasResponseTime(d, values) {
+			res.Reason = "not measured by this agent"
+		}
+		return res
+	}
+	attempted, ok := count(runs.MetricTransactionsAttempted, res.Where)
+	if !ok {
+		return res
+	}
+	if succeeded, _ := count(runs.MetricTransactionsSucceeded, res.Where); succeeded == 0 {
+		res.Status, res.NoValue, res.Reason = Fail, true, "no request was answered"
+		if attempted == 0 {
+			res.Reason = "no request was sent"
+		}
+	}
+	return res
+}
+
+// hasResponseTime reports whether d holds any response time.
+func hasResponseTime(d Data, values map[string]float64) bool {
+	for _, s := range d.Series {
+		if s.Metric.Name == runs.MetricResponseTime {
+			return true
+		}
+	}
+	for name := range values {
+		if strings.HasPrefix(name, runs.MetricResponseTime+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // resolve returns the catalog metric that a criterion reference names, with
@@ -438,6 +494,9 @@ func (e *Evaluator) seriesValue(series []*metrics.Series, m *metrics.Metric, sta
 			hs[i] = s.Hist
 		}
 		h := metrics.Merge(hs...)
+		if m.Name == runs.MetricResponseTime && stat != "count" && h.Count() == 0 {
+			return 0, false
+		}
 		for _, st := range metrics.Stats {
 			if st.Name == stat {
 				return h.Value(st), true

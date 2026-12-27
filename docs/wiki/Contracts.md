@@ -6,11 +6,11 @@ The contracts in [`contracts/`](https://github.com/alrawi/FixingPointSystem/tree
 
 | File | Contract |
 |---|---|
-| `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.16.0 |
-| `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.8, unreleased |
+| `openapi/fps-api-v1.yaml` | Controller REST API, OpenAPI 0.18.0 |
+| `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.12 |
 | `schemas/` | Module manifest, scenario, and test configuration schemas, scenario contract v0.6, test configuration v0.5, module manifest v0.5 |
 | `extension/fps-extension.wit` | Extension interface `fps:extension@0.1.0` |
-| `metrics/catalog.yaml` | Metric catalog 0.9.0 |
+| `metrics/catalog.yaml` | Metric catalog 0.11.0 |
 | `examples/` | Example modules, tests, and plans that every validator run checks |
 
 ## Agent control protocol
@@ -432,3 +432,7 @@ BUG-1013 moves the metric catalog from 0.8.0 to 0.9.0. Every metric now has the 
 ## Time for open sessions after the load
 
 BUG-1007 moves the test configuration from v0.4 to v0.5 (`load.drain_s`) and the agent protocol from 0.2.10 to 0.2.11 (`Plan.drain_timeout`). Both are additive, and absent means 30 s. `contracts/changes/BUG-1007.md` records the consumers. [Controller](Controller.md#time-for-open-sessions-after-the-load) describes the behavior.
+
+## Sessions that an agent kept from running
+
+CON-760 moves the metric catalog from 0.9.0 to 0.10.0. The reason list gains `resource_limit`, and the counters `sessions.not_started` and `sessions.accepts_refused` are new. A run fails when an agent reports one of the three above 0. So some tests that passed before fail now, because the agent did not make the load. `contracts/changes/CON-760.md` records the rules and the compatibility.

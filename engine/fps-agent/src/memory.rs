@@ -77,7 +77,8 @@ use fps_runtime::transport::{
     BoxFuture, DatagramListener, DatagramSession, StreamListener, StreamSession, Transport,
 };
 use fps_runtime::{KernelTransport, Role, WorkerConfig};
-use fps_sched::{CapPolicy, Objective};
+use fps_sched::{CapPolicy, Objective, ScheduleConfig};
+use fps_stats::{metric, Shard, Side, Snapshot, StatsError};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::assemble::Sides;
@@ -411,6 +412,25 @@ impl Guard {
         Some(Parked {
             guard: Arc::clone(self),
         })
+    }
+
+    /// Returns the sessions.not_started and sessions.accepts_refused counters
+    /// of the run as a snapshot, for a process without a guard both 0.
+    /// The agent sends them from the first snapshot on, because an absent
+    /// series means "not reported" and never 0.
+    pub fn counters(guard: Option<&Guard>) -> Result<Snapshot, StatsError> {
+        let read = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let not_started = guard.map_or(0, |g| read(&g.unstarted) + read(&g.held_back));
+        let refused = guard.map_or(0, |g| read(&g.refused_accepts));
+        let mut shard = Shard::new(0);
+        for (metric, side, n) in [
+            (metric::SESSIONS_NOT_STARTED, Side::Client, not_started),
+            (metric::SESSIONS_ACCEPTS_REFUSED, Side::Server, refused),
+        ] {
+            let id = shard.counter(metric, &[("side", side.as_str())])?;
+            shard.add(id, n);
+        }
+        Ok(shard.snapshot())
     }
 
     /// Returns the live session sides now.
@@ -792,6 +812,30 @@ impl SessionIo for Counted {
     }
 }
 
+/// Caps an open loop schedule at `cap` open starts and has the guard count the
+/// starts that this drops. A cap of the plan that is as low or lower binds
+/// first: what it drops is not for lack of memory, so the schedule keeps it
+/// and its policy.
+fn cap_open(schedule: &mut ScheduleConfig, cap: u32, guard: &Guard) {
+    if schedule.max_concurrent.is_none_or(|m| m > cap) {
+        schedule.max_concurrent = Some(cap);
+        schedule.cap_policy = CapPolicy::Skip;
+        schedule.skip_sink = Some(guard.held_back_sink());
+    }
+}
+
+/// Caps a closed loop schedule of `asked` held sessions at `cap`, and returns
+/// how many of them never start because of it. Those that a lower cap of the
+/// plan keeps back do not count.
+fn cap_closed(schedule: &mut ScheduleConfig, asked: u64, cap: u64) -> u64 {
+    let plan = schedule
+        .max_concurrent
+        .map_or(asked, |m| asked.min(u64::from(m)));
+    let cap32 = u32::try_from(cap).unwrap_or(u32::MAX);
+    schedule.max_concurrent = Some(schedule.max_concurrent.map_or(cap32, |m| m.min(cap32)));
+    plan.saturating_sub(cap)
+}
+
 /// Puts a guard in front of the stream transport of every TCP worker. A worker
 /// without a transport gets the kernel transport that its role names, which is
 /// what the runtime would build for it.
@@ -848,23 +892,16 @@ pub fn guard_workers(workers: Vec<&mut WorkerConfig>, guard: &Arc<Guard>, sides:
                 share as u32
             };
             if let Role::Client(c) = &mut worker.role {
-                c.schedule.max_concurrent =
-                    Some(c.schedule.max_concurrent.map_or(cap32, |m| m.min(cap32)));
-                c.schedule.cap_policy = CapPolicy::Skip;
-                c.schedule.skip_sink = Some(guard.held_back_sink());
+                cap_open(&mut c.schedule, cap32, guard);
             }
         }
         let n = ask(worker);
         if demand > room && n > 0 {
             let cap = (room * n / demand).max(1);
             if let Role::Client(c) = &mut worker.role {
-                let cap32 = u32::try_from(cap).unwrap_or(u32::MAX);
-                c.schedule.max_concurrent =
-                    Some(c.schedule.max_concurrent.map_or(cap32, |m| m.min(cap32)));
+                let kept = cap_closed(&mut c.schedule, n, cap);
+                guard.unstarted.fetch_add(kept, Ordering::Relaxed);
             }
-            guard
-                .unstarted
-                .fetch_add(n.saturating_sub(cap), Ordering::Relaxed);
         }
         let inner = worker.transport.take().unwrap_or_else(|| {
             Arc::new(match &worker.role {
@@ -1002,6 +1039,34 @@ mod tests {
         let mut l = Limits::derive(1024 * MIB, ceiling * 4096, 4096);
         l.ceiling = ceiling;
         Arc::new(Guard::new(l))
+    }
+
+    fn schedule(plan_cap: Option<u32>) -> ScheduleConfig {
+        let second = Duration::from_secs(1);
+        let hold = fps_sched::Phase::new("steady", second, fps_sched::Shape::Hold, 1.0, 1.0);
+        let phases = fps_sched::LoadProfile::new(vec![hold]).expect("one phase");
+        let mut s = ScheduleConfig::new(Objective::SessionsPerSecond(1.0), phases, 0);
+        s.max_concurrent = plan_cap;
+        s
+    }
+
+    /// Issue 760: what a lower cap of the plan drops is not for lack of
+    /// memory, so the guard must not count it.
+    #[test]
+    fn a_lower_cap_of_the_plan_is_not_blamed_on_memory() {
+        let g = guard(100);
+        let mut open = schedule(Some(10));
+        cap_open(&mut open, 50, &g);
+        assert_eq!(open.max_concurrent, Some(10));
+        assert!(open.skip_sink.is_none());
+        let mut open = schedule(Some(80));
+        cap_open(&mut open, 50, &g);
+        assert_eq!(open.max_concurrent, Some(50));
+        assert!(open.skip_sink.is_some());
+
+        assert_eq!(cap_closed(&mut schedule(None), 80, 50), 30);
+        assert_eq!(cap_closed(&mut schedule(Some(60)), 80, 50), 10);
+        assert_eq!(cap_closed(&mut schedule(Some(10)), 80, 50), 0);
     }
 
     /// A session that counts the aborts of its kind.

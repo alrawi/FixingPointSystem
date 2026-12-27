@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use fps_capture::pcapng::{
-    decryption_secrets, interface_description, section_header, EPB_TYPE, IDB_TYPE,
+    decryption_secrets, interface_description, section_header, truncated_bytes, EPB_TYPE, IDB_TYPE,
 };
 use fps_capture::{Capture, CaptureConfig, KeyLogMode, RingConfig, SamplePolicy, SystemClock};
 use fps_sched::{Objective, RateControl};
@@ -170,6 +170,9 @@ pub struct CaptureSettings {
     /// moment the file was written, or `None` to keep every file. A file with
     /// an upload in flight stays until the upload ends, whatever its age.
     pub retention: Option<Duration>,
+    /// The most payload bytes that a capture records of one session. The
+    /// agent has no option for it: tests lower it.
+    pub session_bytes: usize,
 }
 
 /// The default retention of a finished capture file, 24 hours.
@@ -182,6 +185,7 @@ impl Default for CaptureSettings {
             file_bytes: 64 << 20,
             max_files: 8,
             retention: Some(DEFAULT_CAPTURE_RETENTION),
+            session_bytes: fps_capture::DEFAULT_SESSION_BYTES,
         }
     }
 }
@@ -204,6 +208,13 @@ pub struct Done {
     /// Sessions still open when the capture stopped, counted when the file
     /// is assembled; a session that ends later is not in the count.
     pub cut_at_stop: u64,
+    /// Sessions in the file that carried more payload than
+    /// `session_limit_bytes`. They are no part of `dropped`.
+    pub sessions_truncated: u64,
+    /// Payload bytes that those sessions carried and the file lacks.
+    pub bytes_truncated: u64,
+    /// The most payload bytes that the capture recorded of one session.
+    pub session_limit_bytes: u64,
     /// `sha256:` and the lowercase hex digest of the bytes of the file.
     pub digest: String,
     /// The file.
@@ -270,6 +281,7 @@ pub struct Entry {
     export_tls_keys: bool,
     /// Which sessions the file keeps, applied when the ring is joined.
     port_filter: PortFilter,
+    session_limit_bytes: u64,
     started: Instant,
     started_at: SystemTime,
     max_bytes: u64,
@@ -521,6 +533,7 @@ impl Captures {
         // that its handshake belongs to. `assemble` adds the lines of the
         // plan to every section of the joined file instead.
         cfg.key_log = KeyLogMode::Embedded;
+        cfg.max_session_bytes = self.settings.session_bytes;
         let capture = Capture::start(cfg, Arc::new(SystemClock))
             .map_err(|e| CaptureError::Io(format!("start the capture: {e}")))?;
         let entry = Arc::new(Entry {
@@ -531,6 +544,7 @@ impl Captures {
             capture: capture.clone(),
             export_tls_keys,
             port_filter,
+            session_limit_bytes: self.settings.session_bytes as u64,
             started: Instant::now(),
             started_at: SystemTime::now(),
             max_bytes,
@@ -893,6 +907,7 @@ fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
     let mut hasher = Sha256::new();
     let mut bytes = 0u64;
     let mut packets = 0u64;
+    let (mut sessions_truncated, mut bytes_truncated) = (0u64, 0u64);
     let mut emit = |chunk: &[u8], out: &mut BufWriter<File>| -> io::Result<()> {
         hasher.update(chunk);
         bytes += chunk.len() as u64;
@@ -936,6 +951,11 @@ fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
                     continue;
                 }
                 packets += 1;
+                // Only a kept frame counts, so the numbers are those of the file.
+                if let Some(missing) = truncated_bytes(&block) {
+                    sessions_truncated += 1;
+                    bytes_truncated += missing;
+                }
             }
             emit(&block, &mut out).map_err(|e| err("write", &tmp, &e))?;
             if kind == IDB_TYPE && !keys.is_empty() && !secrets_done {
@@ -957,6 +977,9 @@ fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
         dropped_overflow: drops.overflow,
         dropped_oversize: drops.oversize,
         cut_at_stop: drops.cut_at_stop,
+        sessions_truncated,
+        bytes_truncated,
+        session_limit_bytes: entry.session_limit_bytes,
         digest: format!("sha256:{}", hex(&hasher.finalize())),
         path: entry.out.clone(),
     })
@@ -998,6 +1021,7 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fps_capture::{FlowEndpoints, Side, Transport};
     use fps_sched::{LoadProfile, Phase, Schedule, ScheduleConfig, Shape};
 
     fn handle(objective: Objective) -> fps_sched::RateHandle {
@@ -1137,6 +1161,7 @@ mod tests {
             capture: Capture::disabled(),
             port_filter: PortFilter::all(),
             export_tls_keys: false,
+            session_limit_bytes: 0,
             started: Instant::now(),
             started_at: SystemTime::now(),
             max_bytes: 0,
@@ -1151,6 +1176,9 @@ mod tests {
                     dropped_overflow: 0,
                     dropped_oversize: 0,
                     cut_at_stop: 0,
+                    sessions_truncated: 0,
+                    bytes_truncated: 0,
+                    session_limit_bytes: 0,
                     digest: format!("sha256:{}", hex(&Sha256::digest(data))),
                     path: path.clone(),
                 }),
@@ -1174,6 +1202,59 @@ mod tests {
         });
         lock(&caps.book).plan_id = "p".into();
         caps
+    }
+
+    /// Runs one capture with a limit of 1000 bytes on port 80, records one
+    /// session per `(server port, bytes)`, and returns what the capture left.
+    fn truncating(name: &str, ring: (u64, usize), sessions: &[(u16, usize)]) -> (Captures, Done) {
+        let mut caps = scratch(name, None);
+        caps.settings.session_bytes = 1_000;
+        (caps.settings.file_bytes, caps.settings.max_files) = ring;
+        let entry = caps
+            .start("p", "c1", "80", "", 0, 0, None, &[], &[], 1, false)
+            .unwrap();
+        let capture = caps.cell().current().unwrap();
+        for (id, (port, bytes)) in (1u16..).zip(sessions) {
+            let flow = FlowEndpoints::new(
+                ([10, 0, 0, 1], 40_000 + id).into(),
+                ([10, 0, 0, 2], *port).into(),
+            )
+            .unwrap();
+            let session = capture
+                .begin(u64::from(id), flow, Transport::Tcp, Side::Client)
+                .unwrap();
+            session.record_out(&vec![7; *bytes]);
+        }
+        let done = caps.finish(&entry).unwrap();
+        (caps, done)
+    }
+
+    /// Bug #986: the counts are those of the sessions that are in the file.
+    #[test]
+    fn only_truncated_sessions_of_the_file_count() {
+        let sessions = [(80, 1_500), (81, 9_000), (80, 1_000), (80, 4_000)];
+        let (caps, done) = truncating("truncated", (64 << 20, 8), &sessions);
+        assert_eq!(done.sessions_truncated, 2, "{done:?}");
+        assert_eq!(done.bytes_truncated, 500 + 3_000, "{done:?}");
+        assert_eq!(done.session_limit_bytes, 1_000);
+        assert_eq!(done.dropped, 0, "truncated sessions are not dropped");
+        let file = fs::read(&done.path).unwrap();
+        assert_eq!(
+            done.digest,
+            format!("sha256:{}", hex(&Sha256::digest(&file)))
+        );
+        let _ = fs::remove_dir_all(&caps.settings.dir);
+    }
+
+    #[test]
+    fn a_truncated_session_of_an_evicted_ring_file_does_not_count() {
+        // Each session fills a ring file of its own, and the ring keeps one.
+        let sessions = [(80, 5_000), (80, 1_200)];
+        let (caps, done) = truncating("evicted", (2_500, 1), &sessions);
+        assert_eq!(done.sessions_truncated, 1, "{done:?}");
+        assert_eq!(done.bytes_truncated, 200, "{done:?}");
+        assert_eq!(done.dropped, 0, "{done:?}");
+        let _ = fs::remove_dir_all(&caps.settings.dir);
     }
 
     #[test]

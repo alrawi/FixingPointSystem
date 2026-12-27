@@ -314,6 +314,14 @@ The session copies consumed bytes into `last` only when a template of the progra
 
 Delays and timeouts use the Tokio clock, so tests pause it with `start_paused` and run multi second programs in milliseconds. `fps_interp::delay::sample` draws fixed, uniform, exponential, lognormal, and Pareto think times with `rand_distr` and caps every sample at one hour. Parameters that a distribution rejects fail the session with reason `internal`.
 
+### Transactions
+
+`Session::set_transaction_sink` takes a `TransactionSink`, and the interpreter reports each transaction of a client side to it (BUG-1036): `Some(microseconds)` for one that succeeded, `None` for one that failed. [Agent](Agent.md#response-time-and-transactions) has the boundaries. A server side ignores the sink, so it reads no clock and keeps no state.
+
+The clock is read at the first `send` when no transaction is open and at the end of each successful expect, never at the next send or close. The state lives in the session (at most 48 bytes, held by a size test), nothing is allocated, and `run_pinned` ends the transaction, not `Drop`, so that an aborted session counts nowhere. `fps-runtime` and `fps-agent/src/udp.rs` set the sink to the worker's `SessionMetrics`. Scenario instances ask `FlowEnv::transactions` for one per flow.
+
+`tests/transactions.rs` holds each boundary with exact times on a paused clock.
+
 ### Failure reasons
 
 Every failure is a `Failure` with the flow id, the side, the catalog action index, the action type, a `Reason`, and a `FailureKind` that keeps the cause. The action index counts actions in document order with the opening action at 0, as the `action_index` label of the catalog defines it, so the compiled `LoopEnd` and `Jump` ops do not shift it. The table maps each reason to its trigger.
@@ -796,7 +804,7 @@ The synthesis is a pure function of the events, the seed, and the session id.
 | TCP | A three way handshake with an MSS option, sequence numbers from the seed and session id, segments of at most MTU minus 40 or 60 bytes with PSH on the last, FIN with ACK in both directions, or RST when a side aborts, and a close of both sides when the session ends without one |
 | UDP | One frame per datagram, an empty datagram included, with the checksum that IPv6 requires, and no fragmentation |
 
-A session records at most `max_session_bytes` of payload, 1 MiB by default. A stream keeps its prefix and still closes, a datagram is kept whole or not at all, and the session counts in `sessions_truncated`.
+A session records at most `max_session_bytes` of payload, 1 MiB by default, both directions together. A stream keeps its prefix and still closes, a datagram is kept whole or not at all, and the session counts in `sessions_truncated`. A truncated session therefore looks like a short whole one to a decoder: the close is normal and no sequence number is missing. From 1.2 the first frame of such a session has a packet comment, `fps: truncated, N bytes of this session are not in this file`, which `pcapng::push_truncated_packet` writes and `pcapng::truncated_bytes` reads (BUG-986). A UDP session whose first datagram is above the limit has no frame and so no comment, which cannot happen with a limit of 65,507 bytes or more.
 
 ### The ring
 

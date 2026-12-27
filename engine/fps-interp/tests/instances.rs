@@ -16,6 +16,7 @@ use fps_flow::{ArgValue, FnCall, FnError, FnErrorKind, Scenario, TemplateFn, Val
 use fps_interp::{
     session_rng, DatagramOpener, FailureKind, FlowEnv, FlowState, InstanceConfig, Limits, OpenKind,
     OpenRequest, Opener, Reason, ScenarioInstance, Session, SessionCtx, Side, Sides,
+    TransactionSink,
 };
 use fps_io::memory::{datagram_pair, duplex, MemoryDatagram, MemoryIo};
 use rand::RngCore;
@@ -755,4 +756,119 @@ async fn a_flow_that_reads_a_binding_of_the_other_role_fails_with_template_error
     );
     // What the client instance returns is not part of this rule.
     drop(c);
+}
+
+/// What the client sides of an instance reported, by flow (BUG-1036).
+type Reported = std::rc::Rc<std::cell::RefCell<Vec<(String, Option<u64>)>>>;
+
+struct Reporter(String, Reported);
+
+impl TransactionSink for Reporter {
+    fn transaction(&self, response_us: Option<u64>) {
+        self.1.borrow_mut().push((self.0.clone(), response_us));
+    }
+}
+
+/// [`Env`] that counts the transactions of the client sides.
+struct Counting(Env, Reported);
+
+impl FlowEnv for Counting {
+    type Stream = StreamEnd;
+    type Datagram = DatagramEnd;
+
+    fn stream(&mut self, flow: &Flow, side: Side) -> StreamEnd {
+        self.0.stream(flow, side)
+    }
+
+    fn datagram(&mut self, flow: &Flow, side: Side) -> DatagramEnd {
+        self.0.datagram(flow, side)
+    }
+
+    fn functions(&mut self, flow: &Flow, side: Side) -> Box<dyn TemplateFn> {
+        self.0.functions(flow, side)
+    }
+
+    fn transactions(
+        &mut self,
+        flow: &Flow,
+        side: Side,
+    ) -> Option<std::rc::Rc<dyn TransactionSink>> {
+        assert_eq!(side, Side::Client, "server sides are not asked");
+        Some(std::rc::Rc::new(Reporter(
+            flow.id.clone(),
+            std::rc::Rc::clone(&self.1),
+        )))
+    }
+}
+
+/// A control flow that sends, spawns a data flow, and waits for its reply.
+/// The data server answers after `data_ms`, and its client waits 100 ms.
+fn spawning(data_ms: u64) -> String {
+    format!(
+        r#"
+scenario: t
+flows:
+  - id: ctl
+    module: m
+    client:
+      - connect: {{ port: 21 }}
+      - send: "go\r\n"
+      - spawn: {{ flow: data }}
+      - expect: {{ pattern: "\r\n", timeout_ms: 2000 }}
+    server:
+      - accept: {{ port: 21 }}
+      - expect: {{ pattern: "\r\n", timeout_ms: 2000 }}
+      - spawn: {{ flow: data }}
+      - delay: {{ ms: 300 }}
+      - send: "ok\r\n"
+  - id: data
+    module: m
+    spawned: true
+    client:
+      - connect: {{ port: 22 }}
+      - send: "get\r\n"
+      - expect: {{ pattern: "\r\n", timeout_ms: 100 }}
+    server:
+      - accept: {{ port: 22 }}
+      - expect: {{ pattern: "\r\n", timeout_ms: 2000 }}
+      - delay: {{ ms: {data_ms} }}
+      - send: "it\r\n"
+"#
+    )
+}
+
+async fn counted(text: &str) -> (bool, Vec<(String, Option<u64>)>) {
+    let scenario = compile(text);
+    let reported = Reported::default();
+    let env = Env {
+        net: MemNet::default(),
+    };
+    let mut env = Counting(env, std::rc::Rc::clone(&reported));
+    let mut instance = ScenarioInstance::new(&scenario, config(Sides::Both));
+    let ok = instance
+        .run(&mut env, filler(), std::future::pending())
+        .await
+        .is_ok();
+    let got = reported.borrow().clone();
+    (ok, got)
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_flow_has_its_own_transaction_and_a_spawn_is_no_boundary() {
+    let (ok, got) = counted(&spawning(40)).await;
+    assert!(ok);
+    assert_eq!(
+        got,
+        [
+            ("data".to_string(), Some(40_000)),
+            ("ctl".to_string(), Some(300_000))
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flow_that_a_sibling_failure_aborts_counts_nothing() {
+    let (ok, got) = counted(&spawning(500)).await;
+    assert!(!ok);
+    assert_eq!(got, [("data".to_string(), None)]);
 }

@@ -89,6 +89,9 @@ impl CaptureClock for SystemClock {
     }
 }
 
+/// The default of [`CaptureConfig::max_session_bytes`], 1 MiB.
+pub const DEFAULT_SESSION_BYTES: usize = 1 << 20;
+
 /// The settings of a capture.
 #[derive(Debug, Clone)]
 pub struct CaptureConfig {
@@ -103,8 +106,12 @@ pub struct CaptureConfig {
     /// The link MTU of the synthesized frames, from 1280 to 9216. TCP segments
     /// fit it, and a UDP datagram is never fragmented.
     pub mtu: usize,
-    /// The most payload bytes that one session records in each capture. The
-    /// rest of the session is left out and the session counts as truncated.
+    /// The most payload bytes that one session records in each capture, both
+    /// directions together. The rest of the session is left out, the session
+    /// counts as truncated, and its first frame carries the mark of
+    /// [`pcapng::push_truncated_packet`]. A UDP session whose first datagram is
+    /// already above the limit has no frame and so no mark, which cannot happen
+    /// from 65,507 bytes on.
     pub max_session_bytes: usize,
     /// The number of finished sessions that wait for the writer. A session that
     /// finds the queue full is dropped and counted in `sessions_dropped_overflow`.
@@ -113,7 +120,7 @@ pub struct CaptureConfig {
 
 impl CaptureConfig {
     /// A configuration with sampling off, an MTU of 1500, sessions of at most
-    /// 1 MiB, and a queue of 256 sessions.
+    /// [`DEFAULT_SESSION_BYTES`], and a queue of 256 sessions.
     pub fn new(ring: RingConfig) -> Self {
         Self {
             sample: SamplePolicy::Off,
@@ -121,7 +128,7 @@ impl CaptureConfig {
             ring,
             key_log: KeyLogMode::default(),
             mtu: 1500,
-            max_session_bytes: 1 << 20,
+            max_session_bytes: DEFAULT_SESSION_BYTES,
             queue_depth: 256,
         }
     }
@@ -232,7 +239,8 @@ struct Record {
     end_nanos: u64,
     events: Vec<Event>,
     keys: String,
-    truncated: bool,
+    /// Payload bytes that the session carried past the limit.
+    missing: u64,
 }
 
 enum Job {
@@ -441,7 +449,8 @@ impl Inner {
 struct State {
     events: Vec<Event>,
     payload: usize,
-    truncated: bool,
+    /// Payload bytes past the limit. Above zero the session is truncated.
+    missing: u64,
     keys: String,
     local_closed: bool,
     peer_closed: bool,
@@ -493,7 +502,12 @@ impl SessionHandle {
         let max = self.shared.inner.max_session_bytes;
         let mut st = lock(&self.shared.state);
         let room = max.saturating_sub(st.payload);
-        if st.truncated || (bytes.is_empty() && self.shared.transport == Transport::Tcp) {
+        if bytes.is_empty() && self.shared.transport == Transport::Tcp {
+            return;
+        }
+        // After the cut nothing is recorded, and the bytes still count.
+        if st.missing > 0 {
+            st.missing += bytes.len() as u64;
             return;
         }
         // A datagram is kept whole or not at all, and a stream keeps its prefix.
@@ -502,7 +516,7 @@ impl SessionHandle {
             _ => bytes.len().min(room),
         };
         if keep < bytes.len() {
-            st.truncated = true;
+            st.missing = (bytes.len() - keep) as u64;
             if keep == 0 {
                 return;
             }
@@ -581,7 +595,7 @@ impl Drop for Shared {
             end_nanos: self.inner.clock.now_nanos(),
             events: st.events,
             keys: st.keys,
-            truncated: st.truncated,
+            missing: st.missing,
         };
         match self.inner.tx.try_send(Job::Session(Box::new(record))) {
             Ok(()) => {}
@@ -666,8 +680,12 @@ impl Writer {
         let frames = frames::synthesize(&params, r.transport, &r.events);
         let mut packets = Vec::new();
         let mut frame_bytes = 0u64;
-        for f in &frames {
-            pcapng::push_enhanced_packet(&mut packets, f.nanos, &f.data);
+        for (i, f) in frames.iter().enumerate() {
+            if i == 0 && r.missing > 0 {
+                pcapng::push_truncated_packet(&mut packets, f.nanos, &f.data, r.missing);
+            } else {
+                pcapng::push_enhanced_packet(&mut packets, f.nanos, &f.data);
+            }
             frame_bytes += f.data.len() as u64;
         }
         match self.ring.append(&packets, &r.keys) {
@@ -678,7 +696,7 @@ impl Writer {
                 c.bytes.fetch_add(frame_bytes, Ordering::Relaxed);
                 c.opened.fetch_add(done.opened, Ordering::Relaxed);
                 c.evicted.fetch_add(done.evicted, Ordering::Relaxed);
-                if r.truncated {
+                if r.missing > 0 {
                     c.truncated.fetch_add(1, Ordering::Relaxed);
                 }
             }

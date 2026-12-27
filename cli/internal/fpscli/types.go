@@ -210,6 +210,9 @@ func writeRun(w io.Writer, r *Run) {
 			}
 		}
 		_ = tw.Flush()
+		if _, ok := r.Summary["sessions_attempted"]; ok {
+			writeResponseTime(w, r.Summary)
+		}
 	}
 	if r.Verdict != nil && len(r.Verdict.Criteria) > 0 {
 		_, _ = fmt.Fprintln(w, "\nCriteria:")

@@ -8,6 +8,7 @@
 // not render the page once per event.
 
 import type { MetricSample } from "../api/client";
+import type { ResponseValues } from "./responseTime";
 
 /** One value of a series at a time. */
 export interface Point {
@@ -156,6 +157,26 @@ export class MetricsStore {
       throughputBps: sumOf(keys, "throughput.bps"),
       bytesTx: sumOf(keys, "bytes.tx"),
       bytesRx: sumOf(keys, "bytes.rx"),
+    };
+  }
+
+  /**
+   * The response time of the newest tick of one key, or of the whole run without
+   * a key. Percentiles never add up, so they come from that key alone.
+   */
+  response(key = RUN_KEY): ResponseValues | undefined {
+    const t = this.order[this.order.length - 1];
+    const tick = t === undefined ? undefined : this.ticks.get(t);
+    // A source that sends no sample of the whole run has one application, which is the whole run.
+    const only = tick?.size === 1 ? [...tick.values()][0] : undefined;
+    const values = tick?.get(key) ?? (key === RUN_KEY ? only : undefined);
+    if (values === undefined) return undefined;
+    return {
+      attempted: values["transactions.attempted"],
+      succeeded: values["transactions.succeeded"],
+      p50: values["sessions.response_time.p50"],
+      p90: values["sessions.response_time.p90"],
+      p99: values["sessions.response_time.p99"],
     };
   }
 

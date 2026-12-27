@@ -145,12 +145,47 @@ func fileToAPI(f AgentFile) api.CaptureFile {
 		packets, size, dropped := int(f.Packets), int(f.Bytes), int(f.Dropped) //nolint:gosec // G115: bounded by MaxFileBytes per agent
 		out.Packets, out.Bytes, out.Dropped = &packets, &size, &dropped
 		out.DroppedOverflow, out.DroppedOversize, out.CutAtStop = count(f.DroppedOverflow), count(f.DroppedOversize), count(f.CutAtStop)
+		out.SessionsTruncated, out.BytesTruncated, out.SessionLimitBytes = count(f.SessionsTruncated), count(f.BytesTruncated), count(f.SessionLimitBytes)
+		out.Note = truncationNote(f.SessionsTruncated, f.BytesTruncated, f.SessionLimitBytes)
 		if f.Digest != "" {
 			digest := f.Digest
 			out.Digest = &digest
 		}
 	}
 	return out
+}
+
+// truncationNote says in words what the file lacks of its sessions, or nil
+// when it lacks nothing or the agent did not say.
+func truncationNote(sessions, missing, limit *uint64) *string {
+	if sessions == nil || missing == nil || limit == nil || *sessions == 0 {
+		return nil
+	}
+	size := byteSize(*limit)
+	held := "each"
+	noun := "sessions"
+	if *sessions == 1 {
+		held, noun = "it", "session"
+	}
+	lack := "bytes are"
+	if *missing == 1 {
+		lack = "byte is"
+	}
+	note := fmt.Sprintf("%d %s carried more than %s of data. The file holds only the first %s of %s, and %d %s missing.",
+		*sessions, noun, size, size, held, *missing, lack)
+	return &note
+}
+
+// byteSize writes n in MiB or KiB when it is a whole number of them.
+func byteSize(n uint64) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
 }
 
 func deref(s *string) string {

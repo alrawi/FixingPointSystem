@@ -542,6 +542,9 @@ type CaptureFile struct {
 	// Bytes Size of the agent file, known once the agent reported the end.
 	Bytes *int `json:"bytes,omitempty"`
 
+	// BytesTruncated Payload bytes, of both directions, that the truncated sessions of the file carried and the file lacks. It is no part of `dropped`. Absent as `sessions_truncated` is.
+	BytesTruncated *int `json:"bytes_truncated,omitempty"`
+
 	// CutAtStop Sessions that were still open when the capture stopped, or that ended after its writer had ended. They are no loss of the writer, and a capture that stops at rest reports 0. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.3 or earlier. A controller older than 0.11.0 does not send it.
 	CutAtStop *int `json:"cut_at_stop,omitempty"`
 
@@ -560,8 +563,17 @@ type CaptureFile struct {
 	// Error Why the agent did not start the capture. Absent when it started.
 	Error *string `json:"error,omitempty"`
 
+	// Note What the file lacks of its sessions, in words for an operator, not for parsing. Absent when no session is truncated, and when the agent does not say.
+	Note *string `json:"note,omitempty"`
+
 	// Packets Packets written, known once the agent reported the end.
 	Packets *int `json:"packets,omitempty"`
+
+	// SessionLimitBytes The most payload bytes that the agent's capture records of one session, both directions together. Absent as `sessions_truncated` is.
+	SessionLimitBytes *int `json:"session_limit_bytes,omitempty"`
+
+	// SessionsTruncated Sessions in the agent's file that carried more payload bytes than `session_limit_bytes`, so the file holds only the start of each. It is no part of `dropped`, which counts sessions that are not in the file. Sessions that the port filter left out do not count. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.11 or earlier, so absent does not mean 0. A controller older than 0.17.0 does not send it.
+	SessionsTruncated *int `json:"sessions_truncated,omitempty"`
 
 	// Started False when the agent did not start the capture.
 	Started *bool `json:"started,omitempty"`
@@ -732,6 +744,15 @@ type RunSummary struct {
 	BytesTx            *int `json:"bytes_tx,omitempty"`
 	ConcurrentSessions *int `json:"concurrent_sessions,omitempty"`
 
+	// ResponseTimeP50Us Median response time of the answered requests of the whole run, in microseconds, over the whole run so far; a late stall moves it little. Unanswered requests are not in it. Absent when no request was answered, and from a controller older than 0.18.0.
+	ResponseTimeP50Us *float32 `json:"response_time_p50_us,omitempty"`
+
+	// ResponseTimeP90Us The 90th percentile, as `response_time_p50_us`.
+	ResponseTimeP90Us *float32 `json:"response_time_p90_us,omitempty"`
+
+	// ResponseTimeP99Us The 99th percentile, as `response_time_p50_us`.
+	ResponseTimeP99Us *float32 `json:"response_time_p99_us,omitempty"`
+
 	// ServerSessionsArrived Sessions that reached the servers, which is `sessions.attempted` with `side: server`. A server counts a session when it accepts the TCP connection of the entry flow, before any TLS handshake, or when it receives the first UDP datagram. Compare it with `sessions_attempted`, which counts the client side. A connection from another program counts too. 0 when an agent of the run serves and nothing arrived. Absent when no agent of the run runs servers, and from a controller older than 0.15.0.
 	ServerSessionsArrived *int `json:"server_sessions_arrived,omitempty"`
 
@@ -742,6 +763,12 @@ type RunSummary struct {
 	SessionsPerSecond      *float32 `json:"sessions_per_second,omitempty"`
 	SessionsSucceeded      *int     `json:"sessions_succeeded,omitempty"`
 	ThroughputBps          *float32 `json:"throughput_bps,omitempty"`
+
+	// TransactionsAttempted Requests of the client side that ended, answered or not. 0 when the scenarios sent none. It counts only the agents that measure the response time: an older agent in the run adds sessions but no transactions. Absent when no agent measures it, and from a controller older than 0.18.0.
+	TransactionsAttempted *int `json:"transactions_attempted,omitempty"`
+
+	// TransactionsSucceeded Requests that were answered in full. Present and absent as `transactions_attempted`.
+	TransactionsSucceeded *int `json:"transactions_succeeded,omitempty"`
 }
 
 // RunVerdict Outcome of the pass and fail criteria of the test configuration.

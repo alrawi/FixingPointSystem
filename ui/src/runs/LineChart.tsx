@@ -10,6 +10,7 @@
 import { useId } from "react";
 import { formatClock } from "./format";
 import type { Point } from "./metricsStore";
+import { NO_ANSWERS, NO_REQUESTS, NOT_MEASURED } from "./responseTime";
 
 /** One line of a chart. */
 export interface ChartSeries {
@@ -19,12 +20,14 @@ export interface ChartSeries {
 }
 
 /** Why a chart without a point has none. */
-export type EmptyChart = "waiting" | "none" | "not_measured";
+export type EmptyChart = "waiting" | "none" | "not_measured" | "no_requests" | "no_answers";
 
 const EMPTY_TEXT: Record<EmptyChart, string> = {
   waiting: "Waiting for the first sample.",
   none: "This run recorded no values for this metric.",
-  not_measured: "Not measured in this version.",
+  not_measured: NOT_MEASURED,
+  no_requests: NO_REQUESTS,
+  no_answers: NO_ANSWERS,
 };
 
 export interface LineChartProps {
@@ -38,6 +41,8 @@ export interface LineChartProps {
   tableRows?: number;
   /** What a chart without a point says. */
   empty?: EmptyChart;
+  /** How to read the chart, below its title. */
+  note?: string;
 }
 
 const WIDTH = 640;
@@ -102,6 +107,7 @@ export function LineChart({
   window = 300,
   tableRows = 10,
   empty = "waiting",
+  note,
 }: LineChartProps) {
   const id = useId();
   const drawn = series.filter((line) => line.points.length > 0);
@@ -124,6 +130,7 @@ export function LineChart({
   return (
     <figure className="chart">
       <figcaption id={`${id}-title`}>{title}</figcaption>
+      {note !== undefined && <p className="hint">{note}</p>}
       <svg
         viewBox={`0 0 ${String(WIDTH)} ${String(HEIGHT)}`}
         role="img"

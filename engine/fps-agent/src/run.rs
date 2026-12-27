@@ -40,7 +40,7 @@ use crate::backend::{self, AfXdpSettings, BackendError, StartedBackend, Tuning};
 use crate::capabilities::DetectedPort;
 use crate::control::{CaptureCell, Rates};
 use crate::criteria::{evaluate_for, CriterionResult};
-use crate::memory::{guard_workers, MemoryReport, MemorySetting};
+use crate::memory::{guard_workers, Guard, MemoryReport, MemorySetting};
 use crate::modules::{self, ModuleError};
 use crate::plan::{Plan, PlanError};
 use crate::tls::{self, KeyTap};
@@ -745,7 +745,7 @@ pub struct Active {
     remote: RemoteClients,
     baseline: Option<Snapshot>,
     reset: bool,
-    guard: Option<Arc<crate::memory::Guard>>,
+    guard: Option<Arc<Guard>>,
 }
 
 impl Active {
@@ -940,7 +940,8 @@ impl Active {
         let elapsed = self.start.elapsed();
         let c = self.clients.total(Side::Client)?;
         let s = self.servers.total(Side::Server)?;
-        let both = both_sides(&c, &s)?;
+        let mut both = both_sides(&c, &s)?;
+        both.merge(&Guard::counters(self.guard.as_deref())?)?;
         if self.baseline.is_none() && !self.plan.warmup.is_zero() && elapsed >= self.plan.warmup {
             self.baseline = Some(both.clone());
         }
@@ -987,7 +988,8 @@ impl Active {
             }
         }
         let ((client_total, bounded_passes), server_total) = (client_total?, server_total?);
-        let shown = both_sides(&client_total, &server_total)?;
+        let mut shown = both_sides(&client_total, &server_total)?;
+        shown.merge(&Guard::counters(guard.as_deref())?)?;
         Ok(Finished {
             shown,
             criteria_side: stats_side(reports),
