@@ -107,7 +107,7 @@ The workflow `.github/workflows/release.yml` builds the versioned artifacts of a
 | Trigger | Result |
 |---|---|
 | A push of a tag `v*` | A draft of a release. The tag must look like `v1.2.3` or `v1.2.3-rc.1`, and a tag with a suffix becomes a pre-release |
-| A manual run of **Run workflow** with `dry_run` set, which is the default | The same build on the chosen branch or tag. It keeps everything as the workflow artifact `release-<version>` and creates no release. A branch run is versioned `0.0.0-dryrun.<short sha>` |
+| A manual run of **Run workflow** with `dry_run` set, which is the default | The same build on the chosen branch or tag. It keeps everything as the workflow artifact `release-<version>` and creates no release. A branch run is versioned `0.0.0-dryrun.<short sha>`, or with `dry_version` as that version, for a trial of an update |
 | A manual run on a tag with `dry_run` cleared | A draft, as for a pushed tag |
 
 ### What a release holds
@@ -137,7 +137,7 @@ The release notes are written by hand, one file for each version: `docs/release/
 ### Cutting a release
 
 1. Bump the version: `Cargo.toml` with `Cargo.lock`, and `sdk/python/`. Write `docs/release/v<version>.md` and the section of `contracts/CHANGELOG.md`.
-2. Run the workflow by hand on `main` with `dry_run` set, and inspect the artifact `release-<version>`.
+2. Run the workflow by hand on `main` with `dry_run` set and `dry_version` set to the version, and inspect the artifact `release-<version>`. Update an install of the last release with it, and make a new one.
 3. Measure the agent file of that dry run on the reference host with `bench/qa06` (AF_XDP, throughput, 100,000 new sessions a second, 2,000,000 concurrent), and write its SHA-256 and the figures into the issue of the release.
 4. Create and push an annotated tag on that commit, for example `git tag -a v1.0.0 -m "FixingPointSystem 1.0.0"` and `git push origin v1.0.0`. The workflow creates a draft, which only people with write access see.
 5. Read the draft and press **Publish release**. The owner does this step.
