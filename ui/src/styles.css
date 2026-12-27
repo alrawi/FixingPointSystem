@@ -326,6 +326,12 @@ thead th {
   resize: vertical;
 }
 
+.chart-mark {
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
 .hint {
   color: var(--muted);
   font-size: 0.875rem;

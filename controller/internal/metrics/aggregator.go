@@ -77,6 +77,10 @@ type runMetrics struct {
 	updated time.Time
 	// merged caches mergeSources until the next snapshot.
 	merged []*Series
+	// marked says that a source has a baseline, so the measured series
+	// differ from the merged ones, and measured caches them.
+	marked   bool
+	measured []*Series
 	// restored marks a run that was read back with Load. It has no sources,
 	// so no snapshot changes it.
 	restored bool
@@ -205,7 +209,7 @@ func (a *Aggregator) Add(agentID string, at time.Time, snap *agentpb.CounterSnap
 		r.dropped += dropped
 		a.log.Debug("snapshot entries dropped", "run_id", runID, "agent_id", agentID, "sequence", snap.GetSequence(), "dropped", dropped)
 	}
-	r.merged = nil
+	r.merged, r.measured = nil, nil
 	r.updated = sec
 	if n := len(r.points); n == 0 || sec.After(r.points[n-1].ts) {
 		r.points = append(r.points, point{ts: sec})
@@ -215,6 +219,30 @@ func (a *Aggregator) Add(agentID string, at time.Time, snap *agentpb.CounterSnap
 	}
 	r.dirty = true
 	return true
+}
+
+// Mark ends the warm up of agent agentID: it adds snap, as Add does, and
+// takes every stream of the agent as the baseline that Measured leaves out.
+// Series stays whole.
+func (a *Aggregator) Mark(agentID string, snap *agentpb.CounterSnapshot) {
+	if snap == nil || agentID == "" {
+		return
+	}
+	a.Add(agentID, time.Time{}, snap)
+	runID := a.cfg.RunOf(agentID, snap.GetPlanId())
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := a.runs[runID]
+	if r == nil || r.restored {
+		return
+	}
+	for _, src := range r.sources {
+		if src.agentID == agentID {
+			src.mark()
+			r.marked = true
+		}
+	}
+	r.merged, r.measured = nil, nil
 }
 
 // evict drops the least recently updated runs beyond MaxRuns, never keep.
@@ -298,9 +326,45 @@ func (a *Aggregator) Series(runID string) ([]*Series, error) {
 	return a.mergedLocked(r), nil
 }
 
+// Measured returns the series of a run without its warm up: the counters and
+// histograms minus the baselines of Mark, the rates as means from there on,
+// and the ratios of the differences. A run without a baseline, and a run that
+// was stored without one, gives Series. Callers must not modify them.
+func (a *Aggregator) Measured(runID string) ([]*Series, error) {
+	r := a.find(runID)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if r == nil {
+		return nil, fmt.Errorf("measured series of run %s: %w", runID, ErrRunUnknown)
+	}
+	return a.measuredLocked(r), nil
+}
+
+// measuredLocked returns the measured series of r. The caller holds the lock.
+func (a *Aggregator) measuredLocked(r *runMetrics) []*Series {
+	if !r.marked {
+		return a.mergedLocked(r)
+	}
+	if r.measured == nil {
+		sources := make(map[string]*source, len(r.sources))
+		for k, src := range r.sources {
+			sources[k] = src.sinceBase()
+		}
+		r.measured = mergeSources(a.cfg.Catalog, sources)
+		// A session that started in the warm up can fail after it.
+		for _, s := range r.measured {
+			if s.Metric.Name == "sessions.failed_ratio" {
+				s.Gauge = min(1, max(0, s.Gauge))
+			}
+		}
+	}
+	return r.measured
+}
+
 // Totals returns the metrics of a run aggregated over every label, keyed by
 // catalog name, with histogram statistics under <metric>.<stat> as metric
-// references in test criteria name them.
+// references in test criteria name them. They leave the warm up out, as
+// Measured does.
 func (a *Aggregator) Totals(runID string) (map[string]float64, error) {
 	r := a.find(runID)
 	a.mu.Lock()
@@ -308,7 +372,7 @@ func (a *Aggregator) Totals(runID string) (map[string]float64, error) {
 	if r == nil {
 		return nil, fmt.Errorf("totals of run %s: %w", runID, ErrRunUnknown)
 	}
-	return totals(a.cfg.Catalog, a.mergedLocked(r)), nil
+	return totals(a.cfg.Catalog, a.measuredLocked(r)), nil
 }
 
 // Window selects the points of a metrics query.

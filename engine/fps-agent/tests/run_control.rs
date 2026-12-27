@@ -548,16 +548,21 @@ fn stop_result(r: &pb::CommandResult) -> &pb::StopCaptureResult {
     match &r.result {
         Some(pb::command_result::Result::StopCapture(s)) => {
             // CON-24: the agent reports each cause, and dropped is their sum.
-            let (Some(o), Some(z), Some(c)) =
-                (s.dropped_overflow, s.dropped_oversize, s.cut_at_stop)
-            else {
+            let (Some(o), Some(z), Some(c), Some(m), Some(e)) = (
+                s.dropped_overflow,
+                s.dropped_oversize,
+                s.cut_at_stop,
+                s.dropped_memory,
+                s.dropped_evicted,
+            ) else {
                 panic!("a stop result without the drop causes: {s:?}");
             };
             assert_eq!(
                 s.dropped,
-                o + z + c,
+                o + z + c + m + e,
                 "dropped is not the sum of its causes: {s:?}"
             );
+            assert!(s.ended_by.is_some(), "a result without a cause: {s:?}");
             s
         }
         _ => panic!("stop_capture result {r:?}"),
@@ -871,6 +876,7 @@ async fn a_fake_controller_changes_rates_and_reads_a_capture() {
     assert!(r.error.is_none(), "{r:?}");
     let first = stop_result(&r).clone();
     assert_eq!(first.capture_id, "cap-1");
+    assert_eq!(first.ended_by(), pb::CaptureEndCause::Stop, "{first:?}");
     assert!(first.packets > 20, "{first:?}");
     assert_eq!(first.dropped, 0, "{first:?}");
     // The run goes on at the rates of the plan for the captures below.
@@ -921,6 +927,12 @@ async fn a_fake_controller_changes_rates_and_reads_a_capture() {
     assert!(limited.exists(), "the time limit did not end the capture");
     let r = h.command(stop_capture(&id, "cap-2")).await;
     let second = stop_result(&r).clone();
+    // The stop command after the limit does not change the cause (BUG-1024).
+    assert_eq!(
+        second.ended_by(),
+        pb::CaptureEndCause::MaxDuration,
+        "{second:?}"
+    );
     assert_eq!(
         sha256_digest(&std::fs::read(&limited).unwrap()),
         second.digest
@@ -935,6 +947,7 @@ async fn a_fake_controller_changes_rates_and_reads_a_capture() {
     h.wait_state(AgentState::Stopped).await;
     let r = h.command(stop_capture(&id, "cap-3")).await;
     let third = stop_result(&r).clone();
+    assert_eq!(third.ended_by(), pb::CaptureEndCause::RunEnd, "{third:?}");
     assert!(third.packets > 0, "{third:?}");
     let bytes = std::fs::read(fps_agent::control::capture_path(&dir, &id, "cap-3")).unwrap();
     assert_eq!(sha256_digest(&bytes), third.digest);

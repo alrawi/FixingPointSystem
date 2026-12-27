@@ -82,6 +82,8 @@ struct RingFile {
     path: PathBuf,
     keys: PathBuf,
     bytes: u64,
+    /// The sessions of this run in the file.
+    sessions: u64,
 }
 
 struct Current {
@@ -96,6 +98,8 @@ pub(crate) struct Appended {
     pub opened: u64,
     /// Files that the write removed from the ring.
     pub evicted: u64,
+    /// Sessions that the removed files held.
+    pub sessions_evicted: u64,
 }
 
 pub(crate) struct Ring {
@@ -147,6 +151,7 @@ impl Ring {
                 keys: keys_path(&path),
                 path,
                 bytes,
+                sessions: 0,
             });
         }
         found.sort_by_key(|f| f.index);
@@ -171,20 +176,23 @@ impl Ring {
         self.files.iter().map(|f| f.path.clone()).collect()
     }
 
-    fn evict(&mut self) -> u64 {
-        let mut evicted = 0;
+    /// Removes the oldest files above the limit and returns how many, and
+    /// how many sessions they held.
+    fn evict(&mut self) -> (u64, u64) {
+        let (mut evicted, mut sessions) = (0, 0);
         while self.files.len() > self.cfg.max_files {
             if let Some(old) = self.files.pop_front() {
                 // A failed removal leaves a stray file, which the next open adopts.
                 let _ = fs::remove_file(&old.path);
                 let _ = fs::remove_file(&old.keys);
                 evicted += 1;
+                sessions += old.sessions;
             }
         }
-        evicted
+        (evicted, sessions)
     }
 
-    fn open_next(&mut self) -> Result<u64, CaptureError> {
+    fn open_next(&mut self) -> Result<(u64, u64), CaptureError> {
         self.finish_current()?;
         let path = self
             .cfg
@@ -202,6 +210,7 @@ impl Ring {
             keys: keys_path(&path),
             path,
             bytes: self.header.len() as u64,
+            sessions: 0,
         });
         self.next_index += 1;
         self.current = Some(Current {
@@ -242,7 +251,7 @@ impl Ring {
         };
         if !fits {
             let before = self.files.len();
-            done.evicted = self.open_next()?;
+            (done.evicted, done.sessions_evicted) = self.open_next()?;
             done.opened = 1;
             debug_assert!(self.files.len() <= before + 1);
         }
@@ -259,6 +268,7 @@ impl Ring {
             .flush()
             .map_err(|e| io_err("flush", &file.path, e))?;
         file.bytes += size;
+        file.sessions += 1;
         if self.mode.sidecar() && !keys.is_empty() {
             if cur.keys.is_none() {
                 cur.keys = Some(

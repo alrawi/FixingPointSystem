@@ -12,6 +12,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
@@ -251,9 +252,12 @@ func ToAPI(run Run) api.Run {
 	}
 	if run.Totals != nil {
 		out.Summary = summary(run.Totals)
-		if n, ok := CountSessions(run.AgentPlans, run.Series); ok {
+		if n, ok := CountSessions(run.AgentPlans, slices.Concat(run.Series, run.WarmupBase)); ok {
 			AddServerSessions(out.Summary, n)
 		}
+	}
+	if run.WarmupExcludedS > 0 {
+		out.WarmupExcludedS = ptr(float32(run.WarmupExcludedS))
 	}
 	if v := run.Verdict; v != nil {
 		out.Verdict = &api.RunVerdict{Passed: ptr(v.Passed)}

@@ -102,7 +102,11 @@ func (e *Evaluator) Build(run runs.Run, merged map[string]float64) Report {
 // only run.Totals holds join the series without labels.
 func (e *Evaluator) BuildSeries(run runs.Run, agg []*metrics.Series) Report {
 	series := e.mergeSeries(agg, run.Series, run.Totals)
-	rep := e.report(run, e.seriesTotals(series), Data{Series: series, Labeled: true})
+	totals := e.seriesTotals(series)
+	if run.WarmupExcludedS > 0 {
+		runs.LimitShares(totals)
+	}
+	rep := e.report(run, totals, Data{Series: series, Labeled: true})
 	rows := scenarioRows(series)
 	rep.Scenarios = scenarioTable(rows)
 	rep.ScenarioTotals = scenarioTotals(rows)
@@ -110,8 +114,10 @@ func (e *Evaluator) BuildSeries(run runs.Run, agg []*metrics.Series) Report {
 	return rep
 }
 
-// countSides fills the server side counts and the arrival from series.
+// countSides fills the server side counts and the arrival from series. Both
+// compare whole counts, so what the warm up left out is added back.
 func (r *Report) countSides(series []runs.Series) {
+	series = slices.Concat(series, r.Run.WarmupBase)
 	if n, ok := runs.CountSessions(r.Run.AgentPlans, series); ok {
 		r.servers = &n
 	}
@@ -129,8 +135,10 @@ func (e *Evaluator) report(run runs.Run, totals map[string]float64, d Data) Repo
 		for i, c := range run.Verdict.Criteria {
 			criteria[i] = c.Criterion
 		}
+		d.WarmupExcluded = run.WarmupExcludedS > 0
 		ev := e.EvaluateData(criteria, d)
-		alive := len(run.Agents) == 0 || len(run.FailedAgents) < len(run.Agents)
+		// A run that ended before its warm up measured nothing to pass with.
+		alive := !run.WarmupMissed && (len(run.Agents) == 0 || len(run.FailedAgents) < len(run.Agents))
 		v := ToVerdict(ev, alive)
 		rep.Evaluation, rep.Passed, rep.Run.Verdict = &ev, v.Passed, &v
 	}

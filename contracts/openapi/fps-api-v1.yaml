@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FixingPointSystem Controller API
-  version: 0.18.0
+  version: 0.19.0
   summary: Contract v0.2 for the controller REST API.
   description: >
     The controller stores test configurations, installs modules, starts runs on
@@ -886,6 +886,15 @@ components:
           description: Version of the engine API that the plans of the run use, not of a program.
         module_versions: { type: object, additionalProperties: { type: string } }
         summary: { $ref: "#/components/schemas/RunSummary" }
+        warmup_excluded_s:
+          type: number
+          description: >
+            The seconds at the start of the run that the verdict, the summary,
+            and the scenario totals of the report leave out, because the test
+            asked for a warm up with timeline.warmup_s. It is the time that was
+            left out, which can differ from the configured time. Absent when
+            nothing was left out, as for a run that a controller older than
+            0.19.0 stored. The metric streams always show the whole run.
         verdict: { $ref: "#/components/schemas/RunVerdict" }
         calibration:
           type: array
@@ -1051,7 +1060,7 @@ components:
           examples: ["observed 0.042 is not < 0.01", "metric sessions.response_time.p99 has no value"]
     RunSummary:
       type: object
-      description: Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
+      description: Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. The totals of a run with Run.warmup_excluded_s leave the warm up out. The server side session counts stay whole.
       properties:
         sessions_attempted: { type: integer, x-fps-metric: sessions.attempted }
         sessions_succeeded: { type: integer, x-fps-metric: sessions.succeeded }

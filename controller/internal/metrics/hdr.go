@@ -365,6 +365,29 @@ func merge2(a, b Hist) Hist {
 	return out
 }
 
+// sub returns the distribution of h without the values of base, which holds
+// an earlier state of the same histogram. A bucket never goes below zero.
+func (h Hist) sub(base Hist) Hist {
+	if len(base.buckets) == 0 {
+		return h
+	}
+	out := Hist{buckets: make([]bucket, 0, len(h.buckets))}
+	j := 0
+	for _, b := range h.buckets {
+		for j < len(base.buckets) && base.buckets[j].index < b.index {
+			j++
+		}
+		if j < len(base.buckets) && base.buckets[j].index == b.index {
+			b.count -= min(b.count, base.buckets[j].count)
+		}
+		if b.count > 0 {
+			out.buckets = append(out.buckets, b)
+			out.total = satAdd(out.total, b.count)
+		}
+	}
+	return out
+}
+
 func satAdd(a, b uint64) uint64 {
 	if a > math.MaxUint64-b {
 		return math.MaxUint64

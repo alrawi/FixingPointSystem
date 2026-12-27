@@ -157,7 +157,7 @@
           "type": "integer",
           "minimum": 1
         },
-        "warmup_s": { "type": "number", "minimum": 0 }
+        "warmup_s": { "description": "The warm up in seconds at the start of the load. The verdict, the run summary, and the report leave it out, and the charts show it. It must be shorter than the load.", "type": "number", "minimum": 0 }
       }
     },
     "criteria": {

@@ -68,6 +68,26 @@ def main():
     expect("degraded", bool(run.get("degraded")), False)
     if started == 0:
         fail("no session started")
+    if case == "warm-up":
+        expect("the state", run["state"], "completed")
+        expect("the verdict", passed, True)
+        expect("the exit code", code, 0)
+        expect("the failed sessions", total.get("sessions_failed"), 0)
+        excluded = run.get("warmup_excluded_s", 0)
+        if excluded < 5:
+            fail(f"warmup_excluded_s is {excluded}, not at least 5")
+        # The counts of the servers cover the whole run, warm up included.
+        if arrived < started:
+            fail(f"{arrived} sessions arrived, fewer than the {started} after the warm up")
+        return
+    if case == "warm-up-control":
+        expect("the state", run["state"], "failed")
+        expect("the verdict", passed, False)
+        expect("the exit code", code, 1)
+        expect("the excluded seconds", run.get("warmup_excluded_s"), None)
+        if total.get("sessions_failed", 0) == 0:
+            fail("no session failed, so the warm up case proves nothing")
+        return
     if case == "passed":
         expect("the state", run["state"], "completed")
         expect("the verdict", passed, True)

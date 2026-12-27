@@ -15,17 +15,21 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use fps_capture::pcapng::{
     decryption_secrets, interface_description, section_header, truncated_bytes, EPB_TYPE, IDB_TYPE,
 };
-use fps_capture::{Capture, CaptureConfig, KeyLogMode, RingConfig, SamplePolicy, SystemClock};
+use fps_capture::{
+    Capture, CaptureConfig, FlowFilter, KeyLogMode, RingConfig, SamplePolicy, SystemClock,
+    DEFAULT_MEMORY_BUDGET,
+};
 use fps_sched::{Objective, RateControl};
 use sha2::{Digest, Sha256};
 
-use crate::portfilter::{FrameFilter, PortFilter, PortNets};
+use crate::memory;
+use crate::portfilter::{PortFilter, PortNets};
 use crate::tls::{KeyLines, KeyTap};
 
 /// Why an `UpdateRates` command was refused. Each variant but `Internal`
@@ -173,6 +177,10 @@ pub struct CaptureSettings {
     /// The most payload bytes that a capture records of one session. The
     /// agent has no option for it: tests lower it.
     pub session_bytes: usize,
+    /// The memory budget of a capture, or `None` for the smaller of 256 MiB
+    /// and an eighth of the available memory when the capture starts. The
+    /// agent has no option for it: tests lower it.
+    pub memory_bytes: Option<u64>,
 }
 
 /// The default retention of a finished capture file, 24 hours.
@@ -186,6 +194,7 @@ impl Default for CaptureSettings {
             max_files: 8,
             retention: Some(DEFAULT_CAPTURE_RETENTION),
             session_bytes: fps_capture::DEFAULT_SESSION_BYTES,
+            memory_bytes: None,
         }
     }
 }
@@ -198,8 +207,9 @@ pub struct Done {
     /// The size of the file in bytes.
     pub bytes: u64,
     /// The number of sessions that the capture could not record: the sum of
-    /// `dropped_overflow`, `dropped_oversize` and `cut_at_stop` (CON-24). The
-    /// agent cannot know how many packets they held.
+    /// `dropped_overflow`, `dropped_oversize`, `cut_at_stop`, `dropped_memory`
+    /// and `dropped_evicted` (CON-24, BUG-1024). The agent cannot know how
+    /// many packets they held.
     pub dropped: u64,
     /// Sessions lost because the writer queue was full.
     pub dropped_overflow: u64,
@@ -208,6 +218,13 @@ pub struct Done {
     /// Sessions still open when the capture stopped, counted when the file
     /// is assembled; a session that ends later is not in the count.
     pub cut_at_stop: u64,
+    /// Sessions not recorded because the memory budget was full.
+    pub dropped_memory: u64,
+    /// Sessions written and then removed with the oldest ring file.
+    pub dropped_evicted: u64,
+    /// What ended the capture, `None` for a capture that a caller finished
+    /// without [`Entry::end_by`].
+    pub ended_by: Option<EndedBy>,
     /// Sessions in the file that carried more payload than
     /// `session_limit_bytes`. They are no part of `dropped`.
     pub sessions_truncated: u64,
@@ -219,6 +236,19 @@ pub struct Done {
     pub digest: String,
     /// The file.
     pub path: PathBuf,
+}
+
+/// What ended a capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedBy {
+    /// A `StopCapture` command.
+    Stop,
+    /// The capture reached `max_bytes`.
+    MaxBytes,
+    /// The capture reached `max_duration`.
+    MaxDuration,
+    /// The run ended.
+    RunEnd,
 }
 
 /// Why a capture command failed. `Invalid`, `Precondition`, and
@@ -279,13 +309,13 @@ pub struct Entry {
     capture: Capture,
     /// True when the controller asked for the TLS key log lines in the file.
     export_tls_keys: bool,
-    /// Which sessions the file keeps, applied when the ring is joined.
-    port_filter: PortFilter,
     session_limit_bytes: u64,
     started: Instant,
     started_at: SystemTime,
     max_bytes: u64,
     max_duration: Option<Duration>,
+    /// What ended the capture, as the first that ended it said.
+    ended_by: OnceLock<EndedBy>,
     /// Set once something started to end the capture, so a limit ends it once.
     finishing: AtomicBool,
     /// Set once the capture ended, and the lock serializes the finishing.
@@ -302,15 +332,28 @@ impl std::fmt::Debug for Entry {
 }
 
 impl Entry {
+    /// Names what ends the capture. The first call wins.
+    pub fn end_by(&self, cause: EndedBy) {
+        let _ = self.ended_by.set(cause);
+    }
+
     /// The time at which the capture began.
     pub fn started_at(&self) -> SystemTime {
         self.started_at
     }
 
-    fn limit_reached(&self) -> bool {
-        self.max_duration
+    /// The limit that the capture reached, if it reached one.
+    fn limit_reached(&self) -> Option<EndedBy> {
+        if self.max_bytes > 0 && self.capture.stats().bytes >= self.max_bytes {
+            Some(EndedBy::MaxBytes)
+        } else if self
+            .max_duration
             .is_some_and(|d| self.started.elapsed() >= d)
-            || (self.max_bytes > 0 && self.capture.stats().bytes >= self.max_bytes)
+        {
+            Some(EndedBy::MaxDuration)
+        } else {
+            None
+        }
     }
 }
 
@@ -343,6 +386,16 @@ impl std::fmt::Debug for Captures {
             .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
+}
+
+/// The memory budget of a capture that starts while `available` bytes are
+/// free: an eighth of them and at most 256 MiB, which is also the answer on a
+/// host that does not say what is free. The budget comes beside the sessions
+/// of the run, whose memory guard does not know of it.
+fn memory_budget(available: Option<u64>) -> u64 {
+    available.map_or(DEFAULT_MEMORY_BUDGET, |a| {
+        (a / 8).min(DEFAULT_MEMORY_BUDGET)
+    })
 }
 
 /// Returns the directory of the captures of `plan_id` below `dir`.
@@ -534,6 +587,18 @@ impl Captures {
         // plan to every section of the joined file instead.
         cfg.key_log = KeyLogMode::Embedded;
         cfg.max_session_bytes = self.settings.session_bytes;
+        // A session that the file would not keep is not recorded, so it takes
+        // no memory and does not count towards `max_bytes`.
+        if !port_filter.is_all() {
+            cfg.filter = Some(FlowFilter::new(move |flow| {
+                let (client, server) = (flow.client(), flow.server());
+                port_filter.matches(client.ip(), server.ip(), server.port())
+            }));
+        }
+        cfg.memory_budget = self.settings.memory_bytes.unwrap_or_else(|| {
+            // Below 8 budgets the exact headroom matters, see `available_bytes`.
+            memory_budget(memory::available_bytes(8 * DEFAULT_MEMORY_BUDGET))
+        });
         let capture = Capture::start(cfg, Arc::new(SystemClock))
             .map_err(|e| CaptureError::Io(format!("start the capture: {e}")))?;
         let entry = Arc::new(Entry {
@@ -543,12 +608,12 @@ impl Captures {
             prefix: capture_id.to_owned(),
             capture: capture.clone(),
             export_tls_keys,
-            port_filter,
             session_limit_bytes: self.settings.session_bytes as u64,
             started: Instant::now(),
             started_at: SystemTime::now(),
             max_bytes,
             max_duration,
+            ended_by: OnceLock::new(),
             finishing: AtomicBool::new(false),
             done: Mutex::new(None),
             life: Mutex::new(Life {
@@ -583,8 +648,19 @@ impl Captures {
         let book = lock(&self.book);
         book.entries
             .iter()
-            .filter(|e| !e.finishing.load(Ordering::Acquire) && e.limit_reached())
-            .filter(|e| !e.finishing.swap(true, Ordering::AcqRel))
+            .filter(|e| {
+                if e.finishing.load(Ordering::Acquire) {
+                    return false;
+                }
+                let Some(limit) = e.limit_reached() else {
+                    return false;
+                };
+                let first = !e.finishing.swap(true, Ordering::AcqRel);
+                if first {
+                    e.end_by(limit);
+                }
+                first
+            })
             .cloned()
             .collect()
     }
@@ -622,11 +698,13 @@ impl Captures {
         }
         // Sessions open at the stop end after it; read them as late as the
         // file allows (ENG-27).
-        let cut = entry.capture.stats().sessions_cut_at_stop;
+        let late = entry.capture.stats();
         let drops = Drops {
             overflow: stats.sessions_dropped_overflow,
             oversize: stats.sessions_dropped_oversize,
-            cut_at_stop: cut.max(stats.sessions_cut_at_stop),
+            cut_at_stop: late.sessions_cut_at_stop,
+            memory: late.sessions_dropped_memory,
+            evicted: stats.sessions_evicted,
         };
         let result = assemble(entry, drops, &keys.text);
         if let Err(e) = &result {
@@ -779,6 +857,7 @@ impl Captures {
     pub fn finish_all(&self) {
         let entries: Vec<_> = lock(&self.book).entries.clone();
         for e in entries {
+            e.end_by(EndedBy::RunEnd);
             let _ = self.finish(&e);
         }
     }
@@ -882,6 +961,8 @@ struct Drops {
     overflow: u64,
     oversize: u64,
     cut_at_stop: u64,
+    memory: u64,
+    evicted: u64,
 }
 
 fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
@@ -920,9 +1001,7 @@ fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
     }
     for (_, path) in &files {
         let mut input = BufReader::new(File::open(path).map_err(|e| err("open", path, &e))?);
-        // Each ring file is one section with one interface description. The
-        // sessions of a ring file are whole, so the filter starts afresh.
-        let mut frames = FrameFilter::new(&entry.port_filter);
+        // Each ring file is one section with one interface description.
         let mut secrets_done = false;
         loop {
             let mut head = [0u8; 8];
@@ -947,11 +1026,8 @@ fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
                 .read_exact(&mut block[8..])
                 .map_err(|e| err("read", path, &e))?;
             if kind == EPB_TYPE {
-                if !frames.keep(epb_frame(&block)) {
-                    continue;
-                }
                 packets += 1;
-                // Only a kept frame counts, so the numbers are those of the file.
+                // Only a frame of the file counts, not one that was evicted.
                 if let Some(missing) = truncated_bytes(&block) {
                     sessions_truncated += 1;
                     bytes_truncated += missing;
@@ -973,30 +1049,19 @@ fn assemble(entry: &Entry, drops: Drops, keys: &str) -> Result<Done, String> {
     Ok(Done {
         packets,
         bytes,
-        dropped: drops.overflow + drops.oversize + drops.cut_at_stop,
+        dropped: drops.overflow + drops.oversize + drops.cut_at_stop + drops.memory + drops.evicted,
         dropped_overflow: drops.overflow,
         dropped_oversize: drops.oversize,
         cut_at_stop: drops.cut_at_stop,
+        dropped_memory: drops.memory,
+        dropped_evicted: drops.evicted,
+        ended_by: entry.ended_by.get().copied(),
         sessions_truncated,
         bytes_truncated,
         session_limit_bytes: entry.session_limit_bytes,
         digest: format!("sha256:{}", hex(&hasher.finalize())),
         path: entry.out.clone(),
     })
-}
-
-/// Returns the captured bytes of the frame in an enhanced packet block, or an
-/// empty slice when the block is too short to hold one.
-fn epb_frame(block: &[u8]) -> &[u8] {
-    // 8 bytes of block header, then the interface, the two time stamp words,
-    // the captured length, and the original length.
-    let len = block
-        .get(20..24)
-        .and_then(|b| <[u8; 4]>::try_from(b).ok())
-        .map_or(0, |b| u32::from_le_bytes(b) as usize);
-    block
-        .get(28..)
-        .map_or(&[][..], |rest| &rest[..len.min(rest.len())])
 }
 
 fn read_full(r: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
@@ -1159,13 +1224,13 @@ mod tests {
             ring: path.with_extension("ring"),
             prefix: id.into(),
             capture: Capture::disabled(),
-            port_filter: PortFilter::all(),
             export_tls_keys: false,
             session_limit_bytes: 0,
             started: Instant::now(),
             started_at: SystemTime::now(),
             max_bytes: 0,
             max_duration: None,
+            ended_by: OnceLock::new(),
             finishing: AtomicBool::new(true),
             done: Mutex::new(None),
             life: Mutex::new(Life {
@@ -1176,6 +1241,9 @@ mod tests {
                     dropped_overflow: 0,
                     dropped_oversize: 0,
                     cut_at_stop: 0,
+                    dropped_memory: 0,
+                    dropped_evicted: 0,
+                    ended_by: None,
                     sessions_truncated: 0,
                     bytes_truncated: 0,
                     session_limit_bytes: 0,
@@ -1220,10 +1288,10 @@ mod tests {
                 ([10, 0, 0, 2], *port).into(),
             )
             .unwrap();
-            let session = capture
-                .begin(u64::from(id), flow, Transport::Tcp, Side::Client)
-                .unwrap();
-            session.record_out(&vec![7; *bytes]);
+            let session = capture.begin(u64::from(id), flow, Transport::Tcp, Side::Client);
+            if let Some(session) = session {
+                session.record_out(&vec![7; *bytes]);
+            }
         }
         let done = caps.finish(&entry).unwrap();
         (caps, done)
@@ -1253,8 +1321,152 @@ mod tests {
         let (caps, done) = truncating("evicted", (2_500, 1), &sessions);
         assert_eq!(done.sessions_truncated, 1, "{done:?}");
         assert_eq!(done.bytes_truncated, 200, "{done:?}");
-        assert_eq!(done.dropped, 0, "{done:?}");
+        // The evicted session is lost, and counts as such (BUG-1024).
+        assert_eq!((done.dropped, done.dropped_evicted), (1, 1), "{done:?}");
         let _ = fs::remove_dir_all(&caps.settings.dir);
+    }
+
+    /// Records one session of `bytes` to server port `port`.
+    fn record(caps: &Captures, id: u16, port: u16, bytes: usize) {
+        let flow = FlowEndpoints::new(
+            ([10, 0, 0, 1], 40_000 + id).into(),
+            ([10, 0, 0, 2], port).into(),
+        )
+        .unwrap();
+        let capture = caps.cell().current().unwrap();
+        if let Some(s) = capture.begin(u64::from(id), flow, Transport::Tcp, Side::Client) {
+            s.record_out(&vec![7; bytes]);
+        }
+    }
+
+    /// Starts capture `c1` with the port filter `port` and the limits.
+    fn started(
+        caps: &Captures,
+        port: &str,
+        max_bytes: u64,
+        max_duration: Option<Duration>,
+    ) -> Arc<Entry> {
+        caps.start(
+            "p",
+            "c1",
+            port,
+            "",
+            0,
+            max_bytes,
+            max_duration,
+            &[],
+            &[],
+            1,
+            false,
+        )
+        .unwrap()
+    }
+
+    /// The server or client TCP ports that the frames of the file carry to
+    /// or from port 80 and 81.
+    fn server_ports(path: &Path) -> BTreeSet<u16> {
+        let file = fs::read(path).unwrap();
+        let mut ports = BTreeSet::new();
+        let mut at = 0;
+        while at < file.len() {
+            let word = |o: usize| u32::from_le_bytes(file[o..o + 4].try_into().unwrap());
+            let total = word(at + 4) as usize;
+            if word(at) == EPB_TYPE {
+                // 28 bytes of block, 14 of Ethernet, 20 of IPv4, then TCP.
+                let tcp = at + 28 + 34;
+                for o in [tcp, tcp + 2] {
+                    let port = u16::from_be_bytes([file[o], file[o + 1]]);
+                    if port < 40_000 {
+                        ports.insert(port);
+                    }
+                }
+            }
+            at += total;
+        }
+        ports
+    }
+
+    /// BUG-1024: the sessions that the filter leaves out are in no count, so
+    /// a filtered capture fills to `max_bytes` with its own sessions.
+    #[test]
+    fn a_filtered_capture_fills_to_max_bytes_with_its_port_only() {
+        let caps = scratch("filtered", None);
+        let entry = started(&caps, "80", 4_096, None);
+        for id in 0..4 {
+            record(&caps, id, 81, 4_000);
+        }
+        let capture = entry.capture.clone();
+        capture.flush();
+        assert_eq!(capture.stats().bytes, 0);
+        assert!(caps.over_limit().is_empty());
+        for id in 10..14 {
+            record(&caps, id, 80, 1_200);
+        }
+        capture.flush();
+        assert_eq!(caps.over_limit().len(), 1);
+        let done = caps.finish(&entry).unwrap();
+        assert_eq!(done.ended_by, Some(EndedBy::MaxBytes), "{done:?}");
+        assert!(done.bytes > 4_096, "{done:?}");
+        assert_eq!(server_ports(&done.path), BTreeSet::from([80]));
+        let _ = fs::remove_dir_all(&caps.settings.dir);
+    }
+
+    #[test]
+    fn a_capture_over_its_time_limit_says_max_duration() {
+        let caps = scratch("duration", None);
+        let entry = started(&caps, "", 0, Some(Duration::from_millis(1)));
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(caps.over_limit().len(), 1);
+        // A stop command that comes later does not change the cause.
+        entry.end_by(EndedBy::Stop);
+        let done = caps.finish(&entry).unwrap();
+        assert_eq!(done.ended_by, Some(EndedBy::MaxDuration), "{done:?}");
+        let _ = fs::remove_dir_all(&caps.settings.dir);
+    }
+
+    #[test]
+    fn a_stopped_capture_says_stop_and_one_that_the_run_ends_says_run_end() {
+        for (name, stop, expected) in [
+            ("by-stop", true, EndedBy::Stop),
+            ("by-run-end", false, EndedBy::RunEnd),
+        ] {
+            let caps = scratch(name, None);
+            let entry = started(&caps, "", 0, None);
+            if stop {
+                entry.end_by(EndedBy::Stop);
+            }
+            caps.finish_all();
+            let done = caps.finish(&entry).unwrap();
+            assert_eq!(done.ended_by, Some(expected), "{done:?}");
+            let _ = fs::remove_dir_all(&caps.settings.dir);
+        }
+    }
+
+    #[test]
+    fn dropped_counts_the_sessions_lost_to_memory_and_to_eviction() {
+        let mut caps = scratch("losses", None);
+        (caps.settings.file_bytes, caps.settings.max_files) = (4_000, 1);
+        caps.settings.memory_bytes = Some(10_000);
+        let entry = started(&caps, "", 0, None);
+        // Larger than the budget, so it is never recorded.
+        record(&caps, 0, 80, 20_000);
+        // Each of these fills a ring file of its own.
+        for id in 1..4 {
+            record(&caps, id, 80, 3_000);
+            entry.capture.flush();
+        }
+        let done = caps.finish(&entry).unwrap();
+        assert_eq!(done.dropped_memory, 1, "{done:?}");
+        assert_eq!(done.dropped_evicted, 2, "{done:?}");
+        assert_eq!(done.dropped, 3, "{done:?}");
+        let _ = fs::remove_dir_all(&caps.settings.dir);
+    }
+
+    #[test]
+    fn the_budget_is_an_eighth_of_the_available_memory_and_at_most_256_mib() {
+        assert_eq!(memory_budget(Some(800 << 20)), 100 << 20);
+        assert_eq!(memory_budget(Some(64 << 30)), 256 << 20);
+        assert_eq!(memory_budget(None), 256 << 20);
     }
 
     #[test]

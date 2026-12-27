@@ -718,11 +718,14 @@ type Run struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	State     RunState   `json:"state"`
 
-	// Summary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
+	// Summary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. The totals of a run with Run.warmup_excluded_s leave the warm up out. The server side session counts stay whole.
 	Summary *RunSummary `json:"summary,omitempty"`
 
 	// Verdict Outcome of the pass and fail criteria of the test configuration.
 	Verdict *RunVerdict `json:"verdict,omitempty"`
+
+	// WarmupExcludedS The seconds at the start of the run that the verdict, the summary, and the scenario totals of the report leave out, because the test asked for a warm up with timeline.warmup_s. It is the time that was left out, which can differ from the configured time. Absent when nothing was left out, as for a run that a controller older than 0.19.0 stored. The metric streams always show the whole run.
+	WarmupExcludedS *float32 `json:"warmup_excluded_s,omitempty"`
 }
 
 // RunReport defines model for RunReport.
@@ -738,7 +741,7 @@ type RunReport struct {
 // RunState defines model for RunState.
 type RunState string
 
-// RunSummary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots.
+// RunSummary Whole run totals. Each property names its metric in contracts/metrics/catalog.yaml through x-fps-metric. sessions_per_second and throughput_bps are the means over the load phases, not the last sample, and are absent for a run that gave too few counter snapshots. The totals of a run with Run.warmup_excluded_s leave the warm up out. The server side session counts stay whole.
 type RunSummary struct {
 	BytesRx            *int `json:"bytes_rx,omitempty"`
 	BytesTx            *int `json:"bytes_tx,omitempty"`

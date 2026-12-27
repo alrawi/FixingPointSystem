@@ -204,7 +204,16 @@ func FromReport(r report.Report, o Options) Page {
 			p.Criteria = append(p.Criteria, c)
 		}
 	}
+	p.Warmup = report.WarmupNote(run.WarmupExcludedS)
 	p.Charts = charts(o.Samples)
+	if first := firstSample(o.Samples); p.Warmup != "" && !first.IsZero() && !run.StartedAt.IsZero() {
+		// The chart counts from its first sample, and the warm up from the
+		// start of the run.
+		end := run.StartedAt.Sub(first).Seconds() + run.WarmupExcludedS
+		for i := range p.Charts {
+			p.Charts[i].WarmupEnd = end
+		}
+	}
 	return p
 }
 
@@ -223,15 +232,22 @@ func charts(samples []metrics.Sample) []Chart {
 	return out
 }
 
-// points returns the values of metric over the whole run in time order, in
-// seconds after its first sample.
-func points(samples []metrics.Sample, metric string) []Point {
+// firstSample returns the time of the first sample of the whole run, where the
+// time axis of every chart starts.
+func firstSample(samples []metrics.Sample) time.Time {
 	var first time.Time
 	for _, s := range samples {
 		if s.Key == metrics.RunKey && (first.IsZero() || s.Ts.Before(first)) {
 			first = s.Ts
 		}
 	}
+	return first
+}
+
+// points returns the values of metric over the whole run in time order, in
+// seconds after its first sample.
+func points(samples []metrics.Sample, metric string) []Point {
+	first := firstSample(samples)
 	var pts []Point
 	for _, s := range samples {
 		if s.Key != metrics.RunKey {

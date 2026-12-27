@@ -277,3 +277,9 @@ func TestRESTMultiAgentRunRefusedWithoutAClockMeasurement(t *testing.T) {
 		t.Fatalf("start without a measurement: %d %s, want 409", rec.Code, rec.Body)
 	}
 }
+
+// multiHarnessClocks takes the clock offsets from the heartbeats, as
+// multiHarness does.
+func multiHarnessClocks(c *runs.Config) multiagent.ClockSource {
+	return multiagent.HeartbeatClocks{Agents: c.Agents}
+}

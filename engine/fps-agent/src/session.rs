@@ -51,7 +51,9 @@ use tonic::transport::Endpoint;
 use crate::assemble::Sides;
 use crate::backend::BackendError;
 use crate::capabilities::read_ports;
-use crate::control::{CaptureError, CaptureSettings, Captures, Rates, RatesError, Transfer};
+use crate::control::{
+    CaptureError, CaptureSettings, Captures, EndedBy, Rates, RatesError, Transfer,
+};
 use crate::convert::{self, plan_from_pb, snapshot_to_pb};
 use crate::identity::{self, Identity, IdentityError, TlsConfig};
 use crate::memory::MemorySetting;
@@ -559,6 +561,16 @@ fn leases_of(pools: &[PortNets]) -> Option<portfilter::LeaseCell> {
         .map(|p| p.lease_cell().clone())
 }
 
+/// Maps the end of a capture to the enum of the contract.
+fn capture_end(cause: EndedBy) -> pb::CaptureEndCause {
+    match cause {
+        EndedBy::Stop => pb::CaptureEndCause::Stop,
+        EndedBy::MaxBytes => pb::CaptureEndCause::MaxBytes,
+        EndedBy::MaxDuration => pb::CaptureEndCause::MaxDuration,
+        EndedBy::RunEnd => pb::CaptureEndCause::RunEnd,
+    }
+}
+
 /// Maps a capture error to the error code of the contract.
 fn capture_code(e: &CaptureError) -> ErrorCode {
     match e {
@@ -978,6 +990,9 @@ impl Shared {
                 ),
             ));
         };
+        // Named here, in the command loop, ahead of the end of a run that
+        // comes after this command.
+        entry.end_by(EndedBy::Stop);
         let shared = Arc::clone(self);
         let id = cmd.capture_id.clone();
         let spawned = std::thread::Builder::new()
@@ -998,6 +1013,9 @@ impl Shared {
                             sessions_truncated: Some(d.sessions_truncated),
                             bytes_truncated: Some(d.bytes_truncated),
                             session_limit_bytes: Some(d.session_limit_bytes),
+                            ended_by: d.ended_by.map(|c| capture_end(c) as i32),
+                            dropped_memory: Some(d.dropped_memory),
+                            dropped_evicted: Some(d.dropped_evicted),
                         }),
                     ),
                     // Not INTERNAL, which would move a healthy run to FAILED.
