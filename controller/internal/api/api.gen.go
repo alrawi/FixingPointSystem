@@ -542,6 +542,9 @@ type CaptureFile struct {
 	// Bytes Size of the agent file, known once the agent reported the end.
 	Bytes *int `json:"bytes,omitempty"`
 
+	// BytesTruncated Payload bytes, of both directions, that the truncated sessions of the file carried and the file lacks. It is no part of `dropped`. Absent as `sessions_truncated` is.
+	BytesTruncated *int `json:"bytes_truncated,omitempty"`
+
 	// CutAtStop Sessions that were still open when the capture stopped, or that ended after its writer had ended. They are no loss of the writer, and a capture that stops at rest reports 0. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.3 or earlier. A controller older than 0.11.0 does not send it.
 	CutAtStop *int `json:"cut_at_stop,omitempty"`
 
@@ -560,8 +563,17 @@ type CaptureFile struct {
 	// Error Why the agent did not start the capture. Absent when it started.
 	Error *string `json:"error,omitempty"`
 
+	// Note What the file lacks of its sessions, in words for an operator, not for parsing. Absent when no session is truncated, and when the agent does not say.
+	Note *string `json:"note,omitempty"`
+
 	// Packets Packets written, known once the agent reported the end.
 	Packets *int `json:"packets,omitempty"`
+
+	// SessionLimitBytes The most payload bytes that the agent's capture records of one session, both directions together. Absent as `sessions_truncated` is.
+	SessionLimitBytes *int `json:"session_limit_bytes,omitempty"`
+
+	// SessionsTruncated Sessions in the agent's file that carried more payload bytes than `session_limit_bytes`, so the file holds only the start of each. It is no part of `dropped`, which counts sessions that are not in the file. Sessions that the port filter left out do not count. Absent until the agent reported the end, and absent for an agent of agent protocol 0.2.11 or earlier, so absent does not mean 0. A controller older than 0.17.0 does not send it.
+	SessionsTruncated *int `json:"sessions_truncated,omitempty"`
 
 	// Started False when the agent did not start the capture.
 	Started *bool `json:"started,omitempty"`
