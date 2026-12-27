@@ -276,8 +276,8 @@ func TestMutualTLSAdmitsOnlyAgentsWithAValidCertificate(t *testing.T) {
 	if _, err := startAgentTLS(t, h, "agent-c", cert); status.Code(err) != codes.Unauthenticated {
 		t.Errorf("agent-a certificate registering as agent-c = %v, want Unauthenticated", err)
 	}
-	// A valid certificate of an identity that no operator admitted. Without
-	// agent_auto_enroll the manager refuses it.
+	// A token that the inventory does not know, as after a restart: the
+	// enrollment admits the identity (bug #1031).
 	token, _, err = h.PKI.NewToken("agent-d", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -286,8 +286,8 @@ func TestMutualTLSAdmitsOnlyAgentsWithAValidCertificate(t *testing.T) {
 	if certD == nil {
 		t.Fatalf("enrollment of agent-d answered %d", st)
 	}
-	if _, err := startAgentTLS(t, h, "agent-d", certD); err == nil || !strings.Contains(err.Error(), "not enrolled") {
-		t.Errorf("registration of an identity outside the inventory = %v, want not enrolled", err)
+	if _, err := startAgentTLS(t, h, "agent-d", certD); err != nil {
+		t.Errorf("registration after an enrollment that the inventory did not expect: %v", err)
 	}
 
 	// Revocation ends the open session at once and keeps the agent out.
@@ -315,9 +315,8 @@ func TestMutualTLSAdmitsOnlyAgentsWithAValidCertificate(t *testing.T) {
 	}
 }
 
-// TestAutoEnrollAdmitsCertificateHolders shows what agent_auto_enroll means
-// with certificates: the certificate proves the identity, and the setting
-// decides whether the inventory must also list it.
+// TestAutoEnrollAdmitsCertificateHolders shows that agent_auto_enroll never
+// replaces a certificate: the certificate proves the identity.
 func TestAutoEnrollAdmitsCertificateHolders(t *testing.T) {
 	h := startTLS(t, func(c *app.Config) { c.AgentAutoEnroll = true })
 	token, _, err := h.PKI.NewToken("agent-e", 0)
@@ -329,7 +328,7 @@ func TestAutoEnrollAdmitsCertificateHolders(t *testing.T) {
 		t.Fatalf("enrollment answered %d", st)
 	}
 	if _, err := startAgentTLS(t, h, "agent-e", cert); err != nil {
-		t.Fatalf("a certificate holder outside the inventory with agent_auto_enroll: %v", err)
+		t.Fatalf("a certificate holder with agent_auto_enroll: %v", err)
 	}
 	// Auto enroll never lets an agent without a certificate in.
 	if _, err := startAgentTLS(t, h, "agent-f", nil); err == nil {

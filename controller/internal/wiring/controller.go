@@ -291,7 +291,7 @@ func (c *Controller) openPKI(clock agents.Clock) error {
 	if dir == "" {
 		c.logger.Warn("neither pki_dir nor data_dir is set, so the certificate authority ends with the process and every agent must enroll again")
 	}
-	pa, err := pki.Open(pki.Config{Dir: dir, Now: clock.Now, OnRevoke: c.endSession})
+	pa, err := pki.Open(pki.Config{Dir: dir, Now: clock.Now, OnRevoke: c.endSession, OnEnroll: c.admitEnrolled})
 	if err != nil {
 		return fmt.Errorf("open certificate authority: %w", err)
 	}
@@ -312,6 +312,15 @@ func (c *Controller) endSession(agentID string) {
 	if c.Agents != nil && c.Agents.EndSession(agentID) {
 		c.logger.Warn("ended the session of a revoked agent", "agent_id", agentID)
 	}
+}
+
+// admitEnrolled adds an identity that just enrolled to the inventory. Minting
+// its token added it too, but the inventory lives in memory, so a restart
+// between the two lost it (bug #1031). Seed leaves a known agent as it is. The
+// authority holds its lock here, so this takes only the lock of the agent
+// manager, which never calls the authority while it holds that lock.
+func (c *Controller) admitEnrolled(agentID string) {
+	c.Agents.Seed([]string{agentID})
 }
 
 // authenticator builds the token check from the token settings.
