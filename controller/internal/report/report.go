@@ -237,6 +237,7 @@ func (r Report) CSV() ([]byte, error) {
 		}
 	}
 	field("verdict", verdict)
+	rows = append(rows, r.responseRows()...)
 	if r.Evaluation != nil {
 		for _, res := range r.Evaluation.Results {
 			value := ""
@@ -256,6 +257,31 @@ func (r Report) CSV() ([]byte, error) {
 		return nil, fmt.Errorf("encode csv report of run %s: %w", run.ID, err)
 	}
 	return buf.Bytes(), nil
+}
+
+// responseRows returns the run rows that give the response time in
+// milliseconds and the answered share, or say why there is none. The metric
+// rows carry the same numbers in microseconds, as the catalog does.
+func (r Report) responseRows() [][]string {
+	rt := ResponseTimeOf(r.Totals)
+	if rt == nil {
+		return nil
+	}
+	var rows [][]string
+	field := func(name, value string) { rows = append(rows, []string{"run", name, "", "", value, "", ""}) }
+	if rt.State != "" {
+		field("response_time", rt.State)
+	}
+	for i, ms := range rt.Millis {
+		field("response_time_"+ResponsePercentiles[i]+"_ms", ms)
+	}
+	if rt.Answered != "" {
+		field("answered", rt.Answered)
+	}
+	if rt.Partial && len(rt.Millis) > 0 {
+		field("response_time_note", PartialNote)
+	}
+	return rows
 }
 
 // backendRows returns the run rows that name the backend that each agent ran,
@@ -351,6 +377,11 @@ func summary(t map[string]float64) *api.RunSummary {
 	s.ConcurrentSessions = count("sessions.concurrent")
 	s.ThroughputBps = gauge("throughput.bps")
 	s.SessionsPerSecond = gauge("sessions.rate")
+	s.TransactionsAttempted = count(runs.MetricTransactionsAttempted)
+	s.TransactionsSucceeded = count(runs.MetricTransactionsSucceeded)
+	s.ResponseTimeP50Us = gauge(runs.MetricResponseTime + ".p50")
+	s.ResponseTimeP90Us = gauge(runs.MetricResponseTime + ".p90")
+	s.ResponseTimeP99Us = gauge(runs.MetricResponseTime + ".p99")
 	if !found {
 		return nil
 	}

@@ -633,6 +633,8 @@ These are problems that the project has already met while it built modules, with
 
 **The arrival check sees session starts only.** The `arrivals` labels compare the gaps between the starts of sessions. Pacing inside a session needs `temporal.packets` (RLM-15).
 
+**A pause that hides a push from the response time.** You see `sessions.response_time` of a protocol with server push that is as long as the server's push interval. The client reads the answer of a request and then, with no send between, data that the server sends later, so the engine takes all of it for one answer. Put `delay: { ms: 1 }` in the client between the last expect of the answer and the first expect of the pushed data. The pause ends the transaction, and pushed data then counts nowhere. A greeting needs none, and neither does a wait after a `delay`. See `imap/idle_push` and `mqtt/subscribe` (BUG-1036).
+
 ### Classifiers and parsers
 
 **nDPI needs the standard port or a full dialogue.** nDPI 4.2 classifies NTP only when one side uses port 123, and called every flow on port 5123 `Unknown`, so the ntp fixture records on port 123 (MOD-16). It never identifies a POP3 session that logs in with `APOP` alone, because its stage counter is a two bit field, so the pop3 fixture leaves `apop_login` out (MOD-09). Check the classification of every scenario in your first capture, not only the total.

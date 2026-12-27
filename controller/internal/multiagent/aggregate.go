@@ -184,6 +184,36 @@ func (c *Collector) Series() ([]Series, error) {
 	return out, nil
 }
 
+// ByAgent returns the newest counters and gauges of each agent, summed over its
+// streams, for a caller that must know which agent reported a value.
+func (c *Collector) ByAgent() map[string][]Series {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sums := map[string]map[string]Series{}
+	for key, src := range c.sources {
+		id, _, _ := strings.Cut(key, "\x00")
+		if sums[id] == nil {
+			sums[id] = map[string]Series{}
+		}
+		for k, s := range src.series {
+			t, ok := sums[id][k]
+			if ok {
+				s.Count += t.Count
+				s.Value += t.Value
+			}
+			s.Labels = maps.Clone(s.Labels)
+			sums[id][k] = s
+		}
+	}
+	out := map[string][]Series{}
+	for id, m := range sums {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			out[id] = append(out[id], m[k])
+		}
+	}
+	return out
+}
+
 // Totals returns the sum of every counter that has no labels, by metric name.
 // It is the input of the criteria of a run. Counters with labels stay in
 // Series, and their sum over the labels is not part of Totals, because the

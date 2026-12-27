@@ -47,5 +47,5 @@ pub use instance::{
 };
 pub use open::{DatagramOpener, OpenKind, OpenRequest, Opener};
 pub use rng::{session_rng, Side};
-pub use session::{Limits, Session, SessionCtx, SideStats, VECTORED_FILL_MIN};
+pub use session::{Limits, Session, SessionCtx, SideStats, TransactionSink, VECTORED_FILL_MIN};
 pub use upgrade::{BoxedIo, TlsUpgrader, UpgradeError, UpgradeFuture, UpgradeRequest};

@@ -18,6 +18,9 @@
     "summary": {
       "bytes_rx": 32000000,
       "bytes_tx": 6000000,
+      "response_time_p50_us": 300,
+      "response_time_p90_us": 800,
+      "response_time_p99_us": 800,
       "sessions_attempted": 4000,
       "sessions_failed": 10,
       "sessions_succeeded": 3990

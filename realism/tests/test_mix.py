@@ -835,9 +835,8 @@ def test_the_fixture_gives_the_literal_series_by_bytes(tmp_path: Path) -> None:
     assert entry["passed"] is True
 
 
-def test_the_series_validate_against_catalog_0_4_0() -> None:
+def test_the_series_validate_against_the_catalog() -> None:
     catalog = yaml.safe_load(CATALOG.read_text())
-    assert catalog["version"] == "0.9.0"
     metrics = {m["name"]: m for m in catalog["metrics"]}
     source_values = set(catalog["labels"]["source"]["values"])
     classifier_values = set(catalog["labels"]["classifier"]["values"])

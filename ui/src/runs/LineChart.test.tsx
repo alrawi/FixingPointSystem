@@ -71,7 +71,7 @@ describe("LineChart", () => {
     );
     expect(screen.getByText("This run recorded no values for this metric.")).toBeDefined();
     rerender(<LineChart title="Rate" series={series} format={String} empty="not_measured" />);
-    expect(screen.getByText("Not measured in this version.")).toBeDefined();
+    expect(screen.getByText("Not measured by this agent")).toBeDefined();
     expect(screen.queryByText("Waiting for the first sample.")).toBeNull();
   });
 
