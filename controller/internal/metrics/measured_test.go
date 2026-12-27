@@ -278,3 +278,30 @@ func TestArchiveOfVersion111(t *testing.T) {
 		}
 	}
 }
+
+// sessions.not_started and sessions.accepts_refused stay whole, and a ratio
+// of differences stays within 0 and 1.
+func TestMeasuredKeepsWholeCountersAndLimitsTheRatio(t *testing.T) {
+	a := rateAgg(t)
+	snap := func(seq, attempts, failures uint64) *agentpb.CounterSnapshot {
+		return at("a", seq, float64(seq), "steady", attempted(attempts),
+			cv("sessions.failed", failures, append([]string{"reason", "timeout"}, webGet...)...),
+			cv("sessions.not_started", 7), cv("sessions.accepts_refused", 3))
+	}
+	a.Mark("a", snap(1, 100, 0))
+	a.Add("a", t0, snap(2, 110, 50))
+	ss, err := a.Measured("r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, _, _ := sum(ss, "sessions.not_started")
+	refused, _, _, _ := sum(ss, "sessions.accepts_refused")
+	if kept != 7 || refused != 3 {
+		t.Errorf("not started %d, refused %d", kept, refused)
+	}
+	for _, s := range ss {
+		if s.Metric.Name == "sessions.failed_ratio" && s.Gauge != 1 {
+			t.Errorf("ratio %v, want 1", s.Gauge)
+		}
+	}
+}

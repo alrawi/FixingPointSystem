@@ -257,7 +257,7 @@ func (src *source) mark() {
 	src.base = map[string]*Series{}
 	for key, s := range src.series {
 		switch {
-		case s.Metric.Kind != Gauge:
+		case s.Metric.Kind != Gauge && !wholeRun(s.Metric.Name):
 			src.base[key] = s
 		case s.hasMean:
 			c := *s
@@ -268,6 +268,13 @@ func (src *source) mark() {
 	for _, t := range src.tracks {
 		t.first, t.load, t.loaded = t.prev, reading{}, false
 	}
+}
+
+// wholeRun reports whether metric counts the whole run, warm up included: an
+// agent that kept sessions from running to stay inside its memory limit says
+// so however early it did. runs.WholeRunMetric is the same list.
+func wholeRun(metric string) bool {
+	return metric == "sessions.not_started" || metric == "sessions.accepts_refused"
 }
 
 // dropFallenBase forgets the baseline of a series that is now below it: the

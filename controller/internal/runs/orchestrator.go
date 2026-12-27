@@ -150,6 +150,10 @@ type Config struct {
 	KeptRuns int
 	// Logger receives structured logs. The default discards them.
 	Logger *slog.Logger
+	// Baseline is called once for each agent, at the snapshot that ends its
+	// warm up, so that the metrics of the run take their baseline at the same
+	// snapshot. Nil ignores it. It must not call the orchestrator.
+	Baseline func(agentID string, snap *agentpb.CounterSnapshot)
 }
 
 // AgentPlan is what the compiled plan of one agent asks of it.
@@ -221,6 +225,14 @@ type Run struct {
 	Totals  map[string]float64
 	Series  []Series
 	Verdict *Verdict
+	// WarmupExcludedS is the time at the start of the load that the verdict,
+	// Totals, and Series leave out, as measured, and 0 when nothing was left
+	// out. WarmupBase holds what was subtracted, summed over the agents, and
+	// WarmupMissed says that the run ended before any agent was past its warm
+	// up.
+	WarmupExcludedS float64
+	WarmupBase      []Series
+	WarmupMissed    bool
 }
 
 // AgentRun is what one agent ran for a run, from the run_backend and run_ports
@@ -328,6 +340,15 @@ type runAgent struct {
 	calApplied float64
 	calFailed  float64
 	calSkip    bool
+	// loadStart is when the load of the agent began, on its clock, and warmup
+	// the warm up of the test. base holds the series at the end of the warm up,
+	// excluded after loadStart, and is nil before. baseline is
+	// Config.Baseline.
+	loadStart time.Time
+	warmup    time.Duration
+	base      map[string]Series
+	excluded  time.Duration
+	baseline  func(string, *agentpb.CounterSnapshot)
 }
 
 // absorb takes the counters of snap when it is newer than every earlier
@@ -358,6 +379,7 @@ func (a *runAgent) absorb(snap *agentpb.CounterSnapshot) bool {
 			}
 		}
 	}
+	a.pastWarmup(snap)
 	return true
 }
 
@@ -744,7 +766,8 @@ func (o *Orchestrator) newRun(id string, req StartRequest, cfg compiler.Config, 
 		if _, ok := prior[p.AgentID]; !ok {
 			continue
 		}
-		r.agents[p.AgentID] = &runAgent{id: p.AgentID, plan: p, priorHolder: prior[p.AgentID], selected: selected[p.AgentID], version: versions[p.AgentID]}
+		r.agents[p.AgentID] = &runAgent{id: p.AgentID, plan: p, priorHolder: prior[p.AgentID], selected: selected[p.AgentID], version: versions[p.AgentID],
+			warmup: time.Duration(cfg.Timeline.WarmupS * float64(time.Second)), baseline: o.cfg.Baseline}
 		r.Agents = append(r.Agents, p.AgentID)
 	}
 	slices.Sort(r.Agents)
@@ -828,6 +851,7 @@ func (r *run) copy() Run {
 	}
 	out.Totals = maps.Clone(r.Totals)
 	out.Series = slices.Clone(r.Series)
+	out.WarmupBase = slices.Clone(r.WarmupBase)
 	if r.Verdict != nil {
 		v := *r.Verdict
 		v.Criteria = slices.Clone(r.Verdict.Criteria)
@@ -1192,6 +1216,12 @@ func (o *Orchestrator) startCoordinated(r *run) bool {
 	// a snapshot that follows the state reaches its collector.
 	o.mu.Lock()
 	r.multi = mr
+	// Every agent starts its load at one instant, which its own clock names.
+	for _, off := range mr.Offsets() {
+		if a := r.agents[off.AgentID]; a != nil {
+			a.loadStart = mr.StartAt().Add(off.Offset)
+		}
+	}
 	o.mu.Unlock()
 	return o.transition(r, Running) == nil
 }
@@ -1321,16 +1351,18 @@ func (o *Orchestrator) stopping(r *run) {
 		sums = totals(counters, series, failed)
 	}
 	memory := memoryReason(perAgent)
+	m := leaveOutWarmup(r, series, sums)
+	missed := r.cfg.Timeline.WarmupS > 0 && m.base == nil
 	out := Outcome{
-		RunID: r.ID, Criteria: slices.Clone(r.criteria), Series: series, Totals: sums,
-		Agents: len(r.agents), FailedAgents: nFailed,
+		RunID: r.ID, Criteria: slices.Clone(r.criteria), Series: m.series, Totals: m.totals,
+		Agents: len(r.agents), FailedAgents: nFailed, WarmupExcluded: m.base != nil,
 	}
 	o.mu.Unlock()
 	v := o.cfg.Evaluator(out)
 	// A run whose load an agent did not make never passes, whatever the
 	// criteria say.
 	criteriaPassed := v.Passed
-	if memory != "" {
+	if memory != "" || missed {
 		v.Passed = false
 	}
 	var means map[string]float64
@@ -1341,9 +1373,14 @@ func (o *Orchestrator) stopping(r *run) {
 	maps.Copy(out.Totals, means)
 	r.Totals, r.Series = out.Totals, out.Series
 	r.Verdict = &v
+	r.WarmupExcludedS, r.WarmupBase, r.WarmupMissed = m.excluded.Seconds(), m.base, missed
 	o.mu.Unlock()
 	if v.Passed {
 		o.finish(r, Completed, "")
+		return
+	}
+	if missed {
+		o.finish(r, Failed, strings.TrimSpace(warmupMissed(r.cfg.Timeline.WarmupS)+" "+memory))
 		return
 	}
 	reason := memory
@@ -1516,8 +1553,14 @@ func (o *Orchestrator) startAgent(ctx context.Context, a *runAgent) error {
 	o.mu.Lock()
 	a.started = true
 	o.mu.Unlock()
-	if _, err := o.cfg.Agents.Start(ctx, a.id, &agentpb.StartCommand{PlanId: a.plan.PlanID}); err != nil {
+	res, err := o.cfg.Agents.Start(ctx, a.id, &agentpb.StartCommand{PlanId: a.plan.PlanID})
+	if err != nil {
 		return fmt.Errorf("agent %s: %w", a.id, err)
+	}
+	if at := res.GetStartedAt(); at != nil {
+		o.mu.Lock()
+		a.loadStart = at.AsTime()
+		o.mu.Unlock()
 	}
 	return nil
 }

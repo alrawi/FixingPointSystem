@@ -351,6 +351,12 @@ func (a *Aggregator) measuredLocked(r *runMetrics) []*Series {
 			sources[k] = src.sinceBase()
 		}
 		r.measured = mergeSources(a.cfg.Catalog, sources)
+		// A session that started in the warm up can fail after it.
+		for _, s := range r.measured {
+			if s.Metric.Name == "sessions.failed_ratio" {
+				s.Gauge = min(1, max(0, s.Gauge))
+			}
+		}
 	}
 	return r.measured
 }
