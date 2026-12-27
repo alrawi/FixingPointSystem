@@ -204,6 +204,7 @@ func FromReport(r report.Report, o Options) Page {
 			p.Criteria = append(p.Criteria, c)
 		}
 	}
+	p.Captures = r.CaptureLines()
 	p.Warmup = report.WarmupNote(run.WarmupExcludedS)
 	p.Charts = charts(o.Samples)
 	if first := firstSample(o.Samples); p.Warmup != "" && !first.IsZero() && !run.StartedAt.IsZero() {

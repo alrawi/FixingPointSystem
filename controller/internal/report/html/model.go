@@ -62,6 +62,8 @@ type Page struct {
 	Criteria []Criterion
 	Realism  []Realism
 	Charts   []Chart
+	// Captures holds one line for each file of each capture of the run.
+	Captures []report.CaptureLine
 	// Notes stand under the summary and say how to read its response time.
 	Notes []string
 	// Warmup says how long the warm up was that the numbers leave out, or is

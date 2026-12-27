@@ -211,6 +211,7 @@ func (a *app) runShow(ctx context.Context, args []string) error {
 		return nil
 	}
 	writeRun(a.env.Stdout, &r)
+	a.writeCaptures(ctx, c, pos[0])
 	return nil
 }
 

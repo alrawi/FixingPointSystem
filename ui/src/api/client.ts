@@ -27,6 +27,7 @@ export type RunSummary = Schemas["RunSummary"];
 export type RunVerdict = Schemas["RunVerdict"];
 export type CriterionResult = Schemas["CriterionResult"];
 export type RunReport = Schemas["RunReport"];
+export type Capture = Schemas["Capture"];
 /** One realism result of a report. */
 export type RealismResult = RunReport["realism"][number];
 /** The counts of one scenario of one application in a report. */
