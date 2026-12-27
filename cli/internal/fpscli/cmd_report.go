@@ -124,6 +124,12 @@ func (a *app) writeSplit(r *Run) {
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", ag.Agent, dash(ag.Role))
 	}
 	_ = tw.Flush()
+	if r.WarmupExcludedS > 0 {
+		// The servers counted the whole run and the summary did not, so the
+		// two say nothing about each other.
+		a.printf("\nAt the servers:\n  %d sessions arrived, %d finished, warm up included\n", n.Arrived, n.Finished)
+		return
+	}
 	a.printf("\nAt the servers:\n  %d of %d sessions arrived, %d finished\n", n.Arrived, n.Started, n.Finished)
 	sentence := ""
 	switch {
