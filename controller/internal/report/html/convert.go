@@ -136,7 +136,7 @@ func FromReport(r report.Report, o Options) Page {
 		if !ok {
 			continue
 		}
-		val := plain(v)
+		val := report.Readable(v)
 		if s.unit != "" {
 			val = Compact(v) + " " + s.unit
 		}
@@ -157,7 +157,7 @@ func FromReport(r report.Report, o Options) Page {
 				Reason:    res.Reason,
 			}
 			if res.Evaluated() {
-				c.Observed = plain(res.Observed)
+				c.Observed = report.FormatObserved(res.Observed, res.Op, res.Value)
 			}
 			p.Criteria = append(p.Criteria, c)
 		}

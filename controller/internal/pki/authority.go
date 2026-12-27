@@ -89,6 +89,14 @@ type Config struct {
 	// lock. The agent manager uses it to end the open session of the agent,
 	// because the TLS handshake checks revocation only for new connections.
 	OnRevoke func(agentID string)
+	// OnEnroll runs after Enroll committed a certificate. The controller adds
+	// the identity to the agent inventory with it (bug #1031). Unlike
+	// OnRevoke it runs while the authority holds its lock, so a Revoke of the
+	// identity happens either before the token is used or after OnEnroll
+	// returned, never in between. It must return quickly and must not call the
+	// Authority, and a lock that it takes must never be held around a call of
+	// the Authority.
+	OnEnroll func(agentID string)
 }
 
 // Authority is the controller CA with its enrollment state. It is safe for
