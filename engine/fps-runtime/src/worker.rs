@@ -235,78 +235,84 @@ impl Worker {
     }
 
     /// Runs one session side and records it in the shard.
-    async fn session<O: fps_interp::Opener>(
-        self: Rc<Self>,
+    ///
+    /// An open session is one task, and its size decides what a million of them
+    /// cost. An `async fn` keeps each argument twice, once as it was passed and
+    /// once as the local of its body. An `async` block keeps it once.
+    fn session<'a, O: fps_interp::Opener>(
+        &'a self,
         local_id: u64,
-        program: &fps_flow::program::Program,
+        program: &'a fps_flow::program::Program,
         opener: O,
-    ) where
+    ) -> impl std::future::Future<Output = ()> + use<'a, O>
+    where
         O::Io: Endpoints,
     {
-        let started = Instant::now();
-        self.metrics.started(&mut self.shard.borrow_mut());
-        let stop = self.aborted();
-        let (outcome, stats) = match self.flow.get() {
-            Ok(flow) => {
-                let native = (self.flow.functions)();
-                let id = global_session_id(self.id, local_id);
-                let mut opener = TapOpener::new(opener, &self.capture, id, self.side);
-                // A flow without extensions takes the native functions as they
-                // are. Otherwise the wrapper routes the modules of the set to
-                // the instances that this session owns.
-                let mut wrapped = None;
-                let mut plain = None;
-                let functions: &mut dyn fps_flow::TemplateFn = match &self.flow.extensions {
-                    Some(set) => wrapped.insert(set.session_functions(
-                        SessionKey {
-                            seed: self.seed,
-                            session_id: id,
-                            side: self.side,
-                            scenario: Arc::clone(&self.flow.scenario),
-                            flow: self.flow.flow,
-                            // The worker runs stream sessions only.
-                            transport: Transport::Tcp,
-                        },
-                        native,
-                    )),
-                    None => plain.insert(native).as_mut(),
-                };
-                let mut session = Session::new(SessionCtx {
-                    vars: &self.flow.scenario.vars,
-                    filler: &self.filler,
-                    flow: &flow.id,
-                    side: self.side,
-                    session_id: id,
-                    rng: session_rng(self.seed, id, self.side),
-                    functions,
-                    limits: self.flow.limits,
-                });
-                session.set_transaction_sink(&*self);
-                let tls = self.session_tls();
-                if let Some(tls) = &tls {
-                    session.set_tls_upgrader(tls);
-                }
-                let outcome = session.run_program(&mut opener, program, stop).await;
-                let stats = session.stats();
-                drop(session);
-                if let Some(tls) = &tls {
-                    self.record_tls(tls.take_events());
-                }
-                if let Some(w) = wrapped {
-                    // The outcome is recorded below, so a failing on-close
-                    // hook cannot change it.
-                    let _ = w.finish(close_reason(&outcome));
-                }
-                (outcome, stats)
+        let id = global_session_id(self.id, local_id);
+        let mut opener = TapOpener::new(opener, &self.capture, id, self.side);
+        async move {
+            let started = Instant::now();
+            self.metrics.started(&mut self.shard.borrow_mut());
+            let stop = self.aborted();
+            // Not a `match` around the session: its scrutinee would stay in the
+            // task of every session for as long as the session is open.
+            let Ok(flow) = self.flow.get() else {
+                // The configuration check rules this out before any thread starts.
+                return;
+            };
+            let native = (self.flow.functions)();
+            // A flow without extensions takes the native functions as they
+            // are. Otherwise the wrapper routes the modules of the set to
+            // the instances that this session owns.
+            let mut wrapped = None;
+            let mut plain = None;
+            let functions: &mut dyn fps_flow::TemplateFn = match &self.flow.extensions {
+                Some(set) => wrapped.insert(set.session_functions(
+                    SessionKey {
+                        seed: self.seed,
+                        session_id: id,
+                        side: self.side,
+                        scenario: Arc::clone(&self.flow.scenario),
+                        flow: self.flow.flow,
+                        // The worker runs stream sessions only.
+                        transport: Transport::Tcp,
+                    },
+                    native,
+                )),
+                None => plain.insert(native).as_mut(),
+            };
+            let mut session = Session::new(SessionCtx {
+                vars: &self.flow.scenario.vars,
+                filler: &self.filler,
+                flow: &flow.id,
+                side: self.side,
+                session_id: id,
+                rng: session_rng(self.seed, id, self.side),
+                functions,
+                limits: self.flow.limits,
+            });
+            session.set_transaction_sink(self);
+            let tls = self.session_tls();
+            if let Some(tls) = &tls {
+                session.set_tls_upgrader(tls);
             }
-            // The configuration check rules this out before any thread starts.
-            Err(_) => return,
-        };
-        let us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        self.metrics
-            .ended(&mut self.shard.borrow_mut(), stats, &outcome, us);
-        self.open.set(self.open.get().saturating_sub(1));
-        self.closed.notify_one();
+            let outcome = session.run_program(&mut opener, program, stop).await;
+            let stats = session.stats();
+            drop(session);
+            if let Some(tls) = &tls {
+                self.record_tls(tls.take_events());
+            }
+            if let Some(w) = wrapped {
+                // The outcome is recorded below, so a failing on-close
+                // hook cannot change it.
+                let _ = w.finish(close_reason(&outcome));
+            }
+            let us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+            self.metrics
+                .ended(&mut self.shard.borrow_mut(), stats, &outcome, us);
+            self.open.set(self.open.get().saturating_sub(1));
+            self.closed.notify_one();
+        }
     }
 }
 
@@ -704,8 +710,7 @@ async fn server_loop(
                     let Some(program) = flow.server.as_ref() else {
                         return;
                     };
-                    let w2 = Rc::clone(&w);
-                    w2.session(local_id, program, Accepted::new(io)).await;
+                    w.session(local_id, program, Accepted::new(io)).await;
                 });
             }
         }));
