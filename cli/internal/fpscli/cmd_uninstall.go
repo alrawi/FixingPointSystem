@@ -413,7 +413,7 @@ func (u *uninstaller) removeInstall(ctx context.Context, rec *record, purge bool
 		if f == configPath && !purge {
 			if now, err := readSmall(a.at(f)); err == nil && sumOf(now) != rec.ConfigSum {
 				keptConfig = true
-				a.printf("  keep %s, which was changed by hand\n", f)
+				a.printf("  keep %s, which was changed after the install, by hand or by fps agent add\n", f)
 				continue
 			}
 		}

@@ -1139,7 +1139,7 @@ func (s *installer) writeSettings(ctx context.Context, ctlGID int) error {
 	}
 	cfg := []byte(controllerConfig(s.port))
 	if now, err := readSmall(a.at(configPath)); err == nil && s.keeps(now) && sumOf(now) != sumOf(cfg) {
-		a.printf("  keep %s, which was changed by hand\n", configPath)
+		a.printf("  keep %s, which was changed after the install, by hand or by fps agent add\n", configPath)
 		if s.dry {
 			return nil
 		}
