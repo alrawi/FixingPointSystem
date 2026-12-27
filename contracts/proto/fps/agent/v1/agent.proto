@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Agent control protocol, contract version 0.2.12.
+// Agent control protocol, contract version 0.2.13.
 //
 // The controller compiles a test configuration into one Plan per agent. Each
 // agent dials the controller, so an agent behind NAT or in a cloud needs no
@@ -88,6 +88,12 @@
 // and session_limit_bytes, which say what a capture file lacks of the sessions
 // that it holds. It only adds optional fields. An agent of an earlier version
 // leaves them out, so a reader must not read their absence as 0.
+//
+// Version 0.2.13 adds CaptureEndCause and StopCaptureResult.ended_by,
+// dropped_memory, and dropped_evicted. It only adds an enum and optional
+// fields. From this version dropped is the sum of every cause, bytes and
+// max_bytes count the sessions that the port filter keeps only, and a capture
+// holds at most the smaller of 256 MiB and an eighth of the available memory.
 
 syntax = "proto3";
 
@@ -731,9 +737,10 @@ message StopCaptureResult {
   // bytes is the size of the capture file in bytes.
   uint64 bytes = 3;
   // dropped is the number of sessions that the capture missed, not packets.
-  // It is the sum of dropped_overflow, dropped_oversize, and cut_at_stop. An
-  // agent of version 0.2.3 or earlier counts the same sessions and does not
-  // send the three fields.
+  // It is the sum of dropped_overflow, dropped_oversize, cut_at_stop,
+  // dropped_memory, and dropped_evicted. An agent of version 0.2.3 or earlier
+  // counts its causes and does not send the fields. An agent of version 0.2.12
+  // or earlier has neither dropped_memory nor dropped_evicted.
   uint64 dropped = 4;
   // digest is sha256:<64 lowercase hex> over the bytes of the capture file,
   // which is in the pcapng format.
@@ -766,6 +773,31 @@ message StopCaptureResult {
   // session_limit_bytes is the most payload bytes that the capture records of
   // one session. Absent when the agent is of version 0.2.11 or earlier.
   optional uint64 session_limit_bytes = 11;
+  // ended_by says what ended the capture, the first of its causes. Absent
+  // when the agent is of version 0.2.12 or earlier.
+  optional CaptureEndCause ended_by = 12;
+  // dropped_memory is the number of sessions that the capture did not record
+  // because its memory budget was full. Absent when the agent is of version
+  // 0.2.12 or earlier.
+  optional uint64 dropped_memory = 13;
+  // dropped_evicted is the number of sessions that the capture wrote and
+  // then removed with the oldest ring file, to keep the file within its
+  // bound. Absent when the agent is of version 0.2.12 or earlier.
+  optional uint64 dropped_evicted = 14;
+}
+
+// CaptureEndCause says what ended a capture.
+enum CaptureEndCause {
+  // CAPTURE_END_CAUSE_UNSPECIFIED is never sent.
+  CAPTURE_END_CAUSE_UNSPECIFIED = 0;
+  // CAPTURE_END_CAUSE_STOP means that a StopCapture command ended it.
+  CAPTURE_END_CAUSE_STOP = 1;
+  // CAPTURE_END_CAUSE_MAX_BYTES means that it reached max_bytes.
+  CAPTURE_END_CAUSE_MAX_BYTES = 2;
+  // CAPTURE_END_CAUSE_MAX_DURATION means that it reached max_duration.
+  CAPTURE_END_CAUSE_MAX_DURATION = 3;
+  // CAPTURE_END_CAUSE_RUN_END means that it ran until the run ended.
+  CAPTURE_END_CAUSE_RUN_END = 4;
 }
 
 // CommandError reports why a command failed.
