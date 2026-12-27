@@ -156,7 +156,7 @@ pub struct Session<'a> {
     counters: Vec<i64>,
     pc: usize,
     stats: SideStats,
-    max_datagram: usize,
+    max_datagram: u32,
     spawns: Option<SpawnQueue>,
     upgrader: Option<&'a dyn TlsUpgrader>,
     clock: &'a dyn Clock,
@@ -204,7 +204,7 @@ impl<'a> Session<'a> {
             counters: Vec::new(),
             pc: 0,
             stats: SideStats::default(),
-            max_datagram: MAX_DATAGRAM,
+            max_datagram: MAX_DATAGRAM as u32,
             spawns: None,
             upgrader: None,
             clock: &SystemClock,
@@ -314,12 +314,12 @@ impl<'a> Session<'a> {
     /// datagram fails the session with reason `pattern_mismatch`, and the
     /// interpreter never truncates it silently.
     pub fn set_max_datagram(&mut self, limit: usize) {
-        self.max_datagram = limit.clamp(1, MAX_DATAGRAM);
+        self.max_datagram = limit.clamp(1, MAX_DATAGRAM) as u32;
     }
 
     /// Returns the datagram limit of `expect` on a UDP side.
     pub fn max_datagram(&self) -> usize {
-        self.max_datagram
+        self.max_datagram as usize
     }
 
     /// Returns the byte counters.
@@ -932,7 +932,7 @@ impl<'a> Session<'a> {
         size: usize,
     ) -> FailureKind {
         if self.capture {
-            let held = size.min(self.max_datagram);
+            let held = size.min(self.max_datagram());
             self.seen = Some(Box::new(Cause::Expect {
                 waited: match rule {
                     StopRule::Pattern(p) => Waited::Pattern(p.clone()),
@@ -1001,7 +1001,7 @@ impl<'a> Session<'a> {
             StopRule::Bytes(t) => self.render_count(t, "expect bytes")?,
             StopRule::MinBytes(t) => self.render_count(t, "expect min_bytes")?,
         };
-        let limit = self.max_datagram;
+        let limit = self.max_datagram();
         if self.scratch.len() < limit {
             self.scratch.resize(limit.max(DISCARD_CHUNK), 0);
         }
