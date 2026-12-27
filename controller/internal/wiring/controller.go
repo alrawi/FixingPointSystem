@@ -276,10 +276,8 @@ func (c *Controller) certIdentity(ctx context.Context, claimed string) (string, 
 		return "", err
 	}
 	if p, ok := peer.FromContext(ctx); ok {
-		if info, ok := p.AuthInfo.(credentials.TLSInfo); ok && len(info.State.VerifiedChains) > 0 {
-			if err := c.PKI.Authorize(info.State.VerifiedChains[0][0]); errors.Is(err, pki.ErrRevoked) {
-				return "", err
-			}
+		if info, ok := p.AuthInfo.(credentials.TLSInfo); ok && len(info.State.VerifiedChains) > 0 && c.PKI.Revoked(info.State.VerifiedChains[0][0]) {
+			return "", pki.ErrRevoked
 		}
 	}
 	return id, nil

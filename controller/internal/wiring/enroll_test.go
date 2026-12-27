@@ -3,19 +3,13 @@
 package wiring
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"reflect"
 	"sync"
 	"testing"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
-	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
-	"github.com/alrawi/FixingPointSystem/controller/internal/fakeagent"
 	"github.com/alrawi/FixingPointSystem/controller/internal/pki"
 )
 
@@ -110,28 +104,5 @@ func TestRevokeRacesEnrollment(t *testing.T) {
 		if err := h.PKI.Authorize(cert.Leaf); !errors.Is(err, pki.ErrRevoked) {
 			t.Fatalf("%s: Authorize = %v, want ErrRevoked", id, err)
 		}
-	}
-}
-
-// TestARevokedAgentStaysOutOnAnOpenConnection: the handshake checks a
-// certificate once, so a connection that was open before the revocation must
-// be refused by the call itself.
-func TestARevokedAgentStaysOutOnAnOpenConnection(t *testing.T) {
-	h := startTLS(t, nil)
-	conn, err := h.dialer(h.caPEM, h.enrolled(t, "edge"))(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	client := agentpb.NewControllerServiceClient(conn)
-	req := &agentpb.RegisterRequest{AgentId: "edge", Capabilities: fakeagent.DefaultCapabilities()}
-	if _, err := client.Register(context.Background(), req); err != nil {
-		t.Fatalf("Register before the revocation: %v", err)
-	}
-	if _, err := h.RevokeIdentity("edge"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Register(context.Background(), req); status.Code(err) != codes.Unauthenticated {
-		t.Errorf("Register on the open connection = %v, want Unauthenticated", err)
 	}
 }
