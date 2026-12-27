@@ -765,6 +765,8 @@ The agent refuses what it cannot honor, so it never records more than the contro
 
 **Memory (BUG-1024).** The sessions that are not yet written, open and queued together, hold at most the smaller of 256 MiB and an eighth of the memory that is available when the capture starts, counted as their recorded bytes and 96 bytes for each read, write, or datagram. A session that would pass the budget, or that begins when it is full, is not recorded and counts in `dropped_memory`. A session that is still open when the capture ends frees what it recorded at its next read or write. The [memory guard](#memory-guard) of the run does not count this memory. The agent has no option for the budget.
 
+**The limits in short.** A capture ends at `max_bytes` (100 MiB when the request names none). The file is a little larger, because packet framing and sessions that were already waiting to be written come on top. It holds at most the ring of 8 files of 64 MiB, and above about 150 MiB of `max_bytes` the oldest sessions can be removed. A single session records at most 1 MiB of data. The report of the run says which of these limits a capture met ([Controller](Controller.md#what-a-capture-held-from-12)).
+
 Both sides of a conversation are in one capture when the agent runs client workers, because a client session holds both directions. A process with server workers only, such as `--side server`, captures its server sessions. With `export_tls_keys` the key log lines of the TLS sessions go into the file as decryption secrets blocks, see [TLS profiles](#tls-profiles), so such a capture is as sensitive as a private key. The agent creates its capture directory with mode 0700.
 
 #### Port filter
