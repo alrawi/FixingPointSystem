@@ -1,12 +1,16 @@
 # Contracts changelog
 
-## Response time in the run summary (2026-12-26)
+## Contracts of v1.2 (2026-12-27)
 
-- UI-1036: REST 0.18.0 adds `transactions_attempted`, `transactions_succeeded`, and the response time at p50, p90, and p99 to `RunSummary`. Additive.
+The versions of v1.2 are the REST API 0.20.0, the agent protocol 0.2.13, and the metric catalog 0.11.0. The test configuration v0.5, the module manifest v0.5, and the scenario contract v0.6 are those of v1.1.1. Every change is additive. Some tests that passed fail now, see CON-760 and bug-1038.
 
-## Response time (2026-12-26)
-
-- BUG-1036: Catalog 0.11.0 redefines `sessions.response_time`, `transactions.attempted`, and `transactions.succeeded`, which the client side of an agent now records. No recorded data exists under the old definitions. No REST or protocol change.
+- bug-986: Protocol 0.2.12 and REST 0.17.0 say how many sessions a capture cut, and at which size.
+- CON-760: Catalog 0.10.0 adds the reason `resource_limit` and two counters of the sessions that an agent kept from running. The controller fails a run that has any.
+- BUG-1036: Catalog 0.11.0 redefines `sessions.response_time`, `transactions.attempted`, and `transactions.succeeded`, which the client side of an agent now records. No recorded data exists under the old definitions.
+- UI-1036: REST 0.18.0 adds the requests, the answers, and the response time at p50, p90, and p99 to `RunSummary`.
+- bug-1038: REST 0.19.0 adds `Run.warmup_excluded_s`. The controller leaves the warm up out of the results and refuses one that is as long as the load.
+- bug-1024: Protocol 0.2.13 says why a capture ended and counts the sessions that it lost to its memory limit and to the size of its ring. The port filter acts when a session begins.
+- bug-1023: REST 0.20.0 carries the same in `CaptureFile`, and `RunReport.captures`.
 
 ## Contracts of v1.1.1 (2026-12-26)
 

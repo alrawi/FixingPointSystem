@@ -470,9 +470,10 @@ async fn udp_transactions_end_at_the_datagram() {
     assert_eq!(*seen.0.borrow(), [Some(40_000), None]);
 }
 
-/// The task of a client session holds one `Session`. With 496 bytes the task
-/// has 2560, which is a size class of jemalloc. With 512 it has 2688, and the
-/// allocator takes 3072: 512 bytes more for each client session.
+/// The task of an open session holds one `Session`, and the allocator rounds the
+/// task up to a size class: 2560 bytes, then 3072. A larger `Session` can cost
+/// 512 bytes for each open session. Measure before you raise this limit, see
+/// `docs/wiki/log/2026-12-27T1910-ingest-bug-1036-memory.md`.
 #[test]
 fn a_session_fits_the_size_class_of_its_task() {
     assert!(std::mem::size_of::<Session<'static>>() <= 496);

@@ -143,7 +143,7 @@ The page changes every second while the state is `running` (1). **Sessions succe
 
 ![The page of a run while it is running](images/install/web-live.png)
 
-> "Concurrent sessions" is often 0, because each of these sessions takes only about a thousandth of a second. This version does not measure the response time, and the page says so.
+> "Concurrent sessions" is often 0, because each of these sessions takes only about a thousandth of a second.
 
 ### Step 6: read the result
 
@@ -155,7 +155,7 @@ When the state is `completed`, click **Report** at the top of the page.
 
 > **Did a test of your own fail with "failed sessions were still running when the test ended"?** Some traffic takes longer than the 30 seconds that a test waits at its end. Open the test, raise **Time to finish in seconds** in the Load section, and start it again.
 
-### The response time (from 1.2)
+### The response time
 
 The page of a run, while it runs and after it, and the report show how long your clients waited for an answer. The clock starts when a client sends a request and stops when it has the whole answer. The client's own pauses do not count.
 
