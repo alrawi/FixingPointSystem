@@ -19,13 +19,13 @@ const (
 // capture ended and which sessions the file lacks, one sentence per fact. It
 // speaks only of what the agent reported, because an absent count is not 0.
 // It is nil when there is nothing to say.
-func note(f AgentFile, maxBytes uint64) *string {
+func note(f AgentFile, port string, maxBytes uint64) *string {
 	var out []string
 	switch {
 	case !f.Started:
 		return nil
 	case f.Stopped:
-		out = append(endNote(f.EndedBy, maxBytes), lossNotes(f)...)
+		out = append(endNote(f.EndedBy, maxBytes), lossNotes(f, port)...)
 	case f.Lost:
 		out = []string{noteLost}
 	default:
@@ -58,8 +58,9 @@ func endNote(cause *api.CaptureFileEndedBy, maxBytes uint64) []string {
 }
 
 // lossNotes says which sessions the file lacks, and that it lacks none when
-// the agent reported every count as 0.
-func lossNotes(f AgentFile) []string {
+// the agent reported every count as 0. A file without a packet then means that
+// the capture saw no session, mostly because the port is another one.
+func lossNotes(f AgentFile, port string) []string {
 	var out []string
 	say := func(n *uint64, one, many string) {
 		switch {
@@ -92,7 +93,10 @@ func lossNotes(f AgentFile) []string {
 	for _, n := range []*uint64{f.DroppedOverflow, f.DroppedOversize, f.DroppedMemory, f.DroppedEvicted, f.CutAtStop, f.SessionsTruncated} {
 		whole = whole && n != nil && *n == 0
 	}
-	if whole {
+	switch {
+	case whole && f.Packets == 0:
+		out = append(out, "The file is empty, because no session on port "+port+" began while the capture ran. Check that the test uses this port.")
+	case whole:
 		out = append(out, "The file holds every session that began while the capture ran.")
 	}
 	return out
