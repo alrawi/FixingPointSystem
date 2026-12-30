@@ -269,7 +269,7 @@ const hostile = `<script src="https://evil.example/x.js"></script><img src=http:
 func hostilePage() Page {
 	return Page{
 		Title: hostile, RunID: hostile, ConfigID: hostile, State: hostile, Phase: hostile,
-		Reason: hostile, Engine: hostile, Objective: hostile, Verdict: hostile,
+		Headline: hostile, Reason: hostile, Engine: hostile, Objective: hostile, Verdict: hostile,
 		Modules: []KV{{hostile, hostile}}, Agents: []string{hostile}, FailedAgents: []string{hostile},
 		Backends: []Backend{{Agent: hostile, Backend: hostile, Selected: hostile, Mismatch: true, Ports: []KV{{hostile, hostile}}}},
 		Summary:  []KV{{hostile, hostile}},

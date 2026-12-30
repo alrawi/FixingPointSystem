@@ -50,6 +50,13 @@ func TestFromReport(t *testing.T) {
 	if p.RunID != "run-1" || p.State != "failed" || !p.Degraded || p.Phase != "done" {
 		t.Errorf("run fields = %+v", p)
 	}
+	if want := "The test did not pass: 2 of its 4 rules were not met."; p.Headline != want {
+		t.Errorf("headline = %q, want %q", p.Headline, want)
+	}
+	out, err := Render(p)
+	if head, _, ok := strings.Cut(string(out), `class="verdict`); err != nil || !ok || !strings.Contains(head, `<p class="headline">The test did not pass`) {
+		t.Errorf("the headline does not stand before the verdict: %v", err)
+	}
 	if p.Duration != "1m0s" || p.Started != "2026-11-03T12:00:02Z" {
 		t.Errorf("duration %q, started %q", p.Duration, p.Started)
 	}
