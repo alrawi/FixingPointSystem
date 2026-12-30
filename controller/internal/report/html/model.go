@@ -134,5 +134,5 @@ type Line struct {
 	Points []Point
 }
 
-// Point is one sample, T seconds after the first sample of the run.
+// Point is one sample, T seconds after the start of the run.
 type Point struct{ T, V float64 }

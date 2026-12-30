@@ -71,7 +71,7 @@ func chartSVG(c Chart) template.HTML {
 		fmt.Fprintf(&b, `<line class="grid" x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f"/>`, marginLeft, chartW-marginRight, y(v), y(v))
 		fmt.Fprintf(&b, `<text class="tick" x="%.1f" y="%.1f" text-anchor="end">%s</text>`, marginLeft-6, y(v)+3.5, template.HTMLEscapeString(Compact(v)))
 	}
-	// Time axis, in seconds from the first sample.
+	// Time axis, in seconds from the start of the run.
 	tstep := niceStep(maxT / 5)
 	for t := 0.0; t <= maxT+tstep/2; t += tstep {
 		fmt.Fprintf(&b, `<text class="tick" x="%.1f" y="%.1f" text-anchor="middle">%s</text>`, x(t), chartH-marginBot+16, template.HTMLEscapeString(Compact(t)))

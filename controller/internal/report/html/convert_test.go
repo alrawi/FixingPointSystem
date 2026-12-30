@@ -120,7 +120,7 @@ func TestChartsFromSamples(t *testing.T) {
 		sample(0, "dns", map[string]float64{"throughput.bps": 999}),
 		sample(1, metrics.RunKey, map[string]float64{"throughput.bps": 20}),
 	}
-	cs := charts(samples)
+	cs := charts(samples, t0)
 	if len(cs) != 2 {
 		t.Fatalf("charts = %v", cs)
 	}
@@ -134,7 +134,7 @@ func TestChartsFromSamples(t *testing.T) {
 	if len(pts) != 3 || pts[0] != (Point{0, 10}) || pts[1] != (Point{1, 20}) || pts[2] != (Point{2, 30}) {
 		t.Errorf("throughput points = %v (only the whole run key, in time order)", pts)
 	}
-	if charts(nil) != nil {
+	if charts(nil, t0) != nil {
 		t.Error("no samples gave charts")
 	}
 }
