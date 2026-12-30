@@ -163,6 +163,35 @@ func TestFetchCaptureSendsNothingToAnOldAgent(t *testing.T) {
 	}
 }
 
+// An agent that cannot say how much of a session it kept gets no command that
+// asks for another value than the default (bug #1046).
+func TestStartCaptureRefusesALimitThatTheAgentWouldIgnoreInSilence(t *testing.T) {
+	for _, tc := range []struct {
+		engine string
+		bytes  uint64
+		sent   bool
+	}{
+		{"0.2.11", 0, true}, {"0.2.11", 1 << 20, true}, {"0.2.11", 4 << 20, false}, {"0.2.11", 1000, false},
+		{"0.2.12", 4 << 20, true}, {"0.2.14", 4 << 20, true},
+	} {
+		r := newCaptureRig(t, 0)
+		a, plan := r.agent(t, "agent-a", tc.engine, fakeagent.CaptureOptions{})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := r.mgr.StartCapture(ctx, "agent-a", &agentpb.StartCaptureCommand{PlanId: plan, CaptureId: "c1", MaxSessionBytes: tc.bytes})
+		cancel()
+		if tc.sent != (err == nil) || (err != nil && !errors.Is(err, agents.ErrCaptureUnsupported)) {
+			t.Errorf("engine api %s, %d bytes: %v", tc.engine, tc.bytes, err)
+		}
+		sent := false
+		for _, c := range a.Commands() {
+			sent = sent || c.GetStartCapture() != nil
+		}
+		if sent != tc.sent {
+			t.Errorf("engine api %s, %d bytes: sent %v", tc.engine, tc.bytes, sent)
+		}
+	}
+}
+
 func TestFetchCaptureUnimplementedMeansTheAgentCannotServeTheFile(t *testing.T) {
 	r := newCaptureRig(t, 0)
 	_, plan := r.agent(t, "agent-a", "0.2.2", fakeagent.CaptureOptions{UnimplementedFetch: true})

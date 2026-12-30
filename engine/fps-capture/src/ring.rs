@@ -229,18 +229,30 @@ impl Ring {
         Ok(())
     }
 
-    /// Appends one session. `packets` holds its encoded packet blocks, and
-    /// `keys` holds its NSS key log lines, which may be empty.
-    ///
-    /// Returns `Ok(None)` when the session cannot fit into a file of its own,
-    /// which the caller counts as dropped.
+    /// [`Ring::append_with`] for blocks that are in memory already.
+    #[cfg(test)]
     pub fn append(&mut self, packets: &[u8], keys: &str) -> Result<Option<Appended>, CaptureError> {
+        self.append_with(packets.len() as u64, keys, |out| out.write_all(packets))
+    }
+
+    /// Appends one session. `write` writes its encoded packet blocks, which
+    /// hold `packet_bytes` together, so a long session needs no buffer of its
+    /// own. `keys` holds its NSS key log lines, which may be empty.
+    ///
+    /// Returns `Ok(None)`, and does not call `write`, when the session cannot
+    /// fit into a file of its own, which the caller counts as dropped.
+    pub fn append_with(
+        &mut self,
+        packet_bytes: u64,
+        keys: &str,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> Result<Option<Appended>, CaptureError> {
         let secrets = if self.mode.embedded() && !keys.is_empty() {
             pcapng::decryption_secrets(keys.as_bytes())
         } else {
             Vec::new()
         };
-        let size = (secrets.len() + packets.len()) as u64;
+        let size = secrets.len() as u64 + packet_bytes;
         if self.header.len() as u64 + size > self.cfg.file_bytes {
             return Ok(None);
         }
@@ -261,9 +273,7 @@ impl Ring {
         cur.out
             .write_all(&secrets)
             .map_err(|e| io_err("write", &file.path, e))?;
-        cur.out
-            .write_all(packets)
-            .map_err(|e| io_err("write", &file.path, e))?;
+        write(&mut cur.out).map_err(|e| io_err("write", &file.path, e))?;
         cur.out
             .flush()
             .map_err(|e| io_err("flush", &file.path, e))?;

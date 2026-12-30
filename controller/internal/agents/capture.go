@@ -40,7 +40,13 @@ var (
 var (
 	captureEngine = [3]int{0, 2, 0}
 	fetchEngine   = [3]int{0, 2, 2}
+	// limitEngine is the first version whose stop_capture says how much of a
+	// session the file keeps (BUG-986).
+	limitEngine = [3]int{0, 2, 12}
 )
+
+// defaultSessionBytes is what every agent below 0.2.14 keeps of one session.
+const defaultSessionBytes = 1 << 20
 
 // engineAtLeast reports whether the semantic version v is at least floor. A
 // version that does not parse is older than every floor.
@@ -96,9 +102,15 @@ func unsupported(err error) error {
 }
 
 // StartCapture sends a start_capture command to agent id and waits for its
-// result. It needs an agent of engine_api 0.2.0 or later.
+// result. It needs an agent of engine_api 0.2.0 or later. An agent below
+// 0.2.14 ignores max_session_bytes, and one below 0.2.12 cannot say so, so a
+// command with another value than the default does not go there.
 func (m *Manager) StartCapture(ctx context.Context, id string, cmd *agentpb.StartCaptureCommand) (*agentpb.StartCaptureResult, error) {
-	if err := m.requireEngine(id, "start capture", captureEngine); err != nil {
+	what, floor := "start capture", captureEngine
+	if n := cmd.GetMaxSessionBytes(); n != 0 && n != defaultSessionBytes {
+		what, floor = "start capture with max_session_bytes", limitEngine
+	}
+	if err := m.requireEngine(id, what, floor); err != nil {
 		return nil, err
 	}
 	res, err := m.command(ctx, id, &agentpb.SessionResponse{Body: &agentpb.SessionResponse_StartCapture{StartCapture: cmd}}, false)

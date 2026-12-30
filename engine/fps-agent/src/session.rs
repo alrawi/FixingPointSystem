@@ -943,6 +943,7 @@ impl Shared {
             cmd.snap_length,
             cmd.max_bytes,
             max_duration,
+            cmd.max_session_bytes,
             &ports,
             &pools,
             seed,

@@ -740,12 +740,12 @@ The command applies completely or not at all. `Rates::update` checks every entry
 
 #### Truncated sessions
 
-A capture keeps the first 1 MiB of data of each session, both directions together. From 1.2 the capture says when a session was longer (BUG-986):
+A capture keeps the first bytes of each session, both directions together: `max_session_bytes` of the command (agent protocol 0.2.14, BUG-1046), from 1 byte to 32 MiB, and 1 MiB when it is 0. From 1.2 the capture says when a session was longer (BUG-986):
 
 - The first frame of the session has a comment in the file. Wireshark shows it.
 - `StopCaptureResult` has `sessions_truncated`, `bytes_truncated`, and `session_limit_bytes` (agent protocol 0.2.12). The REST answer has the same names for each agent file, and a `note` in words.
 
-The agent counts while it joins the ring. So the numbers are those of the file: a session that the port filter refused does not count, and neither does a session of a ring file that was removed. These sessions are no part of `dropped`, which counts sessions that are not in the file at all. The limit is not a setting ([#1025](https://github.com/alrawi/FixingPointSystem/issues/1025)).
+The agent counts while it joins the ring. So the numbers are those of the file: a session that the port filter refused does not count, and neither does a session of a ring file that was removed. These sessions are no part of `dropped`, which counts sessions that are not in the file at all.
 
 #### StartCapture
 
@@ -760,12 +760,13 @@ The engine sees session bytes and no packets, so the agent captures sessions and
 | `snap_length` | 0 only. A positive value is `ERROR_CODE_UNIMPLEMENTED`, because the capture keeps whole sessions |
 | `max_bytes` | Ends the capture once the packets written hold this many bytes, without framing. Only the sessions that the port filter keeps count. 0 means no limit |
 | `max_duration` | Ends the capture after this time. Absent or 0 means no limit |
+| `max_session_bytes` | How much of each session the file keeps, see [Truncated sessions](#truncated-sessions). 0 means 1 MiB. Above 33554432 is `ERROR_CODE_INVALID_ARGUMENT`. The memory for sessions that are not yet written does not grow with it, so long sessions side by side can fill it and count in `dropped_memory`. A larger value also copies more bytes on the workers, so keep it at the default for a test of speed |
 
 The agent refuses what it cannot honor, so it never records more than the controller asked for. The ring holds at most `file_bytes * max_files` of packets, 64 MiB by 8 files, so the oldest sessions of a long capture leave the file. Sessions that the writer queue cannot take, that do not fit a ring file, or that find no memory (see below) are dropped and counted.
 
-**Memory (BUG-1024).** The sessions that are not yet written, open and queued together, hold at most the smaller of 256 MiB and an eighth of the memory that is available when the capture starts, counted as their recorded bytes and 96 bytes for each read, write, or datagram. A session that would pass the budget, or that begins when it is full, is not recorded and counts in `dropped_memory`. A session that is still open when the capture ends frees what it recorded at its next read or write. The [memory guard](#memory-guard) of the run does not count this memory. The agent has no option for the budget.
+**Memory (BUG-1024).** The sessions that are not yet written, open and queued together, hold at most the smaller of 256 MiB and an eighth of the memory that is available when the capture starts, counted as their recorded bytes and 96 bytes for each read, write, or datagram. A session that would pass the budget, or that begins when it is full, is not recorded and counts in `dropped_memory`. A session that is still open when the capture ends frees what it recorded at its next read or write. Beside the budget the writer holds one more copy of the one session that it writes, about 35 MiB for a session of 32 MiB. The [memory guard](#memory-guard) of the run does not count this memory. The agent has no option for the budget.
 
-**The limits in short.** A capture ends at `max_bytes` (100 MiB when the request names none). The file is a little larger, because packet framing and sessions that were already waiting to be written come on top. It holds at most the ring of 8 files of 64 MiB, and above about 150 MiB of `max_bytes` the oldest sessions can be removed. A single session records at most 1 MiB of data. The report of the run says which of these limits a capture met ([Controller](Controller.md#what-a-capture-held-from-12)).
+**The limits in short.** A capture ends at `max_bytes` (100 MiB when the request names none). The file is a little larger, because packet framing and sessions that were already waiting to be written come on top. It holds at most the ring of 8 files of 64 MiB, and above about 150 MiB of `max_bytes` the oldest sessions can be removed. A single session records at most `max_session_bytes` of data, 1 MiB when the request names none. The report of the run says which of these limits a capture met ([Controller](Controller.md#what-a-capture-held-from-12)).
 
 Both sides of a conversation are in one capture when the agent runs client workers, because a client session holds both directions. A process with server workers only, such as `--side server`, captures its server sessions. With `export_tls_keys` the key log lines of the TLS sessions go into the file as decryption secrets blocks, see [TLS profiles](#tls-profiles), so such a capture is as sensitive as a private key. The agent creates its capture directory with mode 0700.
 

@@ -62,6 +62,13 @@ func (a *API) StartCapture(w http.ResponseWriter, r *http.Request, id api.Id) {
 		}
 		req.MaxBytes = uint64(*body.MaxBytes)
 	}
+	if body.MaxSessionBytes != nil {
+		if *body.MaxSessionBytes < 1 {
+			writeError(w, r, fmt.Errorf("%w: max_session_bytes must be at least 1", ErrInvalidRequest))
+			return
+		}
+		req.MaxSessionBytes = uint64(*body.MaxSessionBytes)
+	}
 	req.ExportTLSKeys = body.ExportTlsKeys != nil && *body.ExportTlsKeys
 	c, err := a.svc.Start(r.Context(), id, req)
 	if err != nil {

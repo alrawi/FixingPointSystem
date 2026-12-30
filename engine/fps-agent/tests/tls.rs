@@ -414,6 +414,7 @@ fn captured_run(
             0,
             0,
             None,
+            0,
             &[],
             &[],
             seed,

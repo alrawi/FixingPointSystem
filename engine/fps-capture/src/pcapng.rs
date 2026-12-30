@@ -94,6 +94,11 @@ pub fn push_enhanced_packet(out: &mut Vec<u8>, nanos: u64, data: &[u8]) {
     out.extend_from_slice(&block(EPB_TYPE, &body));
 }
 
+/// The size of the block that [`push_enhanced_packet`] appends for `len` bytes.
+pub fn enhanced_packet_size(len: usize) -> usize {
+    32 + len + pad4(len)
+}
+
 /// The packet comment of a truncated session, around the number of bytes.
 const TRUNCATED_HEAD: &str = "fps: truncated, ";
 const TRUNCATED_TAIL: &str = " bytes of this session are not in this file";
@@ -197,7 +202,7 @@ mod tests {
             let mut plain = Vec::new();
             push_enhanced_packet(&mut plain, 5, &data);
             assert_eq!(truncated_bytes(&plain), None, "{len}");
-            assert_eq!(plain.len(), 32 + len + pad4(len), "no option");
+            assert_eq!(plain.len(), enhanced_packet_size(len), "no option");
         }
     }
 

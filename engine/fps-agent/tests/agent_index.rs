@@ -155,7 +155,7 @@ fn server_payloads(name: &str, agent_index: u32, port: u16, client_net: u8) -> B
     .expect("prepare");
     // The capture seed only picks the sampled sessions and the header fields.
     let entry = captures
-        .start("p", "c", "", "", 0, 0, None, &[], &[], 1, false)
+        .start("p", "c", "", "", 0, 0, None, 0, &[], &[], 1, false)
         .expect("start capture");
     let active = prepared
         .start_with(Duration::from_millis(200), captures.cell())

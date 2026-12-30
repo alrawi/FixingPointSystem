@@ -31,6 +31,10 @@ const ContentType = "application/vnd.tcpdump.pcap"
 const (
 	// DefaultMaxBytes is the max_bytes of a start request that names none.
 	DefaultMaxBytes uint64 = 104857600
+	// DefaultMaxSessionBytes is the max_session_bytes of a start request that
+	// names none, and MaxSessionBytes is the largest that one can name.
+	DefaultMaxSessionBytes uint64 = 1 << 20
+	MaxSessionBytes        uint64 = 32 << 20
 	// DefaultCommandTimeout bounds one start, stop, or fetch command.
 	DefaultCommandTimeout = 30 * time.Second
 	// DefaultTransferTimeout bounds one upload attempt.
@@ -154,6 +158,10 @@ type StartRequest struct {
 	// MaxBytes ends the capture on each agent after this many bytes. Zero
 	// means DefaultMaxBytes.
 	MaxBytes uint64
+	// MaxSessionBytes is how much of each session every agent records. Zero
+	// means DefaultMaxSessionBytes. An agent older than protocol 0.2.14 records
+	// that much whatever the request says.
+	MaxSessionBytes uint64
 	// ExportTLSKeys asks for the TLS key log in the file.
 	ExportTLSKeys bool
 }
@@ -383,8 +391,14 @@ func (s *Service) Start(ctx context.Context, runID string, req StartRequest) (Ca
 		return Capture{}, fmt.Errorf("%w: port is required", ErrInvalidRequest)
 	case len(req.BPF) > maxFilterBytes:
 		return Capture{}, fmt.Errorf("%w: bpf is longer than %d bytes", ErrInvalidRequest, maxFilterBytes)
-	case req.MaxBytes == 0:
+	case req.MaxSessionBytes > MaxSessionBytes:
+		return Capture{}, fmt.Errorf("%w: max_session_bytes must be at most %d", ErrInvalidRequest, MaxSessionBytes)
+	}
+	if req.MaxBytes == 0 {
 		req.MaxBytes = DefaultMaxBytes
+	}
+	if req.MaxSessionBytes == 0 {
+		req.MaxSessionBytes = DefaultMaxSessionBytes
 	}
 	if run.State != runs.Running {
 		return Capture{}, fmt.Errorf("start capture on run %s in state %s: %w", runID, run.State, ErrRunNotRunning)
@@ -430,7 +444,7 @@ func (s *Service) Start(ctx context.Context, runID string, req StartRequest) (Ca
 			defer cancel()
 			_, errs[i] = s.cfg.Agents.StartCapture(cctx, a, &agentpb.StartCaptureCommand{
 				PlanId: f.PlanID, CaptureId: id, Port: req.Port, Filter: req.BPF, MaxBytes: req.MaxBytes,
-				ExportTlsKeys: req.ExportTLSKeys,
+				ExportTlsKeys: req.ExportTLSKeys, MaxSessionBytes: req.MaxSessionBytes,
 			})
 		}()
 	}

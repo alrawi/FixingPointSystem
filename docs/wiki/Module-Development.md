@@ -669,7 +669,7 @@ These are problems that the project has already met while it built modules, with
 
 **A wrong length is no error for tshark.** You see no malformed frame and no expert item, although the length in a header is wrong: a decoder that expects more data waits for it and says nothing. Print the length field of every message and compare it with the size that the test set, as the short guide does. Then break a length on purpose, and look whether your check shows it (MOD-33).
 
-**A capture of the agent cuts a large session.** You see requests without replies in the file of `startCapture`, for sessions with large bodies only, while `dropped` is 0. The agent keeps the first 1 MiB of each session (`engine/fps-capture`, `max_session_bytes`), and the answer of the API does not say that it cut one (bug #986). Use a smaller size, or capture the interface with tcpdump as root (MOD-33).
+**A capture of the agent cuts a large session.** You see requests without replies in the file of `startCapture`, for sessions with large bodies only, while `dropped` is 0. The agent keeps the first 1 MiB of each session, and `sessions_truncated` and the note of the file say that it cut one (bug #986). Ask for more with `max_session_bytes` in the body of `startCapture`, up to 33554432 (bug #1046), use a smaller size, or capture the interface with tcpdump as root (MOD-33).
 
 **Sessions still open at the capture stop count as dropped.** Quiesce a run before you stop its capture (AGT-18, ENG-27).
 

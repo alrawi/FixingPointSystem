@@ -308,6 +308,7 @@ fn capture_start_and_criterion_fields_match_the_proto_numbers() {
         ("max_bytes", 6),
         ("max_duration", 7),
         ("export_tls_keys", 8),
+        ("max_session_bytes", 9),
     ]);
     assert_eq!(message_fields(&text, "StartCaptureCommand"), start);
     let criterion = table(&[("metric", 1), ("op", 2), ("value", 3), ("labels", 4)]);

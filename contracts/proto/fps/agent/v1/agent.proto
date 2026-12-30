@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Agent control protocol, contract version 0.2.13.
+// Agent control protocol, contract version 0.2.14.
 //
 // The controller compiles a test configuration into one Plan per agent. Each
 // agent dials the controller, so an agent behind NAT or in a cloud needs no
@@ -94,6 +94,12 @@
 // fields. From this version dropped is the sum of every cause, bytes and
 // max_bytes count the sessions that the port filter keeps only, and a capture
 // holds at most the smaller of 256 MiB and an eighth of the available memory.
+//
+// Version 0.2.14 adds StartCaptureCommand.max_session_bytes, how much of each
+// session a capture records. It only adds a field. An agent of an earlier
+// version skips it and records 1 MiB. From 0.2.12 on it says so in
+// StopCaptureResult.session_limit_bytes, and the controller sends no other
+// value than 0 and 1048576 to an agent below 0.2.12.
 
 syntax = "proto3";
 
@@ -562,6 +568,14 @@ message StartCaptureCommand {
   // false, or when an agent of version 0.2.2 or earlier skips the field, the
   // agent decides on its own whether the lines are in the file.
   bool export_tls_keys = 8;
+  // max_session_bytes is the most payload bytes that the capture records of
+  // each session, both directions together, or is zero for the 1048576 bytes
+  // of earlier versions. A value above 33554432 fails with
+  // ERROR_CODE_INVALID_ARGUMENT. The memory for sessions that are not yet
+  // written does not grow with the value, so a larger one can lose more
+  // sessions to StopCaptureResult.dropped_memory. The writer holds one more
+  // copy of the session that it writes.
+  uint64 max_session_bytes = 9;
 }
 
 // StopCaptureCommand ends one capture. A capture that already ended at a limit
