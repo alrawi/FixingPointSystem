@@ -301,7 +301,7 @@ Commands:
   config upload FILE|-                 store a test configuration
   config list                          list the stored configurations, newest first
   config show ID                       print a stored configuration
-  run start CONFIG_ID                  start a run
+  run start CONFIG_ID [--capture FILE] start a run; --capture records its traffic for Wireshark
   run list                             list runs, newest first
   run show ID                          show a run, its totals and its verdict
   run stop ID [--force]                stop a run

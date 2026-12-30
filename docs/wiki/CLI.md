@@ -215,7 +215,7 @@ After the upload, `install` writes `NAME-test.yaml` beside the module directory,
 | `fps config validate [--id ID] [FILE\|-]` | `createConfig`, then `validateConfig` | The report with its findings. The API has no dry run, so a file is stored first |
 | `fps config show ID` | `getConfig` | The stored configuration as JSON |
 | `fps config list [--page-size N] [--page-token T] [--all] [--all-controllers]` | `listConfigs` | One line per stored configuration, newest first, see below |
-| `fps run start CONFIG_ID [--agent ID]... [--label K=V]... [--watch]` | `startRun` | The run id. With `--watch` the command follows the run and exits by its outcome |
+| `fps run start CONFIG_ID [--agent ID]... [--label K=V]... [--watch] [--capture FILE]` | `startRun`, with `--capture` also `getConfig`, `startCapture`, `downloadCapture`, and `listCaptures` | The run id. With `--watch` the command follows the run and exits by its outcome. For `--capture` see [Recording the traffic](#recording-the-traffic-of-a-run) |
 | `fps run list [--state S] [--page-size N] [--page-token T] [--all]` | `listRuns` | One line per run, newest first |
 | `fps run show ID` | `getRun` | State, reason, totals, and the criteria of the verdict |
 | `fps run stop ID [--force]` | `stopRun` | The new state |
@@ -287,6 +287,29 @@ Exit code 2 also means a command line that `fps` cannot read, as for every comma
 `--json` prints `{result, exit_code, config_id, run_id, one_computer, findings[], summary, next_command}`, where `result` is `ok`, `blocked`, or `setup`. Each finding has `finding`, `exit_code`, `text`, and, where they apply, `failure_reason`, `entry`, `agent`, `check`, and `sessions_started`, `sessions_succeeded`, `sessions_arrived`, `sessions_finished`.
 
 The text report of a run on more than one agent (`fps report`) adds the role of each agent, the sessions that arrived and finished at the servers, and the same sentences.
+
+## Recording the traffic of a run
+
+After 1.2.0, `fps run start` can write the traffic of a run into a file that Wireshark opens:
+
+```bash
+fps run start CONFIG_ID --capture run.pcapng
+```
+
+The command follows the run as `--watch` does, and writes the file at its end. An older file of that name is replaced. On standard error it says what the file holds, why the recording ended, and what is missing.
+
+| Flag | Meaning |
+|---|---|
+| `--capture FILE` | The file. Its directory must exist and be writable, which the command checks before the run starts |
+| `--capture-port PORT` | The name of a port of the test, or server ports such as `80`, `80,443`, or `8000-8999`. By default the port of the clients, which has both directions of all traffic. A test with clients on more than one port needs the flag |
+| `--capture-session-bytes N` | How much of each session to record, 1 to 33554432. The default is 1048576 (1 MiB). It needs a controller with REST 0.21.0 |
+
+- The recording begins as soon as the run is in the state `running`. A session that opened before that moment is not in the file.
+- It ends at 100 MiB, and the command says so. A fast test reaches that in a second, so record a slow copy of the test.
+- The agent builds the frames from the bytes of the sessions, so the file shows what the test sent and received, and not what a device between them changed in the headers.
+- TLS stays encrypted. The keys come only with `export_tls_keys` of the REST API.
+- The exit code is that of the run. When the run passed and the file could not be written, it is that of the failed request, or 1 when the run ended before the recording could start.
+- Ctrl-C leaves the run running and writes no file. The recording stays on the controller, and the command prints its id.
 
 ## Watching a run
 
