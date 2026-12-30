@@ -829,21 +829,38 @@ impl Writer {
             end_nanos: r.end_nanos,
         };
         let frames = frames::synthesize(&params, r.transport, &r.events);
-        let mut packets = Vec::new();
-        let mut frame_bytes = 0u64;
-        for (i, f) in frames.iter().enumerate() {
-            if i == 0 && r.missing > 0 {
-                pcapng::push_truncated_packet(&mut packets, f.nanos, &f.data, r.missing);
+        let count = frames.len() as u64;
+        let frame_bytes: u64 = frames.iter().map(|f| f.data.len() as u64).sum();
+        // The first block says when the session was cut. Each block goes to the
+        // file at once, so a long session is not held a third time.
+        let mut frames = frames.into_iter();
+        let mut block = Vec::new();
+        if let Some(f) = frames.next() {
+            if r.missing > 0 {
+                pcapng::push_truncated_packet(&mut block, f.nanos, &f.data, r.missing);
             } else {
-                pcapng::push_enhanced_packet(&mut packets, f.nanos, &f.data);
+                pcapng::push_enhanced_packet(&mut block, f.nanos, &f.data);
             }
-            frame_bytes += f.data.len() as u64;
         }
-        match self.ring.append(&packets, &r.keys) {
+        let rest = frames.as_slice().iter();
+        let size = block.len()
+            + rest
+                .map(|f| pcapng::enhanced_packet_size(f.data.len()))
+                .sum::<usize>();
+        let written = self.ring.append_with(size as u64, &r.keys, |out| {
+            out.write_all(&block)?;
+            for f in frames {
+                block.clear();
+                pcapng::push_enhanced_packet(&mut block, f.nanos, &f.data);
+                out.write_all(&block)?;
+            }
+            Ok(())
+        });
+        match written {
             Ok(Some(done)) => {
                 let c = &self.counters;
                 c.written.fetch_add(1, Ordering::Relaxed);
-                c.packets.fetch_add(frames.len() as u64, Ordering::Relaxed);
+                c.packets.fetch_add(count, Ordering::Relaxed);
                 c.bytes.fetch_add(frame_bytes, Ordering::Relaxed);
                 c.opened.fetch_add(done.opened, Ordering::Relaxed);
                 c.evicted.fetch_add(done.evicted, Ordering::Relaxed);
@@ -971,6 +988,38 @@ mod tests {
         assert_eq!(stats.sessions_sampled, 1, "{stats:?}");
         assert_eq!(stats.sessions_written, 1, "{stats:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The size that the writer counts for a session is the size that it
+    /// writes, to the byte, for whole and for truncated sessions.
+    #[test]
+    fn a_session_fits_a_file_of_exactly_its_size() {
+        // Writes one session into files of `file_bytes` and returns the bytes
+        // of the ring and the counters.
+        let one = |file_bytes: u64, bytes: usize| {
+            let (capture, dir) = capture_in("exact", |c| {
+                c.ring.file_bytes = file_bytes;
+                c.max_session_bytes = 5_000;
+            });
+            begin(&capture, 1).record_out(&vec![7; bytes]);
+            let files = capture.flush();
+            let len: u64 = files
+                .iter()
+                .map(|f| std::fs::metadata(f).unwrap().len())
+                .sum();
+            let stats = capture.stop();
+            assert_eq!(capture.first_error(), None);
+            let _ = std::fs::remove_dir_all(dir);
+            (len, stats)
+        };
+        for bytes in [0, 1, 1_461, 4_998, 5_001, 90_000] {
+            let (size, _) = one(64 << 20, bytes);
+            let (again, stats) = one(size, bytes);
+            assert_eq!((again, stats.sessions_written), (size, 1), "{bytes}");
+            let (_, stats) = one(size - 1, bytes);
+            assert_eq!(stats.sessions_dropped_oversize, 1, "{bytes}: {stats:?}");
+            assert_eq!(stats.sessions_written, 0, "{bytes}: {stats:?}");
+        }
     }
 
     #[test]

@@ -1303,6 +1303,8 @@ mod tests {
     ) -> (Captures, Done) {
         let mut caps = scratch(name, None);
         caps.settings.session_bytes = 1_000;
+        // The memory of the computer that runs the test does not matter.
+        caps.settings.memory_bytes = Some(DEFAULT_MEMORY_BUDGET);
         (caps.settings.file_bytes, caps.settings.max_files) = ring;
         let entry = caps
             .start("p", "c1", "80", "", 0, 0, None, asked, &[], &[], 1, false)

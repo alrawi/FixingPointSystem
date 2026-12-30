@@ -278,7 +278,7 @@ func (r *rig) storedFiles() []string {
 }
 
 func TestCaptureLifecycleAgainstTheContract(t *testing.T) {
-	r := newRig(t, []string{"agent-a"}, rigOptions{})
+	r := newRig(t, []string{"agent-a"}, rigOptions{engine: map[string]string{"agent-a": "0.2.14"}})
 	c := r.start(`{"port":"eth1","bpf":"tcp port 80","max_bytes":4096,"max_session_bytes":4194304,"export_tls_keys":false}`)
 	if c.State != api.CaptureStateRunning || c.Port != "eth1" || c.Id == "" || c.Bytes != nil {
 		t.Fatalf("started capture %+v", c)
@@ -468,6 +468,12 @@ func TestStartCaptureNamesTheDefaults(t *testing.T) {
 		}
 	}
 	t.Fatal("no start_capture")
+}
+
+// TestStartCaptureTakesTheMostOfASession is the bound of the contract itself.
+func TestStartCaptureTakesTheMostOfASession(t *testing.T) {
+	r := newRig(t, []string{"agent-a"}, rigOptions{engine: map[string]string{"agent-a": "0.2.14"}})
+	r.start(`{"port":"eth1","max_session_bytes":33554432}`)
 }
 
 func TestStartCaptureErrors(t *testing.T) {
