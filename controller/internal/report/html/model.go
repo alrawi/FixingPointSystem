@@ -25,6 +25,8 @@ type Page struct {
 	State    string
 	Phase    string
 	Degraded bool
+	// Headline says in plain sentences how the test ended, or is empty.
+	Headline string
 	// Reason says in words why the run failed or was aborted.
 	Reason string
 	// Created, Started, and Ended are RFC 3339 times in UTC, or empty.

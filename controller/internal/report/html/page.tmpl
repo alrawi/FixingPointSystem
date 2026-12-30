@@ -95,6 +95,7 @@ svg.chart .line { fill: none; }
 .legend i { display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; }
 .legend .l0 { background: var(--c0); } .legend .l1 { background: var(--c1); }
 .legend .l2 { background: var(--c2); } .legend .l3 { background: var(--c3); }
+.headline { font-size: 1.15em; margin: 0 0 12px; }
 footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 @media print {
   :root { --bg: #fff; --fg: #000; --muted: #444; --panel: #fff; --line: #999;
@@ -111,7 +112,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 <body>
 <main>
 <header>
-  <h1>{{.Title}}</h1>
+  <h1>{{.Title}}</h1>{{with .Headline}}
+  <p class="headline">{{.}}</p>{{end}}
   <p class="sub">
     <span class="verdict {{.VerdictClass}}">Verdict: {{.Verdict}}</span>
     State <code>{{.State}}</code>{{if .Degraded}}, degraded{{end}}{{if .Phase}}, phase <code>{{.Phase}}</code>{{end}}

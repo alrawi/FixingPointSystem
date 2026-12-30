@@ -143,6 +143,7 @@ func FromReport(r report.Report, o Options) Page {
 		State:        string(run.State),
 		Phase:        run.Phase,
 		Degraded:     run.Degraded,
+		Headline:     r.Headline(),
 		Reason:       run.Reason,
 		Created:      formatTime(run.CreatedAt),
 		Started:      formatTime(run.StartedAt),
