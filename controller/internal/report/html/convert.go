@@ -77,10 +77,10 @@ func responseSummary(p *Page, r report.Report) {
 
 // responseChart draws the percentiles of the response time over the run, in
 // milliseconds, or nothing when no sample holds one.
-func responseChart(samples []metrics.Sample) (Chart, bool) {
+func responseChart(samples []metrics.Sample, zero time.Time) (Chart, bool) {
 	c := Chart{Title: "Response time", Unit: "milliseconds", Note: report.SinceStart}
 	for _, p := range report.ResponsePercentiles {
-		pts := points(samples, runs.MetricResponseTime+"."+p)
+		pts := points(samples, runs.MetricResponseTime+"."+p, zero)
 		for i := range pts {
 			pts[i].V /= 1000
 		}
@@ -206,11 +206,10 @@ func FromReport(r report.Report, o Options) Page {
 	}
 	p.Captures = r.CaptureLines()
 	p.Warmup = report.WarmupNote(run.WarmupExcludedS)
-	p.Charts = charts(o.Samples)
-	if first := firstSample(o.Samples); p.Warmup != "" && !first.IsZero() && !run.StartedAt.IsZero() {
-		// The chart counts from its first sample, and the warm up from the
-		// start of the run.
-		end := run.StartedAt.Sub(first).Seconds() + run.WarmupExcludedS
+	zero := chartZero(o.Samples, run.StartedAt)
+	p.Charts = charts(o.Samples, zero)
+	if p.Warmup != "" && !run.StartedAt.IsZero() {
+		end := run.StartedAt.Sub(zero).Seconds() + run.WarmupExcludedS
 		for i := range p.Charts {
 			p.Charts[i].WarmupEnd = end
 		}
@@ -219,43 +218,49 @@ func FromReport(r report.Report, o Options) Page {
 }
 
 // charts builds one chart per spec from the samples of the whole run, and
-// the chart of the response time. A metric that no sample holds gets no chart.
-func charts(samples []metrics.Sample) []Chart {
+// the chart of the response time, in seconds after zero. A metric that no
+// sample holds gets no chart.
+func charts(samples []metrics.Sample, zero time.Time) []Chart {
 	var out []Chart
 	for _, spec := range chartSpecs {
-		if pts := points(samples, spec.metric); len(pts) > 0 {
+		if pts := points(samples, spec.metric, zero); len(pts) > 0 {
 			out = append(out, Chart{Title: spec.title, Unit: spec.unit, Series: []Line{{Name: spec.metric, Points: pts}}})
 		}
 	}
-	if c, ok := responseChart(samples); ok {
+	if c, ok := responseChart(samples, zero); ok {
 		out = append(out, c)
 	}
 	return out
 }
 
-// firstSample returns the time of the first sample of the whole run, where the
-// time axis of every chart starts.
-func firstSample(samples []metrics.Sample) time.Time {
+// chartZero returns where the time axis of every chart starts: the start of the
+// run, as for the warm up. It is the first sample of the whole run when the
+// start is unknown, or when that sample lies more than its second before the
+// start, because the clock of the controller was set back.
+func chartZero(samples []metrics.Sample, started time.Time) time.Time {
 	var first time.Time
 	for _, s := range samples {
 		if s.Key == metrics.RunKey && (first.IsZero() || s.Ts.Before(first)) {
 			first = s.Ts
 		}
 	}
+	if !started.IsZero() && (first.IsZero() || started.Sub(first) < time.Second) {
+		return started
+	}
 	return first
 }
 
 // points returns the values of metric over the whole run in time order, in
-// seconds after its first sample.
-func points(samples []metrics.Sample, metric string) []Point {
-	first := firstSample(samples)
+// seconds after zero. The time of a sample is cut to its second, so the first
+// one can lie before zero, and then stands at 0.
+func points(samples []metrics.Sample, metric string, zero time.Time) []Point {
 	var pts []Point
 	for _, s := range samples {
 		if s.Key != metrics.RunKey {
 			continue
 		}
 		if v, ok := s.Values[metric]; ok {
-			pts = append(pts, Point{T: s.Ts.Sub(first).Seconds(), V: v})
+			pts = append(pts, Point{T: max(0, s.Ts.Sub(zero).Seconds()), V: v})
 		}
 	}
 	slices.SortStableFunc(pts, func(a, b Point) int {
