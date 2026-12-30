@@ -279,7 +279,7 @@ func (r *rig) storedFiles() []string {
 
 func TestCaptureLifecycleAgainstTheContract(t *testing.T) {
 	r := newRig(t, []string{"agent-a"}, rigOptions{})
-	c := r.start(`{"port":"eth1","bpf":"tcp port 80","max_bytes":4096,"export_tls_keys":false}`)
+	c := r.start(`{"port":"eth1","bpf":"tcp port 80","max_bytes":4096,"max_session_bytes":4194304,"export_tls_keys":false}`)
 	if c.State != api.CaptureStateRunning || c.Port != "eth1" || c.Id == "" || c.Bytes != nil {
 		t.Fatalf("started capture %+v", c)
 	}
@@ -291,7 +291,7 @@ func TestCaptureLifecycleAgainstTheContract(t *testing.T) {
 		}
 	}
 	if cmd == nil || cmd.GetCaptureId() != c.Id || cmd.GetPlanId() != "run-1/agent-a" || cmd.GetPort() != "eth1" ||
-		cmd.GetFilter() != "tcp port 80" || cmd.GetMaxBytes() != 4096 {
+		cmd.GetFilter() != "tcp port 80" || cmd.GetMaxBytes() != 4096 || cmd.GetMaxSessionBytes() != 4194304 {
 		t.Fatalf("start_capture command %v for capture %+v", cmd, c)
 	}
 	if got := r.list(); len(got) != 1 || got[0].Id != c.Id || got[0].State != api.CaptureStateRunning {
@@ -454,6 +454,22 @@ func TestMultipleAgentsServeOneStream(t *testing.T) {
 	}
 }
 
+// TestStartCaptureNamesTheDefaults checks that a request with a port only asks
+// the agent for the limits that the contract gives as the defaults.
+func TestStartCaptureNamesTheDefaults(t *testing.T) {
+	r := newRig(t, []string{"agent-a"}, rigOptions{})
+	r.start(`{"port":"eth1"}`)
+	for _, x := range r.agents["agent-a"].Commands() {
+		if s := x.GetStartCapture(); s != nil {
+			if s.GetMaxBytes() != 104857600 || s.GetMaxSessionBytes() != 1048576 {
+				t.Fatalf("limits %d and %d", s.GetMaxBytes(), s.GetMaxSessionBytes())
+			}
+			return
+		}
+	}
+	t.Fatal("no start_capture")
+}
+
 func TestStartCaptureErrors(t *testing.T) {
 	r := newRig(t, []string{"agent-a"}, rigOptions{})
 	id := map[string]string{"id": "run-1"}
@@ -469,6 +485,8 @@ func TestStartCaptureErrors(t *testing.T) {
 		{"unknown run", map[string]string{"id": "run-9"}, `{"port":"eth1"}`, http.StatusNotFound, false},
 		{"unknown field", id, `{"port":"eth1","extra":1}`, http.StatusBadRequest, true},
 		{"zero max_bytes", id, `{"port":"eth1","max_bytes":0}`, http.StatusUnprocessableEntity, true},
+		{"zero max_session_bytes", id, `{"port":"eth1","max_session_bytes":0}`, http.StatusUnprocessableEntity, true},
+		{"max_session_bytes above the most", id, `{"port":"eth1","max_session_bytes":33554433}`, http.StatusUnprocessableEntity, true},
 		{"not json", id, `[`, http.StatusBadRequest, true},
 	}
 	for _, c := range cases {

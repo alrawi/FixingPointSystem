@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FixingPointSystem Controller API
-  version: 0.20.0
+  version: 0.21.0
   summary: Contract v0.2 for the controller REST API.
   description: >
     The controller stores test configurations, installs modules, starts runs on
@@ -550,6 +550,20 @@ paths:
                     per port.
                 bpf: { type: string, description: Berkeley Packet Filter expression. }
                 max_bytes: { type: integer, minimum: 1, default: 104857600 }
+                max_session_bytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 33554432
+                  default: 1048576
+                  description: >
+                    The most payload bytes that each agent records of one
+                    session, both directions together (agent protocol 0.2.14
+                    and later). An agent that reports an older engine_api
+                    ignores it and records 1048576 bytes, and
+                    `CaptureFile.session_limit_bytes` says what applied. The
+                    memory of a capture is bounded, so a larger value can lose
+                    more sessions to `dropped_memory`. A controller older than
+                    0.21.0 refuses the property.
                 export_tls_keys:
                   type: boolean
                   default: false

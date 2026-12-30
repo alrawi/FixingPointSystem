@@ -3384,6 +3384,11 @@ export interface operations {
                     /** @default 104857600 */
                     max_bytes?: number;
                     /**
+                     * @description The most payload bytes that each agent records of one session, both directions together (agent protocol 0.2.14 and later). An agent that reports an older engine_api ignores it and records 1048576 bytes, and `CaptureFile.session_limit_bytes` says what applied. The memory of a capture is bounded, so a larger value can lose more sessions to `dropped_memory`. A controller older than 0.21.0 refuses the property.
+                     * @default 1048576
+                     */
+                    max_session_bytes?: number;
+                    /**
                      * @description Asks each agent to include the TLS key log lines in its capture file (agent protocol 0.2.3 and later). An agent that reports an older engine_api ignores the request and writes the lines whenever it has them.
                      * @default false
                      */

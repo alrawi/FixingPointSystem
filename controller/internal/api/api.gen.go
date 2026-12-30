@@ -913,6 +913,9 @@ type StartCaptureJSONBody struct {
 	ExportTlsKeys *bool `json:"export_tls_keys,omitempty"`
 	MaxBytes      *int  `json:"max_bytes,omitempty"`
 
+	// MaxSessionBytes The most payload bytes that each agent records of one session, both directions together (agent protocol 0.2.14 and later). An agent that reports an older engine_api ignores it and records 1048576 bytes, and `CaptureFile.session_limit_bytes` says what applied. The memory of a capture is bounded, so a larger value can lose more sessions to `dropped_memory`. A controller older than 0.21.0 refuses the property.
+	MaxSessionBytes *int `json:"max_session_bytes,omitempty"`
+
 	// Port Name of a port of the run's test configuration (network.ports[].name). Required, so one capture records one port. A client that wants several ports starts one capture per port.
 	Port string `json:"port"`
 }

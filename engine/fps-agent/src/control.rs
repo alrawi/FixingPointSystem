@@ -183,6 +183,11 @@ pub struct CaptureSettings {
     pub memory_bytes: Option<u64>,
 }
 
+/// The most bytes of one session that a `StartCapture` may ask for, 32 MiB:
+/// half a ring file, so that a session of that size still fits with the
+/// framing of ordinary reads.
+pub const MAX_SESSION_BYTES: u64 = 32 << 20;
+
 /// The default retention of a finished capture file, 24 hours.
 pub const DEFAULT_CAPTURE_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -502,7 +507,8 @@ impl Captures {
     /// [`PortFilter`]; the file keeps the matching sessions only. A filter
     /// expression or a snap length would narrow what the capture keeps in a
     /// way that the agent cannot do yet, so it refuses them instead of
-    /// recording more than the controller asked for.
+    /// recording more than the controller asked for. `max_session_bytes` is
+    /// how much of each session the file keeps, 0 for the setting of the agent.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
@@ -513,6 +519,7 @@ impl Captures {
         snap_length: u32,
         max_bytes: u64,
         max_duration: Option<Duration>,
+        max_session_bytes: u64,
         plan_ports: &[String],
         pools: &[PortNets],
         seed: u64,
@@ -532,6 +539,15 @@ impl Captures {
                     .into(),
             ));
         }
+        if max_session_bytes > MAX_SESSION_BYTES {
+            return Err(CaptureError::Invalid(format!(
+                "max_session_bytes: {max_session_bytes} is above {MAX_SESSION_BYTES}"
+            )));
+        }
+        let session_bytes = match max_session_bytes {
+            0 => self.settings.session_bytes,
+            n => n as usize,
+        };
         let mut book = lock(&self.book);
         if book.plan_id != plan_id {
             return Err(CaptureError::Precondition(format!(
@@ -586,7 +602,7 @@ impl Captures {
         // that its handshake belongs to. `assemble` adds the lines of the
         // plan to every section of the joined file instead.
         cfg.key_log = KeyLogMode::Embedded;
-        cfg.max_session_bytes = self.settings.session_bytes;
+        cfg.max_session_bytes = session_bytes;
         // A session that the file would not keep is not recorded, so it takes
         // no memory and does not count towards `max_bytes`.
         if !port_filter.is_all() {
@@ -608,7 +624,7 @@ impl Captures {
             prefix: capture_id.to_owned(),
             capture: capture.clone(),
             export_tls_keys,
-            session_limit_bytes: self.settings.session_bytes as u64,
+            session_limit_bytes: session_bytes as u64,
             started: Instant::now(),
             started_at: SystemTime::now(),
             max_bytes,
@@ -1275,11 +1291,21 @@ mod tests {
     /// Runs one capture with a limit of 1000 bytes on port 80, records one
     /// session per `(server port, bytes)`, and returns what the capture left.
     fn truncating(name: &str, ring: (u64, usize), sessions: &[(u16, usize)]) -> (Captures, Done) {
+        truncating_at(name, 0, ring, sessions)
+    }
+
+    /// The same for a command that asks for `asked` bytes of each session.
+    fn truncating_at(
+        name: &str,
+        asked: u64,
+        ring: (u64, usize),
+        sessions: &[(u16, usize)],
+    ) -> (Captures, Done) {
         let mut caps = scratch(name, None);
         caps.settings.session_bytes = 1_000;
         (caps.settings.file_bytes, caps.settings.max_files) = ring;
         let entry = caps
-            .start("p", "c1", "80", "", 0, 0, None, &[], &[], 1, false)
+            .start("p", "c1", "80", "", 0, 0, None, asked, &[], &[], 1, false)
             .unwrap();
         let capture = caps.cell().current().unwrap();
         for (id, (port, bytes)) in (1u16..).zip(sessions) {
@@ -1295,6 +1321,43 @@ mod tests {
         }
         let done = caps.finish(&entry).unwrap();
         (caps, done)
+    }
+
+    /// Bug #1046: the command says how much of each session the file keeps, so
+    /// a session of 4 MiB can be captured whole, up to the most of the contract.
+    #[test]
+    fn the_command_sets_the_bytes_of_a_session() {
+        const MIB: usize = 1 << 20;
+        let all = (64 << 20, 8);
+        let (_, done) = truncating_at("whole", 4 << 20, all, &[(80, 4 * MIB), (80, 4 * MIB + 7)]);
+        assert_eq!(done.session_limit_bytes, 4 << 20);
+        assert_eq!((done.sessions_truncated, done.bytes_truncated), (1, 7));
+        assert!(done.bytes > 8 << 20, "{done:?}");
+
+        let most = MAX_SESSION_BYTES as usize;
+        let (_, done) = truncating_at("most", MAX_SESSION_BYTES, all, &[(80, most)]);
+        assert_eq!((done.sessions_truncated, done.dropped), (0, 0), "{done:?}");
+        assert!(done.bytes > MAX_SESSION_BYTES, "{done:?}");
+
+        let caps = scratch("above", None);
+        let above = caps.start(
+            "p",
+            "c1",
+            "80",
+            "",
+            0,
+            0,
+            None,
+            MAX_SESSION_BYTES + 1,
+            &[],
+            &[],
+            1,
+            false,
+        );
+        assert!(
+            matches!(above, Err(CaptureError::Invalid(ref m)) if m.contains("max_session_bytes")),
+            "{above:?}"
+        );
     }
 
     /// Bug #986: the counts are those of the sessions that are in the file.
@@ -1354,6 +1417,7 @@ mod tests {
             0,
             max_bytes,
             max_duration,
+            0,
             &[],
             &[],
             1,
