@@ -44,6 +44,7 @@ func (a *app) runStart(ctx context.Context, args []string) error {
 	fs.Var(&agents, "agent", "agent `ID` to run on, repeatable; without it, the reserved agents, or else the only online agent")
 	fs.Var(&labels, "label", "run label as `KEY=VALUE`, repeatable")
 	follow := fs.Bool("watch", false, "follow the live metrics until the run ends, and exit by its outcome")
+	co := a.captureFlags(fs)
 	wo := a.watchFlags(fs)
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -75,17 +76,28 @@ func (a *app) runStart(ctx context.Context, args []string) error {
 		}
 		body["labels"] = m
 	}
+	if err := co.check(); err != nil {
+		return err
+	}
 	c, err := a.newClient()
 	if err != nil {
 		return err
+	}
+	if co.file != "" {
+		if err := co.choosePort(ctx, c, pos[0]); err != nil {
+			return err
+		}
 	}
 	run, raw, _, err := a.startOnAgents(ctx, c, body)
 	if err != nil {
 		return err
 	}
-	if *follow {
+	if *follow || co.file != "" {
 		if !a.g.JSON {
 			a.printf("started run %s (%s)\n", run.ID, run.State)
+		}
+		if co.file != "" {
+			return a.watchAndCapture(ctx, c, run.ID, wo, co)
 		}
 		return a.watch(ctx, c, run.ID, wo)
 	}

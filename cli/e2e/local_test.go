@@ -359,6 +359,16 @@ func TestLocalInstall(t *testing.T) {
 	// An agent that died.
 	config := strings.TrimSpace(in.fps(t, "config", "upload", filepath.Join(in.state(), "demo.yaml")).expect(t, "upload", 0).stdout)
 	contains(t, in.fps(t, "run", "start", config, "--watch").expect(t, "start without --agent", 0), "using the only online agent: local")
+	// The traffic of a run in a file.
+	o = in.fps(t, "run", "start", config, "--capture", "run.pcapng").expect(t, "start with a capture", 0)
+	contains(t, o, "wrote run.pcapng")
+	// CI runs this with the agent of 1.0.0, which reports no losses.
+	if !strings.Contains(o.stderr, "The file holds every session that began while the capture ran.") && !strings.Contains(o.stderr, "This agent does not say whether sessions are missing") {
+		t.Errorf("nothing says whether the capture is whole: %q", o.stderr)
+	}
+	if data, err := os.ReadFile(filepath.Join(in.work, "run.pcapng")); err != nil || len(data) < 1<<20 || !strings.HasPrefix(string(data), "\x0a\x0d\x0d\x0a") {
+		t.Errorf("the capture has %d bytes and is no pcapng file of the sample test, %v", len(data), err)
+	}
 	kill(t, in, "fps-agent")
 	o = in.fps(t, "run", "start", config, "--agent", "local").expect(t, "start with a dead agent", 5)
 	contains(t, o, "agent offline", "./fps up", filepath.Join(in.state(), "agent.log"))
