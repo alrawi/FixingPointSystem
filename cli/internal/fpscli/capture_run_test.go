@@ -18,12 +18,13 @@ type captureStub struct {
 	*stub
 	test    string
 	verdict string
+	files   string
 	start   func(http.ResponseWriter)
 	file    func(http.ResponseWriter)
 }
 
 func newCaptureStub(t *testing.T) *captureStub {
-	s := &captureStub{test: captureTest, verdict: "true"}
+	s := &captureStub{test: captureTest, verdict: "true", files: `[{"agent":"a","note":"It ran until the test ended."}]`}
 	s.start = func(w http.ResponseWriter) { writeJSON(w, 202, `{"id":"cap-1","port":"client0","state":"running"}`) }
 	s.file = func(w http.ResponseWriter) { _, _ = w.Write([]byte("pcapng")) }
 	reads, over := 0, false
@@ -48,7 +49,7 @@ func newCaptureStub(t *testing.T) *captureStub {
 		case "GET /v1/runs/r1/captures/cap-1":
 			s.file(w)
 		case "GET /v1/runs/r1/captures":
-			writeJSON(w, 200, `[{"id":"cap-0","files":[{"note":"another"}]},{"id":"cap-1","files":[{"agent":"a","note":"It ran until the test ended."}]}]`)
+			writeJSON(w, 200, `[{"id":"cap-0","files":[{"note":"another"}]},{"id":"cap-1","files":`+s.files+`}]`)
 		default:
 			problem(w, 404, r.Method+" "+r.URL.Path)
 		}
@@ -80,7 +81,7 @@ func TestRunStartCapture(t *testing.T) {
 	if body, n := s.sent("POST", "/v1/runs/r1/captures"); n != 1 || body != `{"max_session_bytes":4194304,"port":"client0"}` {
 		t.Errorf("%d captures started, the last with %s", n, body)
 	}
-	if data, err := os.ReadFile(file); err != nil || string(data) != "pcapng" {
+	if data, err := os.ReadFile(file); err != nil || string(data) != "pcapng" { //nolint:gosec // G304: a file of the test
 		t.Errorf("the file holds %q, %v", data, err)
 	}
 	if !strings.Contains(res.stderr, "wrote "+file+" (6 bytes)\nIt ran until the test ended.\n") || strings.Contains(res.stderr, "another") {
@@ -88,6 +89,17 @@ func TestRunStartCapture(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(file), ".capture-*")); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// Each file of a capture on several agents has its sentence, also when the
+// agent is too old to report what is missing.
+func TestRunStartCaptureOnTwoAgents(t *testing.T) {
+	s := newCaptureStub(t)
+	s.files = `[{"agent":"a"},{"agent":"b","error":"no such port"}]`
+	res := cli(t, s.URL, "", "run", "start", "c1", "--capture", filepath.Join(t.TempDir(), "f"))
+	if res.code != ExitOK || !strings.Contains(res.stderr, "a: "+noCaptureNote+"\nb: not recorded: no such port\n") {
+		t.Errorf("exit %d, stderr %q", res.code, res.stderr)
 	}
 }
 

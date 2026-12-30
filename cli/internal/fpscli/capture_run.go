@@ -26,6 +26,9 @@ const (
 	maxCaptureSession = 32 << 20
 )
 
+// noCaptureNote is said of the file of an agent older than 1.2.
+const noCaptureNote = "This agent does not say whether sessions are missing in the file. An agent from version 1.2 on does."
+
 // serverPorts matches the server ports that a capture takes in place of the
 // name of a port of the test: 80, 80,443, or 8000-8999.
 var serverPorts = regexp.MustCompile(`^[0-9]+(-[0-9]+)?(, *[0-9]+(-[0-9]+)?)*$`)
@@ -222,6 +225,8 @@ func (a *app) saveCapture(ctx context.Context, c *Client, id, capture, file stri
 				a.eprintf("%s\n", printable(who+"not recorded: "+f.Error))
 			case f.Note != "":
 				a.eprintf("%s\n", printable(who+f.Note))
+			default:
+				a.eprintf("%s\n", printable(who+noCaptureNote))
 			}
 		}
 	}
