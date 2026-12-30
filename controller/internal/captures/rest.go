@@ -133,7 +133,7 @@ func ToAPI(c Capture) api.Capture {
 	}
 	files := make([]api.CaptureFile, len(c.Agents))
 	for i, f := range c.Agents {
-		files[i] = fileToAPI(f, c.MaxBytes)
+		files[i] = fileToAPI(f, c.Port, c.MaxBytes)
 	}
 	out.Files = &files
 	return out
@@ -142,7 +142,7 @@ func ToAPI(c Capture) api.Capture {
 // fileToAPI returns the CaptureFile schema for f. The numbers and the digest
 // are known once the agent reported its end, and the error says why the agent
 // did not start.
-func fileToAPI(f AgentFile, maxBytes uint64) api.CaptureFile {
+func fileToAPI(f AgentFile, port string, maxBytes uint64) api.CaptureFile {
 	out := api.CaptureFile{Agent: f.Agent, Started: &f.Started}
 	if f.StartError != "" {
 		e := f.StartError
@@ -159,7 +159,7 @@ func fileToAPI(f AgentFile, maxBytes uint64) api.CaptureFile {
 			out.Digest = &digest
 		}
 	}
-	out.Note = note(f, maxBytes)
+	out.Note = note(f, port, maxBytes)
 	return out
 }
 

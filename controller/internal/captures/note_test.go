@@ -20,7 +20,11 @@ func TestNoteSaysEveryFactInPlainSentences(t *testing.T) {
 			}
 		}
 		f.SessionLimitBytes = u(1 << 20)
-		f.Started, f.Stopped = true, true
+		f.Started, f.Stopped, f.Packets = true, true, 9
+		return f
+	}
+	empty := func(f AgentFile) AgentFile {
+		f.Packets = 0
 		return f
 	}
 	const whole = "The file holds every session that began while the capture ran."
@@ -32,7 +36,11 @@ func TestNoteSaysEveryFactInPlainSentences(t *testing.T) {
 			"It ended by itself at its size limit of 100 MiB. Later traffic is not in the file. " + whole},
 		"time limit": {all(AgentFile{EndedBy: cause(api.CaptureFileEndedByMaxDuration)}),
 			"It ended by itself at its time limit. Later traffic is not in the file. " + whole},
-		"user":    {all(AgentFile{EndedBy: cause(api.CaptureFileEndedByStop)}), "A user stopped it. " + whole},
+		"user": {all(AgentFile{EndedBy: cause(api.CaptureFileEndedByStop)}), "A user stopped it. " + whole},
+		"no session": {empty(all(AgentFile{EndedBy: cause(api.CaptureFileEndedByStop)})),
+			"A user stopped it. The file is empty, because no session on port 80 began while the capture ran. Check that the test uses this port."},
+		"empty with a loss": {empty(all(AgentFile{EndedBy: cause(api.CaptureFileEndedByStop), CutAtStop: u(1)})),
+			"A user stopped it. 1 session was still open when the capture ended and is not in the file."},
 		"run end": {all(AgentFile{EndedBy: cause(api.CaptureFileEndedByRunEnd)}), "It ran until the test ended. " + whole},
 		"many losses": {all(AgentFile{DroppedOverflow: u(2), DroppedOversize: u(3), DroppedMemory: u(4), DroppedEvicted: u(5), CutAtStop: u(6)}),
 			"2 sessions are missing because the capture could not write as fast as the test ran. " +
@@ -57,14 +65,14 @@ func TestNoteSaysEveryFactInPlainSentences(t *testing.T) {
 		"not started": {AgentFile{StartError: "no such port"}, ""},
 	} {
 		got := ""
-		if n := fileToAPI(tc.file, 100<<20).Note; n != nil {
+		if n := fileToAPI(tc.file, "80", 100<<20).Note; n != nil {
 			got = *n
 		}
 		if got != tc.want {
 			t.Errorf("%s:\n got %q\nwant %q", name, got, tc.want)
 		}
 	}
-	older := fileToAPI(AgentFile{Agent: "a", Started: true, Stopped: true}, 1)
+	older := fileToAPI(AgentFile{Agent: "a", Started: true, Stopped: true}, "80", 1)
 	if older.EndedBy != nil || older.DroppedMemory != nil || older.DroppedEvicted != nil {
 		t.Errorf("an older agent gave %v %v %v", older.EndedBy, older.DroppedMemory, older.DroppedEvicted)
 	}
