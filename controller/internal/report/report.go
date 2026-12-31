@@ -245,6 +245,9 @@ func (r Report) CSV() ([]byte, error) {
 	if note := PlannedFallbackNote(run); note != "" {
 		text("backend_note", note)
 	}
+	if note := OSProfileNote(run); note != "" {
+		text("os_profile_note", note)
+	}
 	verdict := "not evaluated"
 	if r.Evaluation != nil {
 		verdict = "fail"

@@ -3,6 +3,7 @@
 package report
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,5 +115,29 @@ func TestPlannedFallbackOfASplitIsNoMismatch(t *testing.T) {
 	a := (*Report{Run: run}.API().Run.Agents)[0]
 	if a.Role == nil || *a.Role != api.AgentRunRoleClients {
 		t.Errorf("role %v, want clients", a.Role)
+	}
+}
+
+func TestTheKernelBackendSaysWhatAnOSProfileLacks(t *testing.T) {
+	run := splitRun(1, 1, 1, 1)
+	run.AgentRuns = []runs.AgentRun{{Agent: "agent-a", Backend: "kernel"}, {Agent: "agent-b", Backend: "kernel"}}
+	run.AgentPlans[0].OSProfiles = []string{"linux6", "windows11"}
+	run.AgentPlans[1].OSProfiles = []string{"linux6"}
+	want := "Hosts with an OS profile ran on the kernel backend: agent agent-a (windows11). It applies only the TTL"
+	if csv := splitCSV(t, run); !strings.Contains(csv, "run,os_profile_note,") || !strings.Contains(csv, want) {
+		t.Errorf("csv lacks the note:\n%s", csv)
+	}
+	for name, change := range map[string]func(*runs.Run){
+		"af_xdp":          func(r *runs.Run) { r.AgentRuns[0].Backend = "af_xdp" },
+		"linux6 only":     func(r *runs.Run) { r.AgentPlans[0].OSProfiles = []string{"linux6"} },
+		"no profile":      func(r *runs.Run) { r.AgentPlans[0].OSProfiles = nil },
+		"unknown backend": func(r *runs.Run) { r.AgentRuns = nil },
+	} {
+		r := run
+		r.AgentRuns, r.AgentPlans = slices.Clone(run.AgentRuns), slices.Clone(run.AgentPlans)
+		change(&r)
+		if note := OSProfileNote(r); note != "" {
+			t.Errorf("%s: note %q, want none", name, note)
+		}
 	}
 }

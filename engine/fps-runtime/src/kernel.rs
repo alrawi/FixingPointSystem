@@ -26,6 +26,7 @@ use std::task::{Context, Poll, Waker};
 
 use fps_backend_kernel::{
     BackendError, ConnectConfig, Connector, KernelListener, KernelStream, ListenConfig,
+    SocketOptions,
 };
 use fps_io::{DatagramIo, MAX_DATAGRAM};
 use tokio::net::UdpSocket;
@@ -119,7 +120,10 @@ impl Transport for KernelTransport {
 
     fn listen_datagram(&self, addresses: &[SocketAddr]) -> io::Result<Box<dyn DatagramListener>> {
         match addresses {
-            [address] => Ok(Box::new(SharedSocketListener::bind(*address)?)),
+            [address] => Ok(Box::new(SharedSocketListener::bind(
+                *address,
+                &self.listen.socket,
+            )?)),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the kernel UDP listener serves one address per call",
@@ -328,8 +332,9 @@ struct SharedSocketListener {
 }
 
 impl SharedSocketListener {
-    fn bind(address: SocketAddr) -> io::Result<Self> {
+    fn bind(address: SocketAddr, options: &SocketOptions) -> io::Result<Self> {
         let socket = std::net::UdpSocket::bind(address)?;
+        options.apply_to_udp(&socket)?;
         socket.set_nonblocking(true)?;
         let socket = UdpSocket::from_std(socket)?;
         let local = socket.local_addr()?;
@@ -382,5 +387,29 @@ impl DatagramListener for SharedSocketListener {
 
     fn accept(&mut self) -> BoxFuture<'_, io::Result<DatagramSession>> {
         Box::pin(self.read_until_session())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A listener of a data port takes the socket options as a listener of
+    /// the entry flow does, so the TTL of an OS profile reaches the datagrams
+    /// of the spawned flows (bug #1056).
+    #[tokio::test]
+    async fn a_shared_udp_socket_takes_the_options_of_its_transport() {
+        let any = SocketAddr::from(([127, 0, 0, 1], 0));
+        for ttl in [128, 64] {
+            let options = SocketOptions {
+                ttl: Some(ttl),
+                ..SocketOptions::default()
+            };
+            let listener = SharedSocketListener::bind(any, &options).expect("bind");
+            assert_eq!(
+                listener.shared.socket.ttl().expect("the TTL"),
+                u32::from(ttl)
+            );
+        }
     }
 }

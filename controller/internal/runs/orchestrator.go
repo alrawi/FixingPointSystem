@@ -166,6 +166,10 @@ type AgentPlan struct {
 	Split bool
 	// Ports names the test ports of the plan.
 	Ports []string
+	// OSProfiles names the operating system profiles of the hosts that the
+	// agent runs, each once and in alphabetical order. It is empty for a run
+	// that an earlier controller stored.
+	OSProfiles []string
 }
 
 // StartRequest is the body of POST /v1/runs.
@@ -811,6 +815,13 @@ func agentPlans(plans []compiler.Plan, ids []string) ([]AgentPlan, map[string]bo
 		for _, b := range p.Ports {
 			a.Ports = append(a.Ports, b.Name)
 		}
+		for _, h := range p.HostPools {
+			if h.OSProfile != "" && h.Count > 0 {
+				a.OSProfiles = append(a.OSProfiles, h.OSProfile)
+			}
+		}
+		slices.Sort(a.OSProfiles)
+		a.OSProfiles = slices.Compact(a.OSProfiles)
 		if a.Role == multiagent.RoleServers {
 			servers[id] = true
 		}
@@ -832,6 +843,7 @@ func (r *run) copy() Run {
 	out.AgentPlans = slices.Clone(r.AgentPlans)
 	for i := range out.AgentPlans {
 		out.AgentPlans[i].Ports = slices.Clone(out.AgentPlans[i].Ports)
+		out.AgentPlans[i].OSProfiles = slices.Clone(out.AgentPlans[i].OSProfiles)
 	}
 	out.Calibration = slices.Clone(r.Calibration)
 	out.AgentRuns = nil

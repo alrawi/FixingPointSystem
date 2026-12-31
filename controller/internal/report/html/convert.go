@@ -164,6 +164,7 @@ func FromReport(r report.Report, o Options) Page {
 	}
 	p.Backends = backends(run)
 	p.BackendNote = report.PlannedFallbackNote(run)
+	p.OSProfileNote = report.OSProfileNote(run)
 	if r.Arrival != nil {
 		p.Arrival = r.Arrival
 		for _, a := range run.AgentPlans {
