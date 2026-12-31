@@ -36,7 +36,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use fps_backend_afxdp::BackendKind;
-use fps_backend_kernel::{ConnectConfig, ListenConfig};
+use fps_backend_kernel::{ConnectConfig, ListenConfig, OsProfile, SocketOptions};
 use fps_flow::program::{Program, L4};
 use fps_flow::Scenario;
 use fps_hosts::{HostPool, HostRange, HostSelector, PoolSpec, Selection};
@@ -427,7 +427,10 @@ pub fn assemble(
                     role: Role::Server(ServerConfig {
                         flow: flow_ref(i, &slice.port),
                         listen,
-                        config: ListenConfig::default(),
+                        config: ListenConfig {
+                            socket: socket_options(slice)?,
+                            ..ListenConfig::default()
+                        },
                     }),
                 };
                 if udp_worker(scenario) {
@@ -450,6 +453,29 @@ pub fn assemble(
         }));
     }
     Ok(out)
+}
+
+/// The socket options that the `os_profile` of a host pool asks of the kernel
+/// backend (bug #1056): the TTL, the MSS, and the window clamp.
+///
+/// Linux offers no more than these per socket. It writes the options of a SYN
+/// in its own order, and SACK, timestamps, and the largest receive buffer are
+/// sysctls of the network namespace, so only the own stack of the AF_XDP
+/// backend sends the whole SYN of a profile. A pool without a profile keeps the
+/// defaults of the host, and an unknown name is an error on both backends. The
+/// workers of the AF_XDP backend carry the options and do not read them.
+fn socket_options(slice: &HostPoolSlice) -> Result<SocketOptions, RunError> {
+    if slice.os_profile.is_empty() {
+        return Ok(SocketOptions::default());
+    }
+    OsProfile::builtin(&slice.os_profile)
+        .map(|p| p.socket_options(SocketOptions::default()))
+        .map_err(|e| {
+            RunError::rule(format!(
+                "host pool {}: os_profile '{}': {e}",
+                slice.name, slice.os_profile
+            ))
+        })
 }
 
 /// The text for a `--side` that leaves the agent nothing to run.
@@ -571,7 +597,10 @@ fn client_worker(
                 selector,
                 ipv6: cpool.ipv4().is_none(),
             },
-            connect: ConnectConfig::default(),
+            connect: ConnectConfig {
+                socket: socket_options(cslice)?,
+                ..ConnectConfig::default()
+            },
         })),
     };
     Ok((mix_index, cfg))
