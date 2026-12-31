@@ -49,28 +49,23 @@ func PlannedFallbackNote(run runs.Run) string {
 // Linux takes the TTL, the MSS, and the window limit of a profile for each
 // socket and writes the rest of a SYN in its own way (bug #1056).
 func OSProfileNote(run runs.Run) string {
-	var ids, profiles []string
+	var who []string
 	for _, a := range run.AgentRuns {
 		if a.Backend != "kernel" {
 			continue
 		}
 		for _, p := range run.AgentPlans {
-			if p.Agent != a.Agent {
-				continue
-			}
 			other := slices.DeleteFunc(slices.Clone(p.OSProfiles), func(name string) bool { return name == "linux6" })
-			if len(other) > 0 {
-				ids = append(ids, a.Agent)
-				profiles = append(profiles, other...)
+			if p.Agent == a.Agent && len(other) > 0 {
+				who = append(who, fmt.Sprintf("%s (%s)", a.Agent, strings.Join(other, ", ")))
 			}
 		}
 	}
-	if len(ids) == 0 {
+	if len(who) == 0 {
 		return ""
 	}
-	slices.Sort(profiles)
-	return fmt.Sprintf("Agent %s ran the kernel backend, which applies only a part of the OS profile %s: the TTL, the MSS, and the window limit. The TCP options of its handshakes still look like Linux. The af_xdp backend applies the whole profile.",
-		strings.Join(ids, ", "), strings.Join(slices.Compact(profiles), ", "))
+	return fmt.Sprintf("Hosts with an OS profile ran on the kernel backend: agent %s. It applies only the TTL, the MSS, and the window limit of a profile, and an agent of version 1.2.0 or earlier applies nothing of it. The TCP options of a handshake still look like Linux. The af_xdp backend applies the whole profile.",
+		strings.Join(who, ", "))
 }
 
 // arrival returns the arrival of a split run over series, or nil for a run

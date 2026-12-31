@@ -29,7 +29,7 @@ func TestSplitPageShowsRolesAndArrival(t *testing.T) {
 	for _, want := range []string{
 		"<code>agent-a</code> (clients)", "<code>agent-b</code> (servers)",
 		"Arrived at the servers: 60 of 100 sessions", "Finished at the servers: 60 sessions",
-		"40 of 100 sessions did not arrive at the servers.", "which is planned", "only a part of the OS profile windows11",
+		"40 of 100 sessions did not arrive at the servers.", "which is planned", "ran on the kernel backend: agent agent-a (windows11)",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)

@@ -123,7 +123,7 @@ func TestTheKernelBackendSaysWhatAnOSProfileLacks(t *testing.T) {
 	run.AgentRuns = []runs.AgentRun{{Agent: "agent-a", Backend: "kernel"}, {Agent: "agent-b", Backend: "kernel"}}
 	run.AgentPlans[0].OSProfiles = []string{"linux6", "windows11"}
 	run.AgentPlans[1].OSProfiles = []string{"linux6"}
-	want := "Agent agent-a ran the kernel backend, which applies only a part of the OS profile windows11:"
+	want := "Hosts with an OS profile ran on the kernel backend: agent agent-a (windows11). It applies only the TTL"
 	if csv := splitCSV(t, run); !strings.Contains(csv, "run,os_profile_note,") || !strings.Contains(csv, want) {
 		t.Errorf("csv lacks the note:\n%s", csv)
 	}

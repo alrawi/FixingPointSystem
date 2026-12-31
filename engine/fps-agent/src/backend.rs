@@ -2091,16 +2091,13 @@ mod tests {
         let mut p = plan();
         p.host_pools[0].vlan = 7;
         shapes.push(("two VLANs", p, Sides::Both, "VLAN 7 and 0"));
-        let mut p = plan();
-        p.host_pools[1].os_profile = "beos".into();
-        shapes.push(("an unknown OS profile", p, Sides::Both, "os_profile 'beos'"));
         shapes
     }
 
     #[test]
     fn an_unforced_agent_runs_every_refused_shape_on_the_kernel_backend_and_says_why() {
         let shapes = refused_shapes();
-        assert!(shapes.len() >= 11);
+        assert!(shapes.len() >= 10);
         for (what, p, sides, cause) in shapes {
             let r = resolve_with_fallback(&p, sides, Some(BackendKind::AfXdp), true, &[])
                 .unwrap_or_else(|e| panic!("{what}: {e}"));

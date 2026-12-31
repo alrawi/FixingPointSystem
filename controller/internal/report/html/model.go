@@ -52,7 +52,8 @@ type Page struct {
 	// that is planned, or is empty.
 	BackendNote string
 	// OSProfileNote says which part of an operating system profile the kernel
-	// backend applied, and is empty when it applied the whole profile.
+	// backend applies, and is empty when no host on it had another profile
+	// than linux6.
 	OSProfileNote string
 	// Roles holds the role of each agent, and Arrival the sessions that
 	// reached the servers. Both are empty unless clients and servers are on

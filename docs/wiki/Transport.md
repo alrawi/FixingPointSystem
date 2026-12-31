@@ -122,6 +122,8 @@ Each file has four sections. The backend applies `socket` to every socket, `syst
 
 The agent applies the socket part since bug #1056. `assemble` turns the `os_profile` of the client pool into the options of the client sockets and that of the server pool into those of the listeners, over TCP and UDP. An unknown name is refused, as on AF_XDP. The agent does not touch the sysctls of the host. When a run on the kernel backend uses another profile than `linux6`, its report says that only the TTL, the MSS, and the window limit apply (`os_profile_note` in the CSV).
 
+A profile can slow a run on the kernel backend, as the real system would be slower there. Every profile sends an MSS of 1460, so loopback and links with jumbo frames carry smaller segments than without a profile. The window clamp of `macos14` is 3 MiB, half of the default limit of Linux, which halves the rate of one flow on a path whose bandwidth times delay exceeds it. Leave `os_profile` out of a test that measures the most that such a link carries.
+
 Linux derives the window scale of the handshake as the base 2 logarithm of the smaller of the window clamp and the `tcp_rmem` maximum, less 15. The window clamp can therefore only lower the scale that the namespace allows, and Windows 11 reaches its scale of 8 only in a namespace with a `tcp_rmem` maximum of at least 8 MiB. The unit test `window_clamp_and_rmem_give_the_reference_window_scale` checks this rule against every profile.
 
 `socket2` 0.6 has no setter for `TCP_WINDOW_CLAMP`, so the private module `sys` sets it through the existing `setsockopt` function. The module gained one more `unsafe` block, a `getsockopt` that only the unit tests compile, with its own `SAFETY` comment.

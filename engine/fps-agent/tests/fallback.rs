@@ -260,12 +260,6 @@ fn shapes() -> Vec<Shape> {
             cause: "VLAN 7 and 0",
         },
         Shape {
-            what: "an unknown OS profile",
-            change: |p| p["hostPools"][1]["osProfile"] = "beos".into(),
-            sides: Sides::Both,
-            cause: "os_profile 'beos'",
-        },
-        Shape {
             what: "a second client pool in the mix",
             change: |p| {
                 let mut more = p["hostPools"][0].clone();
@@ -282,6 +276,22 @@ fn shapes() -> Vec<Shape> {
             cause: "2 Client host pools",
         },
     ]
+}
+
+/// The kernel backend knows the same OS profiles as the own stack, so there is
+/// nothing to fall back to: a misspelled name never runs unseen (bug #1056).
+#[test]
+fn an_unknown_os_profile_is_refused_on_both_backends() {
+    let mut plan = served_plan();
+    plan["hostPools"][1]["osProfile"] = "beos".into();
+    let text = match prepare(&plan, &unforced(), Sides::Both) {
+        Ok(p) => panic!("prepared on {:?}", p.backend()),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        text.contains("os_profile 'beos'") && text.contains("windows11"),
+        "{text}"
+    );
 }
 
 #[test]

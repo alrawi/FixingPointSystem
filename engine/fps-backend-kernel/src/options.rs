@@ -161,6 +161,13 @@ impl SocketOptions {
         self.apply_ttl(&sock)
     }
 
+    /// Applies the options of a UDP socket, see
+    /// [`crate::KernelDatagramListener::bind`], to one that the caller bound.
+    pub fn apply_to_udp(&self, socket: &std::net::UdpSocket) -> io::Result<()> {
+        self.apply_datagram(SockRef::from(socket))
+            .map_err(|(what, e)| io::Error::new(e.kind(), format!("{what}: {e}")))
+    }
+
     fn apply_buffers(&self, sock: &SockRef<'_>) -> Result<(), (&'static str, io::Error)> {
         if let Some(size) = self.send_buffer {
             sock.set_send_buffer_size(size)
