@@ -61,7 +61,7 @@ Every scenario is one TCP flow on port 143. The server greets with `* OK [CAPABI
 | `idle_push` | `CAPABILITY`, `LOGIN`, `SELECT`, `IDLE` with `+ idling`, a push of `* N+1 EXISTS` and `* 1 RECENT` after 100 to 600 ms, `DONE`, the `IDLE` completion, a fetch of the new message with `BODY.PEEK[]`, and `LOGOUT` |
 | `starttls_mailbox` | `CAPABILITY` in the clear (`STARTTLS LOGINDISABLED`), `A002 STARTTLS`, the answer `A002 OK Begin TLS negotiation now.`, then the TLS handshake on both sides, and inside TLS `CAPABILITY` again (`AUTH=PLAIN`, no `STARTTLS`), `LOGIN`, `SELECT`, `FETCH 1:N (UID FLAGS RFC822.SIZE)`, `fetches` (default 2) downloads with `BODY.PEEK[]`, and `LOGOUT`. The tags keep counting across the upgrade, so the first tag inside TLS is `A003`. |
 
-Each message that arrives whole draws its attachment size between `attachment_min` and `attachment_max` (default 24,000 and 160,000 bytes) from the session generator, and its text from `content.email` with `body_size` bytes, so the sizes of the sessions vary. `fetch_messages` also draws the attachment kind. The attachment is `content.binary`, which writes a valid PDF, JPEG, ZIP, or gzip file.
+Each message that arrives whole draws its attachment size between `attachment_min` and `attachment_max` (default 24,000 and 160,000 bytes) from the session generator, and its text from `content.email` with `body_size` bytes, so the sizes of the sessions vary. `fetch_messages` also draws the attachment kind. `mailbox_sync` asks only for sizes and header fields, so its server renders no text and no attachment, and the three size variables have no effect there. The attachment is `content.binary`, which writes a valid PDF, JPEG, ZIP, or gzip file.
 
 ## STARTTLS and AUTHENTICATE
 
