@@ -1,9 +1,11 @@
 scenario: mailbox_sync
-description: A mail client on port 143 that opens a mailbox and refreshes its message list. It asks for CAPABILITY, logs in with quoted synthetic credentials, selects INBOX, lists UID, FLAGS, and RFC822.SIZE of every message, and then fetches the header fields of each message with a literal. The server reads the tag of every command from last and answers with the same tag, and the client counts its tags up from A000. A header literal carries the fields of a MIME message with a PDF attachment. The scenario has no STARTTLS step because the scenario language cannot upgrade a running flow.
+description: A mail client on port 143 that opens a mailbox and refreshes its message list. It asks for CAPABILITY, logs in with quoted synthetic credentials, selects INBOX, lists UID, FLAGS, and RFC822.SIZE of every message, and then fetches the header fields of each message with a literal. The server reads the tag of every command from last and answers with the same tag, and the client counts its tags up from A000. The server renders only the headers of a message, because no command of this scenario asks for its text or its attachment. The scenario has no STARTTLS step because the scenario language cannot upgrade a running flow.
 vars:
   server_port: 143
   server_name: imap.example.test
   messages: 6
+  # No message of this scenario crosses the wire whole, so the three sizes have
+  # no effect. They stay so that a test that sets them still runs.
   body_size: 1200
   attachment_min: 24000
   attachment_max: 160000
@@ -61,8 +63,7 @@ flows:
             - set: { sid: "{{ rand_int(1, 2000000000) }}" }
             - set:
                 subject: "Report {{ rand_int(1000, 9999) }}"
-                text: "{{ content.email(size=vars.body_size) }}"
-            - set: { msg: "{{ imap.message(imap.address(vars.sid, 1), imap.address(vars.sid, 2), vars.subject, vars.text, attachment=content.binary(kind='pdf', size=rand_int(vars.attachment_min, vars.attachment_max)), filename='report.pdf', content_type='application/pdf') }}" }
+            - set: { msg: "{{ imap.message(imap.address(vars.sid, 1), imap.address(vars.sid, 2), vars.subject, '') }}" }
             - send: "{{ imap.fetch(last, vars.msg) }}{{ imap.tagged(last, text='Fetch completed', timing=true) }}"
       - expect: { pattern: "\r\n", timeout_ms: 5000 }
       - send: "* BYE Logging out\r\n{{ imap.tagged(last, text='Logout completed', timing=true) }}"

@@ -11,6 +11,7 @@
 
 pub mod tls;
 
+use std::cell::Cell;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,12 @@ use fps_module_tls::{HandshakeReport, NssKeyLog};
 use rand::RngCore;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+thread_local! {
+    /// Bytes that the content module rendered on this thread. Each test runs
+    /// on a thread of its own, so a test reads only its own sessions.
+    pub static CONTENT_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
 /// Routes the calls of the two modules that the scenarios use, as the agent
 /// does with the native functions of every installed module.
 #[derive(Default)]
@@ -51,7 +58,12 @@ impl TemplateFn for Dispatch {
     ) -> Result<(), FnError> {
         match call.module {
             "imap" => self.imap.render(call, rng, out),
-            "content" => self.content.render(call, rng, out),
+            "content" => {
+                let before = out.len();
+                let r = self.content.render(call, rng, out);
+                CONTENT_BYTES.with(|n| n.set(n.get() + out.len() - before));
+                r
+            }
             other => Err(FnError::new(
                 FnErrorKind::Unsupported,
                 format!("no module provides '{other}.{}'", call.function),

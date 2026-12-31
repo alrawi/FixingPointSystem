@@ -729,6 +729,26 @@ async fn attachment_sizes_vary_between_sessions_within_the_configured_range() {
     }
 }
 
+/// Content that never reaches the wire still costs the worker its time. The
+/// attachments that `mailbox_sync` once built and never sent took about half
+/// a core at 100 sessions per second, and its sessions got longer.
+#[tokio::test(start_paused = true)]
+async fn no_scenario_generates_more_content_than_it_sends() {
+    for (name, s) in common::all_scenarios_with(&[]) {
+        common::CONTENT_BYTES.with(|n| n.set(0));
+        let r = run(&s, 42, 1).await;
+        assert!(r.client.is_ok() && r.server.is_ok(), "{name}");
+        let (made, sent) = (
+            common::CONTENT_BYTES.with(std::cell::Cell::get),
+            r.c2s.len() + r.s2c.len(),
+        );
+        assert!(
+            made <= sent,
+            "{name}: {made} bytes of content for {sent} bytes on the wire"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_variables_change_the_number_of_messages_and_fetches() {
     let small = [
