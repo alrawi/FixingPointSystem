@@ -25,7 +25,10 @@ if [[ ! $zeek_version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.+~]+)?$ ]]; then
 fi
 
 echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
-curl -fsSL https://download.opensuse.org/repositories/security:zeek/xUbuntu_24.04/Release.key \
+# The server answered 503 and 504 for an hour on 2027-01-01 and failed every job
+# that needs Zeek, so the download waits for it, up to ten minutes.
+curl -fsSL --retry 20 --retry-all-errors --retry-max-time 600 \
+  https://download.opensuse.org/repositories/security:zeek/xUbuntu_24.04/Release.key \
   | sudo gpg --dearmor --yes -o /usr/share/keyrings/zeek.gpg
 echo "deb [signed-by=/usr/share/keyrings/zeek.gpg] https://download.opensuse.org/repositories/security:/zeek/xUbuntu_24.04/ /" \
   | sudo tee /etc/apt/sources.list.d/zeek.list >/dev/null
