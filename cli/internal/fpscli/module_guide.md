@@ -67,7 +67,7 @@ flows:
 
 Each side runs its actions in order. `expect` with `pattern` reads through the first match, and with `bytes` it reads exactly that many. `last` is what the previous `expect` of this side read. `set` stores it, byte for byte.
 
-A test can set `body_size` because the manifest lists it under `parameters`. Otherwise a run uses `vars`, never the manifest's `default`. There are also the actions `loop`, `delay`, and `branch` (by chance), and the functions `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, and `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
+A test can set `body_size` because the manifest lists it under `parameters`. Otherwise a run uses `vars`, never the manifest's `default`. `assert: { value: "{{ last }}", equals: "OK" }` fails a wrong answer. Also: `loop`, `delay`, `branch` (by chance), `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
 
 ## 3. A length that is right for every size
 

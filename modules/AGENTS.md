@@ -67,7 +67,7 @@ flows:
 
 Each side runs its actions in order. `expect` with `pattern` reads through the first match, and with `bytes` it reads exactly that many. `last` is what the previous `expect` of this side read. `set` stores it, byte for byte.
 
-A test can set `body_size` because the manifest lists it under `parameters`. Otherwise a run uses `vars`, never the manifest's `default`. Check what the peer answered with `assert: { value: "{{ vars.status }}", equals: "200" }`, or a page that a firewall sends in its place counts as a success. There are also the actions `loop`, `delay`, and `branch` (by chance), and the functions `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, and `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
+A test can set `body_size` because the manifest lists it under `parameters`. Otherwise a run uses `vars`, never the manifest's `default`. `assert: { value: "{{ last }}", equals: "OK" }` fails a wrong answer. Also: `loop`, `delay`, `branch` (by chance), `hex('0d0a')`, `rand_int(a, b)`, `int_bytes(value, width)`, `now('epoch_s')`. For UDP, add `l4: udp` to the flow: each `send` is one datagram, and each `expect` reads one.
 
 ## 3. A length that is right for every size
 
@@ -92,8 +92,6 @@ requires:
 | A sum (or a difference: `-5`) | `smb2.add(vars.body_size, 5)` |
 | The number in `12:` or `{12}` | `ftp.number(last)` |
 | A number as 4 bytes | `int_bytes(vars.total, 4)` |
-| One of many names, such as a host | `pick('a.test, www[1-40].b.test')`, bound with `set` |
-| The address of the server | `session.server_ip`, after `connect` or `accept` |
 | The number in 4 bytes, big endian, below 16 MiB | `smb2.message_length(last)` |
 | The number in 2 bytes, big endian | `dns.tcp_length(last)`, with `dns` in `requires` |
 
