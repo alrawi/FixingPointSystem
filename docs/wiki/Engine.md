@@ -89,6 +89,10 @@ ENG-25 added the two core functions of scenario contract v0.6 (CON-19). Both dra
 
 The clock is a seam next to the random source. `fps_flow::Clock` has one method, `now_ms`, and `RenderCtx` carries a `&dyn Clock`. `SystemClock` reads the wall clock of the agent in UTC and is the default. `PinnedClock::new(ms)` returns one fixed instant, and `.with_step_ms(step)` advances it by a fixed step per call. A session takes a clock with `Session::set_clock`, and an instance gives the same clock to all of its sides with `ScenarioInstance::set_clock`, which a rerun keeps. `SessionCtx` and `InstanceConfig` did not change, so the crates that build them (`fps-runtime`, `fps-agent`, `fps-backend-kernel`) compile as before and run on the wall clock. A harness, golden, or replay that needs equal bytes pins the clock and records the instant, and a golden that does not pin it must not contain output of `now`.
 
+### Site names
+
+CON-43 added `pick(list)`, `session.server_ip`, and a template as `server_name` (scenario contract v0.7). `pick` draws one number below the count of names, and a list of one name folds to text and draws nothing. The session asks its `Opener` for the address (`Opener::server_ip`) before it opens the connection, only when the program reads the field (`Program::server_ip`), and keeps it in its overlay, so a session that does not read it needs no memory for it. `Scenario::possible_texts` works out every text that a template can render to, from text, variables, `set`, and `pick`. `fps_agent::tls::scan` turns the texts of a `server_name` into certificate names, with a wildcard for a range in the first label, and refuses the plan above 100 names or when only a run can tell.
+
 ### What `set` stores
 
 ENG-32 changed `Op::Set`. It stored `Value::parse_override` of the lossy text of the rendered bytes, so a stored `03` was sent as `3`, and bytes that are not UTF-8 were replaced. It now stores `Value::from_rendered`, which gives an `int`, `float`, or `boolean` only when the value renders back to the same bytes, `Value::Str` for other UTF-8 text, and `Value::Bytes` for anything else. The check compares what `Display` writes with the rendered text and allocates nothing (`fps-flow/tests/set_alloc.rs`). Command line overrides and test parameters keep `parse_override`. The rule of the contract is in `contracts/README.md`, Variables across `after` (CON-38).
@@ -394,7 +398,7 @@ A flow binds its transport once, at `connect` or `accept`, so STARTTLS in SMTP, 
 |---|---|
 | `profile` | Required. The name of a TLS profile of the run, which the engine resolves, see [The worker runtime](#tls-upgrade-in-the-runtime) |
 | `role` | `client` or `server`. The default is the role of the side, so the client side starts the handshake and the server side accepts it |
-| `server_name` | The name that a client handshake verifies and sends as SNI. The engine chooses when it is missing |
+| `server_name` | A template since scenario contract v0.7. The name that a client handshake verifies and sends as SNI. The engine chooses when it is missing |
 
 `fps-flow` compiles the action to `Op::UpgradeTls(TlsUpgrade)`. The interpreter has no TLS code. It calls a `TlsUpgrader`, a seam in [`engine/fps-interp/src/upgrade.rs`](https://github.com/alrawi/FixingPointSystem/blob/main/engine/fps-interp/src/upgrade.rs) that a runner sets with `Session::set_tls_upgrader`, like the spawn queue. A program that holds a `tls_upgrade` runs over a `Swappable` transport, a boxed `SessionIo` that the upgrade replaces by the secured transport, and every other program runs over its stream as before, so it pays nothing. The upgrader consumes the old transport and returns the new one with the old one below it. A capture tap on the old transport therefore keeps recording what crosses the wire, which is now encrypted.
 

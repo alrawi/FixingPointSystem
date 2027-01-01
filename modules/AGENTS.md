@@ -92,6 +92,8 @@ requires:
 | A sum (or a difference: `-5`) | `smb2.add(vars.body_size, 5)` |
 | The number in `12:` or `{12}` | `ftp.number(last)` |
 | A number as 4 bytes | `int_bytes(vars.total, 4)` |
+| One of many names, such as a host | `pick('a.test, www[1-40].b.test')`, bound with `set` |
+| The address of the server | `session.server_ip`, after `connect` or `accept` |
 | The number in 4 bytes, big endian, below 16 MiB | `smb2.message_length(last)` |
 | The number in 2 bytes, big endian | `dns.tcp_length(last)`, with `dns` in `requires` |
 
