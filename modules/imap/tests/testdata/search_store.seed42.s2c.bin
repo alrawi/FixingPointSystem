@@ -12,18 +12,18 @@ A002 OK [CAPABILITY IMAP4rev1 SASL-IR LOGIN-REFERRALS ID ENABLE IDLE SORT UIDPLU
 A003 OK [READ-WRITE] Select completed (0.002 + 0.003 secs).
 * SEARCH 1 2
 A004 OK Search completed (0.006 + 0.003 secs).
-* 1 FETCH (UID 1001 FLAGS (\Seen) BODY[] {1515}
+* 1 FETCH (UID 1001 FLAGS (\Seen) BODY[] {1531}
 From: noklizer.geiliduk@example.test
 To: stihusou.mahi@example.test
 Subject: Newsletter 8891
 Date: Fri, 18 Sep 2026 01:00:00 +0000
 Message-ID: <5c6da77f22dc80359b8ce912@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_ba530013436cd50a054c"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_ba530013436cd50a054c"
 
 This is a multi-part message in MIME format.
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -39,7 +39,7 @@ Kind regards,
 Iloquapel Orara
 Support desk
 iloquapel.orara@example.test
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: application/gzip; name="digest.csv.gz"
 Content-Disposition: attachment; filename="digest.csv.gz"
 Content-Transfer-Encoding: base64
@@ -51,7 +51,7 @@ ZCBicmlkZ2UgcGxhbnMgYSBjYXJlZnVsIHN1cnZleSAoOTg2MCkuIEEgc21hbGwgd29ya3Nob3Ag
 cmVwYWlycyB0aGUgYnJva2VuIGNsb2NrcyBiZWZvcmUgdGhlIHdpbnRlciBiZWdpbnMuCgpBIHBh
 dGllbnQgdGVhY2hlciByZXBhaXJzIHRoZSBicm9rZW4gY2xvY2tzIG5lYXIgdGhlIGhhcmJvdXIu
 IFRoZSBtb3JuaW5nIG1hcmtldCB3ZWxjRw5oq18BAAA=
---=_fps_ba530013436cd50a054c--
+--=_NextPart_ba530013436cd50a054c--
 )
 A005 OK Fetch completed (0.008 + 0.001 secs).
 * 1 FETCH (FLAGS (\Seen \Flagged))

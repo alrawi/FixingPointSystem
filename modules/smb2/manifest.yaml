@@ -13,7 +13,7 @@ parameters:
   additionalProperties: false
   properties:
     server_port: { type: integer, minimum: 1, maximum: 65535, default: 445, description: "TCP port of the server side. nDPI 4.2.0 classifies SMB only on port 445, and it reports sessions on any other port as Unknown, so a run that realism must classify keeps the default." }
-    share: { type: string, minLength: 1, default: '\\fps-files.example.test\data', description: UNC path that TREE_CONNECT names. The host name lies under the reserved .test domain. }
+    share: { type: string, minLength: 1, default: '\\files.example.test\data', description: UNC path that TREE_CONNECT names. The host name lies under the reserved .test domain. }
     user: { type: string, minLength: 1, default: alice, description: User name of the synthetic NTLMv2 authentication. }
     password: { type: string, minLength: 1, default: Tst-quartz-meadow-41, description: Password from which the client computes its NTLMv2 response. It is synthetic. }
     domain: { type: string, minLength: 1, default: FPS, description: NetBIOS domain that the client names and the server reports as its target. }

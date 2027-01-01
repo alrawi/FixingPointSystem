@@ -2,7 +2,7 @@ scenario: download
 description: A client that downloads one file from a share. After the NTLM session setup and the tree connect it opens the file read only, learns its size from the CREATE response, and reads it with READ requests of read_size octets, and then closes it and tears the session down. The server answers each READ with as many octets as the request names. A flow has no arithmetic, so the last read has its own length, tail_size, which must be file_size minus the full reads, that is file_size modulo read_size, or read_size when the size is a multiple of it. The client counts the full reads with smb2.chunks and numbers its messages and offsets with smb2.add.
 vars:
   server_port: 445
-  share: '\\fps-files.example.test\data'
+  share: '\\files.example.test\data'
   user: alice
   password: Tst-quartz-meadow-41
   domain: FPS

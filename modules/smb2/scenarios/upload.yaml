@@ -2,7 +2,7 @@ scenario: upload
 description: A client that uploads one file to a share. After the NTLM session setup and the tree connect it creates the file, writes upload_size octets with WRITE requests of write_size octets, closes the file, and tears the session down. The server acknowledges every WRITE with the count of the request. A flow has no arithmetic, so the last write has its own length, upload_tail, which must be upload_size minus the full writes, that is upload_size modulo write_size, or write_size when the size is a multiple of it. The client counts the full writes with smb2.chunks and numbers its messages and offsets with smb2.add. The data comes from the seeded fill() generator.
 vars:
   server_port: 445
-  share: '\\fps-files.example.test\data'
+  share: '\\files.example.test\data'
   user: alice
   password: Tst-quartz-meadow-41
   domain: FPS

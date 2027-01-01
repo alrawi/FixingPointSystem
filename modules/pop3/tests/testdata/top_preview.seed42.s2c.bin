@@ -14,11 +14,11 @@ Subject: Invoice 9731
 Date: Sat, 04 Apr 2026 07:40:26 +0000
 Message-ID: <5b2d4fda6c37895b18af9d3a@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_af81be24255c9764f016"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_af81be24255c9764f016"
 
 This is a multi-part message in MIME format.
---=_fps_af81be24255c9764f016
+--=_NextPart_af81be24255c9764f016
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -31,29 +31,29 @@ Subject: Invoice 4077
 Date: Mon, 10 Aug 2026 18:22:30 +0000
 Message-ID: <477a67216c554b69e03e426c@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_e6bffbd2e89c30e51869"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_e6bffbd2e89c30e51869"
 
 This is a multi-part message in MIME format.
---=_fps_e6bffbd2e89c30e51869
+--=_NextPart_e6bffbd2e89c30e51869
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
 Hello Ilokafen,
 .
 +OK 1 000003E959D87485
-+OK 1936 octets
++OK 1952 octets
 From: zogon.narosou@example.test
 To: mira.klofos@example.test
 Subject: Invoice 8865
 Date: Fri, 18 Dec 2026 04:20:53 +0000
 Message-ID: <ff600f3dcac917ea9dbd9dba@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_808f1c4f938292377d03"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_808f1c4f938292377d03"
 
 This is a multi-part message in MIME format.
---=_fps_808f1c4f938292377d03
+--=_NextPart_808f1c4f938292377d03
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -70,7 +70,7 @@ Kind regards,
 Pelra Dupel
 Support desk
 pelra.dupel@example.test
---=_fps_808f1c4f938292377d03
+--=_NextPart_808f1c4f938292377d03
 Content-Type: application/pdf; name="invoice.pdf"
 Content-Disposition: attachment; filename="invoice.pdf"
 Content-Transfer-Encoding: base64
@@ -87,6 +87,6 @@ MSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUz
 NSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAgbiAKMDAwMDAwMDEyMSAw
 MDAwMCBuIAowMDAwMDAwMjQ3IDAwMDAwIG4gCjAwMDAwMDA0MTkgMDAwMDAgbiAKdHJhaWxlcgo8
 PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0ODkKJSVFT0YK
---=_fps_808f1c4f938292377d03--
+--=_NextPart_808f1c4f938292377d03--
 .
 +OK Logging out.

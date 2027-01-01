@@ -8,7 +8,7 @@ vars:
   client_prefix: mqttjs_
   user: sensor-0412
   password: Tst-amber-falcon-27
-  topic: fps/site-3/sensors/telemetry
+  topic: lab/site-3/sensors/telemetry
   pings: 3
 flows:
   - id: session
