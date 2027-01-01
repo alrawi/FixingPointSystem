@@ -724,6 +724,10 @@ def _template_fields(kind: str, body: Any) -> Iterable[tuple[str, str]]:
     elif kind == "tls_upgrade" and isinstance(body, dict):
         if isinstance(body.get("server_name"), str):
             yield "server_name", body["server_name"]
+    elif kind == "assert" and isinstance(body, dict):
+        for key in ("value", "equals", "not_equals", "contains"):
+            if isinstance(body.get(key), str):
+                yield key, body[key]
     elif kind == "set" and isinstance(body, dict):
         for key, value in body.items():
             if isinstance(value, str):

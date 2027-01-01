@@ -54,6 +54,8 @@ flows:
               - set: { object_request: "HTTP/1.1\r\nHost: {{ vars.site }}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:139.0) Gecko/20100101 Firefox/139.0\r\nAccept: image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5\r\nAccept-Language: en-US,en;q=0.5\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nReferer: https://{{ vars.site }}/\r\nSec-Fetch-Dest: image\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Site: same-origin\r\nPriority: u=5, i\r\n\r\n" }
               - send: "GET / HTTP/1.1\r\nHost: {{ vars.site }}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:139.0) Gecko/20100101 Firefox/139.0\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-US,en;q=0.5\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nUpgrade-Insecure-Requests: 1\r\nSec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: none\r\nSec-Fetch-User: ?1\r\nPriority: u=0, i\r\n\r\n"
       # The page. Every size has five digits, so the browser reads five.
+      - expect: { bytes: 12, timeout_ms: 5000 }
+      - assert: { value: "{{ last }}", equals: "HTTP/1.1 200" }
       - expect: { pattern: "\r\nContent-Length: ", timeout_ms: 5000 }
       - expect: { bytes: 5, timeout_ms: 5000 }
       - set: { size: "{{ last }}" }
@@ -64,6 +66,8 @@ flows:
           count: "{{ vars.objects }}"
           do:
             - send: "GET /images/{{ rand_int(1000, 99999) }}.webp {{ vars.object_request }}"
+            - expect: { bytes: 12, timeout_ms: 5000 }
+            - assert: { value: "{{ last }}", equals: "HTTP/1.1 200" }
             - expect: { pattern: "\r\nContent-Length: ", timeout_ms: 5000 }
             - expect: { bytes: 5, timeout_ms: 5000 }
             - set: { size: "{{ last }}" }

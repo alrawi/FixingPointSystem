@@ -181,6 +181,23 @@
           "properties": { "flow": { "$ref": "#/$defs/identifier" } }
         },
         "close": { "enum": ["fin", "rst", "half"] },
+        "assert": {
+          "description": "Renders value and the other template and compares the bytes. The session fails with the reason pattern_mismatch when the comparison does not hold (scenario contract v0.7).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {
+            "value": { "$ref": "#/$defs/template" },
+            "equals": { "$ref": "#/$defs/template" },
+            "not_equals": { "$ref": "#/$defs/template" },
+            "contains": { "$ref": "#/$defs/template" }
+          },
+          "oneOf": [
+            { "required": ["equals"] },
+            { "required": ["not_equals"] },
+            { "required": ["contains"] }
+          ]
+        },
         "tls_upgrade": {
           "description": "TCP flows only. Upgrades the transport of the running session to TLS in place, as STARTTLS does. The client role starts the handshake and the server role accepts it. Every later action of the side runs over TLS.",
           "type": "object",

@@ -240,6 +240,14 @@ func checkActions(actions []any, path []string, sc scenarioScope) []tplIssue {
 					field("server_name", s)
 				}
 			}
+		case "assert":
+			if m, ok := body.(map[string]any); ok {
+				for _, key := range []string{"value", "equals", "not_equals", "contains"} {
+					if s, ok := m[key].(string); ok {
+						field(key, s)
+					}
+				}
+			}
 		case "set":
 			if m, ok := body.(map[string]any); ok {
 				for key, v := range m {

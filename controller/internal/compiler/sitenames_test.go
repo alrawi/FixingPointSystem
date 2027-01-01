@@ -21,6 +21,8 @@ func TestSiteNamesNeedANewAgent(t *testing.T) {
 		{"address", "      - send: \"{{ session.server_ip }}\"\n", "session.server_ip"},
 		{"alias", "      - set: { a: &n \"{{ vars.sites }}\" }\n      - tls_upgrade: { profile: p, server_name: *n }\n", "server_name"},
 		{"after a brace", "      - set: { site: \"{{ m.f('}', pick(vars.sites)) }}\" }\n", "pick()"},
+		{"assert", "      - assert: { value: a, equals: a }\n", "the action assert"},
+		{"a variable called assert", "      - set: { assert: a }\n", ""},
 		{"another function", "      - set: { site: \"{{ x.pick('pick(') }}\" }\n", ""},
 		{"text", "      - tls_upgrade: { profile: p, server_name: a.test }\n      - send: \"pick( session.server_ip {{ vars.sites }}\"\n", ""},
 		{"comment", "      # {{ pick('a') }}\n      - send: x\n", ""},

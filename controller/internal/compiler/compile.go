@@ -1047,7 +1047,7 @@ func (c *compiled) checkDrainSupport(agents []Agent) error {
 
 // SiteNamesEngineAPI is the first engine_api version whose agents run the
 // scenario contract v0.7: a server_name that is a template, session.server_ip,
-// and pick() (CON-43).
+// and pick() (CON-43), and the action assert (CON-44).
 const SiteNamesEngineAPI = "0.2.15"
 
 var (
@@ -1079,6 +1079,9 @@ func usesSiteNames(v any) string {
 	case map[string]any:
 		if name, ok := v["server_name"].(string); ok && strings.Contains(name, "{{") {
 			return "a server_name with a placeholder"
+		}
+		if body, ok := v["assert"].(map[string]any); ok && body["value"] != nil {
+			return "the action assert"
 		}
 		for _, k := range sortedKeys(v) {
 			if found := usesSiteNames(v[k]); found != "" {

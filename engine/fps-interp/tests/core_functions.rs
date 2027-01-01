@@ -203,3 +203,55 @@ flows:
         assert_eq!(reason, fps_interp::Reason::TemplateError, "{unknown}");
     }
 }
+
+/// CON-44. An `assert` that holds changes nothing, and one that does not
+/// fails its side as a mismatch and names both values.
+#[tokio::test(start_paused = true)]
+async fn an_assert_judges_what_the_peer_sent() {
+    for (rule, other, holds) in [
+        ("equals", "HTTP/1.1 403", true),
+        ("equals", "HTTP/1.1 200", false),
+        ("equals", "HTTP/1.1 403 ", false),
+        ("not_equals", "HTTP/1.1 200", true),
+        ("not_equals", "{{ vars.status }}", false),
+        ("contains", "{{ vars.code }}", true),
+        ("contains", "", true),
+        ("contains", "200", false),
+    ] {
+        let text = format!(
+            r#"
+scenario: judge
+vars: {{ code: 403 }}
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: {{ port: 80 }}
+      - send: "GET\n"
+      - expect: {{ bytes: 12, timeout_ms: 1000 }}
+      - set: {{ status: "{{{{ last }}}}" }}
+      - assert: {{ value: "{{{{ vars.status }}}}", {rule}: "{other}" }}
+      - close: fin
+    server:
+      - accept: {{ port: 80 }}
+      - expect: {{ pattern: "\n", timeout_ms: 1000 }}
+      - send: "HTTP/1.1 403"
+      - close: fin
+"#
+        );
+        let pair = common::run_pair(&text, common::Opts::default()).await;
+        if holds {
+            pair.client.unwrap();
+            continue;
+        }
+        let failure = pair.client.unwrap_err();
+        assert_eq!(failure.reason, fps_interp::Reason::PatternMismatch);
+        assert_eq!(
+            (failure.action_index, failure.action_type),
+            (4, "assert"),
+            "{rule}"
+        );
+        let text = failure.kind.to_string();
+        assert!(text.contains("the value is \"HTTP/1.1 403\""), "{text}");
+    }
+}

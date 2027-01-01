@@ -13,7 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::{Buf, BytesMut};
-use fps_flow::program::{CloseMode, Op, Program, StopRule, TlsRole, TlsUpgrade};
+use fps_flow::program::{CloseMode, Comparison, Op, Program, StopRule, TlsRole, TlsUpgrade};
 use fps_flow::template::{Filler, Part, RenderCtx, SERVER_IP};
 use fps_flow::{Clock, Step, SystemClock, Template, TemplateFn, Value, Vars};
 use fps_io::{DatagramIo, DatagramIoExt, SessionIo, MAX_DATAGRAM};
@@ -635,6 +635,11 @@ impl<'a> Session<'a> {
                         self.overlay.insert(name.clone(), value);
                     }
                 }
+                Op::Assert {
+                    value,
+                    comparison,
+                    other,
+                } => self.assert(value, *comparison, other)?,
                 Op::LoopStart { count, end } => {
                     let n = self.render_int(count)?;
                     if n < 0 {
@@ -766,6 +771,41 @@ impl<'a> Session<'a> {
             Ok(Err(UpgradeError::Unavailable(detail))) => Err(FailureKind::Invalid(detail)),
             Ok(Err(UpgradeError::Handshake(source))) => Err(FailureKind::Tls { source }),
         }
+    }
+
+    /// Fails the session unless `value` compares with `other`. Both render
+    /// into the write buffer, one after the other.
+    fn assert(
+        &mut self,
+        value: &Template,
+        comparison: Comparison,
+        other: &Template,
+    ) -> Result<(), FailureKind> {
+        self.wbuf.clear();
+        let (mut ctx, out) = self.split();
+        let rendered = value
+            .render_into(&mut ctx, out)
+            .map(|_| out.len())
+            .and_then(|at| other.render_into(&mut ctx, out).map(|_| at));
+        let at = rendered.map_err(|source| FailureKind::Render { source })?;
+        let (value, other) = self.wbuf.split_at(at);
+        if comparison.holds(value, other) {
+            return Ok(());
+        }
+        let shown = |bytes: &[u8]| {
+            let more = if bytes.len() > HEAD_BYTES { "..." } else { "" };
+            format!("\"{}{more}\"", detail::head(bytes).escape_ascii())
+        };
+        let rule = match comparison {
+            Comparison::Equals => "must equal",
+            Comparison::NotEquals => "must not equal",
+            Comparison::Contains => "must contain",
+        };
+        Err(FailureKind::Assertion(format!(
+            "the value is {} and {rule} {}",
+            shown(value),
+            shown(other)
+        )))
     }
 
     /// Renders the server name of a `tls_upgrade`. The TLS layer judges the

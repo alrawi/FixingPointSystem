@@ -485,6 +485,10 @@ fn template_fields<'y>(kind: &str, body: &'y Yaml) -> Vec<(Option<&'y str>, &'y 
             .map(|name| (Some("server_name"), name))
             .into_iter()
             .collect(),
+        ("assert", Yaml::Mapping(m)) => ["value", "equals", "not_equals", "contains"]
+            .into_iter()
+            .filter_map(|k| Some((Some(k), m.get(k)?.as_str()?)))
+            .collect(),
         ("set", Yaml::Mapping(m)) => m
             .iter()
             .filter_map(|(k, v)| Some((Some(k.as_str()?), v.as_str()?)))

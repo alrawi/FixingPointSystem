@@ -100,6 +100,8 @@ pub enum Cause {
     Template(Box<TemplateError>),
     /// A value was out of range, or the action cannot run here.
     Invalid(String),
+    /// An `assert` did not hold, with both values, cut short.
+    Assertion(String),
     /// Any other failure, such as a write that met a closed peer.
     Transport {
         /// The kind of the transport error, when there was one.
@@ -113,6 +115,7 @@ impl Cause {
         match kind {
             FailureKind::Render { source } => Cause::Template(Box::new(clip_template(source))),
             FailureKind::Invalid(text) => Cause::Invalid(clip(text)),
+            FailureKind::Assertion(text) => Cause::Assertion(text.clone()),
             FailureKind::Refused { source }
             | FailureKind::Reset { source }
             | FailureKind::BrokenPipe { source }
@@ -264,6 +267,7 @@ pub(crate) fn name(op: &Op) -> &'static str {
         Op::Close(_) => "close",
         Op::Spawn(_) => "spawn",
         Op::UpgradeTls(_) => "tls_upgrade",
+        Op::Assert { .. } => "assert",
     }
 }
 

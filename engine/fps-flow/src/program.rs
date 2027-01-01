@@ -106,6 +106,41 @@ pub struct TlsUpgrade {
     pub server_name: Option<Template>,
 }
 
+/// How an `assert` action compares its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    /// The value is exactly the other one.
+    Equals,
+    /// The value is anything else.
+    NotEquals,
+    /// The value holds the other one.
+    Contains,
+}
+
+impl Comparison {
+    const ALL: [Comparison; 3] = [Self::Equals, Self::NotEquals, Self::Contains];
+
+    /// Returns the field of the action.
+    pub fn key(self) -> &'static str {
+        match self {
+            Comparison::Equals => "equals",
+            Comparison::NotEquals => "not_equals",
+            Comparison::Contains => "contains",
+        }
+    }
+
+    /// Returns true when `value` passes against `other`.
+    pub fn holds(self, value: &[u8], other: &[u8]) -> bool {
+        match self {
+            Comparison::Equals => value == other,
+            Comparison::NotEquals => value != other,
+            Comparison::Contains => {
+                other.is_empty() || value.windows(other.len()).any(|w| w == other)
+            }
+        }
+    }
+}
+
 /// One operation of a compiled program.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -147,6 +182,15 @@ pub enum Op {
     /// Wrap the transport of the running session in TLS, so every later
     /// action runs over TLS.
     UpgradeTls(TlsUpgrade),
+    /// Render two templates and fail the session unless they compare.
+    Assert {
+        /// The value, usually out of what the peer sent.
+        value: Template,
+        /// The comparison.
+        comparison: Comparison,
+        /// What the value is compared with.
+        other: Template,
+    },
     /// End the session.
     Close(CloseMode),
 }
@@ -177,6 +221,10 @@ impl Op {
             | Op::Delay(Delay::Fixed(t))
             | Op::LoopStart { count: t, .. } => f(t),
             Op::Set(binds) => binds.iter().for_each(|(_, t)| f(t)),
+            Op::Assert { value, other, .. } => {
+                f(value);
+                f(other);
+            }
             Op::UpgradeTls(TlsUpgrade {
                 server_name: Some(t),
                 ..
@@ -440,6 +488,9 @@ fn fold_program(p: &mut Program, constants: &Fold<'_>) -> Result<(), LoadError> 
             Op::Set(binds) => binds
                 .iter_mut()
                 .try_for_each(|(_, t)| fold_template(t, constants)),
+            Op::Assert { value, other, .. } => {
+                fold_template(value, constants).and_then(|()| fold_template(other, constants))
+            }
             Op::UpgradeTls(TlsUpgrade {
                 server_name: Some(t),
                 ..
@@ -522,6 +573,16 @@ fn dump_program(out: &mut String, side: &str, p: &Program) {
             }
             Op::Spawn(flow) => {
                 let _ = writeln!(out, "spawn {flow}");
+            }
+            Op::Assert {
+                value,
+                comparison,
+                other,
+            } => {
+                let _ = writeln!(out, "assert");
+                value.write_dump(out, DUMP_OP);
+                let _ = writeln!(out, "      {}", comparison.key());
+                other.write_dump(out, DUMP_OP + 2);
             }
             Op::UpgradeTls(u) => {
                 // A fixed name is shown as it is, and a template as a tree.
@@ -823,6 +884,42 @@ fn num(v: &Yaml, key: &'static str) -> Result<f64, LoadError> {
         .ok_or_else(|| missing(key))
 }
 
+/// Compiles the body of an `assert` action.
+fn assert(body: &Yaml) -> Result<Op, LoadError> {
+    let map = body
+        .as_mapping()
+        .ok_or_else(|| invalid("assert takes a mapping"))?;
+    let field = |key: &str| -> Result<Option<Template>, LoadError> {
+        let Some(v) = body.get(key) else {
+            return Ok(None);
+        };
+        let text = v
+            .as_str()
+            .ok_or_else(|| invalid("takes text; put the value in quotes").at_field(key))?;
+        let t = Template::compile(text).map_err(|e| LoadError::from(e).at_field(key))?;
+        Ok(Some(t))
+    };
+    let mut comparisons = Vec::new();
+    for key in map.keys() {
+        let name = key.as_str().unwrap_or_default();
+        match Comparison::ALL.into_iter().find(|c| c.key() == name) {
+            Some(c) => comparisons.push(c),
+            None if name == "value" => {}
+            None => return Err(invalid(format!("unknown assert field {key:?}"))),
+        }
+    }
+    let [comparison] = comparisons.as_slice() else {
+        return Err(invalid(
+            "assert needs exactly one of equals, not_equals, and contains",
+        ));
+    };
+    Ok(Op::Assert {
+        value: field("value")?.ok_or_else(|| missing("value"))?,
+        comparison: *comparison,
+        other: field(comparison.key())?.ok_or_else(|| missing(comparison.key()))?,
+    })
+}
+
 /// Compiles the body of a `tls_upgrade` action.
 fn tls_upgrade(body: &Yaml) -> Result<TlsUpgrade, LoadError> {
     let map = body
@@ -1105,6 +1202,7 @@ impl Compiler {
                 other => return Err(invalid(format!("unknown close mode {other:?}"))),
             })),
             "tls_upgrade" => ops.push(Op::UpgradeTls(tls_upgrade(body)?)),
+            "assert" => ops.push(assert(body)?),
             "connect" | "accept" => return Err(invalid(format!("'{kind}' may only open a side"))),
             "spawn" if self.spawn => {
                 let flow = body
@@ -1172,6 +1270,36 @@ flows:
         assert_eq!(ops[6], Op::Jump(7));
         assert_eq!(ops[7], Op::LoopEnd { start: 0 });
         assert_eq!(ops[8], Op::Close(CloseMode::Fin));
+    }
+
+    #[test]
+    fn compiles_assert_and_refuses_other_shapes() {
+        let compile = |body: &str| {
+            Scenario::parse(&format!(
+                "scenario: s\nflows:\n  - id: f\n    module: m\n    client:\n      - connect: {{ port: 1 }}\n      - assert: {body}\n"
+            ))
+        };
+        let s = compile("{ value: '{{ session.id }}', not_equals: '7' }").unwrap();
+        assert_eq!(
+            s.flows[0].client.ops,
+            [Op::Assert {
+                value: Template::compile("{{ session.id }}").unwrap(),
+                comparison: Comparison::NotEquals,
+                other: Template::literal("7"),
+            }]
+        );
+        assert!(s.dump().contains("assert\n"), "{}", s.dump());
+        for bad in [
+            "{ value: a }",
+            "{ equals: a }",
+            "{ value: a, equals: 200 }",
+            "{ value: a, equals: a, contains: a }",
+            "{ value: a, is: a }",
+            "{ value: a, equals: '{{ vars.nope( }}' }",
+            "a",
+        ] {
+            assert!(compile(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

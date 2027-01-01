@@ -76,7 +76,9 @@ flows:
       - expect: { bytes: 9, timeout_ms: 5000 }
       - set: { length: "{{ http2.frame_length(last) }}", flags: "{{ http2.frame_field(last, 'flags') }}" }
       - expect: { bytes: "{{ vars.length }}", timeout_ms: 5000 }
-      - set: { size: "{{ http2.header_value(http2.headers_decode(last, flags=vars.flags), 'content-length') }}" }
+      - set: { headers: "{{ http2.headers_decode(last, flags=vars.flags) }}" }
+      - assert: { value: "{{ http2.header_value(vars.headers, ':status') }}", equals: "200" }
+      - set: { size: "{{ http2.header_value(vars.headers, 'content-length') }}" }
       - loop:
           count: "{{ http2.data_frames(vars.size) }}"
           do:
@@ -98,7 +100,9 @@ flows:
             - expect: { bytes: 9, timeout_ms: 5000 }
             - set: { length: "{{ http2.frame_length(last) }}", flags: "{{ http2.frame_field(last, 'flags') }}" }
             - expect: { bytes: "{{ vars.length }}", timeout_ms: 5000 }
-            - set: { size: "{{ http2.header_value(http2.headers_decode(last, flags=vars.flags), 'content-length') }}" }
+            - set: { headers: "{{ http2.headers_decode(last, flags=vars.flags) }}" }
+            - assert: { value: "{{ http2.header_value(vars.headers, ':status') }}", equals: "200" }
+            - set: { size: "{{ http2.header_value(vars.headers, 'content-length') }}" }
             - loop:
                 count: "{{ http2.data_frames(vars.size) }}"
                 do:

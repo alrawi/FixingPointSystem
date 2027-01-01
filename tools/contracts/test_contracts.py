@@ -981,6 +981,18 @@ def test_server_name_is_checked_as_a_template(web_get, http_manifest):
     assert any("'last' needs an expect" in m for m in msgs)
 
 
+def test_assert_takes_one_comparison(web_get, http_manifest):
+    client = web_get["flows"][0]["client"]
+    client.insert(1, {"assert": {"value": "{{ vars.nope }}", "equals": "200"}})
+    assert any("undefined variable 'nope'" in m for m in messages(check_scenario(web_get, http_manifest)))
+    schema = v.load_schema("scenario.schema.json")
+    for body, ok in [({"value": "a", "equals": "b"}, True), ({"value": "a", "contains": ""}, True),
+                     ({"value": "a"}, False), ({"equals": "a"}, False), ({"value": "a", "equals": 200}, False),
+                     ({"value": "a", "equals": "b", "not_equals": "c"}, False)]:
+        client[1] = {"assert": body}
+        assert v.Draft202012Validator(schema).is_valid(web_get) is ok, body
+
+
 def test_the_opener_cannot_use_the_address_of_the_server(web_get, http_manifest):
     web_get["flows"][0]["client"][0]["connect"]["host"] = "{{ session.server_ip }}"
     assert any("known once the connection is open" in m for m in messages(check_scenario(web_get, http_manifest)))
