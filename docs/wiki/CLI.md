@@ -192,10 +192,10 @@ After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-t
 |---|---|
 | `fps up` | `~/.local/state/fixingpoint/modules/NAME` |
 | Permanent install, as root | `/opt/fixingpoint/modules/NAME`, under the lock of `setup` and `uninstall` |
-| Permanent install, without root | Nowhere. An agent after 1.2.0 takes the module from the controller. Otherwise `install` prints the `sudo` command that finishes |
-| Another computer (`--url`) | Nowhere for an agent after 1.2.0. For any other agent `install` writes the archive here and prints a copy command |
+| Permanent install, without root | Nowhere when the agent takes the module from the controller. Otherwise `install` prints the `sudo` command that finishes |
+| Another computer (`--url`) | Nowhere for an agent that takes the module from the controller. For any other agent `install` writes the archive here and prints a copy command |
 
-An agent takes a module from the controller when the module has no `functions` in its manifest and no `extension.wasm`. Any other module needs the tree on the computer of every agent. [Agent](Agent.md#modules-from-the-controller) explains why.
+An agent after 1.2.0 takes a module from the controller, unless the module has native functions or an `extension.wasm`, or the agent runs with `--installed-modules-only`. Any other module needs the tree on the computer of every agent. `fps` does not know which modules have native functions, so it prints the copy step for every module with `functions` in its manifest. [Agent](Agent.md#modules-from-the-controller) explains why.
 
 A version in a registry never changes. When the controller has the version with the same files, only the tree is placed. With other files, `install` says to raise `version` in `manifest.yaml`, and `--bump` raises the patch number in the file, changes no other byte of it, and says so. The API of the controller does not say which files a version holds. `fps` reads that from the registry of the `fps up` install, or, as root, of the permanent install, below the `data_dir` of `/etc/fps/controller.yaml` (by default `/var/lib/fps`). For any other controller it remembers its own uploads in `modules.json` beside its history file. When neither tells which files a version holds, `install` places nothing, says so, and names the way on: the `sudo` command on a permanent install, or `--bump`, which sends the files as a new version.
 

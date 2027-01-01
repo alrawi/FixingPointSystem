@@ -386,7 +386,7 @@ pub fn load_with(
     }
     for name in &sent_names {
         notes.push(format!(
-            "module {name} is not in {} at the version of the plan, so its manifest comes from the controller",
+            "{} does not hold the files of module {name} that the plan names, so its manifest comes from the controller",
             dir.display()
         ));
     }
@@ -546,11 +546,22 @@ impl SentTree {
         if sha256_digest(self.files.as_bytes()) != m.digest {
             return Err("its list of files does not have the digest of the plan".to_owned());
         }
+        let text = self
+            .files
+            .strip_suffix('\n')
+            .ok_or("its list of files does not end with a line")?;
         let mut last = "";
         let mut want = None;
-        for line in self.files.lines() {
+        // Exactly the lines of read_tree, so that no name of a file can look
+        // like the line of another one.
+        for line in text.split('\n') {
             let (sum, path) = line
                 .split_once("  ")
+                .filter(|(sum, path)| {
+                    sum.len() == 64
+                        && sum.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        && !path.chars().any(char::is_control)
+                })
                 .ok_or_else(|| format!("its list of files has the line {line:?}"))?;
             if path <= last {
                 return Err(format!("its list of files is out of order at {path:?}"));

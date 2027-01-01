@@ -332,7 +332,7 @@ func (m *Manager) handle(s *session, msg *agentpb.SessionRequest) error {
 		return m.heartbeat(s, body.Heartbeat)
 	case *agentpb.SessionRequest_Result:
 		if !s.deliver(body.Result) {
-			m.cfg.Logger.Warn("result for an unknown command", "agent_id", s.agentID, "command_id", body.Result.GetCommandId())
+			m.log.Warn("result for an unknown command", "agent_id", s.agentID, "command_id", body.Result.GetCommandId())
 		}
 		return nil
 	case *agentpb.SessionRequest_Snapshot:
@@ -428,10 +428,8 @@ func (m *Manager) Prepare(ctx context.Context, id string, cmd *agentpb.PrepareCo
 		return nil, err
 	}
 	if trees := m.moduleTrees(ctx, id, cmd.GetPlan()); len(trees) > 0 {
-		cmd = &agentpb.PrepareCommand{
-			Plan: cmd.GetPlan(), CounterInterval: cmd.GetCounterInterval(), PerWorker: cmd.GetPerWorker(),
-			ModuleTrees: trees,
-		}
+		cmd = proto.CloneOf(cmd)
+		cmd.ModuleTrees = trees
 	}
 	res, err := m.command(ctx, id, &agentpb.SessionResponse{Body: &agentpb.SessionResponse_Prepare{Prepare: cmd}}, false)
 	if err != nil {
@@ -441,10 +439,12 @@ func (m *Manager) Prepare(ctx context.Context, id string, cmd *agentpb.PrepareCo
 }
 
 // The bounds of what Prepare sends of the modules. An agent reads a message of
-// at most 4 MiB, which holds the plan too.
+// at most 4 MiB, which holds the plan too, so the modules get what the plan
+// leaves of maxPrepare.
 const (
 	maxModuleTree  = 1 << 20
 	maxModuleTrees = 2 << 20
+	maxPrepare     = 4<<20 - 64<<10
 )
 
 // moduleTrees returns the manifests of the modules of plan for an agent that
@@ -459,11 +459,11 @@ func (m *Manager) moduleTrees(ctx context.Context, id string, plan *agentpb.Plan
 		return nil
 	}
 	var out []*agentpb.ModuleTree
-	total := 0
+	total, room := 0, min(maxModuleTrees, maxPrepare-proto.Size(plan))
 	for _, ref := range plan.GetModules() {
-		manifest, files, err := m.cfg.Module(ctx, ref.GetName(), ref.GetVersion())
+		manifest, files, err := m.cfg.Module(ctx, ref.GetName(), ref.GetVersion(), ref.GetDigest())
 		if err != nil {
-			m.cfg.Logger.Warn("the manifest of a module is not sent to the agent", "agent", id, "module", ref.GetName(), "version", ref.GetVersion(), "error", err)
+			m.log.Warn("the manifest of a module is not sent to the agent", "agent", id, "module", ref.GetName(), "version", ref.GetVersion(), "error", err)
 			continue
 		}
 		// The extension of a module is code, which an agent takes from its own
@@ -472,8 +472,8 @@ func (m *Manager) moduleTrees(ctx context.Context, id string, plan *agentpb.Plan
 			continue
 		}
 		size := len(manifest) + len(files)
-		if size > maxModuleTree || total+size > maxModuleTrees {
-			m.cfg.Logger.Warn("the manifest of a module is too large to send to the agent", "agent", id, "module", ref.GetName(), "version", ref.GetVersion(), "bytes", size)
+		if size > maxModuleTree || total+size > room {
+			m.log.Warn("the manifest of a module is too large to send to the agent", "agent", id, "module", ref.GetName(), "version", ref.GetVersion(), "bytes", size)
 			continue
 		}
 		total += size

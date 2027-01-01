@@ -348,8 +348,11 @@ fn a_module_that_is_not_in_the_directory_runs_from_the_manifest_of_the_controlle
         let loaded = modules::load(&plan, dir, &policy(good.clone())).expect("sent");
         assert!(loaded.scenarios.contains_key("m/s"));
         assert!(
-            loaded.notes.iter().any(|n| n.contains("module m is not in")
-                && n.contains("its manifest comes from the controller")),
+            loaded
+                .notes
+                .iter()
+                .any(|n| n.contains("does not hold the files of module m ")
+                    && n.contains("its manifest comes from the controller")),
             "{:?}",
             loaded.notes
         );
@@ -390,6 +393,31 @@ fn a_module_that_is_not_in_the_directory_runs_from_the_manifest_of_the_controlle
         sent(&[("manifest.yaml", manifest), ("manifest.yaml", b"x")]),
         "out of order",
     );
+    refuse(
+        "m",
+        sent(&[("manifest.yaml\r", manifest)]),
+        "its list of files has the line",
+    );
+    let with = |files: String| SentTree {
+        digest: sha256_digest(files.as_bytes()),
+        files,
+        manifest: manifest.to_vec(),
+    };
+    refuse(
+        "m",
+        with(good.files.trim_end().to_owned()),
+        "does not end with a line",
+    );
+    refuse(
+        "m",
+        with(
+            good.files
+                .to_uppercase()
+                .replace("MANIFEST.YAML", "manifest.yaml"),
+        ),
+        "its list of files has the line",
+    );
+    refuse("m", with(String::new()), "does not end with a line");
     refuse(
         "m",
         sent(&[("scenarios/s.yaml", b"x")]),

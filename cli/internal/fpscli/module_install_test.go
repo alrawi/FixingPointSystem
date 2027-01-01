@@ -313,7 +313,7 @@ func TestModuleInstallRunsTheTest(t *testing.T) {
 // 0.23.0), so nobody copies it or needs root.
 func TestModuleInstallForAgentsThatTakeModules(t *testing.T) {
 	const takes = `[{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]}]`
-	const mixed = `[{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]},{"id":"old","state":"online","ports":[{"name":"eth0"}]}]`
+	const mixed = `[{"id":"old","state":"online","ports":[{"name":"eth0"}]},{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]}]`
 	archive := "acme-0.1.0.tar.gz"
 	elsewhere := func(t *testing.T, agents string) *installEnv {
 		t.Helper()
@@ -339,7 +339,7 @@ func TestModuleInstallForAgentsThatTakeModules(t *testing.T) {
 		if res.code != ExitOK || !strings.Contains(res.stdout, "# agent old") || strings.Contains(res.stdout, "# agent far") {
 			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
 		}
-		if strings.Contains(res.stdout, "after the copy") {
+		if strings.Contains(res.stdout, "after the copy") || !strings.Contains(res.stdout, "--agent far") {
 			t.Errorf("the test runs on the agent that takes the module: %s", res.stdout)
 		}
 	})

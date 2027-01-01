@@ -98,7 +98,7 @@ fps-agent connect ... [--module-trust-store FILE] [--dev-modules]
 |---|---|---|
 | Valid signature of an active key, or of a retired key before its cutoff | Loads | Loads, no warning |
 | No signature, a signature of the wrong length, an unknown key, a revoked key, a retired key past its cutoff, or a signature that does not verify | `prepare` fails with `ERROR_CODE_FAILED_PRECONDITION`, and `run` ends with exit code 2 | Loads, and a `warn` log line names the module and the reason |
-| Tree digest differs from the plan digest | Fails | Fails, because the digest check of AGT-02 is not a signature check |
+| Tree digest differs from the plan digest, and the controller sent no manifest that fits | Fails | Fails, because the digest check of AGT-02 is not a signature check |
 | No `--module-trust-store` | Loads and ignores any signature, with one warning that signatures are not required | The same |
 
 With no trust store the agent behaves like a controller without `trust_store_file`: it requires no signature and checks none, and it logs one warning per plan (`no --module-trust-store: ...`). A signature that comes with a module cannot be checked without keys, so the agent ignores it. This default keeps the example modules and the controller end to end test working, which install unsigned modules. A fleet that wants signatures sets the flag on every agent. `--dev-modules` is for developers: with a trust store it lets a module through that fails the signature check and warns for each, and it changes nothing when there is no trust store.
@@ -109,7 +109,7 @@ The plan JSON reader of the standalone mode accepts `signature` and `signatureKe
 
 ### Modules from the controller
 
-After 1.2.0 an agent runs a module that is not in its modules directory, or is there in another version (CON-46). The `prepare` command carries the manifest of each module of the plan and the lines that the tree digest covers. The scenario sources are in the plan already, and the agent reads nothing else of a module without functions of its own. `SentTree` in `modules.rs` checks the entry before anything uses it:
+After 1.2.0 an agent runs a module that is not in its modules directory, or is there in another version (CON-46). The `prepare` command carries the manifest of each module of the plan and the lines that the tree digest covers. The scenario sources are in the plan already, and the agent reads nothing else of a module without native functions and without an extension. `SentTree` in `modules.rs` checks the entry before anything uses it:
 
 1. The SHA-256 of the lines is the digest of the plan, and the paths are in ascending order.
 2. The SHA-256 of the manifest is the one in the line of `manifest.yaml`.

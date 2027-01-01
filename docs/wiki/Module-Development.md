@@ -46,7 +46,7 @@ The table separates what works from what does not. The sections below give the d
 | Give a module settings | Not for a module outside the repository. The agent refuses settings for a module without native functions in its registry. | `engine/fps-agent/src/modules.rs` (`for_modules`) |
 | Publish to a shared registry | Not supported. A registry is one local directory of one controller, and an operator uploads a module to it. | `controller/internal/registry/doc.go` |
 | Sign a module | Works with any Ed25519 library, and the procedure is below. The repository has no signing command. | `controller/internal/registry/signing/`, `docs/wiki/Controller.md` |
-| Have the controller send a module to the agents | Works after 1.2.0 for a module without `functions` and without an `extension.wasm`: an agent gets it with the plan, and nobody copies anything. Any other module, and an agent of 1.2.0 or earlier, needs a copy, and `fps module install` prints the command. | `contracts/changes/CON-46.md`, `docs/wiki/Agent.md`, `docs/wiki/CLI.md` |
+| Have the controller send a module to the agents | Works after 1.2.0 for a module without native functions and without an `extension.wasm`: an agent gets it with the plan, and nobody copies anything. Any other module, and an agent of 1.2.0 or earlier, needs a copy, and `fps module install` prints the command. | `contracts/changes/CON-46.md`, `docs/wiki/Agent.md`, `docs/wiki/CLI.md` |
 | Use the types `tunnel`, `evasion`, and `fuzzer` | Not supported. The schema accepts the types, and the specification reserves them. | `docs/spec/specification.md`, `tools/contracts/validate.py` |
 | Write bytes without templating with the `raw` action | Works in a module of type `strike` or `fuzzer`, see [Module types](#module-types). Any other module type fails to load. | `engine/fps-flow/src/check.rs`, `engine/fps-flow/src/program.rs` |
 
@@ -547,11 +547,11 @@ The repository supports no publication outside one controller. `fps module insta
 
 ## How the agent loads a module
 
-The agent never reads an archive. The controller compiles a plan that lists each module by name, version, and tree digest, with the signature and the settings, and the agent holds the module tree in its modules directory (`contracts/README.md`, Plan rules; `docs/wiki/Agent.md`, Signed modules). An agent after 1.2.0 that does not hold it uses the manifest that comes with the plan, unless the module has functions of its own or an extension ([Agent](Agent.md#modules-from-the-controller)). Otherwise placing the tree there is the operator's step, and `fps module install` does it for an agent on the same computer. On a local install (`fps up`) the agent reads `~/.local/state/fixingpoint/modules/<name>/`. `fps up` installs a module of the download that the controller does not hold at that version, and leaves the tree of an installed version as it is. The end to end test installs the same trees in the controller and in the agent directory for this reason (`docs/wiki/Agent.md`, end to end level).
+The agent never reads an archive. The controller compiles a plan that lists each module by name, version, and tree digest, with the signature and the settings, and the agent holds the module tree in its modules directory (`contracts/README.md`, Plan rules; `docs/wiki/Agent.md`, Signed modules). An agent after 1.2.0 that does not hold it uses the manifest that comes with the plan, unless the module has native functions or an extension ([Agent](Agent.md#modules-from-the-controller)). Otherwise placing the tree there is the operator's step, and `fps module install` does it for an agent on the same computer. On a local install (`fps up`) the agent reads `~/.local/state/fixingpoint/modules/<name>/`. `fps up` installs a module of the download that the controller does not hold at that version, and leaves the tree of an installed version as it is. The end to end test installs the same trees in the controller and in the agent directory for this reason (`docs/wiki/Agent.md`, end to end level).
 
 `modules::load` in `engine/fps-agent/src/modules.rs` runs these steps for each module of a plan, in the standalone mode and for a `prepare` command alike.
 
-1. **Read the tree once.** It reads every file of `<modules directory>/<name>` in one pass, computes the tree digest, and keeps the bytes of `manifest.yaml` and `extension.wasm`. A symbolic link or a path that is not UTF-8 fails the module.
+1. **Read the tree once.** It reads every file of `<modules directory>/<name>` in one pass, computes the tree digest, and keeps the bytes of `manifest.yaml` and `extension.wasm`. A symbolic link or a path that is not UTF-8 fails the module. When this step, step 2, or step 3 fails, a manifest that came with the plan and that fits the digest takes the place of the tree.
 2. **Compare name and version.** The manifest must carry the name and the top level `version` that the plan names.
 3. **Compare the digest.** The digest of the tree must equal the plan digest. No setting waives this.
 4. **Judge the signature.** With `--module-trust-store FILE`, a module needs a valid signature over the digest, and a failure ends `prepare` with `ERROR_CODE_FAILED_PRECONDITION`. `--dev-modules` lets a failing module through with a warning. Without a trust store the agent checks nothing and logs one warning per plan.
@@ -595,7 +595,7 @@ These are problems that the project has already met while it built modules, with
 
 ### Upload and load
 
-**An edited module under the same version.** You see an upload that is refused with 409, or a run that fails because the digest differs from the plan. A version never changes, and the agent needs the files of the upload. Run `fps module install DIR --bump` (CLI-06).
+**An edited module under the same version.** You see an upload that is refused with 409, or a run that fails because the digest differs from the plan. A version never changes, and an agent runs only the files of the upload. Run `fps module install DIR --bump` (CLI-06).
 
 **The default of a parameter has no effect.** You change `default` in the manifest, and the run sends the old size. A run uses the value under `vars` when the test sets none. Change both. `fps module check` warns with `default-not-used` when no scenario has the default (AGT-41, MOD-33).
 

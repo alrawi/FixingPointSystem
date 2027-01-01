@@ -88,6 +88,8 @@ type Registry struct {
 
 	mu      sync.RWMutex
 	entries []Entry // sorted by name, then version precedence
+	// proofs holds what Proof read, by the digest of the tree.
+	proofs map[string]proof
 }
 
 // Open opens the registry at root and creates the directory and an empty
@@ -335,26 +337,55 @@ func (r *Registry) install(ctx context.Context, fill func(dst string) error, sg 
 	return e, nil
 }
 
+// proof is what Proof returns.
+type proof struct {
+	manifest []byte
+	files    string
+}
+
 // Proof returns the bytes of the manifest of an installed module and the lines
 // that its tree digest covers, which prove the manifest to an agent without the
-// other files (ModuleTree of the agent protocol, CON-46). The tree must still
-// have the digest of the index.
-func (r *Registry) Proof(ctx context.Context, name, version string) (manifest []byte, files string, err error) {
+// other files (ModuleTree of the agent protocol, CON-46). The index must hold
+// the module with the given digest. The tree is read and compared with the
+// digest at the first call only, because an installed version never changes.
+func (r *Registry) Proof(ctx context.Context, name, version, digest string) (manifest []byte, files string, err error) {
 	e, err := r.Entry(ctx, name, version)
 	if err != nil {
 		return nil, "", err
 	}
+	if e.Digest != digest {
+		return nil, "", fmt.Errorf("module %s %s: the registry has the digest %s and not %s", name, version, e.Digest, digest)
+	}
+	r.mu.RLock()
+	p, ok := r.proofs[digest]
+	r.mu.RUnlock()
+	if ok {
+		return p.manifest, p.files, nil
+	}
 	dir := r.Dir(name, version)
-	if files, err = treeLines(dir); err != nil {
+	if p.files, err = treeLines(dir); err != nil {
 		return nil, "", err
 	}
-	if got := linesDigest(files); got != e.Digest {
-		return nil, "", fmt.Errorf("module %s %s: the tree has the digest %s and the index %s", name, version, got, e.Digest)
+	if got := linesDigest(p.files); got != digest {
+		return nil, "", fmt.Errorf("module %s %s: the tree has the digest %s and the index %s", name, version, got, digest)
 	}
-	if manifest, err = os.ReadFile(filepath.Join(dir, ManifestFile)); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
 		return nil, "", fmt.Errorf("module %s %s: %w", name, version, err)
 	}
-	return manifest, files, nil
+	defer func() { _ = root.Close() }()
+	if p.manifest, err = fs.ReadFile(root.FS(), ManifestFile); err != nil {
+		return nil, "", fmt.Errorf("module %s %s: %w", name, version, err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.find(name, version) >= 0 {
+		if r.proofs == nil {
+			r.proofs = map[string]proof{}
+		}
+		r.proofs[digest] = p
+	}
+	return p.manifest, p.files, nil
 }
 
 // Delete removes an installed module from the index and then its tree.
@@ -369,6 +400,7 @@ func (r *Registry) Delete(_ context.Context, name, version string) error {
 	if err := r.writeIndex(next); err != nil {
 		return fmt.Errorf("delete module %s %s: %w", name, version, err)
 	}
+	delete(r.proofs, r.entries[i].Digest)
 	r.entries = next
 	if err := os.RemoveAll(r.Dir(name, version)); err != nil {
 		return fmt.Errorf("delete module %s %s: remove tree: %w", name, version, err)

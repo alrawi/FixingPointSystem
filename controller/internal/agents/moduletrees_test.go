@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
 	"github.com/alrawi/FixingPointSystem/controller/internal/agents/agentpb"
 	"github.com/alrawi/FixingPointSystem/controller/internal/fakeagent"
@@ -24,9 +26,9 @@ func TestPrepareSendsModulesToAgentsThatTakeThem(t *testing.T) {
 	}
 	h := newHarness(t, func(c *agents.Config) {
 		c.AutoEnroll = true
-		c.Module = func(_ context.Context, name, version string) ([]byte, string, error) {
+		c.Module = func(_ context.Context, name, version, digest string) ([]byte, string, error) {
 			tree, ok := trees[name]
-			if !ok || version != "1.0.0" {
+			if !ok || version != "1.0.0" || digest != "sha256:"+name {
 				return nil, "", errors.New("not installed")
 			}
 			return []byte(tree[0]), tree[1], nil
@@ -65,6 +67,26 @@ func TestPrepareSendsModulesToAgentsThatTakeThem(t *testing.T) {
 		if out := agents.ToAPI(h.state(t, id)); out.TakesModules == nil || *out.TakesModules != takes {
 			t.Errorf("%s: takes_modules %v", id, out.TakesModules)
 		}
+	}
+	// A plan that leaves no room in the message goes out without the modules.
+	big := proto.CloneOf(plan)
+	big.PlanId, big.Scenarios = "big", []*agentpb.ScenarioSource{{Ref: "plain/s", Source: strings.Repeat("x", 4<<20-70<<10)}}
+	caps := fakeagent.DefaultCapabilities()
+	caps.EngineApi, caps.TakesModules = "0.2.17", true
+	full := h.start(t, fakeagent.Options{ID: "full", Capabilities: caps})
+	if _, err := h.mgr.Prepare(testContext(t), "full", &agentpb.PrepareCommand{Plan: big}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(full.Commands()[0].GetPrepare().GetModuleTrees()); n != 2 {
+		t.Errorf("%d small modules fit beside the plan, want 2", n)
+	}
+	big.PlanId, big.Scenarios[0].Source = "bigger", strings.Repeat("x", 4<<20-64<<10)
+	none := h.start(t, fakeagent.Options{ID: "none", Capabilities: caps})
+	if _, err := h.mgr.Prepare(testContext(t), "none", &agentpb.PrepareCommand{Plan: big}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(none.Commands()[0].GetPrepare().GetModuleTrees()); n != 0 {
+		t.Errorf("%d modules beside a plan that fills the message", n)
 	}
 	h.start(t, fakeagent.Options{ID: "old"})
 	if out := agents.ToAPI(h.state(t, "old")); out.TakesModules != nil {

@@ -26,7 +26,7 @@ A module trust store of the agent judges a sent module like an installed one. Th
 
 ## Bounds
 
-The controller leaves out a module whose manifest and lines are larger than 1 MiB, and sends at most 2 MiB with a plan.
+The controller leaves out a module whose manifest and lines are larger than 1 MiB, and sends at most 2 MiB with a plan, or what the plan leaves of a message of 4 MiB.
 
 ## Compatibility
 

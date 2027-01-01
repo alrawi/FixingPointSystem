@@ -545,8 +545,10 @@ func (in *moduleInstaller) askRoot(ctx context.Context, c *Client) error {
 	return nil
 }
 
-// sendable reports whether a controller can send the module to an agent: it has
-// no extension and no native functions, so an agent needs its manifest only.
+// sendable reports whether an agent can take the module from its controller. An
+// agent refuses a module with an extension, and one whose native functions it
+// holds. fps does not know the names of those, and each of them lists functions
+// in its manifest, so it counts every module with functions as one.
 func (m *moduleTree) sendable() bool {
 	return m.file("extension.wasm") == nil && !ownFunctions.Match(m.file("manifest.yaml"))
 }
@@ -613,7 +615,10 @@ func (in *moduleInstaller) testAgent(list []apiAgent) (id, port string, ok bool)
 		if !usable(ag) || !idPattern.MatchString(ag.ID) {
 			continue
 		}
-		if pick == nil || (in.a.local && ag.ID == localAgentID) {
+		// Elsewhere an agent that takes the module comes before one that needs
+		// a copy of it.
+		if pick == nil || (in.a.local && ag.ID == localAgentID) ||
+			(!in.a.local && ag.TakesModules && !pick.TakesModules && in.tree.sendable()) {
 			pick = &list[i]
 		}
 	}
