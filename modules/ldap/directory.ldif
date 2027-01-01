@@ -7,7 +7,7 @@ namingContexts: dc=example,dc=test
 supportedLDAPVersion: 3
 supportedSASLMechanisms: PLAIN
 subschemaSubentry: cn=Subschema
-vendorName: FixingPoint synthetic directory
+vendorName: Example Directory Server
 vendorVersion: 1.0
 
 dn: dc=example,dc=test

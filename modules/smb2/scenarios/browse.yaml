@@ -2,7 +2,7 @@ scenario: browse
 description: A Windows style client that browses a share. After the NTLM session setup it connects to the share, opens the root directory, lists it with QUERY_DIRECTORY until the server answers STATUS_NO_MORE_FILES, closes it, thinks, opens the directory subdir, lists it the same way, and tears the session down with TREE_DISCONNECT and LOGOFF. The server answers every request, and the two listings come from the variables listing and subdir_listing, one 'size kind name' entry per line. The client numbers its messages with smb2.add. Both sides read each message with two expect actions, the 4 octet header of direct TCP and then the octets that it announces.
 vars:
   server_port: 445
-  share: '\\fps-files.example.test\data'
+  share: '\\files.example.test\data'
   user: alice
   password: Tst-quartz-meadow-41
   domain: FPS

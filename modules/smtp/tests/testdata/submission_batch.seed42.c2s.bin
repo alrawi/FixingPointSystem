@@ -10,11 +10,11 @@ Subject: Export 8962
 Date: Sat, 25 Jul 2026 17:57:51 +0000
 Message-ID: <9d715c64c929d952da354132@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_2cb0989b731f78ba5ea9"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_2cb0989b731f78ba5ea9"
 
 This is a multi-part message in MIME format.
---=_fps_2cb0989b731f78ba5ea9
+--=_NextPart_2cb0989b731f78ba5ea9
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -34,7 +34,7 @@ ilobru.zinqua@example.test
 
 ..
 The line above holds a single dot.
---=_fps_2cb0989b731f78ba5ea9
+--=_NextPart_2cb0989b731f78ba5ea9
 Content-Type: application/gzip; name="export.csv.gz"
 Content-Disposition: attachment; filename="export.csv.gz"
 Content-Transfer-Encoding: base64
@@ -45,7 +45,7 @@ dmlzaXRvciB3aXRob3V0IGFueSBkZWxheS4gQSBzbWFsbCB3b3Jrc2hvcCB3ZWxjb21lcyBldmVy
 eSB2aXNpdG9yLgoKQSBwYXRpZW50IHRlYWNoZXIgc2hhcmVzIHRoZSByZXN1bHRzIHdpdGggdGhl
 IGdyb3VwIG5lYXIgdGhlIGhhcmJvdXIuIEEgcGF0aWVudCB0ZWFjaGVyIHBsYW5zIGEgY2FyZWZ1
 bCBzdXJ2ZXkuIFRoZSBvbGQgYnJpvnlYICMBAAA=
---=_fps_2cb0989b731f78ba5ea9--
+--=_NextPart_2cb0989b731f78ba5ea9--
 .
 MAIL FROM:<brorais.logem@example.test>
 RCPT TO:<zoulik.faidupuk@example.test>
@@ -57,11 +57,11 @@ Subject: Export 5840
 Date: Sat, 13 Jun 2026 15:27:44 +0000
 Message-ID: <645279792e31c675a4627d17@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_1a140f79eb3cf573302f"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_1a140f79eb3cf573302f"
 
 This is a multi-part message in MIME format.
---=_fps_1a140f79eb3cf573302f
+--=_NextPart_1a140f79eb3cf573302f
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -82,7 +82,7 @@ kafen.bruvoqua@example.test
 
 ..
 The line above holds a single dot.
---=_fps_1a140f79eb3cf573302f
+--=_NextPart_1a140f79eb3cf573302f
 Content-Type: application/gzip; name="export.csv.gz"
 Content-Disposition: attachment; filename="export.csv.gz"
 Content-Transfer-Encoding: base64
@@ -94,6 +94,6 @@ cm91cCBldmVyeSBzZWNvbmQgVHVlc2RheS4gQSBwYXRpZW50IHRlYWNoZXIgb3BlbnMgdGhlIGRv
 b3JzIGF0IGRhd24gKDE4ODQpLiBPdXIgbmV3IGxpYnJhcnkgcmVwYWlycyB0aGUgYnJva2VuIGNs
 b2NrcyBldmVyeSBzZWNvbmQgVHVlc2RheS4gVGhlIG9sZCBicmlkZ2UgbWVhc3VyZXMgdGhlO/eQ
 QwEAAA==
---=_fps_1a140f79eb3cf573302f--
+--=_NextPart_1a140f79eb3cf573302f--
 .
 QUIT

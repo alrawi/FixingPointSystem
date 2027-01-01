@@ -126,7 +126,7 @@ async fn publish_qos0_sends_publishes_without_acknowledgments() {
             .all(|p| p.qos == 0 && p.packet_id.is_none() && !p.retain));
         assert!(c[1..4]
             .iter()
-            .all(|p| p.topic == "fps/site-3/sensors/telemetry"));
+            .all(|p| p.topic == "lab/site-3/sensors/telemetry"));
         // The payloads are JSON readings with a rising sequence number.
         for (i, p) in c[1..4].iter().enumerate() {
             let text = String::from_utf8(p.payload.clone()).unwrap();
@@ -185,7 +185,7 @@ async fn publish_qos1_pairs_every_publish_with_its_puback() {
         let acked: Vec<Option<u16>> = b[1..].iter().map(|p| p.packet_id).collect();
         assert_eq!(acked, ids);
         assert!(
-            c[1].retain && c[1].topic == "fps/site-3/sensors/status" && c[1].payload == b"online"
+            c[1].retain && c[1].topic == "lab/site-3/sensors/status" && c[1].payload == b"online"
         );
         assert!(c[2..5].iter().all(|p| !p.retain && p.qos == 1));
         if v == 5 {
@@ -258,8 +258,8 @@ async fn subscribe_grants_the_filters_and_pushes_both_qos() {
         );
         let sub = &c[1];
         assert_eq!(sub.filters.len(), 2);
-        assert_eq!(sub.filters[0].filter, "fps/site-3/commands/#");
-        assert_eq!(sub.filters[1].filter, "fps/site-3/config");
+        assert_eq!(sub.filters[0].filter, "lab/site-3/commands/#");
+        assert_eq!(sub.filters[1].filter, "lab/site-3/config");
         assert!(sub.filters.iter().all(|f| f.qos() == 1));
         assert_eq!(b[1].packet_id, sub.packet_id);
         assert_eq!(b[1].codes, [1, 1]);

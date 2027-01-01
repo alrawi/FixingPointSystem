@@ -17,18 +17,18 @@ A005 OK [READ-WRITE] Select completed (0.003 + 0.001 secs).
 * 2 FETCH (UID 1002 FLAGS (\Answered \Seen) RFC822.SIZE 66223)
 * 3 FETCH (UID 1003 FLAGS (\Seen) RFC822.SIZE 107918)
 A006 OK Fetch completed (0.006 + 0.003 secs).
-* 2 FETCH (UID 1002 FLAGS (\Answered \Seen) BODY[] {1473}
+* 2 FETCH (UID 1002 FLAGS (\Answered \Seen) BODY[] {1489}
 From: noklizer.geiliduk@example.test
 To: stihusou.mahi@example.test
 Subject: Documents 8891
 Date: Sat, 07 Nov 2026 22:50:47 +0000
 Message-ID: <51a7075a44a65ec7f325d61f@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_d6bc441a26596db68925"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_d6bc441a26596db68925"
 
 This is a multi-part message in MIME format.
---=_fps_d6bc441a26596db68925
+--=_NextPart_d6bc441a26596db68925
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -44,7 +44,7 @@ Kind regards,
 Iloquapel Orara
 Support desk
 iloquapel.orara@example.test
---=_fps_d6bc441a26596db68925
+--=_NextPart_d6bc441a26596db68925
 Content-Type: application/zip; name="archive.zip"
 Content-Disposition: attachment; filename="archive.zip"
 Content-Transfer-Encoding: base64
@@ -56,10 +56,10 @@ b3JlIHRoZSB3aW50ZXIgYmVnaW5zICgxMzgzKS4KClRoZSBub3J0aGVybiBzdGF0aW9uIGtlZXBz
 IHRoZSByZWNvcmRzIGluIG9yZGVyICgxNDU0KS4gVGhQSwECFAAUAAAAAAAAACFaE0BKs9MAAADT
 AAAAEwAAAAAAAAAAAAAAAAAAAAAAcmVwb3J0LTJkMWU4OTJmLnR4dFBLBQYAAAAAAQABAEEAAAAE
 AQAAAAA=
---=_fps_d6bc441a26596db68925--
+--=_NextPart_d6bc441a26596db68925--
 )
 A007 OK Fetch completed (0.006 + 0.001 secs).
-* 2 FETCH (UID 1002 FLAGS (\Answered \Seen) BODY[] {2014}
+* 2 FETCH (UID 1002 FLAGS (\Answered \Seen) BODY[] {2030}
 From: gouhul.kaidokloun@example.test
 To: bele.vude@example.test
 Cc: boudratral.hailil@example.test
@@ -67,11 +67,11 @@ Subject: Documents 8865
 Date: Mon, 14 Dec 2026 07:15:22 +0000
 Message-ID: <fd3d6da95c96dcf4b317d61c@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_9d704964541186660288"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_9d704964541186660288"
 
 This is a multi-part message in MIME format.
---=_fps_9d704964541186660288
+--=_NextPart_9d704964541186660288
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -88,7 +88,7 @@ Kind regards,
 Pelra Dupel
 Support desk
 pelra.dupel@example.test
---=_fps_9d704964541186660288
+--=_NextPart_9d704964541186660288
 Content-Type: application/pdf; name="statement.pdf"
 Content-Disposition: attachment; filename="statement.pdf"
 Content-Transfer-Encoding: base64
@@ -106,7 +106,7 @@ cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2
 NCAwMDAwMCBuIAowMDAwMDAwMTIxIDAwMDAwIG4gCjAwMDAwMDAyNDcgMDAwMDAgbiAKMDAwMDAw
 MDQ0MiAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVm
 CjUxMgolJUVPRgo=
---=_fps_9d704964541186660288--
+--=_NextPart_9d704964541186660288--
 )
 A008 OK Fetch completed (0.004 + 0.000 secs).
 * BYE Logging out

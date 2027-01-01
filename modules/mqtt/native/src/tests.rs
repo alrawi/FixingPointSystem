@@ -293,7 +293,7 @@ fn every_packet_round_trips_in_both_versions() {
         for qos in 0..=2u8 {
             let pb = Publish {
                 version: v,
-                topic: "fps/site-3/telemetry",
+                topic: "lab/site-3/telemetry",
                 payload: &[0u8, 255, 7, 8],
                 qos,
                 retain: qos == 1,
@@ -318,7 +318,7 @@ fn every_packet_round_trips_in_both_versions() {
                 (p.qos, p.packet_id, p.dup, p.retain),
                 (qos, Some(513), qos == 2, qos == 1)
             );
-            assert_eq!(p.topic, "fps/site-3/telemetry");
+            assert_eq!(p.topic, "lab/site-3/telemetry");
             assert_eq!(p.payload, [0, 255, 7, 8]);
             if v.is_v5() {
                 assert_eq!(field(&p, "content_type").unwrap(), b"application/json");

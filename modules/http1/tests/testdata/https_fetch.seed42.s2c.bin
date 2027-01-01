@@ -1,5 +1,5 @@
 HTTP/1.1 200 OK
-Server: fps/0.1
+Server: nginx/1.26.2
 Content-Type: text/html; charset=utf-8
 Content-Length: 256
 Connection: close

@@ -22,8 +22,8 @@ Both functions return the complete message, which is the start line, the header 
 
 | Function | Parameters with defaults | Headers in order |
 |---|---|---|
-| `request` | `method`, `path`, `host`, `accept='*/*'`, `version='1.1'`, `body=''`, `content_type=''`, `chunked=false`, `chunk_size=8192`, `connection=''`, `user_agent='Mozilla/5.0 (X11; Linux x86_64) FixingPointSystem/0.1'` | `Host`, `User-Agent`, `Accept`, `Content-Type`, `Content-Length` or `Transfer-Encoding`, `Connection` |
-| `response` | `status`, `body=''`, `content_type='text/html'`, `version='1.1'`, `chunked=false`, `chunk_size=8192`, `connection=''`, `server='fps/0.1'` | `Server`, `Content-Type`, `Content-Length` or `Transfer-Encoding`, `Connection` |
+| `request` | `method`, `path`, `host`, `accept='*/*'`, `version='1.1'`, `body=''`, `content_type=''`, `chunked=false`, `chunk_size=8192`, `connection=''`, `user_agent='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36'` | `Host`, `User-Agent`, `Accept`, `Content-Type`, `Content-Length` or `Transfer-Encoding`, `Connection` |
+| `response` | `status`, `body=''`, `content_type='text/html'`, `version='1.1'`, `chunked=false`, `chunk_size=8192`, `connection=''`, `server='nginx/1.26.2'` | `Server`, `Content-Type`, `Content-Length` or `Transfer-Encoding`, `Connection` |
 
 An empty text value leaves its header out. A request carries a framing header when it has a body, when it is chunked, or when its method is `POST`, `PUT`, or `PATCH`. An HTTP/1.0 request may leave `host` empty and then omits `Host`. A response with status 1xx, 204, or 304 carries no framing header and must have an empty body.
 

@@ -36,13 +36,13 @@ flows:
     server:
       - accept: { port: "{{ vars.server_port }}" }
       - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
-      - send: "{{ http1.response(200, body=hls.master(vars.ladder), content_type='application/vnd.apple.mpegurl', server='fps-origin/0.1') }}"
+      - send: "{{ http1.response(200, body=hls.master(vars.ladder), content_type='application/vnd.apple.mpegurl', server='nginx/1.26.2') }}"
       - loop:
           count: "{{ vars.cycles }}"
           do:
             - expect: { pattern: "\r\n\r\n", timeout_ms: 600000 }
             - set: { first: "{{ hls.next() }}" }
-            - send: "{{ http1.response(200, body=hls.media(0, vars.segment_ms, first=vars.first, count=vars.window, live=true), content_type='application/vnd.apple.mpegurl', server='fps-origin/0.1') }}"
+            - send: "{{ http1.response(200, body=hls.media(0, vars.segment_ms, first=vars.first, count=vars.window, live=true), content_type='application/vnd.apple.mpegurl', server='nginx/1.26.2') }}"
             - expect: { pattern: "\r\n\r\n", timeout_ms: 30000 }
-            - send: "{{ http1.response(200, body=hls.segment(last, vars.ladder, vars.segment_ms), content_type='video/mp2t', server='fps-origin/0.1') }}"
+            - send: "{{ http1.response(200, body=hls.segment(last, vars.ladder, vars.segment_ms), content_type='video/mp2t', server='nginx/1.26.2') }}"
       - close: fin

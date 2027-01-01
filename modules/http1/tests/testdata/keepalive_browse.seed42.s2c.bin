@@ -1,5 +1,5 @@
 HTTP/1.1 200 OK
-Server: fps/0.1
+Server: nginx/1.26.2
 Content-Type: text/html; charset=utf-8
 Transfer-Encoding: chunked
 
@@ -24,12 +24,12 @@ NnOcS5dz N1
 0
 
 HTTP/1.1 200 OK
-Server: fps/0.1
+Server: nginx/1.26.2
 Content-Type: image/png
 Content-Length: 128
 
 zO9vF;/.;i--sd>"7,=X2xqX:Qo2"7dk0i/Igp' WPtrv50YuVUa_3BVSe1-Ia>RIrlMs3PCJ=FBNoiwXr95n=jd/Yt.>hJ64:3x5RQ"Q'SOv;uc:weuNT9lO,xXuxErHTTP/1.1 200 OK
-Server: fps/0.1
+Server: nginx/1.26.2
 Content-Type: image/png
 Content-Length: 128
 
