@@ -107,6 +107,18 @@ pub enum ModuleError {
         #[source]
         source: ExtensionError,
     },
+    /// The modules directory does not hold the module of the plan, and the
+    /// manifest that the controller sent cannot replace it (CON-46).
+    #[error("module {module}: the manifest that the controller sent cannot be used: {reason}")]
+    Sent {
+        /// The module name.
+        module: String,
+        /// Why not.
+        reason: String,
+        /// What is wrong with the module in the directory.
+        #[source]
+        source: Box<ModuleError>,
+    },
     /// A scenario source digest differs from the plan.
     #[error("scenario {scenario}: digest {actual} differs from the plan digest {want}")]
     ScenarioDigest {
@@ -326,8 +338,23 @@ pub fn load_with(
     let mut warnings = Vec::new();
     let mut extensions: Option<ExtensionSet> = None;
     let mut extended: Vec<String> = Vec::new();
+    let mut sent_names: Vec<String> = Vec::new();
     for m in &plan.modules {
-        let (manifest, extension_bytes) = load_module(m, dir)?;
+        let (manifest, extension_bytes) = match load_module(m, dir) {
+            Ok(found) => found,
+            Err(e) => {
+                let Some(sent) = policy.sent.iter().find(|s| s.digest == m.digest) else {
+                    return Err(e);
+                };
+                let manifest = sent.manifest(m).map_err(|reason| ModuleError::Sent {
+                    module: m.name.clone(),
+                    reason,
+                    source: Box::new(e),
+                })?;
+                sent_names.push(m.name.clone());
+                (manifest, None)
+            }
+        };
         after_digest(&m.name);
         // The digest of the directory equals m.digest here, so the signature
         // that covers m.digest covers the bytes that the agent runs: the
@@ -356,6 +383,12 @@ pub fn load_with(
     let functions = NativeFunctions::for_modules(&set, &plan.modules, dir, &extended, &mut notes)?;
     for name in &extended {
         notes.push(format!("module {name} runs its WebAssembly extension"));
+    }
+    for name in &sent_names {
+        notes.push(format!(
+            "module {name} is not in {} at the version of the plan, so its manifest comes from the controller",
+            dir.display()
+        ));
     }
     notes.sort();
     let mut scenarios = HashMap::new();
@@ -481,6 +514,70 @@ fn load_module(m: &ModuleRef, dir: &Path) -> Result<(Manifest, Option<Vec<u8>>),
         });
     }
     Ok((manifest, extension))
+}
+
+/// The manifest of a module as the controller sends it, with the lines of its
+/// tree digest, which mirrors `fps.agent.v1.ModuleTree` (CON-46).
+///
+/// A module without an extension and without native functions needs nothing
+/// else of its tree, because the plan carries the scenario sources. The digest
+/// of the plan, and the signature over it, cover the lines, and the line of
+/// `manifest.yaml` covers the manifest. So the agent knows that the manifest is
+/// that of the tree without the other files.
+#[derive(Debug, Clone, Default)]
+pub struct SentTree {
+    /// The tree digest of the module that the entry serves.
+    pub digest: String,
+    /// The text whose SHA-256 is the digest.
+    pub files: String,
+    /// The bytes of `manifest.yaml`.
+    pub manifest: Vec<u8>,
+}
+
+impl SentTree {
+    /// Checks the entry against the module `m` of the plan and returns the
+    /// manifest, or says why the entry cannot serve it.
+    fn manifest(&self, m: &ModuleRef) -> Result<Manifest, String> {
+        if REGISTRY.iter().any(|r| r.name == m.name) {
+            return Err(
+                "a module with native functions must be in the modules directory".to_owned(),
+            );
+        }
+        if sha256_digest(self.files.as_bytes()) != m.digest {
+            return Err("its list of files does not have the digest of the plan".to_owned());
+        }
+        let mut last = "";
+        let mut want = None;
+        for line in self.files.lines() {
+            let (sum, path) = line
+                .split_once("  ")
+                .ok_or_else(|| format!("its list of files has the line {line:?}"))?;
+            if path <= last {
+                return Err(format!("its list of files is out of order at {path:?}"));
+            }
+            last = path;
+            if path == MANIFEST_FILE {
+                want = Some(sum);
+            } else if path == fps_runtime::EXTENSION_FILE {
+                return Err(
+                    "a module with an extension.wasm must be in the modules directory".to_owned(),
+                );
+            }
+        }
+        if want != Some(hex(&Sha256::digest(&self.manifest)).as_str()) {
+            return Err("the manifest is not the one in its list of files".to_owned());
+        }
+        let (manifest, version, _) =
+            parse_manifest(Path::new(MANIFEST_FILE), Some(self.manifest.clone()))
+                .map_err(|e| e.to_string())?;
+        if manifest.name != m.name || version != m.version {
+            return Err(format!(
+                "the manifest is that of {} {version}, and the plan wants {} {}",
+                manifest.name, m.name, m.version
+            ));
+        }
+        Ok(manifest)
+    }
 }
 
 /// Parses the manifest from `bytes`, the content of the file `path` as the

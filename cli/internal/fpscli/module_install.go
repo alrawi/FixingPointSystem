@@ -69,21 +69,25 @@ func (a *app) moduleInstall(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if in.run && !a.local {
-		return usagef("--run needs a controller that fps started on this computer, and this command uses %s. Start one with %s up, or install without --run, which prints the steps for the agents of another computer", a.g.URL, a.self())
+	list := in.listAgents(ctx, c)
+	if in.run && !a.local && !in.sent(list) {
+		return usagef("--run needs the module at an agent, and no agent of %s takes this one from its controller. Start a controller here with %s up, or install without --run, which prints how to copy the module", a.g.URL, a.self())
 	}
 	if err := in.upload(ctx, c); err != nil {
 		return err
 	}
 	switch {
 	case a.system != nil && a.env.Geteuid() != 0:
-		return in.askRoot(ctx, c)
+		// The agent of this computer needs no file when it takes the module.
+		if !in.sent(list) {
+			return in.askRoot(ctx, c)
+		}
 	case a.system != nil:
 		err = in.placeSystem()
 	case a.local:
 		err = in.placeLocal()
 	default:
-		err = in.sayCopy(ctx, c)
+		err = in.sayCopy(list)
 	}
 	if err != nil {
 		return err
@@ -541,8 +545,43 @@ func (in *moduleInstaller) askRoot(ctx context.Context, c *Client) error {
 	return nil
 }
 
-// sayCopy writes the archive and prints how each agent gets the tree.
-func (in *moduleInstaller) sayCopy(ctx context.Context, c *Client) error {
+// sendable reports whether a controller can send the module to an agent: it has
+// no extension and no native functions, so an agent needs its manifest only.
+func (m *moduleTree) sendable() bool {
+	return m.file("extension.wasm") == nil && !ownFunctions.Match(m.file("manifest.yaml"))
+}
+
+// ownFunctions matches the key functions of a manifest, unless its list is empty.
+var ownFunctions = regexp.MustCompile(`(?m)^functions:[ \t]*(#.*)?$|^functions:[ \t]*[^ \t#\r\n\[]|^functions:[ \t]*\[[ \t]*[^ \t\]]`)
+
+// sent reports whether the agent that runs the test gets the module from the
+// controller, so that nobody needs to copy it.
+func (in *moduleInstaller) sent(list []apiAgent) bool {
+	id, _, ok := in.testAgent(list)
+	return ok && in.tree.sendable() && slices.ContainsFunc(list, func(ag apiAgent) bool { return ag.ID == id && ag.TakesModules })
+}
+
+// sayCopy prints how each agent that the controller does not send the module to
+// gets the tree, and writes the archive for them.
+func (in *moduleInstaller) sayCopy(list []apiAgent) error {
+	ids := []string{}
+	took := false
+	for _, ag := range list {
+		switch {
+		case !idPattern.MatchString(ag.ID):
+		case ag.TakesModules && in.tree.sendable():
+			took = true
+		default:
+			ids = append(ids, ag.ID)
+		}
+	}
+	if len(ids) == 0 {
+		if took {
+			in.say("the agents get it from the controller when a test uses it\n")
+			return nil
+		}
+		ids = []string{"AGENT"}
+	}
 	data, err := in.tree.archive()
 	if err != nil {
 		return err
@@ -551,18 +590,11 @@ func (in *moduleInstaller) sayCopy(ctx context.Context, c *Client) error {
 	if err := writeShared(file, data); err != nil {
 		return fmt.Errorf("write the archive for the agents: %w", err)
 	}
-	ids := []string{}
-	if list, err := agents(ctx, c); err == nil {
-		for _, ag := range list {
-			if idPattern.MatchString(ag.ID) {
-				ids = append(ids, ag.ID)
-			}
-		}
+	why := "The controller does not send it to these agents, so each one needs the files."
+	if !in.tree.sendable() {
+		why = "A controller does not send a module with functions of its own, so each agent needs the files."
 	}
-	if len(ids) == 0 {
-		ids = []string{"AGENT"}
-	}
-	in.say("\nThe controller is not on this computer, so each agent needs the files. Run this for each one,\nwith its host name, and its --modules directory when that is not %s:\n", modulesDir)
+	in.say("\n%s Run this for each one,\nwith its host name, and its --modules directory when that is not %s:\n", why, modulesDir)
 	for _, id := range ids {
 		in.say("  # agent %s\n  ssh HOST_OF_%s 'sudo sh -c \"d=%s; rm -rf $d/.new-%[4]s && mkdir -p $d/.new-%[4]s && tar -xzf - -C $d/.new-%[4]s && rm -rf $d/%[4]s && mv $d/.new-%[4]s $d/%[4]s\"' < %[5]s\n",
 			id, id, modulesDir, in.tree.name, file)
@@ -805,7 +837,7 @@ func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 		return nil
 	}
 	done, when := "installed", ""
-	if !a.local {
+	if !a.local && !in.sent(list) {
 		done, when = "uploaded", " after the copy,"
 	}
 	a.printf("%s %s %s\nThe test of this module is %s;%s run it with:\nNext: %s\n", done, in.tree.name, in.tree.version, test, when, next)

@@ -110,6 +110,9 @@ pub struct Capabilities {
     pub kernel_release: String,
     /// Field 10, the backend that the agent selected (CON-32). AGT-22 fills it.
     pub selected_backend: Backend,
+    /// Field 11, whether the agent runs a module from the manifest that the
+    /// controller sends (CON-46). The binary sets it.
+    pub takes_modules: bool,
 }
 
 /// Mirrors `fps.agent.v1.PortInfo`.

@@ -335,6 +335,28 @@ func (r *Registry) install(ctx context.Context, fill func(dst string) error, sg 
 	return e, nil
 }
 
+// Proof returns the bytes of the manifest of an installed module and the lines
+// that its tree digest covers, which prove the manifest to an agent without the
+// other files (ModuleTree of the agent protocol, CON-46). The tree must still
+// have the digest of the index.
+func (r *Registry) Proof(ctx context.Context, name, version string) (manifest []byte, files string, err error) {
+	e, err := r.Entry(ctx, name, version)
+	if err != nil {
+		return nil, "", err
+	}
+	dir := r.Dir(name, version)
+	if files, err = treeLines(dir); err != nil {
+		return nil, "", err
+	}
+	if got := linesDigest(files); got != e.Digest {
+		return nil, "", fmt.Errorf("module %s %s: the tree has the digest %s and the index %s", name, version, got, e.Digest)
+	}
+	if manifest, err = os.ReadFile(filepath.Join(dir, ManifestFile)); err != nil {
+		return nil, "", fmt.Errorf("module %s %s: %w", name, version, err)
+	}
+	return manifest, files, nil
+}
+
 // Delete removes an installed module from the index and then its tree.
 func (r *Registry) Delete(_ context.Context, name, version string) error {
 	r.mu.Lock()

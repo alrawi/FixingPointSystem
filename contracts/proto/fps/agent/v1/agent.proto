@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Agent control protocol, contract version 0.2.16.
+// Agent control protocol, contract version 0.2.17.
 //
 // The controller compiles a test configuration into one Plan per agent. Each
 // agent dials the controller, so an agent behind NAT or in a cloud needs no
@@ -109,6 +109,11 @@
 // Version 0.2.16 adds Heartbeat.failure_samples and the message FailureSample.
 // It only adds a field and a message. An agent of an earlier version sends no
 // sample, and a reader shows none.
+//
+// Version 0.2.17 adds PrepareCommand.module_trees, the message ModuleTree, and
+// Capabilities.takes_modules. It only adds fields and a message. The controller
+// sends the trees only to an agent that set takes_modules. An agent of an
+// earlier version needs every module in its own directory.
 
 syntax = "proto3";
 
@@ -349,6 +354,11 @@ message Capabilities {
   // entry of backends. It is BACKEND_UNSPECIFIED for an agent of 0.2.4 or
   // earlier, which always used BACKEND_KERNEL. Added in 0.2.5.
   Backend selected_backend = 10;
+  // takes_modules says that the agent runs a module that is not in its
+  // directory from PrepareCommand.module_trees, unless the module has an
+  // extension.wasm or native functions. It is false when the operator of the
+  // agent allows installed modules only. Added in 0.2.17.
+  bool takes_modules = 11;
 }
 
 // PortInfo describes one traffic interface of the agent.
@@ -524,6 +534,30 @@ message PrepareCommand {
   // per_worker requests one snapshot per worker in place of one aggregate
   // snapshot per interval.
   bool per_worker = 3;
+  // module_trees proves the manifests of modules of the plan, so that an agent
+  // can run a module that is not in its directory. The agent uses an entry only
+  // when its directory does not hold the tree that ModuleRef.digest names. Only
+  // for an agent with Capabilities.takes_modules. The controller leaves a module
+  // out that has an extension.wasm or whose entry is larger than 1 MiB. Added in
+  // 0.2.17.
+  repeated ModuleTree module_trees = 4;
+}
+
+// ModuleTree is what an agent needs of a module that has no extension.wasm and
+// no native functions: its manifest, and the proof that the manifest belongs to
+// the tree that the plan names. The scenario sources are in the plan. Added in
+// 0.2.17.
+message ModuleTree {
+  // digest is ModuleRef.digest of the module that the entry serves.
+  string digest = 1;
+  // files is the text that plan rule 1 of contracts/README.md hashes: one line
+  // "<sha256 hex>  <relative POSIX path>\n" for each file, in the order of the
+  // bytes of the path. The agent checks that its SHA-256 is digest, and that
+  // the SHA-256 of manifest is in the line of manifest.yaml. It refuses an entry
+  // whose files name an extension.wasm.
+  string files = 2;
+  // manifest holds the bytes of manifest.yaml.
+  bytes manifest = 3;
 }
 
 // StartCommand starts a prepared plan.

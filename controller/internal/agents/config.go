@@ -129,6 +129,10 @@ type Config struct {
 	// Observer receives every Event. It runs on the goroutine that caused
 	// the event, outside the manager lock, and must return quickly.
 	Observer func(Event)
+	// Module returns the manifest of a module of the registry and the lines of
+	// its tree digest, which Prepare sends to an agent that takes modules. Nil
+	// sends none.
+	Module func(ctx context.Context, name, version string) (manifest []byte, files string, err error)
 	// Rand supplies session tokens. The default is crypto/rand.Reader.
 	Rand io.Reader
 }

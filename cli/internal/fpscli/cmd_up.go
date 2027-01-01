@@ -37,6 +37,9 @@ type apiAgent struct {
 	Ports []struct {
 		Name string `json:"name"`
 	} `json:"ports"`
+	// TakesModules says that the agent runs a module that the controller sends
+	// (REST 0.23.0).
+	TakesModules bool `json:"takes_modules"`
 }
 
 // lockState takes the lock that keeps two fps up or down commands apart.

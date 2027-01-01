@@ -186,14 +186,16 @@ Every command ends with the next step, and `fps module --help` shows the loop.
 
 **install** `DIR [--force] [--bump] [--run]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
 
-After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-test.yaml`, runs it on the local agent, and follows the run. The exit code is 0 when the run met its criteria, and 1 when it did not. When sessions failed, the output ends with why. `--run` works only with a controller on this computer. Where only root can place the tree, the printed `sudo` command has `--run`. With `--json`, the output is that of `run start --watch --json`.
+After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-test.yaml`, runs it on the agent that the command names, and follows the run. The exit code is 0 when the run met its criteria, and 1 when it did not. When sessions failed, the output ends with why. `--run` needs an agent that has the module at the end of the install: the one on this computer, or one that takes the module from its controller. Where only root can place the tree, the printed `sudo` command has `--run`. With `--json`, the output is that of `run start --watch --json`.
 
 | Controller | Where the tree goes |
 |---|---|
 | `fps up` | `~/.local/state/fixingpoint/modules/NAME` |
 | Permanent install, as root | `/opt/fixingpoint/modules/NAME`, under the lock of `setup` and `uninstall` |
-| Permanent install, without root | Nowhere yet: after the upload, `install` prints the `sudo` command that finishes |
-| Another computer (`--url`) | `install` writes the archive here and prints a copy command for each agent |
+| Permanent install, without root | Nowhere. An agent after 1.2.0 takes the module from the controller. Otherwise `install` prints the `sudo` command that finishes |
+| Another computer (`--url`) | Nowhere for an agent after 1.2.0. For any other agent `install` writes the archive here and prints a copy command |
+
+An agent takes a module from the controller when the module has no `functions` in its manifest and no `extension.wasm`. Any other module needs the tree on the computer of every agent. [Agent](Agent.md#modules-from-the-controller) explains why.
 
 A version in a registry never changes. When the controller has the version with the same files, only the tree is placed. With other files, `install` says to raise `version` in `manifest.yaml`, and `--bump` raises the patch number in the file, changes no other byte of it, and says so. The API of the controller does not say which files a version holds. `fps` reads that from the registry of the `fps up` install, or, as root, of the permanent install, below the `data_dir` of `/etc/fps/controller.yaml` (by default `/var/lib/fps`). For any other controller it remembers its own uploads in `modules.json` beside its history file. When neither tells which files a version holds, `install` places nothing, says so, and names the way on: the `sudo` command on a permanent install, or `--bump`, which sends the files as a new version.
 

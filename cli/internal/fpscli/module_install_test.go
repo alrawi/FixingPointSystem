@@ -295,7 +295,7 @@ func TestModuleInstallRunsTheTest(t *testing.T) {
 	t.Run("a controller elsewhere", func(t *testing.T) {
 		e := newInstallEnv(t, false)
 		res := e.run(t, "module", "install", e.mod, "--run")
-		if res.code != ExitUsage || e.srv.uploads() != 0 || !strings.Contains(res.stderr, "--run needs a controller that fps started on this computer") {
+		if res.code != ExitUsage || e.srv.uploads() != 0 || !strings.Contains(res.stderr, "--run needs the module at an agent") {
 			t.Errorf("exit %d, uploads %d, %s", res.code, e.srv.uploads(), res.stderr)
 		}
 	})
@@ -307,6 +307,84 @@ func TestModuleInstallRunsTheTest(t *testing.T) {
 			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
 		}
 	})
+}
+
+// The agents of 1.3.0 and later take a module from their controller (REST
+// 0.23.0), so nobody copies it or needs root.
+func TestModuleInstallForAgentsThatTakeModules(t *testing.T) {
+	const takes = `[{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]}]`
+	const mixed = `[{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]},{"id":"old","state":"online","ports":[{"name":"eth0"}]}]`
+	archive := "acme-0.1.0.tar.gz"
+	elsewhere := func(t *testing.T, agents string) *installEnv {
+		t.Helper()
+		e := newInstallEnv(t, false)
+		t.Chdir(t.TempDir())
+		e.srv.agents = agents
+		return e
+	}
+	t.Run("elsewhere", func(t *testing.T) {
+		e := elsewhere(t, takes)
+		e.srv.run = `{"id":"run_1","config_id":"cfg_1","state":"completed","verdict":{"passed":true,"criteria":[]}}`
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitOK || !strings.Contains(res.stdout, "the agents get it from the controller") || !strings.Contains(res.stdout, "started run run_1") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if _, err := os.Stat(archive); !os.IsNotExist(err) || strings.Contains(res.stdout, "ssh ") {
+			t.Errorf("it asks for a copy: %s", res.stdout)
+		}
+	})
+	t.Run("one old agent", func(t *testing.T) {
+		e := elsewhere(t, mixed)
+		res := e.run(t, "module", "install", e.mod)
+		if res.code != ExitOK || !strings.Contains(res.stdout, "# agent old") || strings.Contains(res.stdout, "# agent far") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if strings.Contains(res.stdout, "after the copy") {
+			t.Errorf("the test runs on the agent that takes the module: %s", res.stdout)
+		}
+	})
+	for name, change := range map[string]func(*installEnv){
+		"functions": func(e *installEnv) {
+			p := filepath.Join(e.mod, "manifest.yaml")
+			put(t, p, readFile(t, p)+"\nfunctions:\n  - name: f\n")
+		},
+		"extension": func(e *installEnv) { put(t, filepath.Join(e.mod, "extension.wasm"), "x") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := elsewhere(t, takes)
+			change(e)
+			if res := e.run(t, "module", "install", e.mod, "--run"); res.code != ExitUsage || e.srv.uploads() != 0 {
+				t.Errorf("--run: exit %d, %s", res.code, res.stderr)
+			}
+			res := e.run(t, "module", "install", e.mod)
+			if res.code != ExitOK || !strings.Contains(res.stdout, "# agent far") || !strings.Contains(res.stdout, "functions of its own") {
+				t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+	t.Run("a permanent install without root", func(t *testing.T) {
+		e := newInstallEnv(t, false)
+		root := e.permanent(t)
+		e.srv.agents = `[{"id":"local","state":"online","takes_modules":true,"ports":[{"name":"lo"}]}]`
+		res := e.runAs(t, 1000, "module", "install", e.mod)
+		if res.code != ExitOK || strings.Contains(res.stdout, "sudo") || !strings.Contains(res.stdout, "run start") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if _, err := os.Stat(filepath.Join(root, modulesDir, "acme")); !os.IsNotExist(err) {
+			t.Error("placed without root")
+		}
+	})
+}
+
+func TestOwnFunctions(t *testing.T) {
+	for text, want := range map[string]bool{
+		"name: m\n": false, "functions: []\n": false, "functions: [ ]  # none\n": false, "  functions:\n": false,
+		"functions:\n  - name: f\n": true, "functions: # mine\n  - name: f\n": true, "functions: [{name: f}]\n": true, "functions: {f: 1}\n": true,
+	} {
+		if got := ownFunctions.MatchString(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
 }
 
 func TestModuleInstallOtherFiles(t *testing.T) {

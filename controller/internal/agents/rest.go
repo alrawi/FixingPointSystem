@@ -181,6 +181,9 @@ func ToAPI(ag Agent) api.Agent {
 	if k := c.GetKernelRelease(); k != "" {
 		out.KernelRelease = ptr(k)
 	}
+	if c.GetTakesModules() || engineAtLeast(c.GetEngineApi(), [3]int{0, 2, 17}) {
+		out.TakesModules = ptr(c.GetTakesModules())
+	}
 	if len(c.GetPorts()) > 0 {
 		ports := make([]struct {
 			Driver        *string                      `json:"driver,omitempty"`

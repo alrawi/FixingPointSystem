@@ -288,6 +288,10 @@ pub struct ModulePolicy {
     pub dev_modules: bool,
     /// The clock that decides whether a retired key still verifies.
     pub now: fn() -> SystemTime,
+    /// The manifests that the controller sent with the plan, for modules that
+    /// the modules directory does not hold (CON-46). Empty when the agent
+    /// allows installed modules only.
+    pub sent: Vec<crate::modules::SentTree>,
 }
 
 impl Default for ModulePolicy {
@@ -296,6 +300,7 @@ impl Default for ModulePolicy {
             store: None,
             dev_modules: false,
             now: SystemTime::now,
+            sent: Vec::new(),
         }
     }
 }
