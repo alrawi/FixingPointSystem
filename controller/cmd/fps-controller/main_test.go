@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -554,5 +556,38 @@ func TestLoadConfigLayersMaxClockOffset(t *testing.T) {
 				t.Errorf("MaxClockOffset = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// https_listen serves the API with a certificate of the controller CA, which a
+// client checks with pki/ca.crt (CTL-64).
+func TestHTTPSWithTheCertificateOfTheController(t *testing.T) {
+	dir := t.TempDir()
+	plain, logs := startInProcess(t, "-data-dir", dir, "-https-listen", "127.0.0.1:0")
+	secure := "https://" + waitForRecord(t, logs, "HTTPS listening")
+	ca, err := os.ReadFile(filepath.Join(dir, "pki", "ca.crt")) //nolint:gosec // G304: the test wrote the directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		t.Fatal("ca.crt holds no certificate")
+	}
+	get := func(pool *x509.CertPool, url string) (int, error) {
+		tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}, DisableKeepAlives: true}
+		res, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Get(url)
+		if err != nil {
+			return 0, err
+		}
+		return res.StatusCode, res.Body.Close()
+	}
+	if code, err := get(pool, secure+"/v1/capabilities"); err != nil || code != http.StatusUnauthorized {
+		t.Errorf("the API over HTTPS without a token: %d %v, want 401", code, err)
+	}
+	if _, err := get(x509.NewCertPool(), secure+"/healthz"); err == nil {
+		t.Error("a client without ca.crt accepts the certificate")
+	}
+	if code, err := get(nil, "http://"+plain+"/healthz"); err != nil || code != http.StatusOK {
+		t.Errorf("the plain listener: %d %v", code, err)
 	}
 }

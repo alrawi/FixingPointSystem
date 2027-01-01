@@ -39,7 +39,7 @@ func startApp(t *testing.T, a *App) (string, context.CancelFunc, <-chan error) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		done <- a.Run(ctx, ln)
+		done <- a.Run(ctx, ln, nil)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -206,7 +206,7 @@ func TestRunReturnsServeError(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = ln.Close()
-	if err := a.Run(context.Background(), ln); !errors.Is(err, net.ErrClosed) {
+	if err := a.Run(context.Background(), ln, nil); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("Run error = %v, want one that wraps net.ErrClosed", err)
 	}
 }

@@ -73,6 +73,14 @@ var Scopes = []string{"read", "run", "admin"}
 type Config struct {
 	// Listen is the TCP address of the HTTP server, as host:port.
 	Listen string `yaml:"listen"`
+	// HTTPSListen is the TCP address, as host:port, of a second listener with the
+	// same API and web UI over HTTPS, for other computers. Empty means none.
+	HTTPSListen string `yaml:"https_listen"`
+	// HTTPSCertFile and HTTPSKeyFile name the PEM files of the certificate, with
+	// its chain, and of the key that HTTPSListen uses. Without them it uses a
+	// certificate of the controller CA for the names of TLSNames.
+	HTTPSCertFile string `yaml:"https_cert_file"`
+	HTTPSKeyFile  string `yaml:"https_key_file"`
 	// LogLevel is one of debug, info, warn, or error.
 	LogLevel string `yaml:"log_level"`
 	// ShutdownTimeout bounds how long in flight requests may run after a stop signal.
@@ -101,7 +109,7 @@ type Config struct {
 	// TLSNames lists the host names and IP addresses that the controller
 	// certificate carries, which agents check against the address they dial.
 	// Empty means localhost, 127.0.0.1, ::1, and the specific hosts of
-	// grpc_listen and enroll_listen. See ServerNames.
+	// grpc_listen, enroll_listen, and https_listen. See ServerNames.
 	TLSNames []string `yaml:"tls_names"`
 	// AdminSocket is the unix socket where the token and revoke subcommands
 	// reach the running controller. Empty means PKIDir/admin.sock, or no
@@ -235,6 +243,9 @@ func (c Config) Validate() error {
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 		return fmt.Errorf("%w: listen %q: %w", ErrInvalidConfig, c.Listen, err)
 	}
+	if err := c.validateHTTPS(); err != nil {
+		return err
+	}
 	if _, err := ParseLogLevel(c.LogLevel); err != nil {
 		return err
 	}
@@ -276,6 +287,26 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%w: tokens[%d]: name %q repeats", ErrInvalidConfig, i, t.Name)
 		}
 		names[t.Name] = true
+	}
+	return nil
+}
+
+func (c Config) validateHTTPS() error {
+	files := c.HTTPSCertFile != ""
+	if files != (c.HTTPSKeyFile != "") {
+		return fmt.Errorf("%w: https_cert_file and https_key_file go together", ErrInvalidConfig)
+	}
+	if c.HTTPSListen == "" {
+		if files {
+			return fmt.Errorf("%w: https_cert_file needs https_listen", ErrInvalidConfig)
+		}
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(c.HTTPSListen); err != nil {
+		return fmt.Errorf("%w: https_listen %q: %w", ErrInvalidConfig, c.HTTPSListen, err)
+	}
+	if !files && c.InsecurePlainGRPC {
+		return fmt.Errorf("%w: https_listen needs https_cert_file with insecure_plain_grpc, because the controller has no certificate authority then", ErrInvalidConfig)
 	}
 	return nil
 }
@@ -367,7 +398,7 @@ func (c Config) ServerNames() []string {
 		return slices.Clone(c.TLSNames)
 	}
 	names := []string{"localhost", "127.0.0.1", "::1"}
-	for _, addr := range []string{c.GRPCListen, c.EnrollListen} {
+	for _, addr := range []string{c.GRPCListen, c.EnrollListen, c.HTTPSListen} {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil || host == "" {
 			continue

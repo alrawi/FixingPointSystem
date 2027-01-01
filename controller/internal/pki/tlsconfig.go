@@ -52,6 +52,12 @@ func (a *Authority) EnrollTLSConfig(names ...string) (*tls.Config, error) {
 	return a.serverConfig(tls.RequestClientCert, []string{"http/1.1"}, names)
 }
 
+// WebTLSConfig builds the tls.Config of the HTTPS listener of the REST API and
+// the web UI, whose clients send a bearer token and no certificate.
+func (a *Authority) WebTLSConfig(names ...string) (*tls.Config, error) {
+	return a.serverConfig(tls.NoClientCert, []string{"h2", "http/1.1"}, names)
+}
+
 func (a *Authority) serverConfig(auth tls.ClientAuthType, protos, names []string) (*tls.Config, error) {
 	if len(names) == 0 {
 		return nil, errors.New("pki: the server certificate needs at least one host name or address")

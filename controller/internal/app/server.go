@@ -93,26 +93,32 @@ func (a *App) Listen(ctx context.Context) (net.Listener, error) {
 	return ln, nil
 }
 
-// Run serves HTTP on ln until ctx ends, then stops accepting connections and
+// Run serves HTTP on ln, and on https when it is not nil, until ctx ends, then stops accepting connections and
 // waits up to the shutdown timeout for in flight requests. It returns nil after a
-// clean shutdown and closes ln in every case. When requests outlive the timeout,
+// clean shutdown and closes the listeners in every case. When requests outlive the timeout,
 // Run closes their connections and returns an error that wraps
 // context.DeadlineExceeded.
-func (a *App) Run(ctx context.Context, ln net.Listener) error {
+func (a *App) Run(ctx context.Context, ln, https net.Listener) error {
 	srv := &http.Server{
-		Handler:           a.Handler(),
+		Handler:           a.guardMetrics(a.Handler()),
 		ReadHeaderTimeout: time.Duration(a.cfg.ReadHeaderTimeout),
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
+	serving := 1
 	go func() { serveErr <- srv.Serve(ln) }()
 	a.logger.Info("controller listening", "addr", ln.Addr().String())
+	if https != nil {
+		serving++
+		go func() { serveErr <- srv.Serve(https) }()
+		a.logger.Info("HTTPS listening", "addr", https.Addr().String())
+	}
 
 	select {
 	case err := <-serveErr:
-		return fmt.Errorf("serve: %w", err)
+		return errors.Join(fmt.Errorf("serve: %w", err), srv.Close())
 	case <-ctx.Done():
 	}
 
@@ -122,11 +128,15 @@ func (a *App) Run(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		closeErr := srv.Close()
-		<-serveErr
+		for range serving {
+			<-serveErr
+		}
 		return errors.Join(fmt.Errorf("shutdown: %w", err), closeErr)
 	}
-	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("serve: %w", err)
+	for range serving {
+		if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve: %w", err)
+		}
 	}
 	a.logger.Info("controller stopped")
 	return nil
