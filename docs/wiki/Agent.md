@@ -251,7 +251,7 @@ A required module is read from `<modules>/<name>`, and `--modules` defaults to t
 | Rule | Level | What it finds |
 |---|---|---|
 | `load-error` | error | Anything that the loader of a run refuses, and a listed scenario name that two files share |
-| `contract-schema` | error | A value, a key, or a type that the schemas of the contract refuse in the manifest or a scenario, such as a number in `set` (bug 1063). `schema.rs` reads the two schemas that the controller uses. A file with a `load-error` gets no finding of this rule |
+| `contract-schema` | error | A value, a key, or a type that the schemas of the contract refuse in the manifest or a scenario, such as a number in `set` (bug 1063). `schema.rs` reads the two schemas that the controller uses. A YAML merge key (`<<`) is a finding, because the loader of a run does not merge. A file with a `load-error` gets no finding of this rule |
 | `missing-module` | error | A module of `requires` that is not under `--modules` |
 | `missing-scenario-file` | error | A file of `scenarios` that does not exist |
 | `pattern-placeholder` | error | `{{ }}` in `expect.pattern`, which is literal text |

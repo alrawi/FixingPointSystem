@@ -103,7 +103,7 @@
 //
 // Version 0.2.15 changes no message. An agent from this version on runs the
 // scenario contract v0.7 (CON-43). The controller refuses a test whose scenario
-// uses pick(), session.server_ip, or a template as server_name when an agent of
+// uses pick(), session.server_ip, assert (CON-44), or a template as server_name when an agent of
 // the test is older, because that agent would send the template as SNI.
 
 syntax = "proto3";

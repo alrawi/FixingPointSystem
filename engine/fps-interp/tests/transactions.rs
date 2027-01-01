@@ -324,6 +324,26 @@ async fn a_failure_between_two_expects_of_an_answer_fails_it() {
     assert_eq!(r.seen, [None]);
 }
 
+/// CON-44. The answer arrived, and it is not the one that the client wants.
+#[tokio::test(start_paused = true)]
+async fn an_assert_that_does_not_hold_fails_the_answered_transaction() {
+    for (wanted, want) in [("403", Some(0)), ("200", None)] {
+        let client = format!(
+            r#"send: q
+expect: {{ bytes: 3 }}
+assert: {{ value: "{{{{ last }}}}", equals: "{wanted}" }}"#
+        );
+        let r = run(
+            &client,
+            "expect: { bytes: 1 }\nsend: '403'",
+            Setup::default(),
+        )
+        .await;
+        assert_eq!(r.client.is_ok(), want.is_some());
+        assert_eq!(r.seen, [want], "{wanted}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_failure_of_another_action_keeps_an_answered_transaction() {
     let server = format!("{EXPECT}; {}; {REPLY}", wait(10));

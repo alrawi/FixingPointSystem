@@ -10,7 +10,7 @@ The `web` module visits web sites the way a browser does. A visit looks up the n
 
 **What differs from visit to visit.** The site, which the visit draws from the list `sites`. The browser: Chrome 136 in 70% of the visits, Edge 134 in 15%, and Firefox 139 in 15%, each with its own TLS profile, HTTP/2 settings, and order of headers. The sizes of the page and of each object, which follow a Pareto distribution: most are near the smallest size, and a few are large. The paths of the objects, and the pauses.
 
-**What counts as a success.** The browser checks the status of every response. A visit fails with the reason `pattern_mismatch` when a device under test answers with a page of its own, such as a 403, and with `peer_closed`, `unexpected_reset`, or `connect_timeout` when it cuts the visit off.
+**What counts as a success.** The browser checks the status of every response. A visit fails with the reason `pattern_mismatch` when a device under test answers with a page of its own, such as a 403, and with `peer_closed`, `unexpected_reset`, or `connect_timeout` when it cuts the visit off. Over HTTP/2 a reset of one stream in place of an answer shows as `template_error`, because the browser then reads no status.
 
 **The list of sites.** Commas separate the names, and a name may hold one range of numbers:
 

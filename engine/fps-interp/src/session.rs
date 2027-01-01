@@ -801,11 +801,10 @@ impl<'a> Session<'a> {
             Comparison::NotEquals => "must not equal",
             Comparison::Contains => "must contain",
         };
-        Err(FailureKind::Assertion(format!(
-            "the value is {} and {rule} {}",
-            shown(value),
-            shown(other)
-        )))
+        let text = format!("the value is {} and {rule} {}", shown(value), shown(other));
+        // An answer arrived, but not the one that the scenario asks for.
+        self.transaction_failed();
+        Err(FailureKind::Assertion(text))
     }
 
     /// Renders the server name of a `tls_upgrade`. The TLS layer judges the

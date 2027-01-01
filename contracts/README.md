@@ -46,7 +46,7 @@ The word connection names what one flow side opens with `connect` or `accept`. A
 | `expect` | Read with one of three stop rules. `pattern` consumes through the first match. `bytes` consumes exactly N bytes. `min_bytes` waits for at least N bytes and consumes everything buffered. The default timeout is 10,000 ms. The consumed bytes become `last`. UDP flows follow the datagram rules below. |
 | `delay` | Wait a fixed time (`ms`) or a sample from `exponential`, `uniform`, `lognormal`, or `pareto`. Lognormal parameters apply to the natural log of the delay in `unit`, which defaults to seconds. |
 | `set` | Bind scenario variables from templates. |
-| `assert` | Render `value` and one of `equals`, `not_equals`, and `contains`, and compare the bytes. When the comparison does not hold, the session fails with the reason `pattern_mismatch` (scenario contract v0.7). |
+| `assert` | Render `value` and one of `equals`, `not_equals`, and `contains`, and compare the bytes. When the comparison does not hold, the session fails with the reason `pattern_mismatch`, and so does the transaction that the value came from (scenario contract v0.7). |
 | `loop` | Repeat `do` `count` times. |
 | `branch` | Choose one `do` block with probability `p`. Probabilities must sum to 1. |
 | `spawn` | Start the named flow, which must declare `spawned: true`. |
