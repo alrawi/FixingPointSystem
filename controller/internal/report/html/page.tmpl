@@ -179,7 +179,28 @@ footer { margin-top: 40px; color: var(--muted); font-size: 0.85em; }
 {{else}}<p class="empty">The run has no criteria results{{if eq .Verdict "not evaluated"}}, because it never reached its criteria{{end}}.</p>{{end}}
 </section>
 
-<section aria-labelledby="realism">
+{{if .Failures}}<section aria-labelledby="failures">
+<h2 id="failures">Why sessions failed</h2>
+<p>{{.FailuresNote}}</p>
+<div class="wrap">
+<table>
+  <thead><tr><th>Scenario</th><th>Side</th><th>Where</th><th>What it saw</th><th>Reason</th><th class="r">Count</th></tr></thead>
+  <tbody>
+  {{range .Failures}}<tr>
+    <td><code>{{.Scenario}}</code></td>
+    <td>{{.Side}}</td>
+    <td>{{.Where}}</td>
+    <td class="reason">{{.Detail}}</td>
+    <td><code>{{.Reason}}</code></td>
+    <td class="r num">{{.Count}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+</section>
+
+{{end}}<section aria-labelledby="realism">
 <h2 id="realism">Realism</h2>
 {{if .Realism}}
 <div class="wrap">

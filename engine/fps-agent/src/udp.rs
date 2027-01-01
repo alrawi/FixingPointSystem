@@ -594,10 +594,18 @@ impl Worker {
             limits: self.flow.limits,
         });
         session.set_transaction_sink(&*self);
+        if let Some(log) = &self.flow.failures {
+            session.set_detail_budget(log.budget());
+        }
         let outcome = session
             .run_datagram_program(&mut opener, program, stop)
             .await;
         let stats = session.stats();
+        if let (Some(log), Err(e), Some(detail)) =
+            (&self.flow.failures, &outcome, session.take_detail())
+        {
+            log.add(&detail, e.reason);
+        }
         drop(session);
         if let Some(w) = wrapped {
             // The outcome is recorded below, so a failing on-close hook

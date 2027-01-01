@@ -545,6 +545,9 @@ pub(crate) async fn run(worker: Rc<Worker>, local_id: u64, peer: Peer) {
             limits: worker.flow.limits,
         },
     );
+    if let Some(log) = &worker.flow.failures {
+        instance.set_detail_budget(Arc::clone(log.budget()));
+    }
     // The first side that fails fails the instance, and so the session of its
     // entry flow, with its reason. The sides that the failure cuts short add
     // no count of their own.
@@ -584,6 +587,11 @@ fn finish(
             record.flow,
             record.session_id
         );
+        if let (Some(samples), Some(reason), Some(detail)) =
+            (&worker.flow.failures, record.failed, &record.detail)
+        {
+            samples.add(detail, reason);
+        }
         let Some(log) = log else { continue };
         recorded[k] = true;
         totals.bytes_tx = totals.bytes_tx.saturating_add(record.stats.bytes_tx);

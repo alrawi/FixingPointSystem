@@ -296,8 +296,16 @@ impl Worker {
             if let Some(tls) = &tls {
                 session.set_tls_upgrader(tls);
             }
+            if let Some(log) = &self.flow.failures {
+                session.set_detail_budget(log.budget());
+            }
             let outcome = session.run_program(&mut opener, program, stop).await;
             let stats = session.stats();
+            if let (Some(log), Err(e), Some(detail)) =
+                (&self.flow.failures, &outcome, session.take_detail())
+            {
+                log.add(&detail, e.reason);
+            }
             drop(session);
             if let Some(tls) = &tls {
                 self.record_tls(tls.take_events());

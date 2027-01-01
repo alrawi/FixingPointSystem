@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FixingPointSystem Controller API
-  version: 0.21.0
+  version: 0.22.0
   summary: Contract v0.2 for the controller REST API.
   description: >
     The controller stores test configurations, installs modules, starts runs on
@@ -991,6 +991,40 @@ components:
                   slowest of its queues when they differ. Unlike that property,
                   it is what the run measured and not a hint of the driver
                   table. Absent unless `backend` is `af_xdp`.
+        failure_samples:
+          type: array
+          maxItems: 24
+          description: >
+            What the first failed sessions saw, one entry for each kind of
+            failure. Absent when no session failed and when the agent is older
+            than protocol 0.2.16. A controller older than 0.22.0 does not send
+            it.
+          items: { $ref: '#/components/schemas/FailureSample' }
+    FailureSample:
+      type: object
+      description: >
+        One kind of failure of one mix entry on one agent: the same action of
+        the same side with the same reason. The agent looks at the first 64
+        failed sides of a mix entry and keeps at most 8 kinds.
+      required: [scenario, mix_entry, flow, side, action, reason, detail, count]
+      properties:
+        scenario: { type: string, description: "Scenario of the mix entry, such as web/visit." }
+        mix_entry: { type: string, description: Id of the mix entry in the plan. }
+        flow: { type: string, description: Id of the flow that failed. }
+        side: { type: string, enum: [client, server], description: Side that failed. }
+        action:
+          type: string
+          description: Place of the failing action in the program of the side. Actions count from 1.
+          examples: ["action 3: loop: action 1: assert"]
+        reason: { type: string, description: "The failure reason, a value of the label `reason` of the metric catalog." }
+        detail:
+          type: string
+          description: >
+            One line that says what the first failure of the kind saw. It can
+            hold up to 64 bytes that the peer sent, with the bytes outside
+            printable ASCII escaped. Show it as text and never as markup.
+          examples: ['the value is "HTTP/1.1 403" and must equal "HTTP/1.1 200"']
+        count: { type: integer, minimum: 1, description: "How many of the failures that the agent looked at are of this kind. `sessions_failed` says how many sessions failed." }
     CalibrationStep:
       type: object
       description: One change of the calibration factor of a run.

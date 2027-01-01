@@ -163,6 +163,7 @@ func FromReport(r report.Report, o Options) Page {
 		}
 	}
 	p.Backends = backends(run)
+	p.Failures, p.FailuresNote = report.Failures(run), report.FailuresNote
 	p.BackendNote = report.PlannedFallbackNote(run)
 	p.OSProfileNote = report.OSProfileNote(run)
 	if r.Arrival != nil {

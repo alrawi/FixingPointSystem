@@ -146,6 +146,22 @@ pub struct FailureDetail {
 }
 
 impl FailureDetail {
+    /// Returns the path of the failing action with its type, for example
+    /// `action 3: loop: action 1: send`. Actions count from 1, and the opening
+    /// action is the first.
+    pub fn action(&self) -> String {
+        let at = Location {
+            actions: self.path.clone(),
+            ..Location::default()
+        }
+        .to_string();
+        if at.ends_with(self.action_type) || at.ends_with("transport") {
+            at
+        } else {
+            format!("{at}: {}", self.action_type)
+        }
+    }
+
     /// Returns the path as a loader [`Location`], whose `Display` prints for
     /// example `flow 'page': client: action 3: loop: action 1`.
     ///

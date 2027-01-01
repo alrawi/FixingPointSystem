@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Agent control protocol, contract version 0.2.15.
+// Agent control protocol, contract version 0.2.16.
 //
 // The controller compiles a test configuration into one Plan per agent. Each
 // agent dials the controller, so an agent behind NAT or in a cloud needs no
@@ -105,6 +105,10 @@
 // scenario contract v0.7 (CON-43). The controller refuses a test whose scenario
 // uses pick(), session.server_ip, assert (CON-44), or a template as server_name when an agent of
 // the test is older, because that agent would send the template as SNI.
+//
+// Version 0.2.16 adds Heartbeat.failure_samples and the message FailureSample.
+// It only adds a field and a message. An agent of an earlier version sends no
+// sample, and a reader shows none.
 
 syntax = "proto3";
 
@@ -449,6 +453,40 @@ message Heartbeat {
   // really bound in. It is empty on the same terms as run_backend. Added in
   // 0.2.7.
   repeated RunPort run_ports = 8;
+  // failure_samples say what the first failed sessions of the loaded plan saw,
+  // at most 24 kinds. It is empty on the same terms as run_backend, and while
+  // no session has failed. Once a kind is there, every later heartbeat of the
+  // plan carries it, with a count that only grows, so the newest heartbeat
+  // replaces the earlier ones. Added in 0.2.16.
+  repeated FailureSample failure_samples = 9;
+}
+
+// FailureSample is one kind of failure of one mix entry: the same action of the
+// same side with the same reason. The agent looks at the first 64 failed sides
+// of a mix entry and keeps at most 8 kinds of them, so count says how the first
+// failures divide and not how many sessions failed. The counter sessions.failed
+// says that.
+message FailureSample {
+  // mix_entry is the id of the mix entry, MixEntry.id.
+  string mix_entry = 1;
+  // scenario is the scenario ref of the entry, such as web/visit.
+  string scenario = 2;
+  // flow is the id of the flow that failed.
+  string flow = 3;
+  // side is client or server, the value of the metric label side.
+  string side = 4;
+  // action is the place of the failing action in the program of the side, such
+  // as "action 3: loop: action 1: assert". Actions count from 1.
+  string action = 5;
+  // reason is a value of the metric label reason.
+  string reason = 6;
+  // detail is one line of at most 400 bytes that says what the first failure
+  // of the kind saw. It can hold up to 64 bytes that the peer sent, with the
+  // bytes outside printable ASCII escaped, so a reader shows it as text and
+  // never as markup.
+  string detail = 7;
+  // count is how many of the failures that the agent looked at are of the kind.
+  uint32 count = 8;
 }
 
 // RunPort reports one port of a plan that has started.

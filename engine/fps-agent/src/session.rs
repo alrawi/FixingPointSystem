@@ -48,7 +48,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Endpoint;
 
-use crate::assemble::Sides;
+use crate::assemble::{EntryFailures, Sides};
 use crate::backend::BackendError;
 use crate::capabilities::read_ports;
 use crate::control::{
@@ -470,6 +470,8 @@ struct RunReport {
     backend: i32,
     /// One entry for every port binding of the plan, in plan order.
     ports: Vec<pb::RunPort>,
+    /// The failure logs of the mix entries, which the run fills (CON-45).
+    failures: Vec<EntryFailures>,
 }
 
 /// The started plan, as far as `UpdateRates` and `StartCapture` need it.
@@ -722,7 +724,7 @@ impl Shared {
                 phase: core.phase.clone(),
                 agent_time: Some(convert::timestamp(SystemTime::now())),
                 message: core.message.clone(),
-                // Both fields are named on purpose: a field that a later
+                // The fields are named on purpose: a field that a later
                 // contract adds to the heartbeat stops this build and is not
                 // skipped (AGT-29).
                 run_backend: core
@@ -733,6 +735,11 @@ impl Shared {
                     .run
                     .as_ref()
                     .map(|r| r.ports.clone())
+                    .unwrap_or_default(),
+                failure_samples: core
+                    .run
+                    .as_ref()
+                    .map(|r| convert::failure_samples_to_pb(&r.failures))
                     .unwrap_or_default(),
             })),
         }
@@ -1424,6 +1431,7 @@ impl Shared {
         let report = RunReport {
             backend: select::backend_of(started.kind()).number(),
             ports: convert::run_ports_to_pb(&started.run_ports(prepared.plan())),
+            failures: prepared.failures().to_vec(),
         };
         {
             let mut core = self.lock();

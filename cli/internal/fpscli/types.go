@@ -4,10 +4,12 @@ package fpscli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -233,6 +235,40 @@ func writeRun(w io.Writer, r *Run) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", passWord(c.Passed), crit, obs, c.Reason)
 		}
 		_ = tw.Flush()
+	}
+	writeFailures(w, r.Agents)
+}
+
+// failureSample is one kind of failure of a run.
+type failureSample struct {
+	Scenario string `json:"scenario"`
+	Flow     string `json:"flow"`
+	Side     string `json:"side"`
+	Action   string `json:"action"`
+	Reason   string `json:"reason"`
+	Detail   string `json:"detail"`
+	Count    int    `json:"count"`
+}
+
+// writeFailures prints what the first failed sessions saw. The clients come
+// first, because the servers often see only what follows from them.
+func writeFailures(w io.Writer, agents []reportAgent) {
+	var all []failureSample
+	for _, a := range agents {
+		all = append(all, a.Failures...)
+	}
+	if len(all) == 0 {
+		return
+	}
+	slices.SortStableFunc(all, func(a, b failureSample) int {
+		return cmp.Or(cmp.Compare(a.Side, b.Side), cmp.Compare(b.Count, a.Count))
+	})
+	_, _ = fmt.Fprintln(w, "\nWhy sessions failed (the first failures of each scenario):")
+	for _, f := range all {
+		_, _ = fmt.Fprintf(w, "  %d x %s, %s, flow %s, %s: %s\n", f.Count, f.Scenario, f.Side, f.Flow, f.Action, f.Reason)
+		if f.Detail != "" {
+			_, _ = fmt.Fprintf(w, "      %s\n", f.Detail)
+		}
 	}
 }
 

@@ -524,6 +524,8 @@ type reportAgent struct {
 	Agent   string `json:"agent"`
 	Role    string `json:"role"`
 	Backend string `json:"backend"`
+	// Failures says what the first failed sessions saw (REST 0.22.0).
+	Failures []failureSample `json:"failure_samples"`
 }
 
 // onOneComputer returns the agent of a run that no device is in the path of,

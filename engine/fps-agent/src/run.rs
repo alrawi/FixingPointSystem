@@ -519,6 +519,12 @@ impl Prepared {
         self.backend
     }
 
+    /// Returns the failure logs of the mix entries, which the workers fill
+    /// while the run lasts and which outlive it.
+    pub fn failures(&self) -> &[crate::assemble::EntryFailures] {
+        &self.assembly.failures
+    }
+
     /// Returns why the run starts the kernel backend although the agent
     /// selected AF_XDP: the cause that the datapath refused the plan (AGT-29).
     /// It is `None` for every other run.
@@ -1107,6 +1113,7 @@ pub fn run_with_backend(
         // The values in force, as `k v` pairs.
         writeln!(log, "fps-agent: {}", prepared.tuning().line())?;
     }
+    let failures = prepared.failures().to_vec();
     let started = start(&prepared)?;
     for port in started.ports() {
         writeln!(log, "fps-agent: backend af_xdp bound {port}")?;
@@ -1192,6 +1199,19 @@ pub fn run_with_backend(
                 total.counter_total(metric::SESSIONS_FAILED)
             )?;
         }
+    }
+    for s in crate::assemble::failure_samples(&failures) {
+        writeln!(
+            log,
+            "fps-agent: {} of the first failures of {}: flow {} {} {}: {}: {}",
+            s.sample.count,
+            s.scenario,
+            s.sample.flow,
+            s.sample.side.as_str(),
+            s.sample.action,
+            s.sample.reason.as_str(),
+            s.sample.detail
+        )?;
     }
     for c in &skipped {
         writeln!(

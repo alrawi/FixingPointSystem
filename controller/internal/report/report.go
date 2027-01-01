@@ -207,7 +207,10 @@ var CSVHeader = []string{"kind", "name", "op", "threshold", "value", "result", "
 // kind scenario hold one row of the scenarios table with the scenario in name,
 // the sessions in value, and the payload bytes as bytes=<n> in detail, rows of
 // kind capture hold one file of a capture with the capture and agent in name,
-// the packets in value, the state in result, and the note in detail, and rows
+// the packets in value, the state in result, and the note in detail, rows of
+// kind failure hold one of Failures with the scenario and the side in name, its
+// count in value, the reason in result, and the place and what the session saw
+// in detail, and rows
 // of kind metric hold one run total in catalog order.
 func (r Report) CSV() ([]byte, error) {
 	var buf bytes.Buffer
@@ -258,6 +261,12 @@ func (r Report) CSV() ([]byte, error) {
 	field("verdict", verdict)
 	rows = append(rows, r.responseRows()...)
 	rows = append(rows, r.captureRows()...)
+	for _, f := range Failures(run) {
+		rows = append(rows, []string{
+			"failure", cellText(f.Scenario + " " + f.Side), "", "", strconv.FormatUint(uint64(f.Count), 10), cellText(f.Reason),
+			cellText(f.Agent + ": " + f.Where + ": " + f.Detail),
+		})
+	}
 	if r.Evaluation != nil {
 		for _, res := range r.Evaluation.Results {
 			value := ""

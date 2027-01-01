@@ -45,7 +45,7 @@ use fps_flow::program::{Op, StopRule, L4};
 use fps_flow::template::Filler;
 use fps_flow::{FnErrorKind, ModuleSet, Scenario, TemplateError, Value};
 use fps_interp::{
-    Cause, DetailBudget, FailureDetail, FailureKind, InstanceConfig, InstanceError, Limits, Reason,
+    Cause, DetailBudget, FailureKind, InstanceConfig, InstanceError, Limits, Reason,
     ScenarioInstance, Side, SideRecord, Sides, Waited,
 };
 use serde_json::{json, Value as Json};
@@ -515,19 +515,6 @@ fn waited_text(waited: &Waited) -> String {
     }
 }
 
-fn action_text(detail: &FailureDetail) -> String {
-    let at = detail.location().to_string();
-    let at = at
-        .split_once(&format!(": {}: ", side_name(detail.side)))
-        .map_or(at.as_str(), |(_, a)| a)
-        .to_owned();
-    if at.ends_with(detail.action_type) || at.ends_with("transport") {
-        at
-    } else {
-        format!("{at}: {}", detail.action_type)
-    }
-}
-
 fn side_name(side: Side) -> &'static str {
     match side {
         Side::Client => "client",
@@ -651,10 +638,10 @@ async fn hint(
     Some(format!(
         "Both sides wait: the {} at {} for {mine}, and the {} of flow '{}' at {} {theirs}. Neither sends what the other expects.",
         side_name(side),
-        action_text(detail),
+        detail.action(),
         side_name(next.side),
         next.flow,
-        action_text(peer),
+        peer.action(),
     ))
 }
 
@@ -712,7 +699,7 @@ async fn describe(
     }
     if let Some(record) = record {
         if let Some(detail) = record.detail.as_deref() {
-            out.action = action_text(detail);
+            out.action = detail.action();
             if let Cause::Expect {
                 waited,
                 received,

@@ -66,8 +66,12 @@ type Page struct {
 	// Summary holds the run totals that the report shows.
 	Summary  []KV
 	Criteria []Criterion
-	Realism  []Realism
-	Charts   []Chart
+	// Failures says what the first failed sessions saw, with FailuresNote
+	// under it. It is empty when none failed or no agent reported a sample.
+	Failures     []report.Failure
+	FailuresNote string
+	Realism      []Realism
+	Charts       []Chart
 	// Captures holds one line for each file of each capture of the run.
 	Captures []report.CaptureLine
 	// Notes stand under the summary and say how to read its response time.

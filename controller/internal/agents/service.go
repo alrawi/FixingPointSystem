@@ -352,6 +352,8 @@ func (m *Manager) heartbeat(s *session, hb *agentpb.Heartbeat) error {
 	changed := r.agentState != hb.GetState() || r.planID != hb.GetPlanId()
 	ports := runPorts(hb.GetRunPorts())
 	reported := r.runBackend != hb.GetRunBackend() || !slices.Equal(r.runPorts, ports)
+	failures := failureSamples(hb.GetFailureSamples())
+	reported = reported || !slices.Equal(r.failures, failures)
 	r.lastBeat = now
 	if at := hb.GetAgentTime(); at != nil && at.IsValid() {
 		r.clockOffset, r.hasOffset = at.AsTime().Sub(now), true
@@ -360,16 +362,16 @@ func (m *Manager) heartbeat(s *session, hb *agentpb.Heartbeat) error {
 	r.planID = hb.GetPlanId()
 	r.phase = hb.GetPhase()
 	r.message = hb.GetMessage()
-	r.runBackend, r.runPorts = hb.GetRunBackend(), ports
+	r.runBackend, r.runPorts, r.failures = hb.GetRunBackend(), ports, failures
 	ev := Event{
 		Kind: EventStateChanged, AgentID: r.id, Time: now, AgentState: r.agentState, PlanID: r.planID,
-		RunBackend: r.runBackend, RunPorts: slices.Clone(ports),
+		RunBackend: r.runBackend, RunPorts: slices.Clone(ports), Failures: slices.Clone(failures),
 	}
 	m.mu.Unlock()
 	if changed {
 		m.log.Info("agent state changed", "agent_id", s.agentID, "state", hb.GetState().String(), "plan_id", hb.GetPlanId())
 	}
-	// A heartbeat that brings the run backend or the bound ports without a new
+	// A heartbeat that brings the run backend, the bound ports, or a failure without a new
 	// state is an event too, so a run learns them even when the agent sent
 	// them one heartbeat after the state change.
 	if changed || reported {
