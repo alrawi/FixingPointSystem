@@ -347,6 +347,15 @@ def _message_class(name: str) -> type:
     return message_factory.GetMessageClass(cp.proto_pool().FindMessageTypeByName(f"fps.agent.v1.{name}"))
 
 
+def test_heartbeat_says_what_the_first_failed_sessions_saw() -> None:
+    desc = cp.proto_pool().FindMessageTypeByName("fps.agent.v1.Heartbeat")
+    samples = desc.fields_by_name["failure_samples"]
+    assert samples.is_repeated and samples.message_type.name == "FailureSample"
+    assert _numbers("FailureSample") == {
+        "mix_entry": 1, "scenario": 2, "flow": 3, "side": 4, "action": 5, "reason": 6, "detail": 7, "count": 8,
+    }
+
+
 def test_heartbeat_carries_the_backend_that_ran_and_the_bound_mode_of_each_port() -> None:
     desc = cp.proto_pool().FindMessageTypeByName("fps.agent.v1.Heartbeat")
     assert _numbers("Heartbeat") == {
@@ -358,6 +367,7 @@ def test_heartbeat_carries_the_backend_that_ran_and_the_bound_mode_of_each_port(
         "message": 6,
         "run_backend": 7,
         "run_ports": 8,
+        "failure_samples": 9,
     }
     assert desc.fields_by_name["run_backend"].enum_type.full_name == "fps.agent.v1.Backend"
     ports = desc.fields_by_name["run_ports"]
