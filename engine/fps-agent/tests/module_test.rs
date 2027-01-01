@@ -58,6 +58,7 @@ scenarios:
   - scenarios/s.yaml
 expected_bytes:
   s: {expected}   # payload of one session
+provenance: {{ source: synthetic }}
 "#
     );
     fs::write(dir.join("manifest.yaml"), manifest).expect("manifest");
@@ -252,13 +253,19 @@ fn a_failure_in_a_loop_in_a_branch_names_the_path() {
     let client = r#"
       - connect: { port: 9000 }
       - branch:
-          - p: 1.0
+          - p: 0.999999
             do:
               - loop:
                   count: 2
                   do:
                     - send: "x\n"
                     - expect: { bytes: 3, timeout_ms: 1000 }
+          - p: 0.000001
+            do:
+              - send: "x\n"
+              - expect: { bytes: 3, timeout_ms: 1000 }
+              - send: "x\n"
+              - expect: { bytes: 1, timeout_ms: 1000 }
       - close: fin
 "#;
     let server = r#"
