@@ -19,7 +19,7 @@ The `telnet` module generates Telnet sessions on port 23: a user in the shell of
 |---|---|
 | `shell_session` | Terminal type, window size, speed, and environment negotiation, a login, `commands` (default 4) commands, and Ctrl-D |
 | `router_console` | The shorter negotiation of a router, a login, `commands` show and ping commands, and `exit` |
-| `login_failed` | A client that refuses every option and sends `attempts` (default 3) names and passwords in whole lines, each refused with `Login incorrect` |
+| `login_failed` | A client that refuses every request for its terminal and sends `attempts` (default 3) names and passwords in whole lines, each refused with `Login incorrect` |
 
 In the first two, each keystroke is a packet of its own, and the server echoes it, except for the password. The pauses between keystrokes follow a log-normal distribution with a median of 110 ms, so a session with the defaults lasts about 12 seconds. Keep that in mind for the number of sessions that are open at once: 100 new sessions a second leave about 1,200 open.
 
@@ -42,7 +42,7 @@ A flow cannot end a loop at a byte that it reads, so the server must know how ma
 
 ## Checks
 
-`make test-mod-telnet` runs the tests and scores the fixture. The tests parse both directions after RFC 854 and check that every option request gets one answer, that each keystroke is one write and comes back, and that the password does not. tshark reads the 12 sessions of the fixture without a malformed packet.
+`make test-mod-telnet` runs the tests and scores the fixture. The tests parse both directions after RFC 854 and check that every option request gets one answer, that each keystroke is one write and comes back, and that the password does not. tshark reads the 12 sessions of the fixture without a malformed packet, and nDPI 4.14.0 classifies 12 of 12 as Telnet. nDPI needs three packets that start with an option command, which is why `login_failed` negotiates in two rounds, as a Linux server does.
 
 ## What is left out
 
