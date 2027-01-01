@@ -50,6 +50,7 @@ pub mod plan;
 pub mod portfilter;
 pub mod proto;
 pub mod run;
+pub mod schema;
 pub mod select;
 pub mod session;
 pub mod sysroot;

@@ -13,6 +13,7 @@ This page is the reference for a module that lives outside the project. It holds
 | Rule | Level | Section |
 |---|---|---|
 | `load-error` | error | [How the agent loads a module](#how-the-agent-loads-a-module), [Actions](#actions), and [Templates](#templates) |
+| `contract-schema` | error | [The manifest](#the-manifest) and [Actions](#actions) |
 | `missing-module` | error | [Check and test](#check-and-test) |
 | `missing-scenario-file` | error | [Module layout](#module-layout) |
 | `pattern-placeholder` | error | [Actions](#actions) |

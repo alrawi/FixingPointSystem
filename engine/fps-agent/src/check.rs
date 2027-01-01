@@ -23,6 +23,7 @@ use crate::modules::{
     compile_source, load_extension, read_module, with_params, ModuleError, NativeFunctions,
 };
 use crate::plan::ModuleRef;
+use crate::schema::{Schema, MANIFEST_SCHEMA, SCENARIO_SCHEMA};
 
 /// How much a finding matters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +61,12 @@ const LOAD: Rule = Rule {
     id: "load-error",
     level: Level::Error,
     sentence: "The loader of a run refuses the module.",
+    advice: "Correct the place that the message names.",
+};
+const SCHEMA: Rule = Rule {
+    id: "contract-schema",
+    level: Level::Error,
+    sentence: "The manifest or a scenario breaks the schema of the contract, so the controller refuses the upload.",
     advice: "Correct the place that the message names.",
 };
 const MISSING_MODULE: Rule = Rule {
@@ -121,6 +128,7 @@ const BACKSLASH: Rule = Rule {
 /// Every rule of the check, in the order that `--rules` prints them.
 pub const RULES: &[Rule] = &[
     LOAD,
+    SCHEMA,
     MISSING_MODULE,
     SCENARIO_FILE,
     PATTERN,
@@ -508,10 +516,18 @@ pub fn check_module(dir: &Path, modules: &Path) -> Report {
             &set,
         );
         if let Some(yaml) = &yaml {
+            breaches(&mut report, &SCENARIO_SCHEMA, &path, &text, yaml);
             walk_scenario(&mut report, &mut seen, &path, &text, yaml);
         }
     }
 
+    breaches(
+        &mut report,
+        &MANIFEST_SCHEMA,
+        &manifest_path,
+        &source.manifest_text,
+        &doc,
+    );
     defaults(
         &mut report,
         &seen,
@@ -557,6 +573,31 @@ pub fn check_module(dir: &Path, modules: &Path) -> Report {
         }
     }
     report
+}
+
+/// Adds what the schema of the contract refuses in one file. The loader names
+/// some of the same mistakes in its own words, so a file that it refuses gets
+/// no second finding.
+fn breaches(report: &mut Report, schema: &Schema, path: &Path, text: &str, doc: &Yaml) {
+    let refused = |f: &Finding| f.rule == &LOAD && f.file == path;
+    if report.findings.iter().any(refused) {
+        return;
+    }
+    for b in schema.check(doc) {
+        let place = if b.pointer.is_empty() {
+            "the file"
+        } else {
+            &b.pointer
+        };
+        let advice = if b.message.starts_with("must be text") {
+            "Put the value in quotes."
+        } else {
+            SCHEMA.advice
+        };
+        let finding = report.add(&SCHEMA, path, format!("{place} {}", b.message));
+        finding.line = line_of(text, &b.pointer);
+        finding.advice = advice.to_owned();
+    }
 }
 
 /// Compiles one scenario as a run does, and applies what a run applies after

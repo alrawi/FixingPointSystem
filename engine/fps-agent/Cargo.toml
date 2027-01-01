@@ -64,6 +64,8 @@ hdrhistogram = { version = "7", default-features = false }
 num-bigint = "0.4"
 # RngCore appears in the signature of the TemplateFn trait.
 rand = { version = "0.8", default-features = false }
+# The patterns of the contract schemas, which `module check` applies. MIT or Apache-2.0.
+regex = { version = "1", default-features = false, features = ["std"] }
 # Generated messages of agent.proto. Apache-2.0.
 prost = "0.14"
 prost-types = "0.14"
