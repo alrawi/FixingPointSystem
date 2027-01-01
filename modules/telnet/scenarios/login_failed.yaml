@@ -2,7 +2,7 @@ scenario: login_failed
 description: >-
   A program tries user names and passwords on a Telnet server, and the server
   refuses each of them and closes the connection after the last one. The client
-  sends whole lines without pauses and refuses every option, as a scanner does.
+  sends whole lines without pauses and offers nothing about its terminal, as a scanner does.
 vars:
   server_port: 23
   attempts: 3
@@ -13,9 +13,12 @@ flows:
     module: telnet
     client:
       - connect: { port: "{{ vars.server_port }}" }
-      # DO TERMINAL-TYPE and NAWS, and WILL ECHO and SUPPRESS-GO-AHEAD of the server.
+      # DO TERMINAL-TYPE, TERMINAL-SPEED, X-DISPLAY-LOCATION, and NEW-ENVIRON of the server.
       - expect: { bytes: 12, timeout_ms: 10000 }
-      - send: "{{ hex('fffc18fffc1ffffd01fffd03') }}"
+      - send: "{{ hex('fffc18fffc20fffc23fffc27') }}"
+      # WILL SUPPRESS-GO-AHEAD, DO NAWS, and WILL ECHO. The client takes the two offers.
+      - expect: { bytes: 9, timeout_ms: 10000 }
+      - send: "{{ hex('fffd03fffc1ffffd01') }}"
       - loop:
           count: "{{ vars.attempts }}"
           do:
@@ -28,8 +31,10 @@ flows:
     server:
       - accept: { port: "{{ vars.server_port }}" }
       - set: { host: "{{ telnet.host('unix') }}" }
-      - send: "{{ hex('fffd18fffd1ffffb01fffb03') }}"
+      - send: "{{ hex('fffd18fffd20fffd23fffd27') }}"
       - expect: { bytes: 12, timeout_ms: 10000 }
+      - send: "{{ hex('fffb03fffd1ffffb01') }}"
+      - expect: { bytes: 9, timeout_ms: 10000 }
       - loop:
           count: "{{ vars.attempts }}"
           do:
