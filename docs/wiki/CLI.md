@@ -284,9 +284,9 @@ The route check is `Check on the servers' computer (agent B): ip route get <firs
 
 Exit code 2 also means a command line that `fps` cannot read, as for every command. A script reads `--json`: preflight prints a document for every finding, whatever its exit code, and exit 2 with no document means a command line that `fps` cannot read, which also says `Run 'fps help' for usage.` on standard error. Codes 3 to 6 and 130 keep their meaning, and print no document.
 
-`--json` prints `{result, exit_code, config_id, run_id, one_computer, findings[], summary, next_command}`, where `result` is `ok`, `blocked`, or `setup`. Each finding has `finding`, `exit_code`, `text`, and, where they apply, `failure_reason`, `entry`, `agent`, `check`, and `sessions_started`, `sessions_succeeded`, `sessions_arrived`, `sessions_finished`.
+`--json` prints `{result, exit_code, config_id, run_id, one_computer, findings[], summary, next_command}`, where `result` is `ok`, `blocked`, or `setup`. Each finding has `finding`, `exit_code`, `text`, and, where they apply, `failure_reason`, `first_failure` (where the first client session failed for that reason and what it saw, after 1.2.0), `entry`, `agent`, `check`, and `sessions_started`, `sessions_succeeded`, `sessions_arrived`, `sessions_finished`.
 
-The text report of a run on more than one agent (`fps report`) adds the role of each agent, the sessions that arrived and finished at the servers, and the same sentences.
+The text report of a run on more than one agent (`fps report`) adds the role of each agent, the sessions that arrived and finished at the servers, and the same sentences. After 1.2.0 the text of a run with failed sessions has the section `Why sessions failed`, with the flow, the action, the reason, and what the session saw, for the first failures of each scenario.
 
 ## Recording the traffic of a run
 

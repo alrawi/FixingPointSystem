@@ -68,6 +68,7 @@ type preflightFinding struct {
 	ExitCode  int     `json:"exit_code"`
 	Text      string  `json:"text"`
 	Reason    string  `json:"failure_reason,omitempty"`
+	First     string  `json:"first_failure,omitempty"`
 	Agent     string  `json:"agent,omitempty"`
 	Check     string  `json:"check,omitempty"`
 	Started   *uint64 `json:"sessions_started,omitempty"`
@@ -644,7 +645,35 @@ func (p *preflight) entry(ctx context.Context, name, clientPool string, n entryC
 	if f.Reason == "" && f.ExitCode == preflightBlocked {
 		f.Reason = n.topReason()
 	}
+	if f.Reason != "" {
+		f.First = firstFailure(agents, name, f.Reason)
+	}
+	if f.First != "" {
+		f.Text += "\nThe first failure on the clients: " + f.First
+	}
 	p.ans.Findings = append(p.ans.Findings, f)
+}
+
+// firstFailure says where the first client session of a scenario failed for
+// reason and what it saw, or nothing for agents and controllers that do not
+// tell (REST 0.22.0).
+func firstFailure(agents []reportAgent, scenario, reason string) string {
+	var best failureSample
+	for _, a := range agents {
+		for _, f := range a.Failures {
+			if f.Scenario == scenario && f.Side == "client" && f.Reason == reason && f.Count > best.Count {
+				best = f
+			}
+		}
+	}
+	if best.Count == 0 {
+		return ""
+	}
+	text := "flow " + best.Flow + ", " + best.Action
+	if best.Detail != "" {
+		text += ": " + best.Detail
+	}
+	return text
 }
 
 // wayBack adds the command that checks the route from the servers to the
