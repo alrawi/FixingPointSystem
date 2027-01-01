@@ -102,8 +102,11 @@ func (a *App) Run(ctx context.Context, ln, https net.Listener) error {
 	srv := &http.Server{
 		Handler:           a.guardMetrics(a.Handler()),
 		ReadHeaderTimeout: time.Duration(a.cfg.ReadHeaderTimeout),
-		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+		// A connection without a request ends, so that nobody can hold many.
+		// A stream of metrics is a request.
+		IdleTimeout: idleTimeout,
+		ErrorLog:    slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
+		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 
 	serveErr := make(chan error, 2)

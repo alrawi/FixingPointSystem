@@ -12,10 +12,19 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"golang.org/x/net/netutil"
 )
 
-// metricsPath is the path of the Prometheus exposition.
-const metricsPath = "/metrics"
+const (
+	// metricsPath is the path of the Prometheus exposition.
+	metricsPath = "/metrics"
+	// idleTimeout is how long a connection may wait for its next request.
+	idleTimeout = 2 * time.Minute
+	// maxHTTPSConns bounds the connections of https_listen, so that they never
+	// use up the descriptors that the services for the agents need.
+	maxHTTPSConns = 512
+)
 
 // ListenHTTPS opens the listener of https_listen, or returns nil without an
 // error when the setting is empty. The certificate comes from https_cert_file
@@ -43,7 +52,7 @@ func (a *App) ListenHTTPS(ctx context.Context, own func() (*tls.Config, error)) 
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", a.cfg.HTTPSListen, err)
 	}
-	return tls.NewListener(ln, cfg), nil
+	return tls.NewListener(netutil.LimitListener(ln, maxHTTPSConns), cfg), nil
 }
 
 // certFiles reads a certificate and its key again when one of the files
@@ -80,10 +89,8 @@ func (c *certFiles) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	pair, err := tls.LoadX509KeyPair(c.cert, c.key)
 	switch {
 	case err == nil:
-		if c.loaded != nil {
-			c.logger.Info("HTTPS certificate read again", "file", c.cert)
-		}
 		c.loaded = &pair
+		c.logger.Info("HTTPS certificate read", "file", c.cert, "valid_until", pair.Leaf.NotAfter.UTC().Format(time.RFC3339))
 	case c.loaded == nil:
 		return nil, fmt.Errorf("%w: https_cert_file and https_key_file: %w", ErrInvalidConfig, err)
 	default:

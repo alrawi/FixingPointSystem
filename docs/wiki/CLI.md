@@ -99,14 +99,14 @@ sudo systemctl restart fps-controller
 sudo cat /var/lib/fps/pki/ca.crt > fps-ca.crt       # public: copy it to the other computer
 ```
 
-When the file has a line `tls_names` already, add the address to it. On the other computer, with a token that an operator made or `sudo fps token` shows:
+When the file has a line `tls_names` already, add the address to it. Otherwise the line needs every address that the agents on other computers use too, which are the hosts of `grpc_listen` and `enroll_listen` unless they are `localhost` or `0.0.0.0`. On the other computer, with a token that an operator made or `sudo fps token` shows:
 
 ```bash
 export FPS_URL=https://10.10.0.1:8446 FPS_CA_FILE=fps-ca.crt FPS_TOKEN_FILE=token
 fps run list
 ```
 
-A browser warns about the certificate until it knows `fps-ca.crt`. To use a certificate that browsers trust, and for what is open then, see [Controller](Controller.md#https-for-other-computers). Setup and upgrades keep the change.
+A browser warns about this certificate. To use one that browsers trust, and for what is open then, see [Controller](Controller.md#https-for-other-computers). Setup and upgrades keep the change.
 
 **The agent** runs as `fps-agent` on the kernel backend with one capability, `CAP_NET_BIND_SERVICE`, for test servers on ports below 1024. It cannot read the data of the controller or the token. The pool addresses of a test must be local to the host, as for every agent.
 

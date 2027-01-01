@@ -302,11 +302,15 @@ func (c Config) validateHTTPS() error {
 		}
 		return nil
 	}
-	if _, _, err := net.SplitHostPort(c.HTTPSListen); err != nil {
+	host, _, err := net.SplitHostPort(c.HTTPSListen)
+	if err != nil {
 		return fmt.Errorf("%w: https_listen %q: %w", ErrInvalidConfig, c.HTTPSListen, err)
 	}
 	if !files && c.InsecurePlainGRPC {
 		return fmt.Errorf("%w: https_listen needs https_cert_file with insecure_plain_grpc, because the controller has no certificate authority then", ErrInvalidConfig)
+	}
+	if ip := net.ParseIP(host); !files && len(c.TLSNames) == 0 && (host == "" || ip != nil && ip.IsUnspecified()) {
+		return fmt.Errorf("%w: https_listen %q needs tls_names with the addresses and names that other computers use for this one, and every one that the agents use, because a client checks the certificate for them", ErrInvalidConfig, c.HTTPSListen)
 	}
 	return nil
 }

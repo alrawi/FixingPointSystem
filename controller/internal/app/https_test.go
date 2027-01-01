@@ -129,12 +129,15 @@ func TestHTTPSSettings(t *testing.T) {
 	for name, tc := range map[string]struct {
 		yaml, want string
 	}{
-		"own certificate": {"https_listen: 0.0.0.0:8446", ""},
-		"files":           {"https_listen: 0.0.0.0:8446\nhttps_cert_file: a\nhttps_key_file: b\ninsecure_plain_grpc: true", ""},
-		"no port":         {"https_listen: 0.0.0.0", "https_listen"},
-		"one file":        {"https_listen: 0.0.0.0:8446\nhttps_cert_file: a", "go together"},
-		"files only":      {"https_cert_file: a\nhttps_key_file: b", "needs https_listen"},
-		"no authority":    {"https_listen: 0.0.0.0:8446\ninsecure_plain_grpc: true", "no certificate authority"},
+		"own certificate":   {"https_listen: 0.0.0.0:8446\ntls_names: [fps.example]", ""},
+		"files":             {"https_listen: 0.0.0.0:8446\nhttps_cert_file: a\nhttps_key_file: b\ninsecure_plain_grpc: true", ""},
+		"one address":       {"https_listen: 10.0.0.1:8446", ""},
+		"no names":          {"https_listen: 0.0.0.0:8446", "needs tls_names"},
+		"no names, no host": {"https_listen: \":8446\"", "needs tls_names"},
+		"no port":           {"https_listen: 0.0.0.0", "https_listen"},
+		"one file":          {"https_listen: 0.0.0.0:8446\nhttps_cert_file: a", "go together"},
+		"files only":        {"https_cert_file: a\nhttps_key_file: b", "needs https_listen"},
+		"no authority":      {"https_listen: 0.0.0.0:8446\ninsecure_plain_grpc: true", "no certificate authority"},
 	} {
 		_, err := ParseConfig([]byte(tc.yaml))
 		if tc.want == "" && err != nil || tc.want != "" && (!errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), tc.want)) {
