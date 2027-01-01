@@ -36,6 +36,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -76,6 +77,9 @@ func main() {
 type options struct {
 	configPath       string
 	listen           string
+	httpsListen      string
+	httpsCertFile    string
+	httpsKeyFile     string
 	grpcListen       string
 	enrollListen     string
 	dataDir          string
@@ -102,6 +106,9 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&o.configPath, "config", "", "path of the YAML configuration `file`")
 	fs.StringVar(&o.listen, "listen", app.DefaultListen, "TCP `address` of the HTTP server")
+	fs.StringVar(&o.httpsListen, "https-listen", "", "TCP `address` of a second listener with the API and the web UI over HTTPS; empty means none")
+	fs.StringVar(&o.httpsCertFile, "https-cert-file", "", "PEM `file` of the certificate of https-listen; empty means a certificate of the controller CA")
+	fs.StringVar(&o.httpsKeyFile, "https-key-file", "", "PEM `file` of the key of https-cert-file")
 	fs.StringVar(&o.grpcListen, "grpc-listen", app.DefaultGRPCListen, "TCP `address` of the agent gRPC service")
 	fs.StringVar(&o.enrollListen, "enroll-listen", app.DefaultEnrollListen, "TCP `address` of the HTTPS enrollment and renewal service")
 	fs.StringVar(&o.dataDir, "data-dir", "", "`directory` of the module registry and the configuration store")
@@ -140,6 +147,15 @@ func loadConfig(o options) (app.Config, error) {
 	}
 	if o.set["listen"] {
 		cfg.Listen = o.listen
+	}
+	if o.set["https-listen"] {
+		cfg.HTTPSListen = o.httpsListen
+	}
+	if o.set["https-cert-file"] {
+		cfg.HTTPSCertFile = o.httpsCertFile
+	}
+	if o.set["https-key-file"] {
+		cfg.HTTPSKeyFile = o.httpsKeyFile
 	}
 	if o.set["grpc-listen"] {
 		cfg.GRPCListen = o.grpcListen
@@ -276,17 +292,21 @@ func serve(ctx context.Context, cfg app.Config, logger *slog.Logger) (err error)
 	if err != nil {
 		return err
 	}
-	gln, err := ctl.ListenGRPC(ctx)
+	hln, err := a.ListenHTTPS(ctx, func() (*tls.Config, error) { return ctl.PKI.WebTLSConfig(cfg.ServerNames()...) })
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
+	gln, err := ctl.ListenGRPC(ctx)
+	if err != nil {
+		return errors.Join(err, ln.Close(), closeListener(hln))
+	}
 	eln, err := ctl.ListenEnroll(ctx)
 	if err != nil {
-		return errors.Join(err, ln.Close(), gln.Close())
+		return errors.Join(err, ln.Close(), closeListener(hln), gln.Close())
 	}
 	aln, err := ctl.ListenAdmin(ctx)
 	if err != nil {
-		return errors.Join(err, ln.Close(), gln.Close(), closeListener(eln))
+		return errors.Join(err, ln.Close(), closeListener(hln), gln.Close(), closeListener(eln))
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -306,7 +326,7 @@ func serve(ctx context.Context, cfg app.Config, logger *slog.Logger) (err error)
 			pkiDone <- err
 		}()
 	}
-	httpErr := a.Run(runCtx, ln)
+	httpErr := a.Run(runCtx, ln, hln)
 	cancel()
 	err = errors.Join(httpErr, <-grpcDone)
 	if pkiDone != nil {

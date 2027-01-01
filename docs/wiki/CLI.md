@@ -85,7 +85,28 @@ setup fetches nothing from the network and changes no firewall, sysctl, kernel m
 
 **Who can use it.** setup makes the token and never prints it. `sudo /usr/local/bin/fps token`, or `fps token` of a member, shows it when somebody asks for the password of the web UI. Only `--operator USER` adds a user to the group `fps`, and setup prints who can read the token. A member can do everything that the API allows, including the upload of modules, which the agent does not run until root also places them in `/opt/fixingpoint/modules`. The user logs in again before the group applies. Without `--url`, the commands use the `fps up` install of the user while that runs, and otherwise the permanent install. They send the token only when every socket on the port belongs to the user `fps`.
 
-**Network.** The controller listens on `127.0.0.1` only, ports 8443 to 8445 (`--port N` moves all three). There is no `--listen`, because the REST API and the web UI have no TLS yet. From another computer: `ssh -L 8443:127.0.0.1:8443 <host>`, then open `http://127.0.0.1:8443/`. A test can send traffic to other hosts: only the control ports stay local.
+**Network.** The controller listens on `127.0.0.1` only, ports 8443 to 8445 (`--port N` moves all three). There is no `--listen`, because this address speaks plain HTTP. From another computer: `ssh -L 8443:127.0.0.1:8443 <host>`, then open `http://127.0.0.1:8443/`. A test can send traffic to other hosts: only the control ports stay local.
+
+**HTTPS for other computers.** After 1.2.0 the controller can serve the web page and the API on a second address with HTTPS. Add two lines to `/etc/fps/controller.yaml`, with the address under which others reach this computer, and restart the controller:
+
+```yaml
+https_listen: 0.0.0.0:8446
+tls_names: [localhost, 127.0.0.1, "::1", 10.10.0.1]
+```
+
+```bash
+sudo systemctl restart fps-controller
+sudo cat /var/lib/fps/pki/ca.crt > fps-ca.crt       # public: copy it to the other computer
+```
+
+When the file has a line `tls_names` already, add the address to it. Otherwise the line needs every address that the agents on other computers use too, which are the hosts of `grpc_listen` and `enroll_listen` unless they are `localhost` or `0.0.0.0`. On the other computer, with a token that an operator made or `sudo fps token` shows:
+
+```bash
+export FPS_URL=https://10.10.0.1:8446 FPS_CA_FILE=fps-ca.crt FPS_TOKEN_FILE=token
+fps run list
+```
+
+A browser warns about this certificate. To use one that browsers trust, and for what is open then, see [Controller](Controller.md#https-for-other-computers). Setup and upgrades keep the change.
 
 **The agent** runs as `fps-agent` on the kernel backend with one capability, `CAP_NET_BIND_SERVICE`, for test servers on ports below 1024. It cannot read the data of the controller or the token. The pool addresses of a test must be local to the host, as for every agent.
 

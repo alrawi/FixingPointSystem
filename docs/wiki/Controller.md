@@ -62,7 +62,30 @@ shutdown_timeout: 15s         # how long in flight requests may run after a stop
 read_header_timeout: 10s      # how long a client may take to send request headers
 ```
 
-The default listen address matches the default server in [`contracts/openapi/fps-api-v1.yaml`](https://github.com/alrawi/FixingPointSystem/blob/main/contracts/openapi/fps-api-v1.yaml). The server speaks plain HTTP until a later package adds TLS.
+The default listen address matches the default server in [`contracts/openapi/fps-api-v1.yaml`](https://github.com/alrawi/FixingPointSystem/blob/main/contracts/openapi/fps-api-v1.yaml). This listener speaks plain HTTP and is meant for the computer itself. For other computers there is a second one.
+
+## HTTPS for other computers
+
+After 1.2.0, `https_listen` opens a second listener with the same API and web page over HTTPS (CTL-64). `listen` stays as it is, so `fps` on the computer of the controller works as before.
+
+```yaml
+https_listen: 0.0.0.0:8446                 # host:port; empty or absent means no HTTPS
+tls_names: [localhost, 127.0.0.1, "::1", 10.10.0.1, lab.example]
+```
+
+| Key or flag | Default | Meaning |
+|---|---|---|
+| `https_listen`, `-https-listen address` | none | TCP address of the HTTPS listener |
+| `https_cert_file`, `-https-cert-file file` | none | PEM file with a certificate of your own and its chain |
+| `https_key_file`, `-https-key-file file` | none | PEM file with the key of that certificate |
+
+**The names.** `tls_names` replaces the names that the controller finds by itself, and the services for the agents use the same certificate. So the list needs every name and address under which a person or an agent reaches this computer, and a name that is missing locks out whoever uses it. The controller refuses `0.0.0.0` without `tls_names`, unless it has the two files.
+
+**Which certificate.** Without the two files the listener uses a certificate of the controller CA for the names of `tls_names`. A client has to know that CA: copy `ca.crt` from the PKI directory to it, and name it with `--ca-file` or `FPS_CA_FILE`. The file is public. We do not recommend that you add it to a browser or to the system: the program would then trust any certificate that somebody with the CA key of this controller makes, for any site. For browsers, use a certificate of your own. With the two files, for example from your company or from Let's Encrypt, a browser that trusts the issuer shows no warning. The controller reads the files again when they change, and keeps the certificate it has when the new files are not a pair. It says in the log until when a certificate is valid. The listener speaks TLS 1.3, and TLS 1.2 as well with your own files.
+
+**What is open then.** Everybody who reaches the port can load the web page and try a token. The API answers 401 without a token, as on the plain listener. `GET /metrics` answers 403 over HTTPS unless `metrics_token_file` is set. The listener holds at most 512 connections. Open the port in a firewall only towards the computers that need it.
+
+With `insecure_plain_grpc` the controller has no CA, so `https_listen` needs the two files.
 
 ## Logging
 
