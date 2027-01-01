@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FixingPointSystem Controller API
-  version: 0.22.0
+  version: 0.23.0
   summary: Contract v0.2 for the controller REST API.
   description: >
     The controller stores test configurations, installs modules, starts runs on
@@ -843,6 +843,16 @@ components:
             for an agent of agent protocol 0.2.4 or earlier and when the agent
             cannot read it. A controller older than 0.13.0 does not send it.
           examples: ["6.8.0-45-generic"]
+        takes_modules:
+          type: boolean
+          description: >
+            True when the agent runs a module of the registry that nobody copied
+            to it. A module with an `extension.wasm` or with native functions
+            must be in the modules directory of the agent in any case. False
+            when the operator of the agent allows installed modules only. Absent
+            for an agent of agent protocol 0.2.16 or earlier, which needs every
+            module in its directory. A controller older than 0.23.0 does not
+            send it.
         backend:
           type: string
           enum: [kernel, af_xdp, dpdk]

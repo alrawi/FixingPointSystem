@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -264,6 +266,53 @@ func FuzzParseManifest(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, in []byte) {
 		_, _ = ParseManifest(in)
 	})
+}
+
+// Proof gives an agent the manifest and the lines that the digest covers.
+func TestProof(t *testing.T) {
+	ctx := context.Background()
+	r := openRegistry(t)
+	e, err := r.InstallDir(ctx, filepath.Join(examplesDir, "http1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.InstallDir(ctx, filepath.Join(examplesDir, "dns"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, files, err := r.Proof(ctx, "http1", e.Version, e.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, lines, err := r.Proof(ctx, "http1", e.Version, e.Digest); err != nil || !bytes.Equal(again, manifest) || lines != files {
+		t.Errorf("the second call differs: %v", err)
+	}
+	sum := sha256.Sum256([]byte(files))
+	if got := DigestPrefix + hex.EncodeToString(sum[:]); got != e.Digest {
+		t.Errorf("the lines have the digest %s, want %s", got, e.Digest)
+	}
+	sum = sha256.Sum256(manifest)
+	if !strings.Contains(files, hex.EncodeToString(sum[:])+"  manifest.yaml\n") {
+		t.Errorf("the lines do not cover the manifest:\n%s", files)
+	}
+	if _, _, err := r.Proof(ctx, "http1", "9.9.9", e.Digest); !errors.Is(err, ErrModuleNotFound) {
+		t.Errorf("unknown version: %v", err)
+	}
+	if _, _, err := r.Proof(ctx, "http1", e.Version, other.Digest); err == nil {
+		t.Error("another digest gives a proof")
+	}
+	if err := r.Delete(ctx, "http1", e.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.Proof(ctx, "http1", e.Version, e.Digest); !errors.Is(err, ErrModuleNotFound) {
+		t.Errorf("a deleted version: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir("dns", other.Version), "extra"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.Proof(ctx, "dns", other.Version, other.Digest); err == nil {
+		t.Error("a changed tree gives a proof")
+	}
 }
 
 func TestInstallExampleModules(t *testing.T) {

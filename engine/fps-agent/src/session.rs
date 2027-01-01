@@ -57,7 +57,7 @@ use crate::control::{
 use crate::convert::{self, plan_from_pb, snapshot_to_pb};
 use crate::identity::{self, Identity, IdentityError, TlsConfig};
 use crate::memory::MemorySetting;
-use crate::modules::ModuleError;
+use crate::modules::{ModuleError, SentTree};
 use crate::pb::{self, AgentState, ErrorCode};
 use crate::portfilter::{self, PortNets};
 use crate::run::{self, Prepared, RunError, SERVERS_ONLY_LINGER, SERVER_RAMP_DOWN};
@@ -532,7 +532,8 @@ fn code_of(e: &RunError) -> ErrorCode {
             | ModuleError::Read { .. }
             | ModuleError::Forbidden { .. }
             | ModuleError::Extension { .. }
-            | ModuleError::Manifest { .. } => ErrorCode::FailedPrecondition,
+            | ModuleError::Manifest { .. }
+            | ModuleError::Sent { .. } => ErrorCode::FailedPrecondition,
             ModuleError::ScenarioDigest { .. }
             | ModuleError::Scenario { .. }
             | ModuleError::ScenarioName { .. }
@@ -1101,7 +1102,7 @@ impl Shared {
                 if let Some(d) = old {
                     let _ = d.thread.join();
                 }
-                let outcome = shared.load(&plan);
+                let outcome = shared.load(&plan, cmd.module_trees);
                 let mut core = shared.lock();
                 if core.generation != generation {
                     return;
@@ -1150,7 +1151,11 @@ impl Shared {
     }
 
     /// Converts and checks the plan and loads its modules.
-    fn load(&self, plan: &pb::Plan) -> Result<Prepared, (ErrorCode, String)> {
+    fn load(
+        &self,
+        plan: &pb::Plan,
+        trees: Vec<pb::ModuleTree>,
+    ) -> Result<Prepared, (ErrorCode, String)> {
         let plan = plan_from_pb(plan).map_err(|e| (ErrorCode::InvalidArgument, chain(&e)))?;
         if !plan.agent_id.is_empty() && plan.agent_id != self.cfg.agent_id {
             return Err((
@@ -1176,11 +1181,23 @@ impl Shared {
             Some(root) => read_ports(root).map_err(|e| (ErrorCode::Internal, chain(&e)))?,
             None => Vec::new(),
         };
+        let mut policy = self.cfg.policy.clone();
+        // An agent for installed modules only ignores what a controller sends.
+        if self.cfg.capabilities.takes_modules {
+            policy.sent = trees
+                .into_iter()
+                .map(|t| SentTree {
+                    digest: t.digest,
+                    files: t.files,
+                    manifest: t.manifest,
+                })
+                .collect();
+        }
         let mut prepared = run::prepare_selected(
             plan,
             &self.cfg.modules,
             self.cfg.sides,
-            &self.cfg.policy,
+            &policy,
             &self.captures.key_tap(),
             self.cfg.backend,
             self.cfg.fall_back,

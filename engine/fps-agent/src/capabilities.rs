@@ -31,7 +31,7 @@ use crate::sysroot::SystemRoot;
 use fps_backend_afxdp::Selection;
 
 /// The contract version of `agent.proto` that this crate implements.
-pub const ENGINE_API: &str = "0.2.16";
+pub const ENGINE_API: &str = "0.2.17";
 
 /// The agent build version.
 pub const AGENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -296,6 +296,7 @@ impl HostCapabilities {
             labels: Default::default(),
             kernel_release: self.kernel.release.clone(),
             selected_backend,
+            takes_modules: false,
         }
     }
 }

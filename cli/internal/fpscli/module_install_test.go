@@ -27,6 +27,7 @@ type moduleStub struct {
 	modules map[string]string // "name version" to tree digest
 	index   string            // the index file of the registry, when it has one
 	agents  string            // the answer of GET /v1/agents, "" for an error
+	run     string            // the answer for the run of the module's test
 }
 
 func newModuleStub(t *testing.T) *moduleStub {
@@ -45,6 +46,10 @@ func newModuleStub(t *testing.T) *moduleStub {
 				return
 			}
 			writeJSON(w, 200, m.agents)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/configs" && m.run != "":
+			writeJSON(w, 201, `{"id":"cfg_1","name":"acme"}`)
+		case r.URL.Path == "/v1/runs" || r.URL.Path == "/v1/runs/run_1":
+			writeJSON(w, 200, m.run)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/modules":
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -232,6 +237,153 @@ func TestModuleInstallLocal(t *testing.T) {
 	}
 	if res = e.run(t, "module", "install", e.mod); res.code != ExitOK || digestOf(t, placed) != e.srv.modules["acme 0.1.0"] {
 		t.Errorf("lost tree: exit %d, %s", res.code, res.stderr)
+	}
+}
+
+func TestModuleInstallRunsTheTest(t *testing.T) {
+	sent := func(e *installEnv, path string) []string {
+		e.srv.stub.mu.Lock()
+		defer e.srv.stub.mu.Unlock()
+		var out []string
+		for _, r := range e.srv.reqs {
+			if r.method == http.MethodPost && r.path == path {
+				out = append(out, r.body)
+			}
+		}
+		return out
+	}
+	t.Run("passes", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		e.srv.run = `{"id":"run_1","config_id":"cfg_1","state":"completed","verdict":{"passed":true,"criteria":[]}}`
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitOK || !strings.Contains(res.stdout, "installed acme 0.1.0") || !strings.Contains(res.stdout, "started run run_1") {
+			t.Fatalf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if strings.Contains(res.stdout, "Next: ") && strings.Contains(res.stdout, "config upload") {
+			t.Errorf("it prints the command that it ran:\n%s", res.stdout)
+		}
+		if c := sent(e, "/v1/configs"); len(c) != 1 || !strings.Contains(c[0], "acme/request_response") {
+			t.Errorf("uploaded %q", c)
+		}
+		if r := sent(e, "/v1/runs"); len(r) != 1 || !strings.Contains(r[0], `"cfg_1"`) || !strings.Contains(r[0], `"local"`) {
+			t.Errorf("started %q", r)
+		}
+	})
+	t.Run("fails", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		e.srv.run = `{"id":"run_1","config_id":"cfg_1","state":"completed","verdict":{"passed":false,"criteria":[]}}`
+		if res := e.run(t, "module", "install", e.mod, "--run"); res.code != ExitFailed {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+	})
+	t.Run("a test of something else", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		put(t, filepath.Join(filepath.Dir(e.mod), "acme-test.yaml"), "kind: Test\n")
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitFailed || !strings.Contains(res.stderr, "names no scenario of this module") || len(sent(e, "/v1/runs")) != 0 {
+			t.Errorf("exit %d, %s", res.code, res.stderr)
+		}
+	})
+	t.Run("no agent", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		e.srv.agents = `[]`
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitFailed || !strings.Contains(res.stderr, "is installed, and its test did not run: no agent is online") {
+			t.Errorf("exit %d, %s", res.code, res.stderr)
+		}
+	})
+	t.Run("a controller elsewhere", func(t *testing.T) {
+		e := newInstallEnv(t, false)
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitUsage || e.srv.uploads() != 0 || !strings.Contains(res.stderr, "--run needs the module at an agent") {
+			t.Errorf("exit %d, uploads %d, %s", res.code, e.srv.uploads(), res.stderr)
+		}
+	})
+	t.Run("a permanent install", func(t *testing.T) {
+		e := newInstallEnv(t, false)
+		e.permanent(t)
+		res := e.runAs(t, 1000, "module", "install", e.mod, "--run")
+		if res.code != ExitOK || !strings.HasSuffix(strings.TrimRight(res.stdout, "\n"), " module install --run "+e.mod) || strings.Contains(res.stdout, "run the test") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+	})
+}
+
+// The agents of 1.3.0 and later take a module from their controller (REST
+// 0.23.0), so nobody copies it or needs root.
+func TestModuleInstallForAgentsThatTakeModules(t *testing.T) {
+	const takes = `[{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]}]`
+	const mixed = `[{"id":"old","state":"online","ports":[{"name":"eth0"}]},{"id":"far","state":"online","takes_modules":true,"ports":[{"name":"eth0"}]}]`
+	archive := "acme-0.1.0.tar.gz"
+	elsewhere := func(t *testing.T, agents string) *installEnv {
+		t.Helper()
+		e := newInstallEnv(t, false)
+		t.Chdir(t.TempDir())
+		e.srv.agents = agents
+		return e
+	}
+	t.Run("elsewhere", func(t *testing.T) {
+		e := elsewhere(t, takes)
+		e.srv.run = `{"id":"run_1","config_id":"cfg_1","state":"completed","verdict":{"passed":true,"criteria":[]}}`
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitOK || !strings.Contains(res.stdout, "the agents get it from the controller") || !strings.Contains(res.stdout, "started run run_1") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if _, err := os.Stat(archive); !os.IsNotExist(err) || strings.Contains(res.stdout, "ssh ") {
+			t.Errorf("it asks for a copy: %s", res.stdout)
+		}
+	})
+	t.Run("one old agent", func(t *testing.T) {
+		e := elsewhere(t, mixed)
+		res := e.run(t, "module", "install", e.mod)
+		if res.code != ExitOK || !strings.Contains(res.stdout, "# agent old") || strings.Contains(res.stdout, "# agent far") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if strings.Contains(res.stdout, "after the copy") || !strings.Contains(res.stdout, "--agent far") {
+			t.Errorf("the test runs on the agent that takes the module: %s", res.stdout)
+		}
+	})
+	for name, change := range map[string]func(*installEnv){
+		"functions": func(e *installEnv) {
+			p := filepath.Join(e.mod, "manifest.yaml")
+			put(t, p, readFile(t, p)+"\nfunctions:\n  - name: f\n")
+		},
+		"extension": func(e *installEnv) { put(t, filepath.Join(e.mod, "extension.wasm"), "x") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := elsewhere(t, takes)
+			change(e)
+			if res := e.run(t, "module", "install", e.mod, "--run"); res.code != ExitUsage || e.srv.uploads() != 0 {
+				t.Errorf("--run: exit %d, %s", res.code, res.stderr)
+			}
+			res := e.run(t, "module", "install", e.mod)
+			if res.code != ExitOK || !strings.Contains(res.stdout, "# agent far") || !strings.Contains(res.stdout, "functions of its own") {
+				t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+	t.Run("a permanent install without root", func(t *testing.T) {
+		e := newInstallEnv(t, false)
+		root := e.permanent(t)
+		e.srv.agents = `[{"id":"local","state":"online","takes_modules":true,"ports":[{"name":"lo"}]}]`
+		res := e.runAs(t, 1000, "module", "install", e.mod)
+		if res.code != ExitOK || strings.Contains(res.stdout, "sudo") || !strings.Contains(res.stdout, "run start") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if _, err := os.Stat(filepath.Join(root, modulesDir, "acme")); !os.IsNotExist(err) {
+			t.Error("placed without root")
+		}
+	})
+}
+
+func TestOwnFunctions(t *testing.T) {
+	for text, want := range map[string]bool{
+		"name: m\n": false, "functions: []\n": false, "functions: [ ]  # none\n": false, "  functions:\n": false,
+		"functions:\n  - name: f\n": true, "functions: # mine\n  - name: f\n": true, "functions: [{name: f}]\n": true, "functions: {f: 1}\n": true,
+	} {
+		if got := ownFunctions.MatchString(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
 	}
 }
 

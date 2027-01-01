@@ -171,7 +171,7 @@ An author of a module needs only the download of a release: no checkout, no Pyth
 ./fps module test ./acme_ping       # every scenario in memory, without a controller
 ./fps module install ./acme_ping    # check, upload, and give it to the local agent
 # edit, then
-./fps module install ./acme_ping --bump
+./fps module install ./acme_ping --bump --run   # and run its test
 ```
 
 Every command ends with the next step, and `fps module --help` shows the loop.
@@ -184,14 +184,18 @@ Every command ends with the next step, and `fps module --help` shows the loop.
 
 **pack** `DIR [--output FILE]` writes `NAME-VERSION.tar.gz` with `manifest.yaml` at its root and prints the tree digest that the controller computes. It leaves out and names files and directories that start with a dot, editor backups (`*~`, `#*#`, `*.bak`, `*.orig`, `*.rej`, `*.swp`, `*.swo`), `target/` and `__pycache__/` directories, the `AGENTS.md` at the root of the module, and earlier archives of the module. It refuses links, special files, and names that the registry refuses. The same tree gives the same bytes.
 
-**install** `DIR [--force] [--bump]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
+**install** `DIR [--force] [--bump] [--run]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
+
+After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-test.yaml`, runs it on the agent that the command names, and follows the run. The exit code is 0 when the run met its criteria, and 1 when it did not. When sessions failed, the output ends with why. `--run` needs an agent that has the module at the end of the install: the one on this computer, or one that takes the module from its controller. Where only root can place the tree, the printed `sudo` command has `--run`. With `--json`, the output is that of `run start --watch --json`.
 
 | Controller | Where the tree goes |
 |---|---|
 | `fps up` | `~/.local/state/fixingpoint/modules/NAME` |
 | Permanent install, as root | `/opt/fixingpoint/modules/NAME`, under the lock of `setup` and `uninstall` |
-| Permanent install, without root | Nowhere yet: after the upload, `install` prints the `sudo` command that finishes |
-| Another computer (`--url`) | `install` writes the archive here and prints a copy command for each agent |
+| Permanent install, without root | Nowhere when the agent takes the module from the controller. Otherwise `install` prints the `sudo` command that finishes |
+| Another computer (`--url`) | Nowhere for an agent that takes the module from the controller. For any other agent `install` writes the archive here and prints a copy command |
+
+An agent after 1.2.0 takes a module from the controller, unless the module has native functions or an `extension.wasm`, or the agent runs with `--installed-modules-only`. Any other module needs the tree on the computer of every agent. `fps` does not know which modules have native functions, so it prints the copy step for every module with `functions` in its manifest. [Agent](Agent.md#modules-from-the-controller) explains why.
 
 A version in a registry never changes. When the controller has the version with the same files, only the tree is placed. With other files, `install` says to raise `version` in `manifest.yaml`, and `--bump` raises the patch number in the file, changes no other byte of it, and says so. The API of the controller does not say which files a version holds. `fps` reads that from the registry of the `fps up` install, or, as root, of the permanent install, below the `data_dir` of `/etc/fps/controller.yaml` (by default `/var/lib/fps`). For any other controller it remembers its own uploads in `modules.json` beside its history file. When neither tells which files a version holds, `install` places nothing, says so, and names the way on: the `sudo` command on a permanent install, or `--bump`, which sends the files as a new version.
 

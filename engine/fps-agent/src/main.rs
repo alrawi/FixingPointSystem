@@ -80,7 +80,7 @@ const USAGE: &str = "usage: fps-agent capabilities [--root DIR]
        fps-agent run --plan FILE --modules DIR [--side both|client|server] [--linger SECONDS] [--keylog FILE] [--memory-limit auto|off|SIZE] [--module-trust-store FILE] [--dev-modules]
                       [--lane-spin-passes N] [--lane-idle-sleep-us N] [--lane-timer-slack-ns N] [--tcp-backlog N] [--tcp-rto-ms N] [--lanes N]   (settings for measurement, AF_XDP only)
        fps-agent connect --controller URI --agent-id ID --modules DIR [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label KEY=VALUE]... [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] [--memory-limit auto|off|SIZE]
-                          [--module-trust-store FILE] [--dev-modules]
+                          [--module-trust-store FILE] [--dev-modules] [--installed-modules-only]
                           [--cert-dir DIR [--tls-ca FILE] [--tls-ca-sha256 HEX] [--enroll-address HOST:PORT]
                            [--enroll-token-file FILE | --enroll-token-env NAME]]   (https:// controllers)";
 
@@ -358,6 +358,7 @@ fn connect(args: &[String]) -> ExitCode {
                     ..Default::default()
                 })
                 .collect();
+            caps.takes_modules = cfg.capabilities.takes_modules;
             caps.labels = std::mem::take(&mut cfg.capabilities.labels)
                 .into_iter()
                 .collect();
@@ -433,10 +434,15 @@ fn parse_connect_args(
     let mut tls = TlsFlags::default();
     let mut signing = SigningFlags::default();
     let mut memory = fps_agent::memory::MemorySetting::Auto;
+    let mut takes_modules = true;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         if flag == "--dev-modules" {
             signing.dev_modules = true;
+            continue;
+        }
+        if flag == "--installed-modules-only" {
+            takes_modules = false;
             continue;
         }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -512,6 +518,7 @@ fn parse_connect_args(
     cfg.sides = sides;
     cfg.memory = memory;
     cfg.capabilities.labels = labels;
+    cfg.capabilities.takes_modules = takes_modules;
     cfg.redial_limit = redial_limit;
     cfg.captures.retention = retention;
     if let Some(dir) = capture_dir {

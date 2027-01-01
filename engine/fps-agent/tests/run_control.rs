@@ -361,6 +361,7 @@ fn prepare(plan: &pb::Plan) -> session_response::Body {
             nanos: 500_000_000,
         }),
         per_worker: false,
+        module_trees: Vec::new(),
     })
 }
 

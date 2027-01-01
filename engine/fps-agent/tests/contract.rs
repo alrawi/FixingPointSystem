@@ -72,6 +72,7 @@ fn capabilities_mirrors_the_proto_message() {
         labels: _,
         kernel_release: _,
         selected_backend: _,
+        takes_modules: _,
     } = Capabilities::default();
     let rust = table(&[
         ("agent_version", 1),
@@ -84,6 +85,7 @@ fn capabilities_mirrors_the_proto_message() {
         ("labels", 8),
         ("kernel_release", 9),
         ("selected_backend", 10),
+        ("takes_modules", 11),
     ]);
     assert_eq!(message_fields(&proto_text(), "Capabilities"), rust);
 }

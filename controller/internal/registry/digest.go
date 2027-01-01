@@ -27,6 +27,21 @@ const DigestPrefix = "sha256:"
 // bytes of the path, and the digest is "sha256:" and the hex SHA-256 of their
 // concatenation. A symbolic link anywhere in the tree is an error.
 func TreeDigest(dir string) (string, error) {
+	text, err := treeLines(dir)
+	if err != nil {
+		return "", err
+	}
+	return linesDigest(text), nil
+}
+
+// linesDigest returns the digest of the lines of a tree.
+func linesDigest(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return DigestPrefix + hex.EncodeToString(sum[:])
+}
+
+// treeLines returns the lines that the digest of the directory dir covers.
+func treeLines(dir string) (string, error) {
 	type line struct{ path, text string }
 	var lines []line
 	root, err := os.OpenRoot(dir)
@@ -59,8 +74,7 @@ func TreeDigest(dir string) (string, error) {
 	for _, l := range lines {
 		b.WriteString(l.text)
 	}
-	sum := sha256.Sum256([]byte(b.String()))
-	return DigestPrefix + hex.EncodeToString(sum[:]), nil
+	return b.String(), nil
 }
 
 func fileSHA256(fsys fs.FS, p string) (string, error) {

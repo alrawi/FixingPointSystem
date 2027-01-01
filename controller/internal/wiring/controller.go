@@ -189,6 +189,7 @@ func New(ctx context.Context, opts Options) (_ *Controller, err error) {
 		Clock:             clock,
 		Logger:            logger,
 		Observer:          c.observe,
+		Module:            c.Registry.Proof,
 	}); err != nil {
 		return nil, fmt.Errorf("create agent manager: %w", err)
 	}

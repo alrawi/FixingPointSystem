@@ -448,6 +448,8 @@ export interface components {
              * @example 6.8.0-45-generic
              */
             kernel_release?: string;
+            /** @description True when the agent runs a module of the registry that nobody copied to it. A module with an `extension.wasm` or with native functions must be in the modules directory of the agent in any case. False when the operator of the agent allows installed modules only. Absent for an agent of agent protocol 0.2.16 or earlier, which needs every module in its directory. A controller older than 0.23.0 does not send it. */
+            takes_modules?: boolean;
             /**
              * @description The backend that the agent selected and started. A controller of 0.13.0 or later takes it from `selected_backend` of the agent, and for an agent of agent protocol 0.2.4 or earlier, which does not send it, from the first entry of `backends`, which is `kernel`. An older controller always took the first entry.
              * @enum {string}

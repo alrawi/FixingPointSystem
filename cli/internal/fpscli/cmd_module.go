@@ -41,10 +41,11 @@ const moduleUsage = `fps module writes, checks, and installs a module. Read firs
   fps module new NAME [--dir DIR]      write a module that passes check and test
   fps module check DIR                 find what a run would refuse or get wrong
   fps module test DIR                  run its scenarios in memory, without a controller
-  fps module install DIR [--bump]      check, upload, and give it to the local agent
+  fps module install DIR [--bump] [--run]
+                                       check, upload, give it to the local agent, and run its test
   fps module pack DIR [--output FILE]  only build the archive, for another computer
 Edit, then check, test, and install --bump again. install writes NAME-test.yaml
-beside the module and prints the command that runs it.
+beside the module, and prints the command that runs it or, with --run, runs it.
 Reference: ` + moduleGuide + `
 `
 

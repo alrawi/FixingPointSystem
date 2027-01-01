@@ -98,7 +98,7 @@ fps-agent connect ... [--module-trust-store FILE] [--dev-modules]
 |---|---|---|
 | Valid signature of an active key, or of a retired key before its cutoff | Loads | Loads, no warning |
 | No signature, a signature of the wrong length, an unknown key, a revoked key, a retired key past its cutoff, or a signature that does not verify | `prepare` fails with `ERROR_CODE_FAILED_PRECONDITION`, and `run` ends with exit code 2 | Loads, and a `warn` log line names the module and the reason |
-| Tree digest differs from the plan digest | Fails | Fails, because the digest check of AGT-02 is not a signature check |
+| Tree digest differs from the plan digest, and the controller sent no manifest that fits | Fails | Fails, because the digest check of AGT-02 is not a signature check |
 | No `--module-trust-store` | Loads and ignores any signature, with one warning that signatures are not required | The same |
 
 With no trust store the agent behaves like a controller without `trust_store_file`: it requires no signature and checks none, and it logs one warning per plan (`no --module-trust-store: ...`). A signature that comes with a module cannot be checked without keys, so the agent ignores it. This default keeps the example modules and the controller end to end test working, which install unsigned modules. A fleet that wants signatures sets the flag on every agent. `--dev-modules` is for developers: with a trust store it lets a module through that fails the signature check and warns for each, and it changes nothing when there is no trust store.
@@ -106,6 +106,19 @@ With no trust store the agent behaves like a controller without `trust_store_fil
 The plan JSON reader of the standalone mode accepts `signature` and `signatureKeyId` on a module. It read neither before, and its strict reader refused a plan that carried them.
 
 **Tests.** `tests/signing.rs` runs the module loader on the example modules. The golden test builds a small tree, requires the tree digest that Python computed from rule 1, and signs it with the key of seed 0x07, the key of the CTL-11 vectors, and requires the signature and key id of Python and of `golden_test.go`. The other tests cover a valid signature, a changed tree (digest error in both modes), a tree whose plan digest was rewritten (bad signature, accepted with a warning in developer mode), an unknown key, an unsigned module, a revoked key, a retired key on both sides of its cutoff with an injected clock, a plan in the canonical JSON with base64 signatures, and the default without a trust store. The unit tests of `src/trust.rs` pin the key ids and the signature of the vectors, the order of the checks, and the parser rules.
+
+### Modules from the controller
+
+After 1.2.0 an agent runs a module that is not in its modules directory, or is there in another version (CON-46). The `prepare` command carries the manifest of each module of the plan and the lines that the tree digest covers. The scenario sources are in the plan already, and the agent reads nothing else of a module without native functions and without an extension. `SentTree` in `modules.rs` checks the entry before anything uses it:
+
+1. The SHA-256 of the lines is the digest of the plan, and the paths are in ascending order.
+2. The SHA-256 of the manifest is the one in the line of `manifest.yaml`.
+3. The name and the version of the manifest are those of the plan.
+4. No line names an `extension.wasm`, and the agent has no native functions for the module.
+
+A tree in the directory that has the digest of the plan comes first. The agent keeps what the controller sent in memory for the run, writes no file, and logs a note with the name of the module. The check of the signature is the same for both, so an agent with `--module-trust-store` refuses a sent module without a valid signature.
+
+A module with native functions, such as `http1`, and a module with an `extension.wasm` must be in the directory. An extension is code, and the crate of a native module can read other files of the tree. An agent with `--installed-modules-only` ignores everything that the controller sends and needs every module in its directory. `Capabilities.takes_modules` and `takes_modules` of the REST API say which of the two an agent does.
 
 ### WebAssembly extensions
 
@@ -364,7 +377,7 @@ AGT-02 added the agent side of the control protocol. The agent dials the control
 fps-agent connect --controller http://127.0.0.1:7443 --agent-id local \
   --modules contracts/examples/modules [--root DIR] [--side both|client|server] [--backend kernel|af_xdp] [--label site=lab] \
   [--redial-limit SECONDS] [--capture-dir DIR] [--capture-retention SECONDS] \
-  [--module-trust-store FILE] [--dev-modules]
+  [--module-trust-store FILE] [--dev-modules] [--installed-modules-only] \
   [--cert-dir DIR [--tls-ca FILE] [--tls-ca-sha256 HEX] [--enroll-address HOST:PORT] \
    [--enroll-token-file FILE | --enroll-token-env NAME]]    # https:// controllers
 ```

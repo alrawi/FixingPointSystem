@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -420,16 +421,65 @@ func (e *CommandError) Error() string {
 
 // Prepare sends a prepare command to agent id and waits for its result. It
 // refuses, without sending, a plan with labeled criteria for an agent below
-// engine_api 0.2.3, with ErrPlanUnsupported.
+// engine_api 0.2.3, with ErrPlanUnsupported. To an agent that takes modules it
+// sends the manifests of the plan's modules too.
 func (m *Manager) Prepare(ctx context.Context, id string, cmd *agentpb.PrepareCommand) (*agentpb.PrepareResult, error) {
 	if err := m.requirePlanEngine(id, cmd.GetPlan()); err != nil {
 		return nil, err
+	}
+	if trees := m.moduleTrees(ctx, id, cmd.GetPlan()); len(trees) > 0 {
+		cmd = proto.CloneOf(cmd)
+		cmd.ModuleTrees = trees
 	}
 	res, err := m.command(ctx, id, &agentpb.SessionResponse{Body: &agentpb.SessionResponse_Prepare{Prepare: cmd}}, false)
 	if err != nil {
 		return nil, err
 	}
 	return res.GetPrepare(), nil
+}
+
+// The bounds of what Prepare sends of the modules. An agent reads a message of
+// at most 4 MiB, which holds the plan too, so the modules get what the plan
+// leaves of maxPrepare.
+const (
+	maxModuleTree  = 1 << 20
+	maxModuleTrees = 2 << 20
+	maxPrepare     = 4<<20 - 64<<10
+)
+
+// moduleTrees returns the manifests of the modules of plan for an agent that
+// takes modules. A module that is left out needs a copy in the directory of the
+// agent, and the agent says so when it has none.
+func (m *Manager) moduleTrees(ctx context.Context, id string, plan *agentpb.Plan) []*agentpb.ModuleTree {
+	if m.cfg.Module == nil {
+		return nil
+	}
+	ag, err := m.Get(id)
+	if err != nil || !ag.Capabilities.GetTakesModules() {
+		return nil
+	}
+	var out []*agentpb.ModuleTree
+	total, room := 0, min(maxModuleTrees, maxPrepare-proto.Size(plan))
+	for _, ref := range plan.GetModules() {
+		manifest, files, err := m.cfg.Module(ctx, ref.GetName(), ref.GetVersion(), ref.GetDigest())
+		if err != nil {
+			m.log.Warn("the manifest of a module is not sent to the agent", "agent", id, "module", ref.GetName(), "version", ref.GetVersion(), "error", err)
+			continue
+		}
+		// The extension of a module is code, which an agent takes from its own
+		// directory only.
+		if strings.Contains(files, "  extension.wasm\n") {
+			continue
+		}
+		size := len(manifest) + len(files)
+		if size > maxModuleTree || total+size > room {
+			m.log.Warn("the manifest of a module is too large to send to the agent", "agent", id, "module", ref.GetName(), "version", ref.GetVersion(), "bytes", size)
+			continue
+		}
+		total += size
+		out = append(out, &agentpb.ModuleTree{Digest: ref.GetDigest(), Files: files, Manifest: manifest})
+	}
+	return out
 }
 
 // Start sends a start command to agent id and waits for its result.

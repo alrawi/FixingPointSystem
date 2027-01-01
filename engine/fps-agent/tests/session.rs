@@ -211,6 +211,15 @@ impl Harness {
         fall_back: bool,
         ports_root: Option<SystemRoot>,
     ) -> Self {
+        Self::start_configured(agent_id, |cfg| {
+            cfg.backend = backend;
+            cfg.fall_back = fall_back;
+            cfg.ports_root = ports_root;
+        })
+        .await
+    }
+
+    async fn start_configured(agent_id: &str, change: impl FnOnce(&mut Config)) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr: SocketAddr = listener.local_addr().unwrap();
         let shared = Arc::new(Shared::default());
@@ -234,9 +243,7 @@ impl Harness {
             max: Duration::from_millis(400),
         };
         cfg.capabilities.engine_api = "0.1.0".into();
-        cfg.backend = backend;
-        cfg.fall_back = fall_back;
-        cfg.ports_root = ports_root;
+        change(&mut cfg);
         let (stop_agent, rx) = oneshot::channel::<()>();
         let agent = tokio::spawn(async move {
             serve(cfg, async {
@@ -338,6 +345,10 @@ impl Harness {
 }
 
 fn prepare(plan: &pb::Plan) -> session_response::Body {
+    prepare_sending(plan, Vec::new())
+}
+
+fn prepare_sending(plan: &pb::Plan, module_trees: Vec<pb::ModuleTree>) -> session_response::Body {
     session_response::Body::Prepare(pb::PrepareCommand {
         plan: Some(plan.clone()),
         counter_interval: Some(prost_types::Duration {
@@ -345,6 +356,7 @@ fn prepare(plan: &pb::Plan) -> session_response::Body {
             nanos: 500_000_000,
         }),
         per_worker: false,
+        module_trees,
     })
 }
 
@@ -516,6 +528,59 @@ async fn a_bad_plan_fails_prepare_and_leaves_the_state_unchanged() {
     let hb = h.wait_state(AgentState::Idle).await;
     assert_eq!(hb.plan_id, "");
     h.shutdown().await;
+}
+
+/// CON-46: the modules directory of the agent does not hold the module, and the
+/// prepare command carries its manifest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_takes_the_manifest_of_a_module_unless_it_allows_installed_ones_only() {
+    use fps_agent::modules::sha256_digest;
+    let manifest = b"name: acme\nversion: 0.1.0\ntype: app\n".to_vec();
+    let files = format!("{}  manifest.yaml\n", &sha256_digest(&manifest)[7..]);
+    let digest = sha256_digest(files.as_bytes());
+    let source = "scenario: s\nflows:\n  - id: a\n    module: acme\n    client:\n      - connect: { port: 9000 }\n";
+    let mut plan = loopback_plan(85, 86, 18_281, 15_554, phases(1, 1));
+    plan.modules = vec![pb::ModuleRef {
+        name: "acme".into(),
+        version: "0.1.0".into(),
+        digest: digest.clone(),
+        ..Default::default()
+    }];
+    plan.scenarios = vec![pb::ScenarioSource {
+        r#ref: "acme/s".into(),
+        module: "acme".into(),
+        source: source.into(),
+        digest: sha256_digest(source.as_bytes()),
+    }];
+    plan.mix.truncate(1);
+    plan.mix[0].scenario = "acme/s".into();
+    plan.mix[0].params = None;
+    let entry = plan.mix[0].id.clone();
+    for w in &mut plan.workers {
+        w.rates.retain(|r| r.mix_entry == entry);
+    }
+    let tree = pb::ModuleTree {
+        digest,
+        files,
+        manifest,
+    };
+    for takes in [true, false] {
+        let mut h = Harness::start_configured("agent-a", |cfg| {
+            cfg.capabilities.takes_modules = takes;
+        })
+        .await;
+        h.wait_state(AgentState::Idle).await;
+        let without = h.command(prepare(&plan)).await;
+        assert_eq!(
+            error_code(&without),
+            Some(ErrorCode::FailedPrecondition),
+            "{without:?}"
+        );
+        let with = h.command(prepare_sending(&plan, vec![tree.clone()])).await;
+        let want = (!takes).then_some(ErrorCode::FailedPrecondition);
+        assert_eq!(error_code(&with), want, "{with:?}");
+        h.shutdown().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

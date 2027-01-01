@@ -813,6 +813,7 @@ pub fn capabilities_to_pb(c: &proto::Capabilities) -> pb::Capabilities {
             .collect(),
         kernel_release: c.kernel_release.clone(),
         selected_backend: c.selected_backend.number(),
+        takes_modules: c.takes_modules,
     }
 }
 

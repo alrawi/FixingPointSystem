@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use fps_agent::modules::{self, sha256_digest, tree_digest, ModuleError};
+use fps_agent::modules::{self, sha256_digest, tree_digest, ModuleError, SentTree};
 use fps_agent::trust::ModulePolicy;
 use serde_json::{json, Value as Json};
 
@@ -308,6 +308,153 @@ fn a_run_reads_the_version_as_yaml() {
     let (root, plan) = versioned("other", "version: 0.2.0 # 0.1.0");
     let err = modules::load(&plan, &root, &ModulePolicy::default()).expect_err("another version");
     assert!(matches!(err, ModuleError::Mismatch { .. }), "{err}");
+}
+
+/// The entry of a module tree with the given files, in the order given.
+fn sent(files: &[(&str, &[u8])]) -> SentTree {
+    let lines: String = files
+        .iter()
+        .map(|(path, data)| format!("{}  {path}\n", &sha256_digest(data)[7..]))
+        .collect();
+    SentTree {
+        digest: sha256_digest(lines.as_bytes()),
+        files: lines,
+        manifest: files
+            .iter()
+            .find(|(path, _)| *path == "manifest.yaml")
+            .map(|(_, data)| data.to_vec())
+            .unwrap_or_default(),
+    }
+}
+
+/// CON-46: a module that is not in the directory, or is there with other files,
+/// runs from the manifest that the controller sent, and the digest of the plan
+/// decides that the manifest is the right one.
+#[test]
+fn a_module_that_is_not_in_the_directory_runs_from_the_manifest_of_the_controller() {
+    let (root, mut plan) = versioned("sent", "version: 0.2.0");
+    let manifest: &[u8] = b"name: m\nversion: 0.1.0\ntype: app\n";
+    let empty = root.join("empty");
+    std::fs::create_dir_all(&empty).expect("empty directory");
+    let good = sent(&[("manifest.yaml", manifest), ("scenarios/s.yaml", b"x")]);
+    plan.modules[0].digest.clone_from(&good.digest);
+    let policy = |sent: SentTree| ModulePolicy {
+        sent: vec![sent],
+        ..ModulePolicy::default()
+    };
+    for dir in [&empty, &root] {
+        let err = modules::load(&plan, dir, &ModulePolicy::default()).expect_err("no module");
+        assert!(!matches!(err, ModuleError::Sent { .. }), "{err}");
+        let loaded = modules::load(&plan, dir, &policy(good.clone())).expect("sent");
+        assert!(loaded.scenarios.contains_key("m/s"));
+        assert!(
+            loaded
+                .notes
+                .iter()
+                .any(|n| n.contains("does not hold the files of module m ")
+                    && n.contains("its manifest comes from the controller")),
+            "{:?}",
+            loaded.notes
+        );
+    }
+
+    let refuse = |name: &str, entry: SentTree, want: &str| {
+        let mut plan = plan.clone();
+        plan.modules[0].name = name.into();
+        plan.modules[0].digest.clone_from(&entry.digest);
+        let err = modules::load(&plan, &empty, &policy(entry)).expect_err(want);
+        assert!(matches!(err, ModuleError::Sent { .. }), "{err}");
+        assert!(err.to_string().contains(want), "{err}");
+    };
+    let other = b"name: m\nversion: 0.1.0\ntype: app\n# other\n".to_vec();
+    refuse(
+        "m",
+        SentTree {
+            manifest: other,
+            ..good.clone()
+        },
+        "the manifest is not the one in its list of files",
+    );
+    refuse(
+        "m",
+        SentTree {
+            files: good.files.replace("s.yaml", "t.yaml"),
+            ..good.clone()
+        },
+        "does not have the digest of the plan",
+    );
+    refuse(
+        "m",
+        sent(&[("scenarios/s.yaml", b"x"), ("manifest.yaml", manifest)]),
+        "out of order",
+    );
+    refuse(
+        "m",
+        sent(&[("manifest.yaml", manifest), ("manifest.yaml", b"x")]),
+        "out of order",
+    );
+    refuse(
+        "m",
+        sent(&[("manifest.yaml\r", manifest)]),
+        "its list of files has the line",
+    );
+    let with = |files: String| SentTree {
+        digest: sha256_digest(files.as_bytes()),
+        files,
+        manifest: manifest.to_vec(),
+    };
+    refuse(
+        "m",
+        with(good.files.trim_end().to_owned()),
+        "does not end with a line",
+    );
+    refuse(
+        "m",
+        with(
+            good.files
+                .to_uppercase()
+                .replace("MANIFEST.YAML", "manifest.yaml"),
+        ),
+        "its list of files has the line",
+    );
+    refuse("m", with(String::new()), "does not end with a line");
+    refuse(
+        "m",
+        sent(&[("scenarios/s.yaml", b"x")]),
+        "the manifest is not the one in its list of files",
+    );
+    refuse(
+        "m",
+        sent(&[("extension.wasm", b"x"), ("manifest.yaml", manifest)]),
+        "extension.wasm must be in the modules directory",
+    );
+    refuse(
+        "m",
+        sent(&[("manifest.yaml", b"name: m\nversion: 0.2.0\ntype: app\n")]),
+        "that of m 0.2.0, and the plan wants m 0.1.0",
+    );
+    refuse(
+        "http1",
+        sent(&[("manifest.yaml", b"name: http1\nversion: 0.1.0\ntype: app\n")]),
+        "native functions must be in the modules directory",
+    );
+}
+
+/// CON-46: the trust store of the agent judges a module that the controller
+/// sent like one of the directory.
+#[test]
+fn a_sent_manifest_needs_the_signature_that_the_agent_requires() {
+    let (root, mut plan) = versioned("sent-signed", "version: 0.2.0");
+    let entry = sent(&[("manifest.yaml", b"name: m\nversion: 0.1.0\ntype: app\n")]);
+    plan.modules[0].digest.clone_from(&entry.digest);
+    let store =
+        fps_agent::trust::TrustStore::parse(br#"{"version": 1, "keys": []}"#).expect("trust store");
+    let policy = ModulePolicy {
+        sent: vec![entry],
+        ..ModulePolicy::with_store(store)
+    };
+    let err = modules::load(&plan, &root, &policy).expect_err("unsigned");
+    assert!(matches!(err, ModuleError::Untrusted { .. }), "{err}");
 }
 
 #[test]
