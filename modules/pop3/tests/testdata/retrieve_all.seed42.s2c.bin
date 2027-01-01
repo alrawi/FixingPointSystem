@@ -22,18 +22,18 @@ SASL PLAIN
 2 000003EA59D87485
 3 000003EB59D87485
 .
-+OK 1595 octets
++OK 1611 octets
 From: deten.gedas@example.test
 To: lourir.tudinol@example.test
 Subject: Documents 9731
 Date: Fri, 18 Sep 2026 01:00:00 +0000
 Message-ID: <5c6da77f22dc80359b8ce912@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_ba530013436cd50a054c"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_ba530013436cd50a054c"
 
 This is a multi-part message in MIME format.
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -53,7 +53,7 @@ saqua.losa@example.test
 
 ..
 ... the rest follows in the attachment
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: application/zip; name="archive.zip"
 Content-Disposition: attachment; filename="archive.zip"
 Content-Transfer-Encoding: base64
@@ -65,9 +65,9 @@ ZSB0aGUgd2ludGVyIGJlZ2lucyAoNzYwMikuIFRoZSBvbGQgYnJpZGdlIHBsYW5zIGEgY2FyZWZ1
 bCBzdXJ2ZXkgKDk4NjApLiBBIHNtYWxsIHdvcmtzaG9wIHJlcGFpcnMgdGhlIGJyb2tlbiBjbG9j
 a3NQSwECFAAUAAAAAAAAACFadhHdBu4AAADuAAAAEwAAAAAAAAAAAAAAAAAAAAAAcmVwb3J0LTNi
 MzU1YWIzLnR4dFBLBQYAAAAAAQABAEEAAAAfAQAAAAA=
---=_fps_ba530013436cd50a054c--
+--=_NextPart_ba530013436cd50a054c--
 .
-+OK 2062 octets
++OK 2078 octets
 From: vureis.zoseir@example.test
 To: buhaikou.brenagan@example.test
 Cc: trounimir.dreidas@example.test
@@ -75,11 +75,11 @@ Subject: Documents 8865
 Date: Mon, 14 Dec 2026 07:15:22 +0000
 Message-ID: <fd3d6da95c96dcf4b317d61c@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_9d704964541186660288"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_9d704964541186660288"
 
 This is a multi-part message in MIME format.
---=_fps_9d704964541186660288
+--=_NextPart_9d704964541186660288
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -99,7 +99,7 @@ pelra.dupel@example.test
 
 ..
 ... the rest follows in the attachment
---=_fps_9d704964541186660288
+--=_NextPart_9d704964541186660288
 Content-Type: application/pdf; name="statement.pdf"
 Content-Disposition: attachment; filename="statement.pdf"
 Content-Transfer-Encoding: base64
@@ -117,6 +117,6 @@ cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2
 NCAwMDAwMCBuIAowMDAwMDAwMTIxIDAwMDAwIG4gCjAwMDAwMDAyNDcgMDAwMDAgbiAKMDAwMDAw
 MDQ0MiAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVm
 CjUxMgolJUVPRgo=
---=_fps_9d704964541186660288--
+--=_NextPart_9d704964541186660288--
 .
 +OK Logging out.

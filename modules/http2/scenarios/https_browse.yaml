@@ -135,7 +135,7 @@ flows:
           flags: "{{ http2.frame_field(last, 'flags') }}"
       - expect: { bytes: "{{ vars.length }}", timeout_ms: 5000 }
       - set: { path: "{{ http2.header_value(http2.headers_decode(last, flags=vars.flags), ':path') }}" }
-      - set: { page_response: ":status: 200\nserver: fps-h2\ncontent-type: text/html; charset=utf-8\ncontent-length: {{ vars.page_size }}\ncache-control: no-cache\nvary: accept-encoding" }
+      - set: { page_response: ":status: 200\nserver: nginx/1.26.2\ncontent-type: text/html; charset=utf-8\ncontent-length: {{ vars.page_size }}\ncache-control: no-cache\nvary: accept-encoding" }
       - send: "{{ http2.settings_ack() }}{{ http2.headers(vars.stream, vars.page_response) }}{{ http2.data(vars.stream, fill(vars.page_size), end_stream=true) }}"
       # The SETTINGS ACK of the client.
       - expect: { bytes: 9, timeout_ms: 30000 }
@@ -156,7 +156,7 @@ flows:
           t9: "{{ rand_int(vars.tail_min, vars.tail_max) }}"
           t11: "{{ rand_int(vars.tail_min, vars.tail_max) }}"
           t13: "{{ rand_int(vars.tail_min, vars.tail_max) }}"
-      - send: "{{ http2.headers(3, ':status: 200\nserver: fps-h2\ncontent-type: text/css\ncache-control: public, max-age=31536000') }}{{ http2.headers(5, ':status: 200\nserver: fps-h2\ncontent-type: text/javascript\ncache-control: public, max-age=31536000') }}{{ http2.headers(7, ':status: 200\nserver: fps-h2\ncontent-type: text/javascript\ncache-control: public, max-age=31536000') }}{{ http2.headers(9, ':status: 200\nserver: fps-h2\ncontent-type: image/png\ncache-control: public, max-age=31536000') }}{{ http2.headers(11, ':status: 200\nserver: fps-h2\ncontent-type: image/png\ncache-control: public, max-age=31536000') }}{{ http2.headers(13, ':status: 200\nserver: fps-h2\ncontent-type: font/woff2\ncache-control: public, max-age=31536000') }}"
+      - send: "{{ http2.headers(3, ':status: 200\nserver: nginx/1.26.2\ncontent-type: text/css\ncache-control: public, max-age=31536000') }}{{ http2.headers(5, ':status: 200\nserver: nginx/1.26.2\ncontent-type: text/javascript\ncache-control: public, max-age=31536000') }}{{ http2.headers(7, ':status: 200\nserver: nginx/1.26.2\ncontent-type: text/javascript\ncache-control: public, max-age=31536000') }}{{ http2.headers(9, ':status: 200\nserver: nginx/1.26.2\ncontent-type: image/png\ncache-control: public, max-age=31536000') }}{{ http2.headers(11, ':status: 200\nserver: nginx/1.26.2\ncontent-type: image/png\ncache-control: public, max-age=31536000') }}{{ http2.headers(13, ':status: 200\nserver: nginx/1.26.2\ncontent-type: font/woff2\ncache-control: public, max-age=31536000') }}"
       - loop:
           count: "{{ vars.rounds }}"
           do:

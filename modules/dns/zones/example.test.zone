@@ -37,7 +37,7 @@ static          IN CNAME cdn
 alias           IN CNAME www
 _dmarc          IN TXT   "v=DMARC1; p=reject; rua=mailto:dmarc@example.test"
 big             IN TXT   (
-                "fps-part-000-afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuzz"
-                "fps-part-001-hmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw166"
-                "fps-part-002-oty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dd"
-                "fps-part-003-v05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkk" )
+                "txt-part-000-afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuzz"
+                "txt-part-001-hmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw166"
+                "txt-part-002-oty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dd"
+                "txt-part-003-v05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkpuz49ejoty38dinsx27chmrw16bglqv05afkk" )

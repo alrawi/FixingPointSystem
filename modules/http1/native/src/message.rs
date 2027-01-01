@@ -415,7 +415,7 @@ mod tests {
             version: Version::Http11,
             framing: Framing::Length,
             connection: "",
-            server: "fps/0.1",
+            server: "nginx/1.26.2",
         }
     }
 
@@ -485,7 +485,7 @@ mod tests {
     fn response_with_length_and_chunks() {
         assert_eq!(
             text(resp(ok(b"hello"))),
-            "HTTP/1.1 200 OK\r\nServer: fps/0.1\r\nContent-Type: text/plain\r\n\
+            "HTTP/1.1 200 OK\r\nServer: nginx/1.26.2\r\nContent-Type: text/plain\r\n\
              Content-Length: 5\r\n\r\nhello"
         );
         let mut r = ok(b"hello");
@@ -493,7 +493,7 @@ mod tests {
         r.connection = "close";
         assert_eq!(
             text(resp(r)),
-            "HTTP/1.1 200 OK\r\nServer: fps/0.1\r\nContent-Type: text/plain\r\n\
+            "HTTP/1.1 200 OK\r\nServer: nginx/1.26.2\r\nContent-Type: text/plain\r\n\
              Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
              2\r\nhe\r\n2\r\nll\r\n1\r\no\r\n0\r\n\r\n"
         );
@@ -507,7 +507,7 @@ mod tests {
         r.status = 304;
         assert_eq!(
             text(resp(r)),
-            "HTTP/1.1 304 Not Modified\r\nServer: fps/0.1\r\n\r\n"
+            "HTTP/1.1 304 Not Modified\r\nServer: nginx/1.26.2\r\n\r\n"
         );
         r.body = b"x";
         assert_eq!(resp(r).unwrap_err().kind, FnErrorKind::InvalidArgument);

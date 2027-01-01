@@ -273,7 +273,7 @@ fn assert_session(c: &[Message], r: &[Message]) {
     for m in &c[4..last] {
         assert_eq!(header(m, "tree_id"), tid);
     }
-    assert_eq!(body(&c[3], "path"), "\\\\fps-files.example.test\\data");
+    assert_eq!(body(&c[3], "path"), "\\\\files.example.test\\data");
     // The authenticate message names the user, the domain, and the workstation.
     let blob = read::security_blob(&c[2]).unwrap().to_vec();
     let auth = ntlm::find_message(&blob).unwrap();

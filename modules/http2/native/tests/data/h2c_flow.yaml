@@ -27,7 +27,7 @@ vars:
   response: |-
     :status: 200
     content-type: text/plain
-    server: fps-h2
+    server: nginx/1.26.2
 flows:
   - id: h2c
     module: http2

@@ -58,10 +58,10 @@ const fn opt(name: &'static str, ty: ValueType, default: DefaultValue) -> ParamS
 }
 
 /// The `User-Agent` value that requests carry unless the call names another.
-pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) FixingPointSystem/0.1";
+pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
 /// The `Server` value that responses carry unless the call names another.
-pub const DEFAULT_SERVER: &str = "fps/0.1";
+pub const DEFAULT_SERVER: &str = "nginx/1.26.2";
 
 /// The default size of one chunk of a chunked body.
 pub const DEFAULT_CHUNK_SIZE: i64 = 8192;

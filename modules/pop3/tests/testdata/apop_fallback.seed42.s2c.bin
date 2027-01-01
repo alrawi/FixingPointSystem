@@ -8,7 +8,7 @@
 2 67041
 3 194783
 .
-+OK 2027 octets
++OK 2043 octets
 From: deten.gedas@example.test
 To: lourir.tudinol@example.test
 Cc: pokam.stohaik@example.test
@@ -16,11 +16,11 @@ Subject: Statement 9731
 Date: Fri, 18 Sep 2026 01:00:00 +0000
 Message-ID: <5c6da77f22dc80359b8ce912@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_ba530013436cd50a054c"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_ba530013436cd50a054c"
 
 This is a multi-part message in MIME format.
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -37,7 +37,7 @@ Kind regards,
 Saqua Losa
 Support desk
 saqua.losa@example.test
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: application/pdf; name="statement.pdf"
 Content-Disposition: attachment; filename="statement.pdf"
 Content-Transfer-Encoding: base64
@@ -55,6 +55,6 @@ ZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwMDY0
 IDAwMDAwIG4gCjAwMDAwMDAxMjEgMDAwMDAgbiAKMDAwMDAwMDI0NyAwMDAwMCBuIAowMDAwMDAw
 NDQxIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYK
 NTExCiUlRU9GCg==
---=_fps_ba530013436cd50a054c--
+--=_NextPart_ba530013436cd50a054c--
 .
 +OK Logging out.

@@ -45,7 +45,7 @@ functions:
       - { name: attachment, type: bytes, default: "" }
       - { name: filename, type: text, default: attachment.bin }
       - { name: content_type, type: text, default: application/octet-stream }
-      - { name: mailer, type: text, default: FixingPointSystem Mail 0.1 }
+      - { name: mailer, type: text, default: Microsoft Outlook 16.0 }
   - name: next
     summary: The number that follows the value by step, as text. A loop uses it to walk through the message numbers.
     params:

@@ -13,11 +13,11 @@ Subject: Photos 8962
 Date: Sat, 25 Jul 2026 17:57:51 +0000
 Message-ID: <9d715c64c929d952da354132@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_2cb0989b731f78ba5ea9"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_2cb0989b731f78ba5ea9"
 
 This is a multi-part message in MIME format.
---=_fps_2cb0989b731f78ba5ea9
+--=_NextPart_2cb0989b731f78ba5ea9
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -34,7 +34,7 @@ Kind regards,
 Ilobru Zinqua
 Support desk
 ilobru.zinqua@example.test
---=_fps_2cb0989b731f78ba5ea9
+--=_NextPart_2cb0989b731f78ba5ea9
 Content-Type: image/jpeg; name="photo.jpg"
 Content-Disposition: attachment; filename="photo.jpg"
 Content-Transfer-Encoding: base64
@@ -45,6 +45,6 @@ OJ1Op34dKXdicN9qM1olQfEXGk9KWvlifSL8uR3hzcB2rN+MWVRCtp06mnTdFuJZ7Ny6d/1PfLwE
 SjuF1LGKujc1LmHcgMN67YQ7YBmdZQxlD8IPe3vRft6yCiitlws1HyrV5v/bhf9E+Zh3g8aS28TF
 VWkZd+JcBshDg979qb0WlEujTebuJAUZJgFOQLbqTfkpF9J0rvlxNC0CFqzpsb2Pcm/Mjjax6Kah
 XmGfUADWXvM+2avlYqXM5RQsM4SPv0L2u7oR/9k=
---=_fps_2cb0989b731f78ba5ea9--
+--=_NextPart_2cb0989b731f78ba5ea9--
 .
 QUIT

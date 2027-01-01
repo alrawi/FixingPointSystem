@@ -62,7 +62,7 @@ const fn opt(name: &'static str, ty: ValueType, default: DefaultValue) -> ParamS
 pub const DEFAULT_DOMAIN: &str = "example.test";
 
 /// The `X-Mailer` value of a message unless the call names another.
-pub const DEFAULT_MAILER: &str = "FixingPointSystem Mail 0.1";
+pub const DEFAULT_MAILER: &str = "Microsoft Outlook 16.0";
 
 /// The `SIZE` limit that an EHLO reply advertises unless the call names another.
 pub const DEFAULT_SIZE: i64 = 35_882_577;

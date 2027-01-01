@@ -38,7 +38,7 @@ functions:
       - { name: chunked, type: boolean, default: false }
       - { name: chunk_size, type: int, default: 8192 }
       - { name: connection, type: text, default: "" }
-      - { name: user_agent, type: text, default: "Mozilla/5.0 (X11; Linux x86_64) FixingPointSystem/0.1" }
+      - { name: user_agent, type: text, default: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36" }
   - name: response
     summary: Status line, Server, Content-Type, and Content-Length or Transfer-Encoding headers, the empty line, and the body.
     params:
@@ -49,7 +49,7 @@ functions:
       - { name: chunked, type: boolean, default: false }
       - { name: chunk_size, type: int, default: 8192 }
       - { name: connection, type: text, default: "" }
-      - { name: server, type: text, default: fps/0.1 }
+      - { name: server, type: text, default: nginx/1.26.2 }
 scenarios:
   - scenarios/single_fetch.yaml
   - scenarios/keepalive_browse.yaml
