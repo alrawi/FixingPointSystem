@@ -1,0 +1,34 @@
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Module
+name: web
+version: 0.1.0
+type: app
+summary: Visits to web sites as a browser makes them, a DNS lookup of one site out of a list and then the page with its objects from that site, by Chrome, Edge, or Firefox.
+engine_api: ">=0.2, <0.3"
+license: GPL-3.0-only
+provides:
+  - { protocol: dns, transport: udp, port: 53 }
+  - { protocol: https, transport: tcp, port: 443 }
+  - { protocol: http, transport: tcp, port: 80 }
+requires:
+  - { module: dns, version: ">=0.1" }
+  - { module: http1, version: ">=0.1" }
+  - { module: http2, version: ">=0.1" }
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    sites: { type: string, minLength: 1, maxLength: 4000, pattern: '^ *[a-z0-9.-]+(\[[0-9]{1,9}-[0-9]{1,9}\][a-z0-9.-]*)?( *, *[a-z0-9.-]+(\[[0-9]{1,9}-[0-9]{1,9}\][a-z0-9.-]*)?)* *$', default: "www.example.test, news.example.test, shop[1-12].example.test, www.campus.test, portal.campus.test, library.campus.test, www.bank.test, online.bank.test, video[1-8].media.test, www.media.test, www.travel.test, docs.office.test, files.office.test, img[1-20].cdn.test", description: "Names of the sites, with commas between them. A name may hold one range of numbers, such as www[1-500].example.test. Each visit draws one name, and the number of names has no effect on the load." }
+    qtype: { type: string, enum: [A, AAAA], default: A, description: Type of the lookup. Use AAAA when the server pool has IPv6 addresses. }
+    dns_port: { type: integer, minimum: 1, maximum: 65535, default: 53, description: UDP port of the DNS server. Two scenarios of this module in one server pool need different ports. }
+    web_port: { type: integer, minimum: 1, maximum: 65535, description: TCP port of the web server. The default is 443, and 80 for visit_plain. }
+    page_size: { type: integer, minimum: 10000, maximum: 99999, default: 30000, description: Smallest size of a page in bytes. Most pages are near it, and a few reach 99999. }
+    object_size: { type: integer, minimum: 10000, maximum: 60000, default: 12000, description: Smallest size of an object in bytes. Most objects are near it, and a few reach 60000. }
+    objects: { type: integer, minimum: 0, maximum: 100, default: 6, description: Images that visit_http1 and visit_plain fetch after the page. A visit over HTTP/2 always fetches six objects. }
+scenarios:
+  - scenarios/visit.yaml
+  - scenarios/visit_http1.yaml
+  - scenarios/visit_plain.yaml
+provenance:
+  source: synthetic
+  notes: The queries follow RFC 1035, and the requests RFC 9110, RFC 9112, and RFC 9113. The order of the headers and the HTTP/2 settings are those of the browsers that the scenarios name. Every site lies under the reserved .test domain, and every body comes from the seeded fill() generator.

@@ -1,0 +1,150 @@
+scenario: visit
+description: >-
+  A browser opens a web page over HTTP/2. It looks up the name of one site out of
+  a list, connects to the server, and asks for the same name in the TLS handshake
+  and in the request. The browser is Chrome 136, Edge 134, or Firefox 139, each
+  with its own handshake, HTTP/2 settings, and headers. After the page it asks for
+  six objects at once. The size of the page and of every object differs from visit
+  to visit, and the browser learns it from the content-length of the response.
+vars:
+  sites: "www.example.test, news.example.test, shop[1-12].example.test, www.campus.test, portal.campus.test, library.campus.test, www.bank.test, online.bank.test, video[1-8].media.test, www.media.test, www.travel.test, docs.office.test, files.office.test, img[1-20].cdn.test"
+  qtype: A
+  dns_port: 53
+  web_port: 443
+  page_size: 30000
+  object_size: 12000
+flows:
+  - id: lookup
+    module: dns
+    l4: udp
+    client:
+      - connect: { port: "{{ vars.dns_port }}" }
+      # The flow that follows reads the name.
+      - set: { site: "{{ pick(vars.sites) }}" }
+      - send: "{{ dns.query(name=vars.site, qtype=vars.qtype) }}"
+      - expect: { min_bytes: 12, max_datagram: 512, timeout_ms: 2000 }
+      - set: { answer: "{{ dns.answer_ip(last) }}" }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.dns_port }}" }
+      - expect: { min_bytes: 12, max_datagram: 512, timeout_ms: 2000 }
+      - delay: { dist: lognormal, mu: 1.0, sigma: 0.8, unit: ms }
+      # The web server of every site has the address that the query reached.
+      - send: "{{ dns.response(last, address=session.server_ip, ttl=rand_int(30, 3600)) }}"
+      - close: fin
+  - id: page
+    module: http2
+    after: lookup
+    client:
+      - connect: { port: "{{ vars.web_port }}" }
+      - branch:
+          - p: 0.7
+            do:
+              - tls_upgrade: { profile: chrome-136, server_name: "{{ vars.site }}" }
+              - set:
+                  page_request: ":method: GET\n:authority: {{ vars.site }}\n:scheme: https\n:path: /\nsec-ch-ua: \"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"\nsec-ch-ua-mobile: ?0\nsec-ch-ua-platform: \"Windows\"\nupgrade-insecure-requests: 1\nuser-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36\naccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\nsec-fetch-site: none\nsec-fetch-mode: navigate\nsec-fetch-user: ?1\nsec-fetch-dest: document\naccept-encoding: gzip, deflate, br, zstd\naccept-language: en-US,en;q=0.9\npriority: u=0, i"
+                  before_path: ":method: GET\n:authority: {{ vars.site }}\n:scheme: https\n:path: "
+                  after_path: "\nsec-ch-ua: \"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"\nsec-ch-ua-mobile: ?0\nsec-ch-ua-platform: \"Windows\"\nuser-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36\naccept: */*\nsec-fetch-site: same-origin\nsec-fetch-mode: no-cors\nsec-fetch-dest: empty\nreferer: https://{{ vars.site }}/\naccept-encoding: gzip, deflate, br, zstd\naccept-language: en-US,en;q=0.9"
+              - send: "{{ http2.preface() }}{{ http2.settings(header_table_size=65536, enable_push=0, initial_window_size=6291456, max_header_list_size=262144) }}{{ http2.window_update(0, 15663105) }}{{ http2.headers(1, vars.page_request, end_stream=true, priority_dependency=0, priority_weight=256, priority_exclusive=true) }}"
+          - p: 0.15
+            do:
+              - tls_upgrade: { profile: edge-134, server_name: "{{ vars.site }}" }
+              - set:
+                  page_request: ":method: GET\n:authority: {{ vars.site }}\n:scheme: https\n:path: /\nsec-ch-ua: \"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"\nsec-ch-ua-mobile: ?0\nsec-ch-ua-platform: \"Windows\"\nupgrade-insecure-requests: 1\nuser-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0\naccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\nsec-fetch-site: none\nsec-fetch-mode: navigate\nsec-fetch-user: ?1\nsec-fetch-dest: document\naccept-encoding: gzip, deflate, br, zstd\naccept-language: en-US,en;q=0.9\npriority: u=0, i"
+                  before_path: ":method: GET\n:authority: {{ vars.site }}\n:scheme: https\n:path: "
+                  after_path: "\nsec-ch-ua: \"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"\nsec-ch-ua-mobile: ?0\nsec-ch-ua-platform: \"Windows\"\nuser-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0\naccept: */*\nsec-fetch-site: same-origin\nsec-fetch-mode: no-cors\nsec-fetch-dest: empty\nreferer: https://{{ vars.site }}/\naccept-encoding: gzip, deflate, br, zstd\naccept-language: en-US,en;q=0.9"
+              - send: "{{ http2.preface() }}{{ http2.settings(header_table_size=65536, enable_push=0, initial_window_size=6291456, max_header_list_size=262144) }}{{ http2.window_update(0, 15663105) }}{{ http2.headers(1, vars.page_request, end_stream=true, priority_dependency=0, priority_weight=256, priority_exclusive=true) }}"
+          - p: 0.15
+            do:
+              - tls_upgrade: { profile: firefox-139, server_name: "{{ vars.site }}" }
+              # Firefox names the path before the site.
+              - set:
+                  page_request: ":method: GET\n:path: /\n:authority: {{ vars.site }}\n:scheme: https\nuser-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:139.0) Gecko/20100101 Firefox/139.0\naccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\naccept-language: en-US,en;q=0.5\naccept-encoding: gzip, deflate, br, zstd\nupgrade-insecure-requests: 1\nsec-fetch-dest: document\nsec-fetch-mode: navigate\nsec-fetch-site: none\nsec-fetch-user: ?1\npriority: u=0, i\nte: trailers"
+                  before_path: ":method: GET\n:path: "
+                  after_path: "\n:authority: {{ vars.site }}\n:scheme: https\nuser-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:139.0) Gecko/20100101 Firefox/139.0\naccept: */*\naccept-language: en-US,en;q=0.5\naccept-encoding: gzip, deflate, br, zstd\nreferer: https://{{ vars.site }}/\nsec-fetch-dest: empty\nsec-fetch-mode: no-cors\nsec-fetch-site: same-origin\nte: trailers"
+              - send: "{{ http2.preface() }}{{ http2.settings(header_table_size=65536, enable_push=0, initial_window_size=131072, max_frame_size=16384) }}{{ http2.window_update(0, 12517377) }}{{ http2.headers(1, vars.page_request, end_stream=true) }}"
+      # The SETTINGS frame of the server, then its WINDOW_UPDATE for the connection.
+      - expect: { bytes: 9, timeout_ms: 5000 }
+      - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
+      - expect: { bytes: 13, timeout_ms: 5000 }
+      - send: "{{ http2.settings_ack() }}"
+      # The SETTINGS ACK of the server, a header without a payload.
+      - expect: { bytes: 9, timeout_ms: 5000 }
+      # The page, a HEADERS frame that names the size and the DATA frames that it takes.
+      - expect: { bytes: 9, timeout_ms: 5000 }
+      - set: { length: "{{ http2.frame_length(last) }}", flags: "{{ http2.frame_field(last, 'flags') }}" }
+      - expect: { bytes: "{{ vars.length }}", timeout_ms: 5000 }
+      - set: { size: "{{ http2.header_value(http2.headers_decode(last, flags=vars.flags), 'content-length') }}" }
+      - loop:
+          count: "{{ http2.data_frames(vars.size) }}"
+          do:
+            - expect: { bytes: 9, timeout_ms: 5000 }
+            - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
+      - delay: { dist: lognormal, mu: 3.5, sigma: 0.7, unit: ms }
+      - set:
+          r3: "{{ vars.before_path }}/static/site{{ rand_int(1, 99) }}.css{{ vars.after_path }}"
+          r5: "{{ vars.before_path }}/static/app{{ rand_int(1, 99) }}.js{{ vars.after_path }}"
+          r7: "{{ vars.before_path }}/static/vendor{{ rand_int(1, 99) }}.js{{ vars.after_path }}"
+          r9: "{{ vars.before_path }}/images/{{ rand_int(1000, 99999) }}.png{{ vars.after_path }}"
+          r11: "{{ vars.before_path }}/images/{{ rand_int(1000, 99999) }}.webp{{ vars.after_path }}"
+          r13: "{{ vars.before_path }}/fonts/text{{ rand_int(1, 9) }}.woff2{{ vars.after_path }}"
+      - send: "{{ http2.headers(3, vars.r3, end_stream=true) }}{{ http2.headers(5, vars.r5, end_stream=true) }}{{ http2.headers(7, vars.r7, end_stream=true) }}{{ http2.headers(9, vars.r9, end_stream=true) }}{{ http2.headers(11, vars.r11, end_stream=true) }}{{ http2.headers(13, vars.r13, end_stream=true) }}"
+      # The six objects, one after the other.
+      - loop:
+          count: 6
+          do:
+            - expect: { bytes: 9, timeout_ms: 5000 }
+            - set: { length: "{{ http2.frame_length(last) }}", flags: "{{ http2.frame_field(last, 'flags') }}" }
+            - expect: { bytes: "{{ vars.length }}", timeout_ms: 5000 }
+            - set: { size: "{{ http2.header_value(http2.headers_decode(last, flags=vars.flags), 'content-length') }}" }
+            - loop:
+                count: "{{ http2.data_frames(vars.size) }}"
+                do:
+                  - expect: { bytes: 9, timeout_ms: 5000 }
+                  - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
+      # The person reads, and then the browser drops the connection.
+      - delay: { dist: lognormal, mu: 5.0, sigma: 0.8, unit: ms }
+      - send: "{{ http2.goaway(0, 'NO_ERROR') }}"
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.web_port }}" }
+      - tls_upgrade: { profile: server-tls13-h2 }
+      # The preface of the client, its SETTINGS, its WINDOW_UPDATE, and the request.
+      - expect: { bytes: 24, timeout_ms: 5000 }
+      - send: "{{ http2.settings(max_concurrent_streams=128, initial_window_size=65536, max_frame_size=16777215) }}{{ http2.window_update(0, 2147418112) }}"
+      - expect: { bytes: 9, timeout_ms: 5000 }
+      - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
+      - expect: { bytes: 13, timeout_ms: 5000 }
+      - expect: { bytes: 9, timeout_ms: 5000 }
+      - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
+      - set: { size: "{{ dist.pareto(1.8, vars.page_size, 99999) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: text/html; charset=utf-8\ncontent-length: {{ vars.size }}\ncache-control: no-cache\nvary: accept-encoding" }
+      - send: "{{ http2.settings_ack() }}{{ http2.headers(1, vars.response) }}{{ http2.data(1, fill(vars.size), end_stream=true) }}"
+      # The SETTINGS ACK of the client, then the six requests.
+      - expect: { bytes: 9, timeout_ms: 30000 }
+      - loop:
+          count: 6
+          do:
+            - expect: { bytes: 9, timeout_ms: 30000 }
+            - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
+      - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: text/css\ncontent-length: {{ vars.size }}\ncache-control: public, max-age=31536000" }
+      - send: "{{ http2.headers(3, vars.response) }}{{ http2.data(3, fill(vars.size), end_stream=true) }}"
+      - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: text/javascript\ncontent-length: {{ vars.size }}\ncache-control: public, max-age=31536000" }
+      - send: "{{ http2.headers(5, vars.response) }}{{ http2.data(5, fill(vars.size), end_stream=true) }}"
+      - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: text/javascript\ncontent-length: {{ vars.size }}\ncache-control: public, max-age=31536000" }
+      - send: "{{ http2.headers(7, vars.response) }}{{ http2.data(7, fill(vars.size), end_stream=true) }}"
+      - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: image/png\ncontent-length: {{ vars.size }}\ncache-control: public, max-age=31536000" }
+      - send: "{{ http2.headers(9, vars.response) }}{{ http2.data(9, fill(vars.size), end_stream=true) }}"
+      - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: image/webp\ncontent-length: {{ vars.size }}\ncache-control: public, max-age=31536000" }
+      - send: "{{ http2.headers(11, vars.response) }}{{ http2.data(11, fill(vars.size), end_stream=true) }}"
+      - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+      - set: { response: ":status: 200\nserver: nginx/1.26.2\ndate: {{ now('http_date') }}\ncontent-type: font/woff2\ncontent-length: {{ vars.size }}\ncache-control: public, max-age=31536000" }
+      - send: "{{ http2.headers(13, vars.response) }}{{ http2.data(13, fill(vars.size), end_stream=true) }}"
+      # The GOAWAY of the client.
+      - expect: { bytes: 17, timeout_ms: 60000 }
+      - close: fin
