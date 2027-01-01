@@ -179,3 +179,7 @@ strike:
   scenario_vars:
     conn_churn: {server_port: 8081, churn_port: 8082}
   skip: [bad_request_line, te_cl_conflict]
+
+telnet:
+  sessions: 4
+  vars: {lines: 6}

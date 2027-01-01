@@ -1,0 +1,106 @@
+scenario: router_console
+description: >-
+  An operator logs in to a router over Telnet and types show and ping commands.
+  The router echoes each keystroke, except for the password.
+vars:
+  server_port: 23
+  commands: 4
+  lengths: "8,13,20,11"
+  lines: 12
+  user_length: 7
+  password_length: 12
+  n: 0
+  i: 0
+flows:
+  - id: console
+    module: telnet
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      # WILL ECHO, WILL SUPPRESS-GO-AHEAD, DO TERMINAL-TYPE, and DO NAWS of the router.
+      - expect: { bytes: 12, timeout_ms: 10000 }
+      - expect: { pattern: "Username: ", timeout_ms: 10000 }
+      # The answers, with the size of the window in columns and rows.
+      - send: "{{ hex('fffd01fffd03fffb18fffb1ffffa1f') }}{{ int_bytes(rand_int(80, 200), 2) }}{{ int_bytes(rand_int(24, 60), 2) }}{{ hex('fff0') }}"
+      - expect: { bytes: 6, timeout_ms: 10000 }
+      - send: "{{ hex('fffa1800') }}xterm{{ hex('fff0') }}"
+      - set:
+          user: "{{ telnet.credential('user', vars.user_length) }}"
+          secret: "{{ telnet.credential('password', vars.password_length) }}"
+      - delay: { dist: lognormal, mu: 6.2, sigma: 0.4, unit: ms }
+      - loop:
+          count: "{{ vars.user_length }}"
+          do:
+            - send: "{{ telnet.key(vars.user, vars.i) }}"
+            - expect: { bytes: 1, timeout_ms: 10000 }
+            - set: { i: "{{ telnet.next(vars.i) }}" }
+            - delay: { dist: lognormal, mu: 4.7, sigma: 0.45, unit: ms }
+      - send: "{{ hex('0d00') }}"
+      - expect: { pattern: "Password: ", timeout_ms: 10000 }
+      - set: { i: "0" }
+      - loop:
+          count: "{{ vars.password_length }}"
+          do:
+            - send: "{{ telnet.key(vars.secret, vars.i) }}"
+            - set: { i: "{{ telnet.next(vars.i) }}" }
+            - delay: { dist: lognormal, mu: 4.7, sigma: 0.45, unit: ms }
+      - send: "{{ hex('0d00') }}"
+      - expect: { pattern: "#", timeout_ms: 10000 }
+      - loop:
+          count: "{{ vars.commands }}"
+          do:
+            - set: { size: "{{ telnet.item(vars.lengths, vars.n) }}" }
+            - set:
+                line: "{{ telnet.command('router', vars.size) }}"
+                n: "{{ telnet.next(vars.n) }}"
+                i: "0"
+            - delay: { dist: lognormal, mu: 6.5, sigma: 0.5, unit: ms }
+            - loop:
+                count: "{{ vars.size }}"
+                do:
+                  - send: "{{ telnet.key(vars.line, vars.i) }}"
+                  - expect: { bytes: 1, timeout_ms: 10000 }
+                  - set: { i: "{{ telnet.next(vars.i) }}" }
+                  - delay: { dist: lognormal, mu: 4.7, sigma: 0.45, unit: ms }
+            - send: "{{ hex('0d00') }}"
+            - expect: { pattern: "#", timeout_ms: 10000 }
+      - delay: { dist: lognormal, mu: 6.2, sigma: 0.4, unit: ms }
+      # A user who pastes sends a whole line at once.
+      - send: "exit{{ hex('0d00') }}"
+      - expect: { pattern: "exit\r\n", timeout_ms: 10000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - send: "{{ hex('fffb01fffb03fffd18fffd1f') }}\r\n\r\nUser Access Verification\r\n\r\nUsername: "
+      - expect: { bytes: 21, timeout_ms: 10000 }
+      # It asks for the type of the terminal.
+      - send: "{{ hex('fffa1801fff0') }}"
+      - expect: { bytes: 11, timeout_ms: 10000 }
+      - loop:
+          count: "{{ vars.user_length }}"
+          do:
+            - expect: { bytes: 1, timeout_ms: 60000 }
+            - send: "{{ last }}"
+      - expect: { bytes: 2, timeout_ms: 60000 }
+      - send: "\r\nPassword: "
+      - expect: { bytes: "{{ vars.password_length }}", timeout_ms: 60000 }
+      - expect: { bytes: 2, timeout_ms: 60000 }
+      - set: { host: "{{ telnet.host('router') }}" }
+      - send: "\r\n\r\n{{ vars.host }}#"
+      - loop:
+          count: "{{ vars.commands }}"
+          do:
+            - set:
+                size: "{{ telnet.item(vars.lengths, vars.n) }}"
+                n: "{{ telnet.next(vars.n) }}"
+                line: ""
+            - loop:
+                count: "{{ vars.size }}"
+                do:
+                  - expect: { bytes: 1, timeout_ms: 60000 }
+                  - send: "{{ last }}"
+                  - set: { line: "{{ vars.line }}{{ last }}" }
+            - expect: { bytes: 2, timeout_ms: 60000 }
+            - send: "\r\n{{ telnet.output('router', vars.line, vars.lines) }}{{ vars.host }}#"
+      - expect: { bytes: 6, timeout_ms: 60000 }
+      - send: "exit\r\n"
+      - close: fin

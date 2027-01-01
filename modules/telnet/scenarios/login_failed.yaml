@@ -1,0 +1,49 @@
+scenario: login_failed
+description: >-
+  A program tries user names and passwords on a Telnet server, and the server
+  refuses each of them and closes the connection after the last one. The client
+  sends whole lines without pauses and offers nothing about its terminal, as a scanner does.
+vars:
+  server_port: 23
+  attempts: 3
+  user_length: 7
+  password_length: 12
+flows:
+  - id: login
+    module: telnet
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      # DO TERMINAL-TYPE, TERMINAL-SPEED, X-DISPLAY-LOCATION, and NEW-ENVIRON of the server.
+      - expect: { bytes: 12, timeout_ms: 10000 }
+      - send: "{{ hex('fffc18fffc20fffc23fffc27') }}"
+      # WILL SUPPRESS-GO-AHEAD, DO NAWS, and WILL ECHO. The client takes the two offers.
+      - expect: { bytes: 9, timeout_ms: 10000 }
+      - send: "{{ hex('fffd03fffc1ffffd01') }}"
+      - loop:
+          count: "{{ vars.attempts }}"
+          do:
+            - expect: { pattern: "login: ", timeout_ms: 10000 }
+            - send: "{{ telnet.credential('user', vars.user_length) }}\r\n"
+            - expect: { pattern: "Password: ", timeout_ms: 10000 }
+            - send: "{{ telnet.credential('password', vars.password_length) }}\r\n"
+            - expect: { pattern: "Login incorrect\r\n", timeout_ms: 10000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      - set: { host: "{{ telnet.host('unix') }}" }
+      - send: "{{ hex('fffd18fffd20fffd23fffd27') }}"
+      - expect: { bytes: 12, timeout_ms: 10000 }
+      - send: "{{ hex('fffb03fffd1ffffb01') }}"
+      - expect: { bytes: 9, timeout_ms: 10000 }
+      - loop:
+          count: "{{ vars.attempts }}"
+          do:
+            - send: "\r\n{{ vars.host }} login: "
+            - expect: { pattern: "\r\n", timeout_ms: 10000 }
+            # The server echoes the name and not the password.
+            - send: "{{ last }}Password: "
+            - expect: { pattern: "\r\n", timeout_ms: 10000 }
+            # A server waits after a failed login to slow down a guess.
+            - delay: { dist: uniform, min_ms: 300, max_ms: 900 }
+            - send: "\r\nLogin incorrect\r\n"
+      - close: fin

@@ -475,3 +475,55 @@ fn the_first_party_modules_pass_or_say_what_they_skip() {
         "every other scenario runs"
     );
 }
+
+/// The sap module has no native crate, so its messages are checked here, field
+/// by field after section 6 of RFC 2974.
+#[test]
+fn sap_messages_follow_rfc_2974() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sap-transcript");
+    let _ = fs::remove_dir_all(&out);
+    let report = module_test::run(&Options {
+        dir: root.join("sap"),
+        modules: root.clone(),
+        scenario: None,
+        transcript: Some(out.clone()),
+        write_expected_bytes: false,
+        seed: 1,
+        work: 0,
+        session_bytes: 1 << 20,
+    })
+    .expect("sap runs");
+    assert_eq!(report.json()["failures"], serde_json::json!([]));
+    for (scenario, media) in [("announce_audio", 1), ("announce_video", 2)] {
+        let file = out.join(format!("{scenario}.announce.client-to-server.bin"));
+        let bytes = fs::read(file).expect("a transcript");
+        let silent = out.join(format!("{scenario}.announce.server-to-client.bin"));
+        assert!(
+            fs::read(silent).expect("a transcript").is_empty(),
+            "a receiver never answers"
+        );
+        // Three announcements and a deletion, each with the type of its payload.
+        let kind = b"application/sdp\0";
+        let at: Vec<usize> = (0..bytes.len())
+            .filter(|i| bytes[*i..].starts_with(kind))
+            .collect();
+        assert_eq!(at.len(), 4, "{scenario}");
+        let head = |i: usize| &bytes[at[i] - 8..at[i]];
+        let (hash, source) = (&head(0)[2..4], &head(0)[4..8]);
+        let address = source.iter().map(u8::to_string).collect::<Vec<_>>();
+        let origin = format!(" 1 IN IP4 {}\r\n", address.join("."));
+        for i in 0..4 {
+            // Version 1, and the bit T for the deletion. No authentication data.
+            let flags = if i == 3 { 0b0010_0100 } else { 0b0010_0000 };
+            assert_eq!(head(i)[..2], [flags, 0], "{scenario} {i}");
+            assert_eq!((&head(i)[2..4], &head(i)[4..8]), (hash, source));
+            let end = at.get(i + 1).map_or(bytes.len(), |next| next - 8);
+            let sdp = std::str::from_utf8(&bytes[at[i] + kind.len()..end]).expect("SDP");
+            assert!(sdp.contains(&origin), "{scenario} {i}: {sdp}");
+            let want = if i == 3 { 0 } else { media };
+            assert_eq!(sdp.matches("\r\nm=").count(), want, "{scenario} {i}");
+            assert_eq!(sdp.starts_with("v=0\r\no=- "), i != 3, "{sdp}");
+        }
+    }
+}

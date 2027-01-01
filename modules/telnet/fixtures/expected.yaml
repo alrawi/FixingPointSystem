@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Expected labels of telnet.pcapng, which capture.sh records in the QA-01 harness.
+# Every session of the fixture is Telnet on TCP port 23, and nDPI must classify
+# at least 99% of them as Telnet from payload alone. realism/schema/labels.schema.json
+# defines the format.
+labels: fps-realism-labels
+version: 1
+threshold: 0.99
+sessions:
+  - application: telnet
+    match: {transport: tcp, server_port: 23}
+applications:
+  telnet: {ndpi: [Telnet]}

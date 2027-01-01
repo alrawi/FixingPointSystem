@@ -1,0 +1,26 @@
+ÿûÿûÿýÿý
+
+User Access Verification
+
+Username: ÿúÿðhitopir
+Password: 
+
+core-rozef#show arp
+Protocol  Address          Age (min)  Hardware Addr   Type   Interface
+Internet  10.240.120.228        127   0200.2c1f.c3fd  ARPA   GigabitEthernet0/0
+Internet  10.212.32.99          163   0200.d856.2d3d  ARPA   GigabitEthernet0/3
+Internet  10.178.2.141          104   0200.58e2.d434  ARPA   GigabitEthernet0/2
+core-rozef#ping 10.3.4.7
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 10.3.4.7, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 5/6/29 ms
+core-rozef#traceroute 10.88.4.4
+S        10.56.76.0/24 [1/0] via 10.0.144.103, GigabitEthernet0/2
+S        10.91.61.0/24 [1/0] via 10.0.23.161, GigabitEthernet0/5
+S        10.239.100.0/24 [1/0] via 10.0.127.122, GigabitEthernet0/4
+core-rozef#sh ip route
+S        10.157.246.0/24 [1/0] via 10.0.100.155, GigabitEthernet0/4
+S        10.93.123.0/24 [1/0] via 10.0.99.3, GigabitEthernet0/7
+S        10.249.125.0/24 [1/0] via 10.0.239.225, GigabitEthernet0/5
+core-rozef#exit

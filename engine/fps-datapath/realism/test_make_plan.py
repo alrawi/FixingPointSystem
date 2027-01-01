@@ -24,12 +24,16 @@ from realism import labels as realism_labels
 # library of the other modules, so neither has a session to record.
 LIBRARIES = {"content", "tls", "_template"}
 
+# Modules without a fixture capture, which the run would score against. nDPI has
+# no name for a session announcement, so it can give no verdict on sap.
+NO_CAPTURE = {"sap"}
+
 
 def modules() -> list[str]:
     return sorted(
         p.name
         for p in (ROOT / "modules").iterdir()
-        if p.is_dir() and p.name not in LIBRARIES
+        if p.is_dir() and p.name not in LIBRARIES | NO_CAPTURE
     )
 
 
@@ -46,6 +50,12 @@ def http1(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("http1")
     make_plan.build(ROOT, out, "http1", None, 42, "dpc", "dps", True)
     return out
+
+
+def test_a_module_without_a_capture_has_none() -> None:
+    for module in NO_CAPTURE:
+        assert (ROOT / "modules" / module / "manifest.yaml").exists()
+        assert not (ROOT / "modules" / module / "fixtures").exists()
 
 
 def test_every_first_party_module_has_a_profile() -> None:

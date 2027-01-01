@@ -1,0 +1,74 @@
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Module
+name: telnet
+version: 0.1.0
+type: app
+summary: Telnet clients and servers with the option negotiation of RFC 854, a Linux shell and a router command line that echo each keystroke, and a run of failed logins.
+engine_api: ">=0.2, <0.3"
+license: GPL-3.0-only
+provides:
+  - { protocol: telnet, transport: tcp, port: 23 }
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    server_port: { type: integer, minimum: 1, maximum: 65535, default: 23, description: TCP port of the server side. }
+    commands: { type: integer, minimum: 0, maximum: 1000, default: 4, description: Commands that the user types before the end of the session. }
+    lengths: { type: string, minLength: 1, default: "8,13,20,11", description: "Lengths of the commands in characters, each from 6 to 26, with commas between them. The list starts again at its end. Both sides read it, because the server must know how many keystrokes to echo." }
+    lines: { type: integer, minimum: 1, maximum: 500, default: 12, description: "Lines of a command that prints a list, such as a process table or a routing table." }
+    user_length: { type: integer, minimum: 2, maximum: 16, default: 7, description: Length of the user name in characters. }
+    password_length: { type: integer, minimum: 8, maximum: 24, default: 12, description: "Length of the password in characters, with its mark Tst-." }
+    attempts: { type: integer, minimum: 1, maximum: 100, default: 3, description: Logins that the login_failed scenario tries on one connection. }
+functions:
+  - name: credential
+    summary: Synthetic user name in lower case letters, or password that starts with Tst-, of exactly length characters. A seed of zero or more fixes the value, and -1 draws from the session generator.
+    params:
+      - { name: field, type: text }
+      - { name: length, type: int }
+      - { name: seed, type: int, default: -1 }
+  - name: host
+    summary: Name of the system that the server plays, for the system unix or router.
+    params:
+      - { name: system, type: text }
+  - name: item
+    summary: Entry number index of a list of numbers with commas between them, counted from 0. The list starts again at its end.
+    params:
+      - { name: list, type: text }
+      - { name: index, type: int }
+  - name: next
+    summary: The number after value.
+    params:
+      - { name: value, type: int }
+  - name: length
+    summary: Number of bytes of data, as text.
+    params:
+      - { name: data, type: bytes }
+  - name: key
+    summary: The byte of a line at index, counted from 0, which is one keystroke.
+    params:
+      - { name: line, type: bytes }
+      - { name: index, type: int }
+  - name: command
+    summary: Command of exactly length characters, 6 to 26, for the system unix or router, such as "tail bakimo.log" or "show ip route".
+    params:
+      - { name: system, type: text }
+      - { name: length, type: int }
+  - name: output
+    summary: What the system prints for a command, in lines that end in CRLF. Lists have the given number of lines.
+    params:
+      - { name: system, type: text }
+      - { name: command, type: bytes }
+      - { name: lines, type: int, default: 8 }
+scenarios:
+  - scenarios/shell_session.yaml
+  - scenarios/router_console.yaml
+  - scenarios/login_failed.yaml
+expected_bytes:
+  shell_session: 3384
+  router_console: 3000
+  login_failed: 282
+fixtures:
+  - { capture: fixtures/telnet.pcapng, expect: { ndpi: [Telnet] } }
+provenance:
+  source: synthetic
+  notes: The dialogues follow RFC 854 for the commands and the end of a line, and RFC 857, 858, 859, 1073, 1079, 1091, 1184, 1372, and 1572 for the options. The order of the options is that of common Linux and router implementations. Every user name, password, host name, and address is synthetic.

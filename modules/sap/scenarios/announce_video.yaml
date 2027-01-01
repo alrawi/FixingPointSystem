@@ -1,0 +1,49 @@
+scenario: announce_video
+description: >-
+  A sender announces a channel with a video and an audio stream several times
+  and then withdraws it. The receiver listens and never answers.
+vars:
+  server_port: 9875
+  repeats: 3
+  interval_ms: 1000
+flows:
+  - id: announce
+    module: sap
+    l4: udp
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      # The address of the sender, which the header and the origin line of the
+      # description both carry, and the identifiers of the announcement.
+      - set:
+          a: "{{ rand_int(1, 250) }}"
+          b: "{{ rand_int(1, 250) }}"
+          c: "{{ rand_int(1, 250) }}"
+          hash: "{{ rand_int(1, 65535) }}"
+          port: "{{ rand_int(5004, 5999) }}"
+          sid: "{{ rand_int(3900000000, 3999999999) }}"
+          group: "239.{{ rand_int(192, 195) }}.{{ rand_int(1, 250) }}.{{ rand_int(1, 250) }}"
+      - branch:
+          - { p: 0.5, do: [set: { title: "Channel {{ rand_int(1, 99) }}" }] }
+          - { p: 0.3, do: [set: { title: "Camera {{ rand_int(1, 99) }}" }] }
+          - { p: 0.2, do: [set: { title: "Lecture Hall {{ rand_int(1, 99) }}" }] }
+      # Version 1, an announcement in clear text from an IPv4 sender, without
+      # authentication data, then the type of the payload.
+      - set: { body: "v=0\r\no=- {{ vars.sid }} 1 IN IP4 10.{{ vars.a }}.{{ vars.b }}.{{ vars.c }}\r\ns={{ vars.title }}\r\nc=IN IP4 {{ vars.group }}/32\r\nt=0 0\r\na=tool:encoder\r\na=recvonly\r\nm=video {{ vars.port }} RTP/AVP 96\r\nb=AS:{{ rand_int(1500, 9000) }}\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;profile-level-id=64001F\r\nm=audio {{ rand_int(6000, 6999) }} RTP/AVP 97\r\nb=AS:128\r\na=rtpmap:97 mpeg4-generic/48000/2\r\n" }
+      - loop:
+          count: "{{ vars.repeats }}"
+          do:
+            - send: "{{ int_bytes(32, 1) }}{{ int_bytes(0, 1) }}{{ int_bytes(vars.hash, 2) }}{{ int_bytes(10, 1) }}{{ int_bytes(vars.a, 1) }}{{ int_bytes(vars.b, 1) }}{{ int_bytes(vars.c, 1) }}application/sdp{{ int_bytes(0, 1) }}{{ vars.body }}"
+            - delay: { ms: "{{ vars.interval_ms }}" }
+      # The same message with the bit T withdraws the stream. Its description
+      # holds the origin alone.
+      - send: "{{ int_bytes(36, 1) }}{{ int_bytes(0, 1) }}{{ int_bytes(vars.hash, 2) }}{{ int_bytes(10, 1) }}{{ int_bytes(vars.a, 1) }}{{ int_bytes(vars.b, 1) }}{{ int_bytes(vars.c, 1) }}application/sdp{{ int_bytes(0, 1) }}o=- {{ vars.sid }} 1 IN IP4 10.{{ vars.a }}.{{ vars.b }}.{{ vars.c }}\r\n"
+      - close: fin
+    server:
+      # A receiver listens and never answers.
+      - accept: { port: "{{ vars.server_port }}" }
+      - loop:
+          count: "{{ vars.repeats }}"
+          do:
+            - expect: { pattern: "a=recvonly\r\n", timeout_ms: 600000 }
+      - expect: { pattern: "o=- ", timeout_ms: 600000 }
+      - close: fin
