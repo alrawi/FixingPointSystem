@@ -252,6 +252,8 @@ fn walk(
         if let Some(name) = &u.server_name {
             match scenario.possible_texts(name) {
                 Some(names) => needs.names.extend(names.iter().flat_map(certificate_names)),
+                // The role of a server never renders its name.
+                None if role == TlsRole::Server => {}
                 None => errors.push(format!(
                     "scenario {label}: the server_name of a tls_upgrade takes a value that only the run knows, so no certificate can carry it; use text, a variable with a fixed value, or pick()"
                 )),
@@ -285,7 +287,7 @@ pub fn scan<'s>(
     }
     if needs.names.len() > MAX_NAMES {
         errors.push(format!(
-            "the scenarios send more than {MAX_NAMES} server names, which one certificate cannot carry; name fewer sites, or write many hosts of one domain as a range, such as www[1-500].example.test"
+            "the scenarios send more than {MAX_NAMES} server names, which one certificate cannot carry; name fewer sites, or write many hosts of one domain as a range in the first label with two labels after it, such as www[1-500].example.test"
         ));
     }
     if errors.is_empty() {

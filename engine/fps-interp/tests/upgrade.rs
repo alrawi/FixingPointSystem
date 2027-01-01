@@ -334,3 +334,22 @@ flows:
     assert_eq!(result.unwrap_err().reason, Reason::TemplateError);
     assert!(names.is_empty());
 }
+
+/// The role of a server has no use for a name, so it renders none and draws
+/// nothing for it.
+#[tokio::test]
+async fn the_role_of_a_server_renders_no_name() {
+    let text = r#"
+scenario: names
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: { port: 443 }
+      - tls_upgrade: { profile: p, role: server, server_name: "{{ session.server_ip }}" }
+      - close: rst
+"#;
+    let (result, names) = names_of(text, 1).await;
+    result.unwrap();
+    assert_eq!(names, [None]);
+}

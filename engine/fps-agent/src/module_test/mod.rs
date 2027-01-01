@@ -86,6 +86,9 @@ const STUCK: Duration = Duration::from_secs(365 * 24 * 3600);
 /// How far `expected_bytes` may be from the measured payload, as a share.
 const BYTES_TOLERANCE: f64 = 0.05;
 
+/// The largest share that the chance of drawn sizes adds to it.
+const SPREAD_LIMIT: f64 = 0.25;
+
 /// What a test runs.
 #[derive(Debug)]
 pub struct Options {
@@ -971,7 +974,9 @@ pub fn run(options: &Options) -> Result<Report, String> {
         };
         #[allow(clippy::cast_precision_loss)]
         let measured = bytes as f64;
-        if (measured - expected).abs() <= (BYTES_TOLERANCE * measured).max(done.spread) {
+        if (measured - expected).abs()
+            <= (BYTES_TOLERANCE * measured).max(done.spread.min(SPREAD_LIMIT * measured))
+        {
             continue;
         }
         let mut message = format!(

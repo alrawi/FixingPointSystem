@@ -737,8 +737,8 @@ impl<'a> Session<'a> {
             Side::Server => TlsRole::Server,
         });
         let server_name = match &upgrade.server_name {
-            None => None,
-            Some(t) => Some(self.render_name(t)?),
+            Some(t) if role == TlsRole::Client => Some(self.render_name(t)?),
+            _ => None,
         };
         let request = UpgradeRequest {
             role,

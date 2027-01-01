@@ -1575,6 +1575,13 @@ pub fn decode_hex(s: &str) -> Result<Vec<u8>, TemplateError> {
 }
 
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_core;
+#[cfg(test)]
+mod tests_dist;
+
+#[cfg(test)]
 mod pick_tests {
     use super::*;
 

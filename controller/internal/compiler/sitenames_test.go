@@ -19,6 +19,9 @@ func TestSiteNamesNeedANewAgent(t *testing.T) {
 		{"template", "      - tls_upgrade: { profile: p, server_name: \"{{ vars.sites }}\" }\n", "server_name"},
 		{"pick", "      - set: { site: \"x{{ pick(vars.sites) }}\" }\n", "pick()"},
 		{"address", "      - send: \"{{ session.server_ip }}\"\n", "session.server_ip"},
+		{"alias", "      - set: { a: &n \"{{ vars.sites }}\" }\n      - tls_upgrade: { profile: p, server_name: *n }\n", "server_name"},
+		{"after a brace", "      - set: { site: \"{{ m.f('}', pick(vars.sites)) }}\" }\n", "pick()"},
+		{"another function", "      - set: { site: \"{{ x.pick('pick(') }}\" }\n", ""},
 		{"text", "      - tls_upgrade: { profile: p, server_name: a.test }\n      - send: \"pick( session.server_ip {{ vars.sites }}\"\n", ""},
 		{"comment", "      # {{ pick('a') }}\n      - send: x\n", ""},
 	} {

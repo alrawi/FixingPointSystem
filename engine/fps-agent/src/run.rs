@@ -412,12 +412,16 @@ pub fn prepare_selected(
     // with numbers and not a ceiling that fails every further connect (bug 839).
     crate::fdlimit::ensure(&plan, sides, backend)?;
     let loaded = modules::load(&plan, modules_dir, policy)?;
-    let needs = tls::scan(plan.mix.iter().filter_map(|e| {
-        loaded
-            .scenarios
-            .get(&e.scenario)
-            .map(|s| (e.scenario.as_str(), s))
-    }))?;
+    // With the parameters of each entry, because they can name other sites.
+    let mut mix = Vec::with_capacity(plan.mix.len());
+    for e in &plan.mix {
+        if let Some(s) = loaded.scenarios.get(&e.scenario) {
+            let s = modules::with_params(&e.id, s, &e.params)?;
+            mix.push((e.scenario.as_str(), s));
+        }
+    }
+    let needs = tls::scan(mix.iter().map(|(name, s)| (*name, s)))?;
+    drop(mix);
     let assembly = assemble(&plan, &loaded, sides, backend)?;
     let profile = load_profile(&plan)?;
     // The run seed and not the seed of the agent: the client and the server of

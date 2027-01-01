@@ -1050,26 +1050,40 @@ func (c *compiled) checkDrainSupport(agents []Agent) error {
 // and pick() (CON-43).
 const SiteNamesEngineAPI = "0.2.15"
 
-// siteNames matches the two new names of the contract inside a placeholder.
-var siteNames = regexp.MustCompile(`\{\{[^}]*(\bpick\s*\(|\bsession\s*\.\s*server_ip\b)`)
+var (
+	placeholders = regexp.MustCompile(`(?s)\{\{(.*?)\}\}`)
+	quotedText   = regexp.MustCompile(`'[^']*'`)
+	// siteNames matches the two new names of the contract in a placeholder.
+	// A function of a module, such as x.pick(), is another one.
+	siteNames = regexp.MustCompile(`(?:^|[^\w.])(pick\s*\(|session\s*\.\s*server_ip\b)`)
+)
 
-// usesSiteNames returns what the scenario uses of contract v0.7, or "".
-func usesSiteNames(n *yaml.Node) string {
-	if n.Kind == yaml.ScalarNode {
-		if m := siteNames.FindStringSubmatch(n.Value); m != nil {
-			if strings.HasPrefix(m[1], "pick") {
-				return "pick()"
+// usesSiteNames returns what the decoded scenario uses of contract v0.7, or "".
+func usesSiteNames(v any) string {
+	switch v := v.(type) {
+	case string:
+		for _, p := range placeholders.FindAllStringSubmatch(v, -1) {
+			if m := siteNames.FindStringSubmatch(quotedText.ReplaceAllString(p[1], "''")); m != nil {
+				if strings.HasPrefix(m[1], "pick") {
+					return "pick()"
+				}
+				return "session.server_ip"
 			}
-			return "session.server_ip"
 		}
-		return ""
-	}
-	for i, child := range n.Content {
-		if n.Kind == yaml.MappingNode && i%2 == 1 && n.Content[i-1].Value == "server_name" && strings.Contains(child.Value, "{{") {
+	case []any:
+		for _, e := range v {
+			if found := usesSiteNames(e); found != "" {
+				return found
+			}
+		}
+	case map[string]any:
+		if name, ok := v["server_name"].(string); ok && strings.Contains(name, "{{") {
 			return "a server_name with a placeholder"
 		}
-		if found := usesSiteNames(child); found != "" {
-			return found
+		for _, k := range sortedKeys(v) {
+			if found := usesSiteNames(v[k]); found != "" {
+				return found
+			}
 		}
 	}
 	return ""
@@ -1081,11 +1095,11 @@ func usesSiteNames(n *yaml.Node) string {
 // every handshake would fail with no word about the version.
 func (c *compiled) checkSiteNamesSupport(agents []Agent) error {
 	for _, sc := range c.scenarios {
-		var doc yaml.Node
+		var doc map[string]any
 		if yaml.Unmarshal([]byte(sc.Source), &doc) != nil {
 			continue // the agent reports a file that does not parse
 		}
-		feature := usesSiteNames(&doc)
+		feature := usesSiteNames(doc)
 		if feature == "" {
 			continue
 		}
