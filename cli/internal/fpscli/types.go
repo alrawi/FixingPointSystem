@@ -242,6 +242,7 @@ func writeRun(w io.Writer, r *Run) {
 // failureSample is one kind of failure of a run.
 type failureSample struct {
 	Scenario string `json:"scenario"`
+	MixEntry string `json:"mix_entry"`
 	Flow     string `json:"flow"`
 	Side     string `json:"side"`
 	Action   string `json:"action"`
@@ -265,6 +266,10 @@ func writeFailures(w io.Writer, agents []reportAgent) {
 	})
 	_, _ = fmt.Fprintln(w, "\nWhy sessions failed (the first failures of each scenario):")
 	for _, f := range all {
+		if f.MixEntry != "" && f.MixEntry != f.Scenario[strings.LastIndex(f.Scenario, "/")+1:] {
+			// Another entry of the mix runs the same scenario.
+			f.Scenario += " (" + f.MixEntry + ")"
+		}
 		_, _ = fmt.Fprintf(w, "  %d x %s, %s, flow %s, %s: %s\n", f.Count, f.Scenario, f.Side, f.Flow, f.Action, f.Reason)
 		if f.Detail != "" {
 			_, _ = fmt.Fprintf(w, "      %s\n", f.Detail)

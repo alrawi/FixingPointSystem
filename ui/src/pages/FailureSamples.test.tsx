@@ -26,7 +26,14 @@ const run = {
           detail: "nothing came",
           count: 60,
         },
-        { ...sample, side: "client", action: "action 2: send", detail: "rare", count: 2 },
+        {
+          ...sample,
+          mix_entry: "visit_2",
+          side: "client",
+          action: "action 2: send",
+          detail: "rare",
+          count: 2,
+        },
         {
           ...sample,
           side: "client",
@@ -48,7 +55,7 @@ describe("the failure samples of a run", () => {
       .map((row) => row.textContent);
     expect(rows).toEqual([
       'web/visitclientflow page, action 5: assertthe value is "<b>403</b>" and must equal "200"pattern_mismatch40',
-      "web/visitclientflow page, action 2: sendrarepattern_mismatch2",
+      "web/visit (visit_2)clientflow page, action 2: sendrarepattern_mismatch2",
       "web/visitserverflow page, action 3: expectnothing camepattern_mismatch60",
     ]);
     expect(container.querySelector("b")).toBeNull();

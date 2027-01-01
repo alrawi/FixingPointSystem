@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import type { Run } from "../api/client";
 
+/** The scenario, and the mix entry when another entry runs the same scenario. */
+function entryName({ scenario, mix_entry: entry }: { scenario: string; mix_entry: string }) {
+  return scenario.endsWith(`/${entry}`) ? scenario : `${scenario} (${entry})`;
+}
+
 /**
  * What the first failed sessions of a run saw (REST 0.22.0), or nothing when none failed. The
  * clients come first, because the servers often see only what follows from them.
@@ -16,8 +21,8 @@ export function FailureSamples({ run }: { run: Run }) {
     <section aria-labelledby="failures-heading">
       <h2 id="failures-heading">Why sessions failed</h2>
       <p>
-        Each agent looked at the first 64 failures of every scenario and side. The counts divide
-        those and are not the number of failed sessions.
+        Each worker of an agent looked at the first 32 failures of its side. The counts divide those
+        and are not the number of failed sessions.
       </p>
       <table aria-label="Why sessions failed">
         <thead>
@@ -33,7 +38,7 @@ export function FailureSamples({ run }: { run: Run }) {
         <tbody>
           {samples.map((s) => (
             <tr key={[s.agent, s.mix_entry, s.flow, s.side, s.action, s.reason].join("#")}>
-              <th scope="row">{s.scenario}</th>
+              <th scope="row">{entryName(s)}</th>
               <td>{s.side}</td>
               <td>
                 flow {s.flow}, {s.action}

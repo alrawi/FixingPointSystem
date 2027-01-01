@@ -663,7 +663,7 @@ type CriterionResult struct {
 	Where *map[string]string `json:"where,omitempty"`
 }
 
-// FailureSample One kind of failure of one mix entry on one agent: the same action of the same side with the same reason. The agent looks at the first 64 failed sides of a mix entry and keeps at most 8 kinds.
+// FailureSample One kind of failure of one mix entry on one agent: the same action of the same side with the same reason. Each worker of the agent runs one side and looks at its first 32 failed sessions, and the agent keeps at most 8 kinds for a mix entry.
 type FailureSample struct {
 	// Action Place of the failing action in the program of the side. Actions count from 1.
 	Action string `json:"action"`
@@ -671,7 +671,7 @@ type FailureSample struct {
 	// Count How many of the failures that the agent looked at are of this kind. `sessions_failed` says how many sessions failed.
 	Count int `json:"count"`
 
-	// Detail One line that says what the first failure of the kind saw. It can hold up to 64 bytes that the peer sent, with the bytes outside printable ASCII escaped. Show it as text and never as markup.
+	// Detail One line that says what the first failure of the kind saw. It can hold text of the scenario, the values that an assert compared, and up to 64 bytes that the peer sent, with the bytes outside printable ASCII escaped. Show it as text and never as markup.
 	Detail string `json:"detail"`
 
 	// Flow Id of the flow that failed.

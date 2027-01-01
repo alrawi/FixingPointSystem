@@ -545,8 +545,8 @@ pub(crate) async fn run(worker: Rc<Worker>, local_id: u64, peer: Peer) {
             limits: worker.flow.limits,
         },
     );
-    if let Some(log) = &worker.flow.failures {
-        instance.set_detail_budget(Arc::clone(log.budget()));
+    if worker.flow.failures.is_some() {
+        instance.set_detail_budget(Arc::clone(&worker.details));
     }
     // The first side that fails fails the instance, and so the session of its
     // entry flow, with its reason. The sides that the failure cuts short add

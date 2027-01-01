@@ -40,14 +40,15 @@ use fps_flow::program::Program;
 use fps_flow::template::Filler;
 use fps_flow::TemplateFn;
 use fps_interp::{
-    session_rng, DatagramOpener, Failure, OpenKind, OpenRequest, Reason, Session, SessionCtx, Side,
-    SideStats, TransactionSink,
+    session_rng, DatagramOpener, DetailBudget, Failure, OpenKind, OpenRequest, Reason, Session,
+    SessionCtx, Side, SideStats, TransactionSink,
 };
 use fps_io::DatagramIo;
 use fps_runtime::transport::{DatagramListener, DatagramSession, Transport};
 use fps_runtime::{
-    global_session_id, yield_to_batch, ClientConfig, Collector, FlowRef, Role, ServerConfig,
-    SessionKey, SourceHosts, TokioClock, WorkerConfig, WorkerSnapshot, CLOSED_LOOP_BATCH,
+    global_session_id, yield_to_batch, ClientConfig, Collector, FailureLog, FlowRef, Role,
+    ServerConfig, SessionKey, SourceHosts, TokioClock, WorkerConfig, WorkerSnapshot,
+    CLOSED_LOOP_BATCH,
 };
 use fps_sched::{Clock, Objective, RateControl, Schedule};
 use fps_stats::Side as StatsSide;
@@ -486,6 +487,9 @@ struct Worker {
     abort: watch::Sender<bool>,
     capture: CaptureCell,
     tap_servers: bool,
+    /// How many failed sessions the worker still looks at, for
+    /// `FlowRef::failures`.
+    details: Arc<DetailBudget>,
 }
 
 impl Worker {
@@ -518,6 +522,7 @@ impl Worker {
             abort: watch::channel(false).0,
             capture: start.hooks.capture.clone(),
             tap_servers: start.hooks.tap_servers,
+            details: FailureLog::budget(),
         })
     }
 
@@ -594,8 +599,8 @@ impl Worker {
             limits: self.flow.limits,
         });
         session.set_transaction_sink(&*self);
-        if let Some(log) = &self.flow.failures {
-            session.set_detail_budget(log.budget());
+        if self.flow.failures.is_some() {
+            session.set_detail_budget(&self.details);
         }
         let outcome = session
             .run_datagram_program(&mut opener, program, stop)

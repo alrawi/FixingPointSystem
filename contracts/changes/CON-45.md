@@ -14,11 +14,11 @@ Problem. A run said how many sessions failed and for which reason, such as `patt
 
 ## Bounds
 
-The agent looks at the first 64 failed sides of a mix entry, keeps 8 kinds of them, and sends at most 24 in a heartbeat, each with a detail of at most 400 bytes. The controller applies the bound of 24 again and cuts a text at 512 bytes. A session that passes copies at most 64 bytes for each `expect bytes` while the 64 are not used up, and nothing after that.
+Each worker of the agent runs one side of one mix entry and looks at its first 32 failed sessions, so the failures of the servers cannot use up what the clients may report. The agent keeps 8 kinds for a mix entry and sends at most 24 in a heartbeat, each with a detail of at most 400 bytes. The controller applies the bound of 24 again and cuts a text at 512 bytes. A session that passes copies at most 64 bytes for each `expect bytes` while its worker has looked at fewer than 32 failures, which in a run without failures is the whole run, and keeps them until it ends.
 
 ## What the detail can hold
 
-Up to 64 bytes that the peer of a session sent. That is the traffic of the test itself and can hold what a device under test answers. The bytes outside printable ASCII are escaped, the controller removes control characters, and a reader shows the text as text.
+Text of the scenario, the values that an `assert` compared, the host of a failed connection, and up to 64 bytes that the peer of a session sent. The last is the traffic of the test itself and can hold what a device under test answers. The bytes outside printable ASCII are escaped, the controller removes control characters, and a reader shows the text as text.
 
 ## Compatibility
 

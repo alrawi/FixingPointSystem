@@ -5,6 +5,7 @@ package report
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/alrawi/FixingPointSystem/controller/internal/runs"
 )
@@ -20,7 +21,7 @@ type Failure struct {
 }
 
 // FailuresNote says what the list of Failures is and what it is not.
-const FailuresNote = "Each agent looked at the first 64 failures of every scenario and side. The counts divide those and are not the number of failed sessions."
+const FailuresNote = "Each worker of an agent looked at the first 32 failures of its side. The counts divide those and are not the number of failed sessions."
 
 // Failures lists what the first failed sessions of run saw. The side of the
 // clients comes first, because the servers often see only what follows from
@@ -29,8 +30,13 @@ func Failures(run runs.Run) []Failure {
 	var out []Failure
 	for _, a := range run.AgentRuns {
 		for _, f := range a.Failures {
+			scenario := f.Scenario
+			if f.MixEntry != "" && f.MixEntry != scenario[strings.LastIndex(scenario, "/")+1:] {
+				// Another entry of the mix runs the same scenario.
+				scenario += " (" + f.MixEntry + ")"
+			}
 			out = append(out, Failure{
-				Agent: a.Agent, Scenario: f.Scenario, Side: f.Side,
+				Agent: a.Agent, Scenario: scenario, Side: f.Side,
 				Where: "flow " + f.Flow + ", " + f.Action, Reason: f.Reason, Detail: f.Detail, Count: f.Count,
 			})
 		}

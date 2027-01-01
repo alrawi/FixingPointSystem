@@ -541,7 +541,7 @@ export interface components {
             /** @description What the first failed sessions saw, one entry for each kind of failure. Absent when no session failed and when the agent is older than protocol 0.2.16. A controller older than 0.22.0 does not send it. */
             failure_samples?: components["schemas"]["FailureSample"][];
         };
-        /** @description One kind of failure of one mix entry on one agent: the same action of the same side with the same reason. The agent looks at the first 64 failed sides of a mix entry and keeps at most 8 kinds. */
+        /** @description One kind of failure of one mix entry on one agent: the same action of the same side with the same reason. Each worker of the agent runs one side and looks at its first 32 failed sessions, and the agent keeps at most 8 kinds for a mix entry. */
         FailureSample: {
             /** @description Scenario of the mix entry, such as web/visit. */
             scenario: string;
@@ -562,7 +562,7 @@ export interface components {
             /** @description The failure reason, a value of the label `reason` of the metric catalog. */
             reason: string;
             /**
-             * @description One line that says what the first failure of the kind saw. It can hold up to 64 bytes that the peer sent, with the bytes outside printable ASCII escaped. Show it as text and never as markup.
+             * @description One line that says what the first failure of the kind saw. It can hold text of the scenario, the values that an assert compared, and up to 64 bytes that the peer sent, with the bytes outside printable ASCII escaped. Show it as text and never as markup.
              * @example the value is "HTTP/1.1 403" and must equal "HTTP/1.1 200"
              */
             detail: string;

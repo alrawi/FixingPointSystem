@@ -462,10 +462,10 @@ message Heartbeat {
 }
 
 // FailureSample is one kind of failure of one mix entry: the same action of the
-// same side with the same reason. The agent looks at the first 64 failed sides
-// of a mix entry and keeps at most 8 kinds of them, so count says how the first
-// failures divide and not how many sessions failed. The counter sessions.failed
-// says that.
+// same side with the same reason. Each worker of the agent runs one side
+// and looks at its first 32 failed sessions, and the agent keeps at most 8 kinds
+// for a mix entry, so count says how the first failures divide and not how many
+// sessions failed. The counter sessions.failed says that.
 message FailureSample {
   // mix_entry is the id of the mix entry, MixEntry.id.
   string mix_entry = 1;
@@ -481,9 +481,10 @@ message FailureSample {
   // reason is a value of the metric label reason.
   string reason = 6;
   // detail is one line of at most 400 bytes that says what the first failure
-  // of the kind saw. It can hold up to 64 bytes that the peer sent, with the
-  // bytes outside printable ASCII escaped, so a reader shows it as text and
-  // never as markup.
+  // of the kind saw. It can hold text of the scenario, the values that an
+  // assert compared, and up to 64 bytes that the peer sent, with the bytes
+  // outside printable ASCII escaped, so a reader shows it as text and never as
+  // markup.
   string detail = 7;
   // count is how many of the failures that the agent looked at are of the kind.
   uint32 count = 8;

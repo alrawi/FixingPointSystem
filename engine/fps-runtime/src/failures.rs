@@ -6,18 +6,20 @@
 //! had to capture the traffic to find out. A [`FailureLog`] looks at the first
 //! failures of one mix entry and keeps one sample of each kind.
 //!
-//! The cost is bounded in two ways. The [`DetailBudget`] of the log ends the
-//! looking after a fixed number of failed sides, and from then on a session
-//! pays what it pays without a log. The log itself keeps a fixed number of
-//! kinds. Only a failed side takes the lock.
+//! The cost is bounded in two ways. Every worker has a [`DetailBudget`] of its
+//! own, which ends the looking after a fixed number of failed sides, and from
+//! then on a session pays what it pays without a log. A worker runs one side,
+//! so the failures of the servers cannot use up what the clients may report,
+//! and no session writes memory that another worker reads. The log keeps a
+//! fixed number of kinds, and only a failed side takes its lock.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fps_interp::detail::{Cause, DetailBudget, FailureDetail, Waited};
 use fps_interp::{Reason, Side};
 
-/// How many failed sides of one mix entry a log looks at.
-pub const LOOKED_AT: u32 = 64;
+/// How many failed sides each worker of a mix entry looks at.
+pub const LOOKED_AT: u32 = 32;
 
 /// How many kinds of failure a log keeps.
 pub const KINDS: usize = 8;
@@ -44,25 +46,15 @@ pub struct FailureSample {
 }
 
 /// Collects the samples of one mix entry over all its workers.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct FailureLog {
-    budget: Arc<DetailBudget>,
     kinds: Mutex<Vec<FailureSample>>,
 }
 
-impl Default for FailureLog {
-    fn default() -> Self {
-        Self {
-            budget: Arc::new(DetailBudget::new(LOOKED_AT)),
-            kinds: Mutex::default(),
-        }
-    }
-}
-
 impl FailureLog {
-    /// The budget that the sessions of the mix entry share.
-    pub fn budget(&self) -> &Arc<DetailBudget> {
-        &self.budget
+    /// Returns a budget for the sessions of one worker.
+    pub fn budget() -> Arc<DetailBudget> {
+        Arc::new(DetailBudget::new(LOOKED_AT))
     }
 
     /// Adds the failure of one side.
@@ -226,6 +218,5 @@ mod tests {
         assert_eq!(samples.len(), KINDS);
         assert!(samples.iter().all(|s| s.detail.len() <= DETAIL_BYTES));
         assert!(samples[0].detail.ends_with("..."));
-        assert_eq!(log.budget().remaining(), LOOKED_AT);
     }
 }

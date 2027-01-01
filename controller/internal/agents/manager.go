@@ -130,13 +130,13 @@ const (
 )
 
 // failureSamples copies the failure_samples of a heartbeat. The detail can
-// hold what a peer of the test sent, so a control character never gets further
-// than here.
+// hold what a peer of the test sent, so a character that controls a terminal
+// or the direction of text never gets further than here.
 func failureSamples(in []*agentpb.FailureSample) []FailureSample {
 	in = in[:min(len(in), maxFailureSamples)]
 	clean := func(s string) string {
 		s = strings.Map(func(c rune) rune {
-			if unicode.IsControl(c) {
+			if unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp) {
 				return ' '
 			}
 			return c
