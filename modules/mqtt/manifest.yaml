@@ -19,18 +19,18 @@ parameters:
     client_prefix: { type: string, minLength: 1, maxLength: 15, default: mqttjs_, description: Prefix of the client identifier, which continues with eight random hexadecimal digits. The default is the prefix of the MQTT.js client. }
     user: { type: string, minLength: 1, default: sensor-0412, description: User name in CONNECT. The broker accepts any user. }
     password: { type: string, minLength: 1, default: Tst-amber-falcon-27, description: Password in CONNECT. It is synthetic, and the broker accepts any password. }
-    topic: { type: string, minLength: 1, default: fps/site-3/sensors/telemetry, description: Topic name of the published readings. It must hold no wildcard. }
-    status_topic: { type: string, minLength: 1, default: fps/site-3/sensors/status, description: Topic of the retained online message that publish_qos1 sends first. }
+    topic: { type: string, minLength: 1, default: lab/site-3/sensors/telemetry, description: Topic name of the published readings. It must hold no wildcard. }
+    status_topic: { type: string, minLength: 1, default: lab/site-3/sensors/status, description: Topic of the retained online message that publish_qos1 sends first. }
     content_type: { type: string, default: "", description: "Content Type property of each reading in publish_qos1, MQTT 5.0 only. An empty value leaves the property out." }
     messages: { type: integer, minimum: 0, maximum: 100000, default: 6, description: Number of readings that a publish scenario sends. }
     interval_min_ms: { type: integer, minimum: 0, default: 500, description: Shortest gap between two PUBLISH packets of a publish scenario. }
     interval_max_ms: { type: integer, minimum: 0, default: 3000, description: Longest gap between two PUBLISH packets of a publish scenario. }
-    filters: { type: string, minLength: 1, default: "fps/site-3/commands/#,fps/site-3/config", description: Comma separated topic filters that the subscribe scenario subscribes to and unsubscribes from. }
+    filters: { type: string, minLength: 1, default: "lab/site-3/commands/#,lab/site-3/config", description: Comma separated topic filters that the subscribe scenario subscribes to and unsubscribes from. }
     qos: { type: integer, minimum: 0, maximum: 2, default: 1, description: Maximum QoS that the subscribe scenario requests for every filter. }
     max_qos: { type: integer, minimum: 0, maximum: 2, default: 1, description: Highest QoS that the broker of the subscribe scenario grants in its SUBACK. The scenario pushes one message at QoS 0 and one at QoS 1, so a value of 0 fails the session. }
     no_local: { type: boolean, default: false, description: "The No Local option of the subscription, MQTT 5.0 only." }
     retain_handling: { type: integer, minimum: 0, maximum: 2, default: 0, description: "The Retain Handling option of the subscription, MQTT 5.0 only." }
-    push_topic: { type: string, minLength: 1, default: fps/site-3/commands/valve-2, description: Topic of the messages that the broker pushes in the subscribe scenario. It must match one of the filters. }
+    push_topic: { type: string, minLength: 1, default: lab/site-3/commands/valve-2, description: Topic of the messages that the broker pushes in the subscribe scenario. It must match one of the filters. }
     pushes: { type: integer, minimum: 0, maximum: 100000, default: 3, description: Number of message pairs that the broker pushes in the subscribe scenario, each pair being one message at QoS 0 and one at QoS 1. }
     push_min_ms: { type: integer, minimum: 0, default: 400, description: Shortest gap before a pushed pair in the subscribe scenario. }
     push_max_ms: { type: integer, minimum: 0, default: 2500, description: Longest gap before a pushed pair in the subscribe scenario. }

@@ -12,11 +12,11 @@ Subject: Invoice 8962 attached
 Date: Sat, 25 Jul 2026 17:57:51 +0000
 Message-ID: <9d715c64c929d952da354132@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_2cb0989b731f78ba5ea9"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_2cb0989b731f78ba5ea9"
 
 This is a multi-part message in MIME format.
---=_fps_2cb0989b731f78ba5ea9
+--=_NextPart_2cb0989b731f78ba5ea9
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -36,7 +36,7 @@ ilobru.zinqua@example.test
 
 ..
 The line above holds a single dot.
---=_fps_2cb0989b731f78ba5ea9
+--=_NextPart_2cb0989b731f78ba5ea9
 Content-Type: application/pdf; name="invoice.pdf"
 Content-Disposition: attachment; filename="invoice.pdf"
 Content-Transfer-Encoding: base64
@@ -54,6 +54,6 @@ eHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAw
 NjQgMDAwMDAgbiAKMDAwMDAwMDEyMSAwMDAwMCBuIAowMDAwMDAwMjQ3IDAwMDAwIG4gCjAwMDAw
 MDA0NDMgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJl
 Zgo1MTMKJSVFT0YK
---=_fps_2cb0989b731f78ba5ea9--
+--=_NextPart_2cb0989b731f78ba5ea9--
 .
 QUIT

@@ -1,6 +1,6 @@
 PUT /files/report.bin HTTP/1.1
 Host: www.example.test
-User-Agent: Mozilla/5.0 (X11; Linux x86_64) FixingPointSystem/0.1
+User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36
 Accept: application/json
 Content-Type: application/octet-stream
 Transfer-Encoding: chunked

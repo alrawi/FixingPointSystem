@@ -2,7 +2,7 @@
 //! Match, mismatch, and update tests for the golden file helper.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fps_golden::{check, GoldenError, Mode, Outcome};
 
@@ -93,4 +93,57 @@ fn update_creates_a_missing_file_and_its_directories() {
         Outcome::Written
     );
     assert_eq!(fs::read(&path).unwrap(), vec![0, 1, 2]);
+}
+
+/// Calls `f` with every file below `dir` whose path holds one of `parts`.
+fn walk(dir: &Path, parts: &[&str], f: &mut dyn FnMut(&Path)) {
+    for entry in fs::read_dir(dir).expect("a directory") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            walk(&path, parts, f);
+        } else if parts.iter().any(|p| path.to_string_lossy().contains(p)) {
+            f(&path);
+        }
+    }
+}
+
+/// A device under test should not know our traffic by our name (issue #1058).
+/// The golden transcripts hold what the modules send, and the scenarios and
+/// the manifests hold the headers that HPACK and TLS hide in a transcript.
+/// The strike module is not checked.
+#[test]
+fn no_module_names_the_product_on_the_wire() {
+    let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../modules");
+    let (mut seen, mut bad) = (0, Vec::new());
+    walk(
+        &modules,
+        &[
+            "/testdata/",
+            "/scenarios/",
+            "/manifest.yaml",
+            ".zone",
+            ".ldif",
+        ],
+        &mut |path| {
+            let name = path.to_string_lossy();
+            if name.contains("/strike/")
+                || name.contains("/_template/")
+                || name.contains("/target/")
+            {
+                return;
+            }
+            seen += 1;
+            let text = String::from_utf8_lossy(&fs::read(path).expect("a file")).to_lowercase();
+            for (n, line) in text.lines().enumerate() {
+                let line = line.replace("fixingpoint.dev/", "");
+                let own = ["fixingpoint", "fps/", "fps-", "_fps"];
+                let word = own.iter().find(|w| line.contains(**w));
+                if let Some(word) = word.filter(|_| !line.trim_start().starts_with('#')) {
+                    bad.push(format!("{name}:{}: {word}", n + 1));
+                }
+            }
+        },
+    );
+    assert!(seen > 100, "only {seen} files");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

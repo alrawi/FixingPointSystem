@@ -8,8 +8,8 @@ vars:
   client_prefix: mqttjs_
   user: sensor-0412
   password: Tst-amber-falcon-27
-  topic: fps/site-3/sensors/telemetry
-  status_topic: fps/site-3/sensors/status
+  topic: lab/site-3/sensors/telemetry
+  status_topic: lab/site-3/sensors/status
   content_type: ""
   messages: 6
   interval_min_ms: 500

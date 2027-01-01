@@ -262,7 +262,7 @@ impl Message<'_> {
         let text = std::str::from_utf8(self.body)
             .map_err(|_| invalid("'body' of 'message' must be UTF-8 text".into()))?;
         let mut r = Rng::new(rng.next_u64());
-        let boundary = format!("=_fps_{}", r.hex(20));
+        let boundary = format!("=_NextPart_{}", r.hex(20));
         let date = date(&mut r);
         let host = self
             .sender
@@ -393,7 +393,7 @@ mod tests {
             attachment,
             filename: "report.pdf",
             content_type: "application/pdf",
-            mailer: "FixingPointSystem Mail 0.1",
+            mailer: "Microsoft Outlook 16.0",
         }
     }
 
@@ -408,9 +408,9 @@ mod tests {
     fn a_message_with_an_attachment_is_multipart() {
         let s = render(&msg(b"Hello\nworld\n", &[1, 2, 3, 4])).unwrap();
         assert!(s.starts_with("From: a.b@example.test\r\nTo: c.d@example.test, e.f@example.test\r\nSubject: Quarterly report\r\nDate: "));
-        assert!(s.contains("Content-Type: multipart/mixed; boundary=\"=_fps_"));
+        assert!(s.contains("Content-Type: multipart/mixed; boundary=\"=_NextPart_"));
         assert!(s.contains("Content-Disposition: attachment; filename=\"report.pdf\"\r\n"));
-        assert!(s.contains("\r\n\r\nAQIDBA==\r\n--=_fps_"));
+        assert!(s.contains("\r\n\r\nAQIDBA==\r\n--=_NextPart_"));
         assert!(s.ends_with("--\r\n"));
         assert!(!s.contains("\n\n") && !s.replace("\r\n", "").contains('\n'));
     }

@@ -51,7 +51,7 @@ functions:
       - { name: attachment, type: bytes, default: "" }
       - { name: filename, type: text, default: attachment.bin }
       - { name: content_type, type: text, default: application/octet-stream }
-      - { name: mailer, type: text, default: FixingPointSystem Mail 0.1 }
+      - { name: mailer, type: text, default: Microsoft Outlook 16.0 }
   - name: next
     summary: The tag or number that follows the value by step. A tag is letters and digits such as A007, and the digits keep their width, so A009 gives A010. A number gives a number.
     params:

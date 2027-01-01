@@ -8,12 +8,12 @@ vars:
   client_prefix: mqttjs_
   user: valve-ctl-12
   password: Tst-saffron-otter-83
-  filters: fps/site-3/commands/#,fps/site-3/config
+  filters: lab/site-3/commands/#,lab/site-3/config
   qos: 1
   max_qos: 1
   no_local: false
   retain_handling: 0
-  push_topic: fps/site-3/commands/valve-2
+  push_topic: lab/site-3/commands/valve-2
   pushes: 3
   push_min_ms: 400
   push_max_ms: 2500

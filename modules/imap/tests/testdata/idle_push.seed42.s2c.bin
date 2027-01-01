@@ -14,18 +14,18 @@ A003 OK [READ-WRITE] Select completed (0.002 + 0.003 secs).
 * 4 EXISTS
 * 1 RECENT
 A004 OK Idle completed (0.006 + 0.003 secs).
-* 4 FETCH (UID 1004 FLAGS (\Seen) BODY[] {1500}
+* 4 FETCH (UID 1004 FLAGS (\Seen) BODY[] {1516}
 From: noklizer.geiliduk@example.test
 To: stihusou.mahi@example.test
 Subject: New message 8891
 Date: Fri, 18 Sep 2026 01:00:00 +0000
 Message-ID: <5c6da77f22dc80359b8ce912@example.test>
 MIME-Version: 1.0
-X-Mailer: FixingPointSystem Mail 0.1
-Content-Type: multipart/mixed; boundary="=_fps_ba530013436cd50a054c"
+X-Mailer: Microsoft Outlook 16.0
+Content-Type: multipart/mixed; boundary="=_NextPart_ba530013436cd50a054c"
 
 This is a multi-part message in MIME format.
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 7bit
 
@@ -41,7 +41,7 @@ Kind regards,
 Iloquapel Orara
 Support desk
 iloquapel.orara@example.test
---=_fps_ba530013436cd50a054c
+--=_NextPart_ba530013436cd50a054c
 Content-Type: image/jpeg; name="scan.jpg"
 Content-Disposition: attachment; filename="scan.jpg"
 Content-Transfer-Encoding: base64
@@ -53,7 +53,7 @@ a5CwwG5FVdNjpNkfutj/EslUZp9RvFC5trSP9l+YNBLIegJAVNLmfTrRTgV8PNU7Xuk2Fw8DWFZ9
 Gc7UMx/8VekcVS4B+YmZwtegyloSHuazpXD4jVXlcrSCwzBKw5BoeyL6i6q6oFfNKLf8ctrwA8Hg
 YidItP/ZS+wnEtb0cedUbkr1klmktuql4OzqdLPUTCtMPhcxIUghI094bRFQEogcBmqFRXRnSFzV
 zz1N7QIUB4cmGdiKMhGA0uCY4xvdpLkXkRMK2H1V/9k=
---=_fps_ba530013436cd50a054c--
+--=_NextPart_ba530013436cd50a054c--
 )
 A005 OK Fetch completed (0.008 + 0.001 secs).
 * BYE Logging out

@@ -11,8 +11,11 @@ use rand::RngCore;
 use crate::codec::Codec;
 use crate::sdp::{self, Offered, Sdp};
 
-/// The value of the `User-Agent` and `Server` headers.
-pub(crate) const AGENT: &str = "FixingPoint-SIP/0.1";
+/// The value of the `User-Agent` header of a request, in the form of a softphone.
+pub(crate) const USER_AGENT: &str = "LinphoneSDK/5.3.72";
+
+/// The value of the `Server` header of a response, in the form of a PBX.
+pub(crate) const SERVER: &str = "Asterisk PBX 20.9.2";
 
 /// The methods that the module lists in `Allow`.
 const ALLOW: &str = "INVITE, ACK, CANCEL, BYE, OPTIONS, NOTIFY";
@@ -249,7 +252,7 @@ pub(crate) fn invite(p: &InviteParams<'_>, rng: &mut dyn RngCore) -> String {
         ),
         ("Allow", ALLOW.to_string()),
         ("Supported", "replaces, timer".to_string()),
-        ("User-Agent", AGENT.to_string()),
+        ("User-Agent", USER_AGENT.to_string()),
     ];
     assemble(&format!("INVITE {uri} SIP/2.0"), &headers, &body, true)
 }
@@ -332,7 +335,7 @@ pub(crate) fn response(request: &[u8], p: &ResponseParams<'_>) -> Result<String,
             headers.push(("Allow", ALLOW.to_string()));
         }
     }
-    headers.push(("Server", AGENT.to_string()));
+    headers.push(("Server", SERVER.to_string()));
     Ok(assemble(
         &format!("SIP/2.0 {} {reason}", p.code),
         &headers,
@@ -405,7 +408,7 @@ pub(crate) fn in_dialog(
         ("To", res.need("To")?.to_string()),
         ("Call-ID", res.need("Call-ID")?.to_string()),
         ("CSeq", format!("{n} {name}")),
-        ("User-Agent", AGENT.to_string()),
+        ("User-Agent", USER_AGENT.to_string()),
     ];
     Ok(assemble(
         &format!("{name} {target} SIP/2.0"),

@@ -110,7 +110,7 @@ flows:
                 do:
                   - expect: { bytes: 9, timeout_ms: 30000 }
                   - expect: { bytes: "{{ http2.frame_length(last) }}", timeout_ms: 5000 }
-      - set: { resp: ":status: 201\nserver: fps-h2\ncontent-type: application/json\ncontent-length: 0" }
+      - set: { resp: ":status: 201\nserver: nginx/1.26.2\ncontent-type: application/json\ncontent-length: 0" }
       - send: "{{ http2.headers(1, vars.resp, end_stream=true) }}{{ http2.headers(3, vars.resp, end_stream=true) }}{{ http2.ping() }}"
       # The acknowledgment of the PING.
       - expect: { bytes: 9, timeout_ms: 5000 }
