@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: mqtt
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: MQTT 3.1.1 and 5.0 clients and brokers on port 1883 for telemetry publishing at QoS 0, 1, and 2, subscriptions with pushed messages, and long lived keepalive sessions with absolutely paced pings.
 engine_api: ">=0.2, <0.3"

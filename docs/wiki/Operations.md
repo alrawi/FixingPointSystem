@@ -137,6 +137,7 @@ The release notes are written by hand, one file for each version: `docs/release/
 ### Cutting a release
 
 1. Bump the version: `Cargo.toml` with `Cargo.lock`, and `sdk/python/`. Write `docs/release/v<version>.md` and the section of `contracts/CHANGELOG.md`.
+   Then, as the last change before the tag, check the modules with `tools/release/module_versions.py --ref v<last version>` and note them with `tools/release/module_versions.py --write <version>`. An update installs a module only when its version is new, so the job `ops` fails from then on when a module changes and keeps its version.
 2. Run the workflow by hand on `main` with `dry_run` set and `dry_version` set to the version, and inspect the artifact `release-<version>`. Update an install of the last release with it, and make a new one.
 3. Measure the agent file of that dry run on the reference host with `bench/qa06` (AF_XDP, throughput, 100,000 new sessions a second, 2,000,000 concurrent), and write its SHA-256 and the figures into the issue of the release.
 4. Create and push an annotated tag on that commit, for example `git tag -a v1.0.0 -m "FixingPointSystem 1.0.0"` and `git push origin v1.0.0`. The workflow creates a draft, which only people with write access see.

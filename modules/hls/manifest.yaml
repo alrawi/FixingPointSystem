@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: hls
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: HTTP Live Streaming over HTTP/1.1 with a bitrate ladder, VOD and live playlists, and MPEG-TS segments fetched at the segment duration, on one connection or on one per segment.
 engine_api: ">=0.2, <0.3"

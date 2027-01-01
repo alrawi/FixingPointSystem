@@ -83,11 +83,20 @@ setup fetches nothing from the network and changes no firewall, sysctl, kernel m
 
 **The bundle must be safe to read as root.** The files of the bundle, its directory, and every directory above it must belong to root or to the user who runs `sudo`, and no other user may write to them. A group may write when its only member is the owner, which is how many systems set up home directories, and a shared directory with the sticky bit, such as `/tmp`, may be above the bundle. A download unpacked in your home directory passes. `SHA256SUMS` must list every installed file. setup copies a file, checks the copy, and only then renames it into place. `SHA256SUMS` finds damage, not forgery: take the download from the release page.
 
-**Who can use it.** setup makes the token and never prints it. `sudo /usr/local/bin/fps token`, or `fps token` of a member, shows it when somebody asks for the password of the web UI. Only `--operator USER` adds a user to the group `fps`, and setup prints who can read the token. A member can do everything that the API allows, including the upload of modules, which the agent does not run until root also places them in `/opt/fixingpoint/modules`. The user logs in again before the group applies. Without `--url`, the commands use the `fps up` install of the user while that runs, and otherwise the permanent install. They send the token only when every socket on the port belongs to the user `fps`.
+**Who can use it.** setup makes the token and never prints it. `sudo /usr/local/bin/fps token`, or `fps token` of a member, shows it when somebody asks for the password of the web UI. Only `--operator USER` adds a user to the group `fps`, and setup prints who can read the token. A member can do everything that the API allows, including the upload of modules. Since 1.3.0 the agent runs an uploaded module at once when it has no native functions and no `extension.wasm`. Every other module waits until root places it in `/opt/fixingpoint/modules`. A member can also upload a higher version of such a module of the download, for example `web`, and every test then uses it. An agent with a module trust store still asks for a valid signature. The user logs in again before the group applies. Without `--url`, the commands use the `fps up` install of the user while that runs, and otherwise the permanent install. They send the token only when every socket on the port belongs to the user `fps`.
+
+**Installed modules only.** To keep the agent from running uploaded modules that root did not place, give it the flag `--installed-modules-only`. Run this again after an update, because the line of the service can change:
+
+```bash
+sudo mkdir -p /etc/systemd/system/fps-agent.service.d
+{ echo '[Service]'; echo 'ExecStart='; grep '^ExecStart=' /etc/systemd/system/fps-agent.service | sed 's/$/ --installed-modules-only/'; } | sudo tee /etc/systemd/system/fps-agent.service.d/modules.conf
+sudo systemctl daemon-reload
+sudo systemctl restart fps-agent
+```
 
 **Network.** The controller listens on `127.0.0.1` only, ports 8443 to 8445 (`--port N` moves all three). There is no `--listen`, because this address speaks plain HTTP. From another computer: `ssh -L 8443:127.0.0.1:8443 <host>`, then open `http://127.0.0.1:8443/`. A test can send traffic to other hosts: only the control ports stay local.
 
-**HTTPS for other computers.** After 1.2.0 the controller can serve the web page and the API on a second address with HTTPS. Add two lines to `/etc/fps/controller.yaml`, with the address under which others reach this computer, and restart the controller:
+**HTTPS for other computers.** Since 1.3.0 the controller can serve the web page and the API on a second address with HTTPS. Add two lines to `/etc/fps/controller.yaml`, with the address under which others reach this computer, and restart the controller:
 
 ```yaml
 https_listen: 0.0.0.0:8446
@@ -207,7 +216,7 @@ Every command ends with the next step, and `fps module --help` shows the loop.
 
 **install** `DIR [--force] [--bump] [--run]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
 
-After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-test.yaml`, runs it on the agent that the command names, and follows the run. The exit code is 0 when the run met its criteria, and 1 when it did not. When sessions failed, the output ends with why. `--run` needs an agent that has the module at the end of the install: the one on this computer, or one that takes the module from its controller. Where only root can place the tree, the printed `sudo` command has `--run`. With `--json`, the output is that of `run start --watch --json`.
+Since 1.3.0, `--run` then does what the printed command does: it uploads `NAME-test.yaml`, runs it on the agent that the command names, and follows the run. The exit code is 0 when the run met its criteria, and 1 when it did not. When sessions failed, the output ends with why. `--run` needs an agent that has the module at the end of the install: the one on this computer, or one that takes the module from its controller. Where only root can place the tree, the printed `sudo` command has `--run`. With `--json`, the output is that of `run start --watch --json`.
 
 | Controller | Where the tree goes |
 |---|---|
@@ -216,7 +225,7 @@ After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-t
 | Permanent install, without root | Nowhere when the agent takes the module from the controller. Otherwise `install` prints the `sudo` command that finishes |
 | Another computer (`--url`) | Nowhere for an agent that takes the module from the controller. For any other agent `install` writes the archive here and prints a copy command |
 
-An agent after 1.2.0 takes a module from the controller, unless the module has native functions or an `extension.wasm`, or the agent runs with `--installed-modules-only`. Any other module needs the tree on the computer of every agent. `fps` does not know which modules have native functions, so it prints the copy step for every module with `functions` in its manifest. [Agent](Agent.md#modules-from-the-controller) explains why.
+An agent since 1.3.0 takes a module from the controller, unless the module has native functions or an `extension.wasm`, or the agent runs with `--installed-modules-only`. Any other module needs the tree on the computer of every agent. `fps` does not know which modules have native functions, so it prints the copy step for every module with `functions` in its manifest. [Agent](Agent.md#modules-from-the-controller) explains why.
 
 A version in a registry never changes. When the controller has the version with the same files, only the tree is placed. With other files, `install` says to raise `version` in `manifest.yaml`, and `--bump` raises the patch number in the file, changes no other byte of it, and says so. The API of the controller does not say which files a version holds. `fps` reads that from the registry of the `fps up` install, or, as root, of the permanent install, below the `data_dir` of `/etc/fps/controller.yaml` (by default `/var/lib/fps`). For any other controller it remembers its own uploads in `modules.json` beside its history file. When neither tells which files a version holds, `install` places nothing, says so, and names the way on: the `sudo` command on a permanent install, or `--bump`, which sends the files as a new version.
 
@@ -309,13 +318,13 @@ The route check is `Check on the servers' computer (agent B): ip route get <firs
 
 Exit code 2 also means a command line that `fps` cannot read, as for every command. A script reads `--json`: preflight prints a document for every finding, whatever its exit code, and exit 2 with no document means a command line that `fps` cannot read, which also says `Run 'fps help' for usage.` on standard error. Codes 3 to 6 and 130 keep their meaning, and print no document.
 
-`--json` prints `{result, exit_code, config_id, run_id, one_computer, findings[], summary, next_command}`, where `result` is `ok`, `blocked`, or `setup`. Each finding has `finding`, `exit_code`, `text`, and, where they apply, `failure_reason`, `first_failure` (where the first client session failed for that reason and what it saw, after 1.2.0), `entry`, `agent`, `check`, and `sessions_started`, `sessions_succeeded`, `sessions_arrived`, `sessions_finished`.
+`--json` prints `{result, exit_code, config_id, run_id, one_computer, findings[], summary, next_command}`, where `result` is `ok`, `blocked`, or `setup`. Each finding has `finding`, `exit_code`, `text`, and, where they apply, `failure_reason`, `first_failure` (where the first client session failed for that reason and what it saw, since 1.3.0), `entry`, `agent`, `check`, and `sessions_started`, `sessions_succeeded`, `sessions_arrived`, `sessions_finished`.
 
-The text report of a run on more than one agent (`fps report`) adds the role of each agent, the sessions that arrived and finished at the servers, and the same sentences. After 1.2.0 the text of a run with failed sessions has the section `Why sessions failed`, with the flow, the action, the reason, and what the session saw, for the first failures of each scenario.
+The text report of a run on more than one agent (`fps report`) adds the role of each agent, the sessions that arrived and finished at the servers, and the same sentences. Since 1.3.0 the text of a run with failed sessions has the section `Why sessions failed`, with the flow, the action, the reason, and what the session saw, for the first failures of each scenario.
 
 ## Recording the traffic of a run
 
-After 1.2.0, `fps run start` can write the traffic of a run into a file that Wireshark opens:
+Since 1.3.0, `fps run start` can write the traffic of a run into a file that Wireshark opens:
 
 ```bash
 fps run start CONFIG_ID --capture run.pcapng

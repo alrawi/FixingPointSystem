@@ -1,5 +1,15 @@
 # Contracts changelog
 
+## Contracts of v1.3 (2027-01-01)
+
+The versions of v1.3 are the REST API 0.23.0, the agent protocol 0.2.17, and the scenario contract v0.7. The test configuration v0.5, the module manifest v0.5, and the metric catalog 0.11.0 are those of v1.2. Every change is additive. Outside of the contracts, a test with an unknown `os_profile` is refused on the kernel backend now.
+
+- bug-1046: Protocol 0.2.14 and REST 0.21.0 add `max_session_bytes` to a capture request, up to 32 MiB for each session.
+- CON-43: Scenario contract v0.7 makes `server_name` a template and adds `pick(list)` and `session.server_ip`. An agent that reports `engine_api` 0.2.15 or later runs such a scenario, and the controller refuses the test with an older one.
+- CON-44: Scenario contract v0.7 adds the action `assert`, which fails a session whose answer is not the expected one.
+- CON-45: Protocol 0.2.16 and REST 0.22.0 say what the first failed sessions saw, in `AgentRun.failure_samples`.
+- CON-46: Protocol 0.2.17 and REST 0.23.0 let an agent run a module from the manifest that the controller sends with the plan.
+
 ## Contracts of v1.2 (2026-12-27)
 
 The versions of v1.2 are the REST API 0.20.0, the agent protocol 0.2.13, and the metric catalog 0.11.0. The test configuration v0.5, the module manifest v0.5, and the scenario contract v0.6 are those of v1.1.1. Every change is additive. Some tests that passed fail now, see CON-760 and bug-1038.

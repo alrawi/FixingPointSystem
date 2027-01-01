@@ -175,7 +175,7 @@ The workflow [`containers.yml`](https://github.com/alrawi/FixingPointSystem/blob
 
 ## Limits
 
-1. The REST API on 8443 is plain HTTP with a bearer token, so the management network must be trusted for the API. After 1.2.0, `https_listen` adds an address with HTTPS ([Controller](Controller.md#https-for-other-computers)). The control channel to the agents (8444) and the enrollment (8445) use TLS.
+1. The REST API on 8443 is plain HTTP with a bearer token, so the management network must be trusted for the API. Since 1.3.0, `https_listen` adds an address with HTTPS ([Controller](Controller.md#https-for-other-computers)). The control channel to the agents (8444) and the enrollment (8445) use TLS.
 2. `agent_auto_enroll` is on in every role, so the controller role accepts agents from the management network without enrollment. The role selector does not change it, and the enrollment packages (CTL-27 and AGT-08) decide how it narrows.
 3. The agent runs as root, because the host setup moves interfaces into namespaces. The role selector does not narrow this.
 4. The DHCP address of `mgmt0` is read once at start. A changed lease needs a restart of `fps-mgmt-addr.service` and the two services.

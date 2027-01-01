@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: pop3
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: POP3 clients and servers with USER and PASS login, APOP with the timestamp banner, STAT, LIST, UIDL, RETR with dot stuffed multi line responses, TOP, DELE, RSET, and QUIT.
 engine_api: ">=0.2, <0.3"

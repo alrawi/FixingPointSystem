@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: dns
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: DNS lookups over UDP with TCP fallback, and an authoritative server that answers A, AAAA, CNAME, MX, and TXT queries from a zone file.
 engine_api: ">=0.2, <0.3"

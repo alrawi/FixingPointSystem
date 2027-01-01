@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: smb2
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: SMB2 clients and servers over direct TCP on port 445 that browse a share, download a file, and upload a file, with a synthetic NTLMv2 session setup and configurable file sizes.
 engine_api: ">=0.2, <0.3"

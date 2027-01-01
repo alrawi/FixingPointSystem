@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: imap
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: IMAP clients and servers with STARTTLS, LOGIN, SELECT, EXAMINE, FETCH with literals, SEARCH, STORE, APPEND, IDLE, and LOGOUT, tag sequencing, and continuation responses.
 engine_api: ">=0.2, <0.3"

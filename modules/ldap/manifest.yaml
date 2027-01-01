@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: ldap
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: LDAPv3 clients and servers on port 389 that bind, search, and unbind, with BER messages built and read by the module and a server that answers binds and searches from a directory fixture in LDIF.
 engine_api: ">=0.2, <0.3"
