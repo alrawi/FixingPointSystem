@@ -99,7 +99,10 @@ async fn every_scenario_binds_its_profile_and_port() {
         let client = upgrade(&flow.client.ops);
         assert_eq!(client.len(), 1, "{}", e.scenario);
         assert_eq!(client[0].profile, e.profile, "{}", e.scenario);
-        assert_eq!(client[0].server_name.as_deref(), Some(SERVER_NAME));
+        assert_eq!(
+            client[0].server_name.as_ref().and_then(|t| t.as_static()),
+            Some(SERVER_NAME.as_bytes())
+        );
         let server = upgrade(&flow.server.as_ref().expect("server side").ops);
         assert_eq!(server.len(), 1, "{}", e.scenario);
         assert_eq!(server[0].profile, SERVER_TLS13_H2, "{}", e.scenario);
