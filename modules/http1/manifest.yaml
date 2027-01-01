@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: http1
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: HTTP/1.0 and HTTP/1.1 clients and servers for single fetches, keepalive browsing, and uploads with length delimited or chunked bodies, in the clear and over TLS 1.2 and 1.3 with browser profiles.
 engine_api: ">=0.2, <0.3"

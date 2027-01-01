@@ -66,7 +66,7 @@ The default listen address matches the default server in [`contracts/openapi/fps
 
 ## HTTPS for other computers
 
-After 1.2.0, `https_listen` opens a second listener with the same API and web page over HTTPS (CTL-64). `listen` stays as it is, so `fps` on the computer of the controller works as before.
+Since 1.3.0, `https_listen` opens a second listener with the same API and web page over HTTPS (CTL-64). `listen` stays as it is, so `fps` on the computer of the controller works as before.
 
 ```yaml
 https_listen: 0.0.0.0:8446                 # host:port; empty or absent means no HTTPS
@@ -1135,7 +1135,7 @@ CTL-13 adds `controller/internal/report/html`, which renders the report of CTL-0
 
 ### Page
 
-The page holds, in this order, a header with one or two plain sentences on how the test ended (`Report.Headline`, after 1.2.0), the verdict, and the state, the reason of the run, the summary (run id, configuration, state, duration, objective, times, seed, engine and module versions, agents, and the run totals), the criteria table, the realism table, and the charts. The criteria table shows each criterion with its rule, its label filter, its observed value, its result as the word `PASS`, `FAIL`, `MISSING`, or `INVALID`, and its reason, so the result never depends on color alone. A criterion that compared no value shows a dash. Every string of the report passes through `html/template`, so markup in a criterion reason, a module name, or an agent id shows as text.
+The page holds, in this order, a header with one or two plain sentences on how the test ended (`Report.Headline`, since 1.3.0), the verdict, and the state, the reason of the run, the summary (run id, configuration, state, duration, objective, times, seed, engine and module versions, agents, and the run totals), the criteria table, the realism table, and the charts. The criteria table shows each criterion with its rule, its label filter, its observed value, its result as the word `PASS`, `FAIL`, `MISSING`, or `INVALID`, and its reason, so the result never depends on color alone. A criterion that compared no value shows a dash. Every string of the report passes through `html/template`, so markup in a criterion reason, a module name, or an agent id shows as text.
 
 The charts are inline SVG that `chart.go` draws: one line chart per per second series with grid lines, value ticks in three significant digits (`610M`), a time axis in seconds from the start of the run (in 1.2.0 and before, from the first sample), and a line of minimum, maximum, last value, and sample count under each chart. A series that no sample holds gets no chart. The page draws the whole run values `sessions.concurrent`, `sessions.rate`, `throughput.bps`, `sessions.failed_ratio`, and the response time at p50, p90, and p99 in milliseconds (from 1.2) from the samples with the key `*`. The style sheet is inline, and the colors are variables that `prefers-color-scheme: dark` redefines, so the page follows the system theme. A print style turns the page light, lets tables break across pages, and keeps a chart on one page. The page has no script, font, image, or link to another host.
 

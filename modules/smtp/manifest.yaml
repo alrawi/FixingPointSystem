@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: smtp
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: SMTP clients and servers for relay and authenticated submission with EHLO, STARTTLS, AUTH PLAIN and LOGIN, pipelining, and MIME messages with base64 attachments.
 engine_api: ">=0.2, <0.3"

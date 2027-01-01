@@ -1,7 +1,7 @@
 apiVersion: fixingpoint.dev/v1alpha1
 kind: Module
 name: sip_rtp
-version: 0.1.0
+version: 0.1.1
 type: app
 summary: SIP calls over UDP with an INVITE dialog, an SDP offer and answer, RTP media in both directions at the packet time of the codec in spawned flows, and a BYE teardown.
 engine_api: ">=0.2, <0.3"

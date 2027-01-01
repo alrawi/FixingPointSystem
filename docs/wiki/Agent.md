@@ -109,7 +109,7 @@ The plan JSON reader of the standalone mode accepts `signature` and `signatureKe
 
 ### Modules from the controller
 
-After 1.2.0 an agent runs a module that is not in its modules directory, or is there in another version (CON-46). The `prepare` command carries the manifest of each module of the plan and the lines that the tree digest covers. The scenario sources are in the plan already, and the agent reads nothing else of a module without native functions and without an extension. `SentTree` in `modules.rs` checks the entry before anything uses it:
+Since 1.3.0 an agent runs a module that is not in its modules directory, or is there in another version (CON-46). The `prepare` command carries the manifest of each module of the plan and the lines that the tree digest covers. The scenario sources are in the plan already, and the agent reads nothing else of a module without native functions and without an extension. `SentTree` in `modules.rs` checks the entry before anything uses it:
 
 1. The SHA-256 of the lines is the digest of the plan, and the paths are in ascending order.
 2. The SHA-256 of the manifest is the one in the line of `manifest.yaml`.
