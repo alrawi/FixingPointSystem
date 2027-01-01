@@ -1,0 +1,123 @@
+scenario: shell_session
+description: >-
+  A user logs in to a Linux server over Telnet and types commands. Both sides
+  negotiate the terminal first. Each keystroke travels in a packet of its own
+  and the server echoes it, except for the password. A user types with pauses,
+  so a session lasts about 12 seconds.
+vars:
+  server_port: 23
+  commands: 4
+  lengths: "8,13,20,11"
+  lines: 12
+  user_length: 7
+  password_length: 12
+  n: 0
+  i: 0
+flows:
+  - id: shell
+    module: telnet
+    client:
+      - connect: { port: "{{ vars.server_port }}" }
+      # DO SUPPRESS-GO-AHEAD, WILL TERMINAL-TYPE, NAWS, TERMINAL-SPEED, TOGGLE-FLOW-CONTROL,
+      # LINEMODE, and NEW-ENVIRON, and DO STATUS, as a Linux client opens.
+      - send: "{{ hex('fffd03fffb18fffb1ffffb20fffb21fffb22fffb27fffd05') }}"
+      - expect: { bytes: 12, timeout_ms: 10000 }
+      - expect: { bytes: 15, timeout_ms: 10000 }
+      # WONT X-DISPLAY-LOCATION, then the size of the window in columns and rows.
+      - send: "{{ hex('fffc23fffa1f') }}{{ int_bytes(rand_int(80, 200), 2) }}{{ int_bytes(rand_int(24, 60), 2) }}{{ hex('fff0') }}"
+      - expect: { bytes: 18, timeout_ms: 10000 }
+      # The speed, an empty environment, and the type of the terminal.
+      - send: "{{ hex('fffa2000') }}38400,38400{{ hex('fff0fffa2700fff0fffa1800') }}xterm{{ hex('fff0') }}"
+      # WILL ECHO of the server, and DO ECHO.
+      - expect: { bytes: 3, timeout_ms: 10000 }
+      - send: "{{ hex('fffd01') }}"
+      - expect: { pattern: "login: ", timeout_ms: 10000 }
+      - set:
+          user: "{{ telnet.credential('user', vars.user_length) }}"
+          secret: "{{ telnet.credential('password', vars.password_length) }}"
+      - delay: { dist: lognormal, mu: 6.2, sigma: 0.4, unit: ms }
+      - loop:
+          count: "{{ vars.user_length }}"
+          do:
+            - send: "{{ telnet.key(vars.user, vars.i) }}"
+            - expect: { bytes: 1, timeout_ms: 10000 }
+            - set: { i: "{{ telnet.next(vars.i) }}" }
+            - delay: { dist: lognormal, mu: 4.7, sigma: 0.45, unit: ms }
+      # The end of a line is CR NUL, as RFC 854 asks of a client that sends keystrokes.
+      - send: "{{ hex('0d00') }}"
+      - expect: { pattern: "Password: ", timeout_ms: 10000 }
+      - set: { i: "0" }
+      - loop:
+          count: "{{ vars.password_length }}"
+          do:
+            - send: "{{ telnet.key(vars.secret, vars.i) }}"
+            - set: { i: "{{ telnet.next(vars.i) }}" }
+            - delay: { dist: lognormal, mu: 4.7, sigma: 0.45, unit: ms }
+      - send: "{{ hex('0d00') }}"
+      - expect: { pattern: "$ ", timeout_ms: 10000 }
+      - loop:
+          count: "{{ vars.commands }}"
+          do:
+            - set: { size: "{{ telnet.item(vars.lengths, vars.n) }}" }
+            - set:
+                line: "{{ telnet.command('unix', vars.size) }}"
+                n: "{{ telnet.next(vars.n) }}"
+                i: "0"
+            - delay: { dist: lognormal, mu: 6.5, sigma: 0.5, unit: ms }
+            - loop:
+                count: "{{ vars.size }}"
+                do:
+                  - send: "{{ telnet.key(vars.line, vars.i) }}"
+                  - expect: { bytes: 1, timeout_ms: 10000 }
+                  - set: { i: "{{ telnet.next(vars.i) }}" }
+                  - delay: { dist: lognormal, mu: 4.7, sigma: 0.45, unit: ms }
+            - send: "{{ hex('0d00') }}"
+            - expect: { pattern: "$ ", timeout_ms: 10000 }
+      - delay: { dist: lognormal, mu: 6.2, sigma: 0.4, unit: ms }
+      # Ctrl-D ends the shell, and the server closes the connection.
+      - send: "{{ hex('04') }}"
+      - expect: { pattern: "logout\r\n", timeout_ms: 10000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.server_port }}" }
+      # DO TERMINAL-TYPE, TERMINAL-SPEED, X-DISPLAY-LOCATION, and NEW-ENVIRON.
+      - send: "{{ hex('fffd18fffd20fffd23fffd27') }}"
+      - expect: { bytes: 24, timeout_ms: 10000 }
+      # WILL SUPPRESS-GO-AHEAD, DO NAWS and TOGGLE-FLOW-CONTROL, DONT LINEMODE, and WILL STATUS.
+      - send: "{{ hex('fffb03fffd1ffffd21fffe22fffb05') }}"
+      - expect: { bytes: 12, timeout_ms: 10000 }
+      # It asks for the speed, the environment, and the type of the terminal.
+      - send: "{{ hex('fffa2001fff0fffa2701fff0fffa1801fff0') }}"
+      - expect: { bytes: 34, timeout_ms: 10000 }
+      - send: "{{ hex('fffb01') }}"
+      - expect: { bytes: 3, timeout_ms: 10000 }
+      - set: { host: "{{ telnet.host('unix') }}" }
+      - send: "Ubuntu 22.04.4 LTS\r\n{{ vars.host }} login: "
+      - loop:
+          count: "{{ vars.user_length }}"
+          do:
+            - expect: { bytes: 1, timeout_ms: 60000 }
+            - send: "{{ last }}"
+      - expect: { bytes: 2, timeout_ms: 60000 }
+      - send: "\r\nPassword: "
+      - expect: { bytes: "{{ vars.password_length }}", timeout_ms: 60000 }
+      - expect: { bytes: 2, timeout_ms: 60000 }
+      - send: "\r\nWelcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0 x86_64)\r\n\r\n{{ vars.host }}:~$ "
+      - loop:
+          count: "{{ vars.commands }}"
+          do:
+            - set:
+                size: "{{ telnet.item(vars.lengths, vars.n) }}"
+                n: "{{ telnet.next(vars.n) }}"
+                line: ""
+            - loop:
+                count: "{{ vars.size }}"
+                do:
+                  - expect: { bytes: 1, timeout_ms: 60000 }
+                  - send: "{{ last }}"
+                  - set: { line: "{{ vars.line }}{{ last }}" }
+            - expect: { bytes: 2, timeout_ms: 60000 }
+            - send: "\r\n{{ telnet.output('unix', vars.line, vars.lines) }}{{ vars.host }}:~$ "
+      - expect: { bytes: 1, timeout_ms: 60000 }
+      - send: "logout\r\n"
+      - close: fin

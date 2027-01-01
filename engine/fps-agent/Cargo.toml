@@ -47,6 +47,7 @@ fps-module-sip-rtp = { path = "../../modules/sip_rtp/native" }
 fps-module-smtp = { path = "../../modules/smtp/native" }
 # One value per session side, because it holds the keys of one SSH session (AGT-17).
 fps-module-ssh = { path = "../../modules/ssh/native" }
+fps-module-telnet = { path = "../../modules/telnet/native" }
 # The TLS profiles, authority, and key log of the runs with tls_upgrade (AGT-14).
 fps-module-tls = { path = "../../modules/tls/native" }
 fps-runtime = { path = "../fps-runtime" }

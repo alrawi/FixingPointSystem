@@ -1,0 +1,23 @@
+ÿýÿý ÿý#ÿý'ÿûÿýÿý!ÿþ"ÿûÿú ÿðÿú'ÿðÿúÿðÿûUbuntu 22.04.4 LTS
+app-rozef login: hitopir
+Password: 
+Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0 x86_64)
+
+app-rozef:~$ ls -l ve
+total 8634
+-rw-r--r-- 1 mumasa users  7460346 Dec  9 23:40 deruferanik.log
+-rw-r--r-- 1 fizubi users  6219828 Dec 22 20:22 rukada.conf
+-rw-r--r-- 1 kahuvu users  4245482 Dec  8 07:14 bopirefiz.log
+app-rozef:~$ tail hisu.txt
+Dec  6 17:33:16 goful bozofa[20357]: dobagego accepted after 472 ms
+Dec  7 03:42:28 nupug savina[21101]: pihiluha started after 167 ms
+Dec  6 11:56:06 roduk letani[12325]: disudipu finished after 528 ms
+app-rozef:~$ cat /var/log/duk.log
+Dec 14 08:41:04 genik kedosu[564]: kimigisa closed after 755 ms
+Dec 14 14:29:00 fidoh numubo[27336]: zilepohu closed after 747 ms
+Dec 15 01:40:30 vukez pufape[14150]: bagahidu closed after 537 ms
+app-rozef:~$ netstat -rn
+10.157.0.0/16 via 10.0.0.246 dev eth1 proto static metric 600
+10.131.0.0/16 via 10.0.0.93 dev eth1 proto static metric 400
+10.3.0.0/16 via 10.0.0.220 dev eth2 proto static metric 500
+app-rozef:~$ logout

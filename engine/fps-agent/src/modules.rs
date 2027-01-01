@@ -743,6 +743,7 @@ static REGISTRY: &[Registration] = &[
     stateless!(fps_module_smtp, Smtp),
     stateless!(fps_module_imap, Imap),
     stateless!(fps_module_pop3, Pop3),
+    stateless!(fps_module_telnet, Telnet),
     stateless!(fps_module_ftp, Ftp),
     stateless!(fps_module_smb2, Smb2),
     // Http2 holds the HPACK tables of one connection side, so it is a value
@@ -1187,8 +1188,8 @@ mod tests {
         assert_eq!(
             NativeFunctions::registered(),
             [
-                "http1", "dns", "content", "smtp", "imap", "pop3", "ftp", "smb2", "http2", "ssh",
-                "sip_rtp", "ntp", "mqtt", "ldap", "hls"
+                "http1", "dns", "content", "smtp", "imap", "pop3", "telnet", "ftp", "smb2",
+                "http2", "ssh", "sip_rtp", "ntp", "mqtt", "ldap", "hls"
             ]
         );
     }

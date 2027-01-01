@@ -956,6 +956,7 @@ dependencies = [
  "fps-module-smb2",
  "fps-module-smtp",
  "fps-module-ssh",
+ "fps-module-telnet",
  "fps-module-tls",
  "fps-runtime",
  "fps-sched",
@@ -1367,6 +1368,21 @@ dependencies = [
  "fps-interp",
  "fps-io",
  "rand 0.8.8",
+ "tokio",
+]
+
+[[package]]
+name = "fps-module-telnet"
+version = "1.2.0"
+dependencies = [
+ "fps-backend-kernel",
+ "fps-flow",
+ "fps-golden",
+ "fps-interp",
+ "fps-io",
+ "rand 0.8.8",
+ "rand_pcg",
+ "serde_norway",
  "tokio",
 ]
 

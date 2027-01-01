@@ -31,7 +31,7 @@ cd fixingpoint
 
 | Part | What it is |
 |---|---|
-| Application modules | 14: `dns`, `ftp`, `hls`, `http1`, `http2`, `imap`, `ldap`, `mqtt`, `ntp`, `pop3`, `sip_rtp`, `smb2`, `smtp`, and `ssh`. `http1` and `http2` also speak HTTPS. The `content` module generates message bodies and attachments for them |
+| Application modules | 15: `dns`, `ftp`, `hls`, `http1`, `http2`, `imap`, `ldap`, `mqtt`, `ntp`, `pop3`, `sip_rtp`, `smb2`, `smtp`, `ssh`, and `telnet`. `http1` and `http2` also speak HTTPS. The `content` module generates message bodies and attachments for them |
 | Controller | `fps-controller`, with the web UI and the REST API |
 | Command line tool | `fps` |
 | Python SDK | The package `fixingpoint` |

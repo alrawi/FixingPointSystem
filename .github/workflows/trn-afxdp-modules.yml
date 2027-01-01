@@ -80,6 +80,7 @@ jobs:
           - smtp
           - ssh
           - strike
+          - telnet
     steps:
       - uses: actions/checkout@v4
         with:
