@@ -79,7 +79,7 @@
           "default": false
         },
         "transport": {
-          "description": "TCP flows only. Sugar for a tls_upgrade right after the opener of each side that the flow declares: the client side upgrades as the client with server_name, and the server side upgrades as the server. The profile names a TLS profile of the run and applies to both sides. It composes with explicit tls_upgrade actions, which follow the sugar.",
+          "description": "TCP flows only. Sugar for a tls_upgrade right after the opener of each side that the flow declares: the client side upgrades as the client with server_name, and the server side upgrades as the server. The profile names a TLS profile of the run and would apply to both sides, but the agent has no profile name that serves both roles, so it refuses the keyword in a flow with a server side: use a tls_upgrade on each side there. It composes with explicit tls_upgrade actions, which follow the sugar.",
           "type": "object",
           "additionalProperties": false,
           "required": ["module", "profile"],
