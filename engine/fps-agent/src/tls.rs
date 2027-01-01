@@ -655,6 +655,17 @@ flows:
             .is_none());
     }
 
+    /// The contract says that no name serves both roles, so the flow keyword
+    /// `transport` is for a flow without a server side (CON-47). When a name
+    /// is in both lists, the contract needs a change.
+    #[test]
+    fn no_profile_name_serves_a_client_and_a_server() {
+        let servers = server_profiles();
+        for name in client_profiles() {
+            assert!(!servers.contains(&name), "{name}");
+        }
+    }
+
     fn named(vars: &str, set: &str, name: &str) -> Scenario {
         Scenario::parse(&format!(
             r#"

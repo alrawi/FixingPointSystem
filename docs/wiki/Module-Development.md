@@ -219,7 +219,7 @@ Each flow has a client side and a server side that each run their action list in
 | `l4` | `tcp` (default) or `udp` | |
 | `after` | A flow id or a list of ids that must complete first | No cycle, no unknown id, and the flow sees the variables that the earlier flows bound |
 | `spawned` | True when the flow starts only through a `spawn` action | A spawned flow no `spawn` names is a warning |
-| `transport` | `{module: tls, profile, server_name?}`, TCP only | Sugar for a `tls_upgrade` after the opener of each side |
+| `transport` | `{module: tls, profile, server_name?}`, TCP only | Sugar for a `tls_upgrade` after the opener, for a flow without a server side. With a server side, write a `tls_upgrade` on each side |
 | `client`, `server` | Action lists. `client` is required. | A client list starts with `connect` and a server list with `accept` |
 
 ### Actions

@@ -206,7 +206,7 @@ CON-18 moves the scenario contract from v0.4 to v0.5 and decides the flow keywor
 
 | Change | Rule |
 |---|---|
-| `transport` | `{module: tls, profile, server_name?}` on a TCP flow. It is exactly a `tls_upgrade` right after the opener of each side that the flow declares: the client side upgrades as the client with `server_name`, and the server side upgrades as the server. `module` takes only `tls`, and `profile` is required and applies to both sides, so a flow whose sides need different profiles keeps writing `tls_upgrade` on each side |
+| `transport` | `{module: tls, profile, server_name?}` on a TCP flow. It is exactly a `tls_upgrade` right after the opener of each side that the flow declares: the client side upgrades as the client with `server_name`, and the server side upgrades as the server. `module` takes only `tls`, and `profile` is required and applies to both sides, so a flow whose sides need different profiles keeps writing `tls_upgrade` on each side. With the profiles of the agent that is every flow with a server side (CON-47) |
 | Composition | Explicit `tls_upgrade` actions run after the sugar in declaration order, and the `tls_upgrade` rules apply to it |
 | UDP rule | `tools/contracts/validate.py` reports `transport` in a flow with `l4: udp` as an error at `/flows/<i>/transport`. `fps-flow` reports the same case as `TlsUpgradeOnUdp` |
 | Loader | `Scenario::load` desugars the keyword into `Op::UpgradeTls` in front of each side's body, so the runtime and the agent see the same ops as for explicit actions. CON-18 makes this small `fps-flow` change itself, because the validator and the loader must agree. The shared fixtures `transport_tcp.yaml` and `transport_udp.yaml` pin both verdicts in the Rust test and in `test_fixtures.py` |
