@@ -1016,6 +1016,10 @@ impl DatagramOpener for ClientOpener<'_> {
         })();
         std::future::ready(opened)
     }
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.destination(request).ok().map(|to| to.ip())
+    }
 }
 
 /// Hands the interpreter one session that a listener already opened.
@@ -1044,6 +1048,10 @@ impl DatagramOpener for Accepted {
             OpenKind::Connect => Err(invalid("a server opener cannot connect".into())),
         };
         std::future::ready(io)
+    }
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.io.as_ref().map(|io| io.local_addr().ip())
     }
 }
 

@@ -510,8 +510,8 @@ def test_schema_rejects_a_malformed_transport(body, web_get):
     assert not v.schema_errors(v.load_schema("scenario.schema.json"), web_get, report, Path("s.yaml"))
 
 
-def test_scenario_schema_is_v0_6():
-    assert "v0.6" in v.load_schema("scenario.schema.json")["description"]
+def test_scenario_schema_is_v0_7():
+    assert "v0.7" in v.load_schema("scenario.schema.json")["description"]
 
 
 # --- scenario semantics -----------------------------------------------------
@@ -947,13 +947,43 @@ def test_new_core_functions_are_in_the_documented_table():
     readme = (v.CONTRACTS / "README.md").read_text()
     assert "| `int_bytes(value, width, endianness)` |" in readme
     assert "| `now(format)` |" in readme
-    assert set(v.CORE_FUNCTIONS) == {"fill", "hex", "rand_int", "int_bytes", "now"}
+    assert set(v.CORE_FUNCTIONS) == {"fill", "hex", "rand_int", "int_bytes", "now", "pick"}
+    assert "| `pick(list)` |" in readme and "| `session.server_ip` |" in readme
 
 
 def test_int_bytes_and_now_in_a_scenario(web_get, http_manifest):
     web_get["flows"][0]["client"].insert(1, {"send": "{{ int_bytes(vars.n, 2) }}{{ now('http_date') }}"})
     web_get["vars"]["n"] = 7
     assert not check_scenario(web_get, http_manifest).errors
+
+
+# --- site names (scenario contract v0.7, CON-43) ------------------------------
+
+def test_a_picked_name_and_a_templated_server_name(web_get, http_manifest):
+    client = web_get["flows"][0]["client"]
+    client.insert(1, {"set": {"site": "{{ pick('a.test, www[1-40].b.test') }}"}})
+    client.insert(2, {"tls_upgrade": {"profile": "p", "server_name": "{{ vars.site }}"}})
+    client.insert(3, {"send": "{{ session.server_ip }}"})
+    assert not check_scenario(web_get, http_manifest).errors
+
+
+@pytest.mark.parametrize("names", ["a,", "a[2-1]", "a[1-2", "a]", "a[1-2][3-4]", "a[x-y]", "a[1-1234567890]"])
+def test_a_broken_list_of_names(web_get, http_manifest, names):
+    web_get["flows"][0]["client"].insert(1, {"send": f"{{{{ pick('{names}') }}}}"})
+    assert any("pick() takes names" in m for m in messages(check_scenario(web_get, http_manifest)))
+
+
+def test_server_name_is_checked_as_a_template(web_get, http_manifest):
+    web_get["flows"][0]["client"].insert(1, {"tls_upgrade": {"profile": "p", "server_name": "{{ vars.nope }}"}})
+    web_get["flows"][0]["transport"] = {"module": "tls", "profile": "p", "server_name": "{{ last }}"}
+    msgs = messages(check_scenario(web_get, http_manifest))
+    assert any("undefined variable 'nope'" in m for m in msgs)
+    assert any("'last' needs an expect" in m for m in msgs)
+
+
+def test_the_opener_cannot_use_the_address_of_the_server(web_get, http_manifest):
+    web_get["flows"][0]["client"][0]["connect"]["host"] = "{{ session.server_ip }}"
+    assert any("known once the connection is open" in m for m in messages(check_scenario(web_get, http_manifest)))
 
 
 # --- variables across after (scenario contract v0.6, CON-19) -----------------

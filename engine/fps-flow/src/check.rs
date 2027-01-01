@@ -287,6 +287,21 @@ pub(crate) fn check_document(
                 at: flow_at(i, id, "transport"),
             });
         }
+        let transport = flow.get("transport").and_then(|t| t.get("server_name"));
+        if let Some(name) = transport.and_then(Yaml::as_str) {
+            let here = || *flow_at(i, id, "transport");
+            let scope = CheckScope {
+                vars: &ctx.vars,
+                modules: ctx.modules,
+                profiles: &ctx.profiles,
+                last: false,
+                open: true,
+            };
+            Template::compile(name)
+                .map_err(|e| with_at(e.into(), here()))?
+                .check(scope, &mut Vec::new())
+                .map_err(|e| with_at(e.into(), here()))?;
+        }
         for side in [Side::Client, Side::Server] {
             let at = SideAt { index: i, id, side };
             let actions = seq(flow.get(side.key()));
@@ -464,6 +479,12 @@ fn template_fields<'y>(kind: &str, body: &'y Yaml) -> Vec<(Option<&'y str>, &'y 
             .iter()
             .filter_map(|k| Some((Some(*k), m.get(*k)?.as_str()?)))
             .collect(),
+        ("tls_upgrade", Yaml::Mapping(m)) => m
+            .get("server_name")
+            .and_then(Yaml::as_str)
+            .map(|name| (Some("server_name"), name))
+            .into_iter()
+            .collect(),
         ("set", Yaml::Mapping(m)) => m
             .iter()
             .filter_map(|(k, v)| Some((Some(k.as_str()?), v.as_str()?)))
@@ -500,6 +521,7 @@ fn check_templates(
                 modules: ctx.modules,
                 profiles: &ctx.profiles,
                 last: seen,
+                open: !matches!(kind, "connect" | "accept"),
             };
             t.check(scope, &mut found)
                 .map_err(|e| with_at(e.into(), here()))?;

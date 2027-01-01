@@ -1,6 +1,6 @@
 # Contracts v0.2
 
-The heading names the engine API generation, which is the minor part of `engine_api` that modules declare (`>=0.2, <0.3`) and of `EngineAPIVersion` of the controller (`controller/internal/api/capabilities.go`, and `TestCapabilitiesVersions` compares the two). It is not the version of any single contract. Each contract carries its own version, and the table below names it: the REST API 0.21.0, the agent protocol 0.2.14, the module manifest v0.5, the scenario contract v0.6, the test configuration v0.5, the extension interface 0.1.0, and the metric catalog 0.11.0.
+The heading names the engine API generation, which is the minor part of `engine_api` that modules declare (`>=0.2, <0.3`) and of `EngineAPIVersion` of the controller (`controller/internal/api/capabilities.go`, and `TestCapabilitiesVersions` compares the two). It is not the version of any single contract. Each contract carries its own version, and the table below names it: the REST API 0.21.0, the agent protocol 0.2.15, the module manifest v0.5, the scenario contract v0.7, the test configuration v0.5, the extension interface 0.1.0, and the metric catalog 0.11.0.
 
 These files define the interfaces between FixingPointSystem workstreams. Implementation work must conform to them, and changes follow the process in `CONTRIBUTING.md`.
 
@@ -8,12 +8,12 @@ These files define the interfaces between FixingPointSystem workstreams. Impleme
 |---|---|
 | `openapi/fps-api-v1.yaml` | Controller REST API (OpenAPI 3.1, version 0.21.0) |
 | `schemas/module-manifest.schema.json` | Module manifest (v0.5), including the template function catalog |
-| `schemas/scenario.schema.json` | Scenarios and flow program actions (scenario contract v0.6) |
+| `schemas/scenario.schema.json` | Scenarios and flow program actions (scenario contract v0.7) |
 | `schemas/test-config.schema.json` | Test configuration (v0.5) |
 | `extension/fps-extension.wit` | Extension world `fps:extension@0.1.0` with the five hooks, the template function catalog, and the engine calls. `extension/README.md` describes the semantics and the mapping to the Rust trait. |
 | `metrics/catalog.yaml` | Every counter, gauge, and histogram with its type, unit, level, and labels (catalog 0.11.0) |
 | `metrics/catalog.schema.json` | Format of the metric catalog |
-| `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.14 between the controller and agents (gRPC, proto3). Agents dial the controller. |
+| `proto/fps/agent/v1/agent.proto` | Agent control protocol 0.2.15 between the controller and agents (gRPC, proto3). Agents dial the controller. |
 | `proto/buf.yaml` | buf module, lint rules, and breaking change rules for `proto/` |
 | `examples/` | Example modules, tests, and agent plans that every validator run checks. An example test pairs with the example modules of `examples/modules/`, so `examples/tests/http_smoke.yaml` names the scenario `http1/web_get` of the example http1 module. A test that names a scenario of a first party module under `modules/` pairs with that module instead, as `dns_zone.yaml` and `http1_first_party.yaml` do, and `tools/contracts/validate.py` lists it in `FIRST_PARTY_TESTS`. |
 
@@ -159,6 +159,7 @@ The grammar has five further rules.
 | `vars.<name>` | type of the variable | Scenario variable, after test parameter overrides |
 | `session.id` | int | Number that the engine gives to the run of the flow that renders the template, unique within the run and the key of its seeded draws. Both sides of one flow run share it. Each flow of a session has its own number, and so has each run of a spawned flow, so a spawned flow sees another number than the entry flow (the name predates the rule of Sessions and flows) |
 | `session.flow` | text | Flow id |
+| `session.server_ip` | text | Address of the server of the connection, as the side sees it. Known once the connection is open (scenario contract v0.7) |
 | `last` | bytes | The bytes that the previous `expect` of the same side consumed |
 | `profiles.<name>` | text | The entries of a profile of the scenario, each rendered as `Name: value` and CRLF in declaration order (scenario contract v0.3) |
 | `dist.<name>(...)` | int | A draw from `pareto`, `lognormal`, `exponential`, or `uniform` with the run's seeded generator, limited by `cap` (scenario contract v0.3) |
@@ -167,6 +168,7 @@ The grammar has five further rules.
 | `rand_int(a, b)` | int | Uniform integer in [a, b] from the seeded generator |
 | `int_bytes(value, width, endianness)` | bytes | The unsigned integer `value` as exactly `width` bytes, 1 to 8, in `'big'` (the default) or `'little'` byte order (scenario contract v0.6) |
 | `now(format)` | text or int | The wall clock at the moment of the call, as `'http_date'` (text), `'epoch_s'` (int), or `'epoch_ms'` (int) (scenario contract v0.6) |
+| `pick(list)` | text | One name of a list, drawn with the seeded generator (scenario contract v0.7) |
 | `<module>.<name>(...)` | bytes | The bytes that the module's `render` hook returns |
 
 ### Module calls
@@ -180,6 +182,23 @@ Core functions accept keyword arguments with the parameter names in the table ab
 `last` holds every byte that the most recent `expect` of the same side consumed. A `pattern` expect includes the match, a `bytes` expect holds exactly N bytes, a `min_bytes` expect holds everything it consumed, and on UDP `last` holds the whole datagram. Each `expect` replaces `last`. A side never sees the `last` of the other side, and `last` does not carry into a spawned flow or a flow that runs `after` this one. A `set` action copies a value out of `last` into a variable that later flows read.
 
 A template may refer to `last` only when an `expect` always runs earlier on the same side. The validator checks this rule in document order. An `expect` inside a `loop` counts after the loop only when `count` is a positive integer literal, and an `expect` inside a `branch` counts after the branch only when every arm contains one.
+
+### Site names: `pick`, `session.server_ip`, and `server_name`
+
+Scenario contract v0.7 adds what a client needs that looks up a name, connects to the address, and asks for that name in the TLS handshake and in the request.
+
+`pick(list)` draws one name of a list, each with the same chance.
+
+- The list is text with commas between the names. Spaces around a name do not count. A name may hold one range of numbers, and stands for every number in it: `pick('shop.example.test, www[1-40].example.test')` draws from 41 names. Both ends of a range have at most nine digits, and the first number sets the width, so `[01-40]` gives `01`, `02`, and so on.
+- An empty name, a second range in one name, and a range that runs backwards are errors. The validator reports a literal list at load time, and the agent refuses the plan when a parameter of the test sets such a list.
+- The draw is one draw of the seeded generator. A list of one name draws nothing, so the other values of the session stay as they are.
+- Each call draws again. A scenario that needs the name in several places binds it with `set`, and the flows that run `after` read the variable.
+
+`session.server_ip` is the address of the peer on the client side and the address that the connection arrived on at the server side. Behind a device that translates addresses the two sides see different addresses. `connect` and `accept` render before the connection is open, so they cannot use it. Each flow of a session has the address of its own connection. On a transport that knows no address the session fails with the reason `template_error`.
+
+`server_name` of `tls_upgrade` and of `transport` is a template. The certificate of the servers must carry every name that it can render to, and the agent issues the certificate before the run. So the agent works the names out from the scenario: text, a variable that keeps its value, a variable that a `set` fills, and `pick()`, with fixed text around them. A range in the first label becomes a wildcard such as `*.example.test`. The agent refuses the plan when the value depends on a module function or on received bytes, and when the scenarios of one test need more than 100 certificate names. Only the role of a client renders it.
+
+An agent before `engine_api` 0.2.15 sends the text of the template as the name. The controller refuses a test with such a scenario when an agent of the test is older.
 
 ### The functions `int_bytes` and `now`
 

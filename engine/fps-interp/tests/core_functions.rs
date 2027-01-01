@@ -163,3 +163,43 @@ async fn http_date_beyond_year_9999_fails_as_template_error() {
     let f = pair.client.expect_err("year 10000");
     assert_eq!(f.reason, Reason::TemplateError, "{f}");
 }
+
+/// CON-43. Each side renders the address that its opener names, and a side
+/// whose opener names none fails as a template error.
+#[tokio::test(start_paused = true)]
+async fn session_server_ip_is_what_the_opener_says() {
+    let text = r#"
+scenario: address
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: { port: 80 }
+      - send: "to {{ session.server_ip }}\n"
+      - expect: { pattern: "at 10.0.0.7\n", timeout_ms: 1000 }
+      - close: fin
+    server:
+      - accept: { port: 80 }
+      - expect: { pattern: "to 2001:db8::7\n", timeout_ms: 1000 }
+      - send: "at {{ session.server_ip }}\n"
+      - close: fin
+"#;
+    let s = common::compile(text);
+    let run = |client: &'static str, server: &'static str| {
+        let (a, b) = fps_io::memory::duplex(4096);
+        let (mut a, mut b) = (common::OneShot::new(a), common::OneShot::new(b));
+        a.server_ip = client.parse().ok();
+        b.server_ip = server.parse().ok();
+        let s = &s;
+        async move { common::run_with(s, &mut a, &mut b, common::Opts::default()).await }
+    };
+    // A socket for both families names an IPv4 peer as a mapped address.
+    let pair = run("2001:db8::7", "::ffff:10.0.0.7").await;
+    pair.client.unwrap();
+    pair.server.unwrap();
+    for unknown in ["", "0.0.0.0", "::"] {
+        let pair = run(unknown, "10.0.0.7").await;
+        let reason = pair.client.unwrap_err().reason;
+        assert_eq!(reason, fps_interp::Reason::TemplateError, "{unknown}");
+    }
+}

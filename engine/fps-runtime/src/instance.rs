@@ -73,7 +73,7 @@ use tokio::time::{sleep, Instant};
 use crate::data_ports::DataPorts;
 use crate::datagram::{DatagramFlowOpener, DatagramNet, TapDatagramOpener};
 use crate::extension::close_reason_of;
-use crate::opener::{destination, global_session_id, invalid, source_address, TapOpener};
+use crate::opener::{destination, global_session_id, invalid, own_ip, source_address, TapOpener};
 use crate::tls::SessionTls;
 use crate::transport::{DatagramSession, StreamSession};
 use crate::worker::{ClientCtx, Worker};
@@ -203,6 +203,17 @@ enum Plan {
 
 impl Opener for FlowOpener {
     type Io = StreamSession;
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        match &self.kind {
+            FlowNet::Connect { ctx, session, .. } => {
+                let to = destination(&ctx.config.servers, *session, None, request);
+                to.ok().map(|to| to.ip())
+            }
+            FlowNet::Accepted(io) => own_ip(io.as_ref()),
+            FlowNet::Bind { ip, .. } => Some(*ip),
+        }
+    }
 
     fn open(
         &mut self,

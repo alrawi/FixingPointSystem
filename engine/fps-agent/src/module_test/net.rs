@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -457,8 +458,16 @@ fn wrong_end() -> io::Error {
     io::Error::other("the connection of this port has another transport")
 }
 
+/// The address that every server of the test has, from the block that RFC
+/// 5737 keeps for documentation.
+const SERVER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+
 impl Opener for Open {
     type Io = Tap<MemoryIo>;
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        Some(SERVER)
+    }
 
     fn open(&mut self, request: OpenRequest<'_>) -> impl Future<Output = io::Result<Self::Io>> {
         let (kind, port) = (request.kind, request.port);
@@ -480,6 +489,10 @@ impl Opener for Open {
 
 impl DatagramOpener for Open {
     type Io = DatagramTap;
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        Some(SERVER)
+    }
 
     async fn open(&mut self, request: OpenRequest<'_>) -> io::Result<DatagramTap> {
         let (io, conn, side) = match request.kind {

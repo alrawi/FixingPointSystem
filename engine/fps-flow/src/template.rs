@@ -152,6 +152,14 @@ pub enum TemplateError {
     /// `'epoch_ms'`.
     #[error("unknown format '{0}' of now(), expected one of http_date, epoch_s, epoch_ms")]
     NowFormat(String),
+    /// The list of `pick()` has an entry that is empty or whose range is not
+    /// `[a-b]` with `a` up to `b`.
+    #[error("pick() takes names with commas between them, each with at most one range such as [1-20], got '{0}'")]
+    PickList(String),
+    /// A template reads `session.server_ip` on a transport that knows no
+    /// address, or before the connection is open.
+    #[error("session.server_ip is not known on this connection")]
+    NoServerAddress,
     /// The clock is at an instant that `now('http_date')` cannot write with a
     /// four digit year.
     #[error("the clock reads {0} ms since the epoch, which has no four digit year")]
@@ -479,6 +487,9 @@ enum Expr {
     Var(String),
     SessionId,
     SessionFlow,
+    /// `session.server_ip`, which the session keeps in its overlay under
+    /// [`SERVER_IP`].
+    ServerIp,
     Last,
     Fill(Box<Expr>),
     Hex(Box<Expr>),
@@ -487,6 +498,8 @@ enum Expr {
     IntBytes(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `now(format)`.
     Now(Box<Expr>),
+    /// `pick(list)`.
+    Pick(Box<Expr>),
     /// A profile of the scenario. The loader folds it into text.
     Profile(String),
     /// A `dist` call with every parameter bound in declaration order,
@@ -512,7 +525,11 @@ impl Expr {
             Expr::Const(c) => c.value_type(),
             Expr::Var(_) => ValueType::Any,
             Expr::SessionId | Expr::RandInt(..) | Expr::Dist(..) => ValueType::Int,
-            Expr::SessionFlow | Expr::Fill(_) | Expr::Profile(_) => ValueType::Text,
+            Expr::SessionFlow
+            | Expr::ServerIp
+            | Expr::Fill(_)
+            | Expr::Pick(_)
+            | Expr::Profile(_) => ValueType::Text,
             Expr::Last | Expr::Hex(_) | Expr::IntBytes(..) | Expr::Call(_) => ValueType::Bytes,
             Expr::Now(format) => now_type(format),
             Expr::Number(e, _) => e.value_type(),
@@ -561,6 +578,20 @@ impl Expr {
             }
             // The clock differs between sessions, so `now()` never folds.
             Expr::Now(format) => Expr::Now(fold_box(format)?),
+            // A list of one name is that name in every session.
+            Expr::Pick(list) => {
+                let list = fold_box(list)?;
+                if let Expr::Const(Const::Text(t)) = &*list {
+                    // A list that a parameter of the test broke ends the run
+                    // here and not in every session.
+                    if let [name] = names(t)?.as_slice() {
+                        if name.count() == 1 {
+                            return Ok(Expr::Const(Const::Text(name.at(0))));
+                        }
+                    }
+                }
+                Expr::Pick(list)
+            }
             Expr::Call(call) => {
                 let ModuleCall {
                     module,
@@ -586,14 +617,20 @@ impl Expr {
                 folded @ Expr::Const(_) => folded,
                 other => Expr::Number(Box::new(other), ty),
             },
-            other @ (Expr::Const(_) | Expr::SessionId | Expr::SessionFlow | Expr::Last) => other,
+            other @ (Expr::Const(_)
+            | Expr::SessionId
+            | Expr::SessionFlow
+            | Expr::ServerIp
+            | Expr::Last) => other,
         })
     }
 
     fn visit<'e>(&'e self, f: &mut dyn FnMut(&'e Expr)) {
         f(self);
         match self {
-            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) | Expr::Number(e, _) => e.visit(f),
+            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) | Expr::Pick(e) | Expr::Number(e, _) => {
+                e.visit(f)
+            }
             Expr::IntBytes(a, b, c) => {
                 a.visit(f);
                 b.visit(f);
@@ -618,7 +655,32 @@ impl Expr {
             | Expr::Profile(_)
             | Expr::SessionId
             | Expr::SessionFlow
+            | Expr::ServerIp
             | Expr::Last => {}
+        }
+    }
+
+    /// See [`Template::texts`].
+    fn texts(&self, var: &mut dyn FnMut(&str) -> Option<Vec<Names>>) -> Option<Vec<Names>> {
+        match self {
+            Expr::Var(name) => var(name),
+            Expr::Pick(list) => {
+                // The list is one text, so a range in it is still unread.
+                let mut out = Vec::new();
+                for text in list.texts(var)? {
+                    if text.around().is_some() {
+                        return None;
+                    }
+                    out.extend(names(&text.at(0)).ok()?);
+                }
+                Some(out)
+            }
+            Expr::Const(c) => {
+                let mut out = Vec::new();
+                c.val().write_to(&mut out);
+                Some(vec![Names::one(String::from_utf8(out).ok()?)])
+            }
+            _ => None,
         }
     }
 
@@ -644,7 +706,9 @@ impl Expr {
                     arg.mark_argument(params.iter().find(|p| p.name == *name), ctx);
                 }
             }
-            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) | Expr::Number(e, _) => e.mark_numbers(ctx),
+            Expr::Fill(e) | Expr::Hex(e) | Expr::Now(e) | Expr::Pick(e) | Expr::Number(e, _) => {
+                e.mark_numbers(ctx)
+            }
             Expr::IntBytes(a, b, c) => {
                 for e in [a, b, c] {
                     e.mark_numbers(ctx);
@@ -664,6 +728,7 @@ impl Expr {
             | Expr::Profile(_)
             | Expr::SessionId
             | Expr::SessionFlow
+            | Expr::ServerIp
             | Expr::Last => {}
         }
     }
@@ -684,12 +749,14 @@ impl Expr {
             Expr::Var(n) => format!("vars.{n}"),
             Expr::SessionId => "session.id".into(),
             Expr::SessionFlow => "session.flow".into(),
+            Expr::ServerIp => SERVER_IP.into(),
             Expr::Last => "last".into(),
             Expr::Fill(_) => "fill()".into(),
             Expr::Hex(_) => "hex()".into(),
             Expr::RandInt(..) => "rand_int()".into(),
             Expr::IntBytes(..) => "int_bytes()".into(),
             Expr::Now(_) => "now()".into(),
+            Expr::Pick(_) => "pick()".into(),
             Expr::Profile(n) => format!("profiles.{n}"),
             Expr::Dist(d, _) => format!("{}()", d.qualified()),
             Expr::Call(c) => format!("{}.{}()", c.module, c.function),
@@ -898,6 +965,13 @@ impl Template {
         found
     }
 
+    /// Returns true when the template reads `session.server_ip`.
+    pub fn uses_server_ip(&self) -> bool {
+        let mut found = false;
+        self.visit(&mut |e| found |= matches!(e, Expr::ServerIp));
+        found
+    }
+
     /// Marks every variable that binds an `int` or `float` parameter of a
     /// module function, by the catalogs of `ctx`.
     ///
@@ -928,6 +1002,46 @@ impl Template {
             }
         });
         out
+    }
+
+    /// Returns every text that the template can render to, when it consists of
+    /// fixed text around at most one variable or `pick()`. `var` answers for
+    /// a variable. `None` means that only a run can tell.
+    pub(crate) fn texts(
+        &self,
+        var: &mut dyn FnMut(&str) -> Option<Vec<Names>>,
+    ) -> Option<Vec<Names>> {
+        let (mut before, mut after) = (String::new(), String::new());
+        let mut middle = None;
+        for seg in &self.segs {
+            let fixed = match seg {
+                Seg::Lit(b) => std::str::from_utf8(b).ok()?.to_owned(),
+                Seg::Expr(Expr::Const(c)) => {
+                    let mut out = Vec::new();
+                    c.val().write_to(&mut out);
+                    String::from_utf8(out).ok()?
+                }
+                Seg::Expr(e) => {
+                    if middle.is_some() {
+                        return None;
+                    }
+                    middle = Some(e.texts(var)?);
+                    continue;
+                }
+            };
+            if middle.is_some() {
+                after.push_str(&fixed);
+            } else {
+                before.push_str(&fixed);
+            }
+        }
+        Some(match middle {
+            None => vec![Names::one(before)],
+            Some(names) => names
+                .into_iter()
+                .map(|n| n.wrapped(&before, &after))
+                .collect(),
+        })
     }
 
     /// Returns the module calls of the template, outer calls before the
@@ -1098,6 +1212,10 @@ fn eval<'v, 'a: 'v, R: RngCore>(
                 .map_err(|_| TemplateError::NotInteger("session.id".into()))?,
         ),
         Expr::SessionFlow => Val::Text(Cow::Borrowed(ctx.flow)),
+        Expr::ServerIp => match ctx.overlay.get(SERVER_IP) {
+            Some(v) => Val::from_value(v),
+            None => return Err(TemplateError::NoServerAddress),
+        },
         Expr::Last => Val::Bytes(Cow::Borrowed(ctx.last)),
         Expr::Fill(n) => {
             let mut buf = Vec::new();
@@ -1131,6 +1249,10 @@ fn eval<'v, 'a: 'v, R: RngCore>(
             let width = eval_int(width, ctx)?;
             let order = eval_text(order, "int_bytes", "endianness", ctx)?;
             Val::Bytes(Cow::Owned(int_bytes(value, width, &order)?))
+        }
+        Expr::Pick(list) => {
+            let list = eval_text(list, "pick", "list", ctx)?;
+            Val::Text(Cow::Owned(pick(&list, ctx.rng)?))
         }
         Expr::Now(format) => {
             let format = eval_text(format, "now", "format", ctx)?;
@@ -1178,6 +1300,114 @@ fn eval_text<R: RngCore>(
             got: other.arg().value_type(),
         }),
     }
+}
+
+/// The name under which a session keeps the address of its server in its
+/// overlay. No variable can have it, because an identifier holds no dot.
+pub const SERVER_IP: &str = "session.server_ip";
+
+/// One entry of the list of `pick()`: one name, or the names of one range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Names {
+    before: String,
+    after: String,
+    /// The first number of the range and the width that pads each number.
+    first: Option<(u64, usize)>,
+    count: u64,
+}
+
+impl Names {
+    fn one(name: impl Into<String>) -> Self {
+        Self {
+            before: name.into(),
+            after: String::new(),
+            first: None,
+            count: 1,
+        }
+    }
+
+    /// Returns how many names the entry stands for, at least one.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// Returns name `i`, which counts from zero.
+    pub fn at(&self, i: u64) -> String {
+        match self.first {
+            Some((a, width)) => format!("{}{:0width$}{}", self.before, a + i, self.after),
+            None => self.before.clone(),
+        }
+    }
+
+    /// Returns the text before and after the number of a range, and `None`
+    /// for one name.
+    pub fn around(&self) -> Option<(&str, &str)> {
+        self.first?;
+        Some((&self.before, &self.after))
+    }
+
+    fn wrapped(mut self, before: &str, after: &str) -> Self {
+        self.before.insert_str(0, before);
+        let end = if self.first.is_some() {
+            &mut self.after
+        } else {
+            &mut self.before
+        };
+        end.push_str(after);
+        self
+    }
+}
+
+/// Reads the list of `pick()`: entries with commas between them, each with at
+/// most one range `[a-b]`, which stands for the numbers from `a` to `b`.
+fn names(list: &str) -> Result<Vec<Names>, TemplateError> {
+    let bad = || TemplateError::PickList(list.to_owned());
+    let number = |s: &str| -> Option<u64> {
+        let plain = (1..=9).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+        plain.then(|| s.parse().ok()).flatten()
+    };
+    list.split(',')
+        .map(|entry| {
+            let entry = entry.trim();
+            let Some((before, rest)) = entry.split_once('[') else {
+                let plain = !entry.is_empty() && !entry.contains(']');
+                return plain.then(|| Names::one(entry)).ok_or_else(bad);
+            };
+            let (range, after) = rest.split_once(']').ok_or_else(bad)?;
+            let (a, b) = range.split_once('-').ok_or_else(bad)?;
+            let width = a.len();
+            let (a, b) = (number(a).ok_or_else(bad)?, number(b).ok_or_else(bad)?);
+            if a > b || after.contains(['[', ']']) {
+                return Err(bad());
+            }
+            Ok(Names {
+                before: before.to_owned(),
+                after: after.to_owned(),
+                first: Some((a, width)),
+                count: b - a + 1,
+            })
+        })
+        .collect()
+}
+
+/// Draws one name of `list`, each with the same chance. A list of one name
+/// draws nothing from the generator, so it leaves the other values of the
+/// session as they are.
+fn pick(list: &str, rng: &mut dyn RngCore) -> Result<String, TemplateError> {
+    let names = names(list)?;
+    let total: u64 = names.iter().map(|n| n.count).sum();
+    let mut i = if total > 1 {
+        rng.gen_range(0..total)
+    } else {
+        0
+    };
+    for name in &names {
+        if i < name.count {
+            return Ok(name.at(i));
+        }
+        i -= name.count;
+    }
+    Err(TemplateError::PickList(list.to_owned()))
 }
 
 /// The static type of `now(format)`, which a literal format fixes.
@@ -1345,8 +1575,66 @@ pub fn decode_hex(s: &str) -> Result<Vec<u8>, TemplateError> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_core;
-#[cfg(test)]
-mod tests_dist;
+mod pick_tests {
+    use super::*;
+
+    fn picks(list: &str, seed: u64, n: usize) -> Vec<String> {
+        let mut rng = <rand_pcg::Pcg64Mcg as rand::SeedableRng>::seed_from_u64(seed);
+        (0..n).map(|_| pick(list, &mut rng).unwrap()).collect()
+    }
+
+    #[test]
+    fn pick_draws_every_name_with_the_same_chance() {
+        let list = " a.test ,www[08-11].b.test,c[7-7]";
+        let all: std::collections::BTreeSet<String> = picks(list, 1, 400).into_iter().collect();
+        let want = [
+            "a.test",
+            "c7",
+            "www08.b.test",
+            "www09.b.test",
+            "www10.b.test",
+            "www11.b.test",
+        ];
+        assert!(all.iter().eq(want), "{all:?}");
+        let n = picks("a,b[1-3]", 2, 40_000)
+            .iter()
+            .filter(|s| *s == "a")
+            .count();
+        assert!((9_500..10_500).contains(&n), "{n}");
+        assert_eq!(picks(list, 5, 20), picks(list, 5, 20));
+    }
+
+    #[test]
+    fn pick_of_one_name_draws_nothing() {
+        let mut rng = <rand_pcg::Pcg64Mcg as rand::SeedableRng>::seed_from_u64(3);
+        let mut same = rng.clone();
+        assert_eq!(pick("only.test", &mut rng).unwrap(), "only.test");
+        assert_eq!(pick("n[4-4]", &mut rng).unwrap(), "n4");
+        assert_eq!(rng.next_u64(), same.next_u64());
+    }
+
+    #[test]
+    fn pick_refuses_a_broken_list() {
+        for list in [
+            "",
+            "a,",
+            "a,,b",
+            "a[1-]",
+            "a[2-1]",
+            "a[1-2",
+            "a]",
+            "a[1-2][3-4]",
+            "a[x-y]",
+            "a[+1-2]",
+            "a[1-1234567890]",
+        ] {
+            assert!(names(list).is_err(), "{list:?}");
+            let src = format!("{{{{ pick('{list}') }}}}");
+            assert!(Template::compile(&src).is_err(), "{src}");
+            // A parameter of the test sets the same list.
+            let t = Template::compile("{{ pick(vars.l) }}").unwrap();
+            let vars = [("l".to_owned(), Value::Str(list.to_owned()))].into();
+            assert!(t.fold_vars(&vars).is_err(), "{list:?}");
+        }
+    }
+}

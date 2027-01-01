@@ -698,6 +698,10 @@ impl DatagramOpener for DatagramConnectOpener<'_> {
         });
         std::future::ready(opened)
     }
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.destination(request).ok().map(|to| to.ip())
+    }
 }
 
 /// Opens the server side of UDP sessions for the interpreter from one
@@ -730,6 +734,10 @@ impl DatagramOpener for DatagramAcceptOpener<'_> {
             .await
             .map(|(session, _)| session)
             .map_err(to_io)
+    }
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        Some(self.listener.local_addr().ip())
     }
 }
 

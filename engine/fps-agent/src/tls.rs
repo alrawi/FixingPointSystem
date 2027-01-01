@@ -59,7 +59,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fps_flow::program::{Op, Program, TlsRole};
-use fps_flow::Scenario;
+use fps_flow::{Names, Scenario};
 use fps_module_tls::browser::BROWSER_PROFILES;
 use fps_module_tls::mail;
 use fps_module_tls::{
@@ -196,7 +196,34 @@ impl Needs {
     }
 }
 
-fn walk(program: &Program, default: TlsRole, scenario: &str, needs: &mut Needs) -> Vec<String> {
+/// The most names that the certificate of a run carries. A real certificate
+/// of a hosting service carries about as many, and each name adds to the
+/// bytes of every handshake.
+const MAX_NAMES: usize = 100;
+
+/// Returns the certificate names for one entry of a list of server names. A
+/// range in the first label, such as `www[1-100].example.test`, needs only
+/// `*.example.test`. A wildcard needs two labels after it, so any other range
+/// gives its names one by one, and one more than the limit is enough to
+/// refuse it.
+fn certificate_names(names: &Names) -> Vec<String> {
+    if let Some((before, after)) = names.around() {
+        if let Some((_, parent)) = after.split_once('.') {
+            if !before.contains('.') && parent.trim_end_matches('.').contains('.') {
+                return vec![format!("*.{parent}")];
+            }
+        }
+    }
+    let all = names.count().min(MAX_NAMES as u64 + 1);
+    (0..all).map(|i| names.at(i)).collect()
+}
+
+fn walk(
+    program: &Program,
+    default: TlsRole,
+    (label, scenario): (&str, &Scenario),
+    needs: &mut Needs,
+) -> Vec<String> {
     let mut errors = Vec::new();
     for op in &program.ops {
         let Op::UpgradeTls(u) = op else { continue };
@@ -209,7 +236,7 @@ fn walk(program: &Program, default: TlsRole, scenario: &str, needs: &mut Needs) 
             table.insert(u.profile.clone());
         } else {
             errors.push(format!(
-                "scenario {scenario}: tls_upgrade names the {} TLS profile '{}', which this agent does not provide; its {} profiles are {}",
+                "scenario {label}: tls_upgrade names the {} TLS profile '{}', which this agent does not provide; its {} profiles are {}",
                 match role {
                     TlsRole::Client => "client",
                     TlsRole::Server => "server",
@@ -223,7 +250,12 @@ fn walk(program: &Program, default: TlsRole, scenario: &str, needs: &mut Needs) 
             ));
         }
         if let Some(name) = &u.server_name {
-            needs.names.insert(name.clone());
+            match scenario.possible_texts(name) {
+                Some(names) => needs.names.extend(names.iter().flat_map(certificate_names)),
+                None => errors.push(format!(
+                    "scenario {label}: the server_name of a tls_upgrade takes a value that only the run knows, so no certificate can carry it; use text, a variable with a fixed value, or pick()"
+                )),
+            }
         }
     }
     errors
@@ -240,11 +272,21 @@ pub fn scan<'s>(
     let mut errors = Vec::new();
     for (name, scenario) in scenarios {
         for flow in &scenario.flows {
-            errors.extend(walk(&flow.client, TlsRole::Client, name, &mut needs));
+            errors.extend(walk(
+                &flow.client,
+                TlsRole::Client,
+                (name, scenario),
+                &mut needs,
+            ));
             if let Some(server) = &flow.server {
-                errors.extend(walk(server, TlsRole::Server, name, &mut needs));
+                errors.extend(walk(server, TlsRole::Server, (name, scenario), &mut needs));
             }
         }
+    }
+    if needs.names.len() > MAX_NAMES {
+        errors.push(format!(
+            "the scenarios send more than {MAX_NAMES} server names, which one certificate cannot carry; name fewer sites, or write many hosts of one domain as a range, such as www[1-500].example.test"
+        ));
     }
     if errors.is_empty() {
         Ok(needs)
@@ -609,6 +651,57 @@ flows:
         assert!(build(1, &Needs::default(), &KeyTap::new())
             .unwrap()
             .is_none());
+    }
+
+    fn named(vars: &str, set: &str, name: &str) -> Scenario {
+        Scenario::parse(&format!(
+            r#"
+scenario: t
+vars: {vars}
+flows:
+  - id: f
+    module: m
+    client:
+      - connect: {{ port: 443 }}
+      - set: {{ site: "{set}" }}
+      - tls_upgrade: {{ profile: chrome-136, server_name: "{name}" }}
+      - close: fin
+"#
+        ))
+        .unwrap()
+    }
+
+    /// CON-43. The certificate gets every name that the scenario can send.
+    #[test]
+    fn scan_works_out_the_names_of_a_template() {
+        let names = |vars: &str, set: &str, name: &str| {
+            let mut s = named(vars, set, name);
+            s.fold_constants().unwrap();
+            scan([("m/t", &s)]).map(|n| n.names.into_iter().collect::<Vec<_>>())
+        };
+        let sites = "{ sites: 'b.example.test, www[1-500].shop.example.test, a[1-2].test' }";
+        assert_eq!(
+            names(sites, "{{ pick(vars.sites) }}", "{{ vars.site }}").unwrap(),
+            [
+                "*.shop.example.test",
+                "a1.test",
+                "a2.test",
+                "b.example.test"
+            ]
+        );
+        // Fixed text around the variable, and a variable with a first value.
+        assert_eq!(
+            names("{ site: old }", "new", "{{ vars.site }}.example.test").unwrap(),
+            ["new.example.test", "old.example.test"]
+        );
+        // Only a run knows these.
+        for set in ["{{ fill(4) }}", "{{ vars.site }}", "{{ rand_int(1, 9) }}"] {
+            let e = names("{ x: 1 }", set, "{{ vars.site }}").unwrap_err();
+            assert!(e.to_string().contains("only the run knows"), "{set}: {e}");
+        }
+        let many = "{ sites: 'a[1-200].test' }";
+        let e = names(many, "{{ pick(vars.sites) }}", "{{ vars.site }}").unwrap_err();
+        assert!(e.to_string().contains("more than 100"), "{e}");
     }
 
     /// AGT-17. The mail client and the two TLS 1.3 server profiles of the

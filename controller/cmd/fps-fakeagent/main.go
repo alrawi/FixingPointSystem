@@ -42,7 +42,7 @@ func main() {
 
 // defaultEngineAPI is the engine_api of a new agent of this release. A test with
 // clients and servers on different agents needs it.
-const defaultEngineAPI = compiler.SplitEngineAPI
+const defaultEngineAPI = compiler.SiteNamesEngineAPI
 
 // run returns the exit code: 0 after a clean end, 1 when an agent fails to
 // register, and 2 for a bad command line.

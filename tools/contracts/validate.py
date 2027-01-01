@@ -234,7 +234,7 @@ REGISTRY_RESERVED_NAMES = frozenset(RESERVED_ROOTS | {ALL_APPLICATIONS})
 # Calls may nest at most this deep, counting the outermost call as 1.
 MAX_CALL_DEPTH = 8
 
-SESSION_FIELDS = {"id": "int", "flow": "text"}
+SESSION_FIELDS = {"id": "int", "flow": "text", "server_ip": "text"}
 
 
 @dataclass(frozen=True)
@@ -263,7 +263,23 @@ CORE_FUNCTIONS: dict[str, FunctionSig] = {
     "int_bytes": FunctionSig("int_bytes", (Param("value", "int"), Param("width", "int"),
                                            Param("endianness", "text", False)), "bytes"),
     "now": FunctionSig("now", (Param("format", "text"),), "any"),
+    # Scenario contract v0.7 (CON-43).
+    "pick": FunctionSig("pick", (Param("list", "text"),), "text"),
 }
+
+# One entry of the list of pick(): a name with at most one range of numbers.
+PICK_ENTRY = re.compile(r"[^\[\],]*(?:\[([0-9]{1,9})-([0-9]{1,9})\][^\[\],]*)?")
+
+
+def pick_list_error(text: str) -> str | None:
+    """Return what is wrong with the list of pick(), or None."""
+    for entry in text.split(","):
+        entry = entry.strip()
+        match = PICK_ENTRY.fullmatch(entry)
+        if not entry or match is None or (match[1] and int(match[1]) > int(match[2])):
+            return ("pick() takes names with commas between them, each with at most one range such as [1-20], "
+                    f"got '{text}'")
+    return None
 
 # Formats of now() and the type each one renders (scenario contract v0.6).
 NOW_RESULTS = {"http_date": "text", "epoch_s": "int", "epoch_ms": "int"}
@@ -346,6 +362,9 @@ class TemplateScope:
     modules: dict[str, dict[str, FunctionSig] | None] | None = None
     module_name: str | None = None
     last: bool = True
+    # False in the connect or accept of a side, which renders before the
+    # connection is open and session.server_ip is known.
+    open: bool = True
     profiles: set[str] = field(default_factory=set)
 
 
@@ -479,6 +498,9 @@ def _check_reference(ref: Ref, scope: TemplateScope, issues: list[TemplateIssue]
         if len(parts) != 2 or parts[1] not in SESSION_FIELDS:
             issues.append(TemplateIssue("error", f"unknown session field in '{text}'"))
             return "any"
+        if parts[1] == "server_ip" and not scope.open:
+            issues.append(TemplateIssue(
+                "error", "'session.server_ip' is known once the connection is open, so connect and accept cannot use it"))
         return SESSION_FIELDS[parts[1]]
     if root == "profiles":
         if len(parts) != 2:
@@ -577,6 +599,11 @@ def _check_call(call: Call, scope: TemplateScope, issues: list[TemplateIssue]) -
                     "error", f"unknown format '{node.value}' of now(), expected one of {', '.join(NOW_RESULTS)}"))
             else:
                 result = NOW_RESULTS[node.value]
+    if call.qualified == "pick" and "list" in bound:
+        node = bound["list"][1]
+        problem = pick_list_error(node.value) if isinstance(node, Lit) and node.type == "text" else None
+        if problem:
+            issues.append(TemplateIssue("error", problem))
     if call.qualified == "hex" and "s" in bound:
         node = bound["s"][1]
         if isinstance(node, Lit) and node.type == "text" and not HEX_RE.fullmatch(node.value):
@@ -694,6 +721,9 @@ def _template_fields(kind: str, body: Any) -> Iterable[tuple[str, str]]:
         for key in ("host", "port", "bytes", "min_bytes", "count", "ms"):
             if isinstance(body.get(key), str):
                 yield key, body[key]
+    elif kind == "tls_upgrade" and isinstance(body, dict):
+        if isinstance(body.get("server_name"), str):
+            yield "server_name", body["server_name"]
     elif kind == "set" and isinstance(body, dict):
         for key, value in body.items():
             if isinstance(value, str):
@@ -712,6 +742,7 @@ def _check_side_templates(actions: list, path: list, scope: TemplateScope, seen:
         (kind, body), = action.items()
         here = path + [i, kind]
         scope.last = seen
+        scope.open = kind not in ("connect", "accept")
         for key, text in _template_fields(kind, body):
             for issue in check_template(text, scope):
                 report.add(issue.severity, file, _pointer(here + ([key] if key else [])), issue.message)
@@ -790,6 +821,13 @@ def check_scenario(doc: dict, file: Path, report: Report, module: dict | None = 
         udp = flow.get("l4", "tcp") == "udp"
         if udp and "transport" in flow:
             report.error(file, f"/flows/{i}/transport", "transport (sugar for tls_upgrade) applies only to TCP flows")
+        transport = flow.get("transport")
+        if isinstance(transport, dict) and isinstance(transport.get("server_name"), str):
+            # It renders right after the opener, before any expect.
+            scope = TemplateScope(vars=var_types, modules=callable_modules, module_name=module_name,
+                                  profiles=profile_names, last=False)
+            for issue in check_template(transport["server_name"], scope):
+                report.add(issue.severity, file, f"/flows/{i}/transport/server_name", issue.message)
         for side in ("client", "server"):
             for path, kind, body in _walk_actions(flow.get(side, []), ["flows", i, side]):
                 if kind == "spawn" and isinstance(body, dict):

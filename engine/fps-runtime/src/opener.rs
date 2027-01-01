@@ -8,7 +8,6 @@ use std::net::{IpAddr, SocketAddr};
 
 use fps_capture::{CaptureCell, FlowEndpoints, Tapped, Transport};
 use fps_interp::{OpenKind, OpenRequest, Opener, Side};
-use fps_io::SessionIo;
 
 use crate::config::SourceHosts;
 use crate::transport::{StreamSession, Transport as NetTransport};
@@ -139,6 +138,10 @@ impl Opener for ClientOpener<'_> {
             transport.connect(source, destination).await
         }
     }
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.destination(request).ok().map(|to| to.ip())
+    }
 }
 
 /// Hands the interpreter one session that a listener already accepted.
@@ -153,10 +156,18 @@ impl<S> Accepted<S> {
     }
 }
 
-impl<S: SessionIo> Opener for Accepted<S> {
-    type Io = S;
+/// Returns the own address of a session that a listener accepted.
+pub(crate) fn own_ip(io: Option<&StreamSession>) -> Option<IpAddr> {
+    io?.local_addr().map(|own| own.ip())
+}
 
-    fn open(&mut self, request: OpenRequest<'_>) -> impl Future<Output = io::Result<S>> {
+impl Opener for Accepted<StreamSession> {
+    type Io = StreamSession;
+
+    fn open(
+        &mut self,
+        request: OpenRequest<'_>,
+    ) -> impl Future<Output = io::Result<StreamSession>> {
         let io = match request.kind {
             OpenKind::Accept => self
                 .io
@@ -165,6 +176,10 @@ impl<S: SessionIo> Opener for Accepted<S> {
             OpenKind::Connect => Err(invalid("a server opener cannot connect".into())),
         };
         std::future::ready(io)
+    }
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        own_ip(self.io.as_ref())
     }
 }
 
@@ -235,6 +250,10 @@ where
             });
             Ok(Tapped::new(io, handle))
         }
+    }
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.inner.server_ip(request)
     }
 }
 

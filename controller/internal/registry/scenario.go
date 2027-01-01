@@ -138,6 +138,13 @@ func checkScenarioTemplates(doc map[string]any) []tplIssue {
 	var out []tplIssue
 	for i, f := range flows {
 		fm, _ := f.(map[string]any)
+		if tr, ok := fm["transport"].(map[string]any); ok {
+			if s, ok := tr["server_name"].(string); ok {
+				for _, msg := range checkTemplate(s, sc) {
+					out = append(out, tplIssue{at: pointer([]string{"flows", strconv.Itoa(i), "transport", "server_name"}), msg: msg})
+				}
+			}
+		}
 		for _, side := range []string{"client", "server"} {
 			acts, _ := fm[side].([]any)
 			out = append(out, checkActions(acts, []string{"flows", strconv.Itoa(i), side}, sc)...)
@@ -221,6 +228,12 @@ func checkActions(actions []any, path []string, sc scenarioScope) []tplIssue {
 					if s, ok := m[key].(string); ok {
 						field(key, s)
 					}
+				}
+			}
+		case "tls_upgrade":
+			if m, ok := body.(map[string]any); ok {
+				if s, ok := m["server_name"].(string); ok {
+					field("server_name", s)
 				}
 			}
 		case "set":
@@ -519,7 +532,7 @@ var (
 
 // coreResult is the result type of the core functions. now is not in the
 // table, because its type follows its literal format, see nowResult.
-var coreResult = map[string]string{"fill": "text", "hex": "bytes", "rand_int": "int", "int_bytes": "bytes"}
+var coreResult = map[string]string{"fill": "text", "hex": "bytes", "rand_int": "int", "int_bytes": "bytes", "pick": "text"}
 
 // nowResult is the type that now(format) renders for each literal format
 // (scenario contract v0.6).
@@ -554,7 +567,7 @@ func coreCallResult(c callNode) string {
 	return "any"
 }
 
-var sessionFields = map[string]string{"id": "int", "flow": "text"}
+var sessionFields = map[string]string{"id": "int", "flow": "text", "server_ip": "text"}
 
 func compatible(param, arg string) bool {
 	if param == "any" || arg == "any" || param == arg {

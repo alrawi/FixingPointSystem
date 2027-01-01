@@ -260,3 +260,77 @@ async fn bytes_buffered_before_the_handshake_fail_the_upgrade() {
     assert_eq!(f.reason, Reason::Internal, "{f}");
     assert!(up_a.seen.lock().unwrap().is_empty());
 }
+
+/// Runs the client side of `text` alone for session `id` and returns its
+/// result with the server names that reached the upgrader.
+async fn names_of(text: &str, id: u64) -> (Result<(), Failure>, Vec<Option<String>>) {
+    let scenario = compile(text);
+    let (mut io, _peer) = duplex(4096);
+    let upgrader = MaskUpgrader::default();
+    let filler = Filler::new(1);
+    let mut functions = NoFunctions;
+    let mut session = Session::new(SessionCtx {
+        vars: &scenario.vars,
+        filler: &filler,
+        flow: "s",
+        side: Side::Client,
+        session_id: id,
+        rng: session_rng(1, id, Side::Client),
+        functions: &mut functions,
+        limits: fps_interp::Limits::default(),
+    });
+    session.set_tls_upgrader(&upgrader);
+    let ops = &scenario.flows[0].client.ops;
+    let result = session.run(&mut io, ops, std::future::pending()).await;
+    drop(session);
+    let seen = upgrader.seen.into_inner().unwrap();
+    (result, seen.into_iter().map(|(_, _, name)| name).collect())
+}
+
+/// CON-43. The name that the client sends is the one that the session drew,
+/// and two handshakes of one session agree when the name is in a variable.
+#[tokio::test]
+async fn the_server_name_is_a_template() {
+    let text = r#"
+scenario: names
+vars: { sites: "a.example.test, www[1-3].example.test" }
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: { port: 443 }
+      - set: { site: "{{ pick(vars.sites) }}" }
+      - tls_upgrade: { profile: p, server_name: "{{ vars.site }}" }
+      - tls_upgrade: { profile: p, server_name: "{{ vars.site }}" }
+      - close: rst
+"#;
+    let mut all = std::collections::BTreeSet::new();
+    for id in 0..40 {
+        let (result, names) = names_of(text, id).await;
+        result.unwrap();
+        assert_eq!(names.len(), 2);
+        assert_eq!(names[0], names[1]);
+        all.insert(names[0].clone().unwrap());
+    }
+    let want = ["a", "www1", "www2", "www3"].map(|n| format!("{n}.example.test"));
+    assert_eq!(all, want.into());
+}
+
+/// A name that does not render fails the session as a template error and
+/// never reaches the handshake.
+#[tokio::test]
+async fn a_server_name_that_does_not_render_is_a_template_error() {
+    let text = r#"
+scenario: names
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: { port: 443 }
+      - tls_upgrade: { profile: p, server_name: "{{ session.server_ip }}" }
+      - close: rst
+"#;
+    let (result, names) = names_of(text, 1).await;
+    assert_eq!(result.unwrap_err().reason, Reason::TemplateError);
+    assert!(names.is_empty());
+}

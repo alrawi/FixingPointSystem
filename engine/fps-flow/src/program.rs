@@ -19,7 +19,7 @@ use crate::error::{invalid, missing, unsupported};
 pub use crate::error::{LoadError, Warning};
 use crate::location::Side;
 use crate::manifest::ModuleContext;
-use crate::template::{Profiles, Template, TemplateError, Value, Vars};
+use crate::template::{Names, Profiles, Template, TemplateError, Value, Vars};
 
 /// Timeout of an `expect` that names none.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(10_000);
@@ -91,7 +91,7 @@ pub enum TlsRole {
 }
 
 /// A compiled `tls_upgrade` action.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TlsUpgrade {
     /// True for the upgrade that the loader inserts for the flow keyword
     /// `transport`. The author wrote no action for it, so it takes no index.
@@ -103,7 +103,7 @@ pub struct TlsUpgrade {
     pub role: Option<TlsRole>,
     /// The server name to verify and send as SNI, for the client role. `None`
     /// leaves the choice to the engine.
-    pub server_name: Option<String>,
+    pub server_name: Option<Template>,
 }
 
 /// One operation of a compiled program.
@@ -160,6 +160,30 @@ pub struct Program {
     pub host: Option<Template>,
     /// The body.
     pub ops: Vec<Op>,
+    /// True when a template of the body reads `session.server_ip`, so the
+    /// session asks its opener for the address.
+    pub server_ip: bool,
+}
+
+impl Op {
+    /// Calls `f` with every template of the operation.
+    pub fn templates<'o>(&'o self, f: &mut dyn FnMut(&'o Template)) {
+        match self {
+            Op::Send(t)
+            | Op::Expect {
+                rule: StopRule::Bytes(t) | StopRule::MinBytes(t),
+                ..
+            }
+            | Op::Delay(Delay::Fixed(t))
+            | Op::LoopStart { count: t, .. } => f(t),
+            Op::Set(binds) => binds.iter().for_each(|(_, t)| f(t)),
+            Op::UpgradeTls(TlsUpgrade {
+                server_name: Some(t),
+                ..
+            }) => f(t),
+            _ => {}
+        }
+    }
 }
 
 /// The transport protocol of a flow.
@@ -291,6 +315,41 @@ impl Scenario {
         out
     }
 
+    /// Returns every text that `template` of this scenario can render to, for
+    /// a caller that must know them before the run, such as the one that
+    /// issues the certificates of the servers. `None` means that only a run
+    /// can tell, as for the result of a module function.
+    pub fn possible_texts(&self, template: &Template) -> Option<Vec<Names>> {
+        self.texts(template, 0)
+    }
+
+    fn texts(&self, template: &Template, depth: usize) -> Option<Vec<Names>> {
+        // A variable that is set from itself has no end.
+        if depth > 8 {
+            return None;
+        }
+        template.texts(&mut |name| {
+            let sets = self.programs().flat_map(|p| &p.ops).filter_map(|op| {
+                let Op::Set(binds) = op else { return None };
+                binds.iter().find(|(k, _)| k == name).map(|(_, t)| t)
+            });
+            let mut out = Vec::new();
+            for t in sets {
+                out.extend(self.texts(t, depth + 1)?);
+            }
+            // The value that the variable starts with counts too, because a
+            // side can read it before it sets its own. An empty one is the
+            // usual placeholder for a variable that a flow sets.
+            if let Some(v) = self.vars.get(name) {
+                let start = v.to_string();
+                if !start.is_empty() {
+                    out.extend(Template::literal(start).texts(&mut |_| None)?);
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        })
+    }
+
     fn programs(&self) -> impl Iterator<Item = &Program> {
         self.flows
             .iter()
@@ -381,6 +440,10 @@ fn fold_program(p: &mut Program, constants: &Fold<'_>) -> Result<(), LoadError> 
             Op::Set(binds) => binds
                 .iter_mut()
                 .try_for_each(|(_, t)| fold_template(t, constants)),
+            Op::UpgradeTls(TlsUpgrade {
+                server_name: Some(t),
+                ..
+            }) => fold_template(t, constants),
             _ => Ok(()),
         };
         r.map_err(|e| e.at_field(&format!("op {i}")))?;
@@ -461,11 +524,21 @@ fn dump_program(out: &mut String, side: &str, p: &Program) {
                 let _ = writeln!(out, "spawn {flow}");
             }
             Op::UpgradeTls(u) => {
+                // A fixed name is shown as it is, and a template as a tree.
+                let fixed = u.server_name.as_ref().map(|t| t.as_static());
+                let name = match fixed {
+                    None => "None".into(),
+                    Some(Some(b)) => format!("Some(\"{}\")", b.escape_ascii()),
+                    Some(None) => "template".into(),
+                };
                 let _ = writeln!(
                     out,
-                    "tls_upgrade profile {} role {:?} server_name {:?}",
-                    u.profile, u.role, u.server_name
+                    "tls_upgrade profile {} role {:?} server_name {name}",
+                    u.profile, u.role
                 );
+                if let (Some(t), Some(None)) = (&u.server_name, fixed) {
+                    t.write_dump(out, DUMP_OP);
+                }
             }
         }
     }
@@ -775,10 +848,15 @@ fn tls_upgrade(body: &Yaml) -> Result<TlsUpgrade, LoadError> {
         Some("server") => Some(TlsRole::Server),
         Some(r) => return Err(invalid(format!("unknown tls role '{r}'")).at_field("role")),
     };
+    let server_name = text("server_name")?
+        .map(|name| {
+            Template::compile(&name).map_err(|e| LoadError::from(e).at_field("server_name"))
+        })
+        .transpose()?;
     Ok(TlsUpgrade {
         profile,
         role,
-        server_name: text("server_name")?,
+        server_name,
         from_transport: false,
     })
 }
@@ -869,7 +947,16 @@ impl Compiler {
             ops.push(Op::UpgradeTls(upgrade));
         }
         self.actions(actions, 1, &mut ops)?;
-        Ok(Program { port, host, ops })
+        let mut server_ip = false;
+        for op in &ops {
+            op.templates(&mut |t| server_ip |= t.uses_server_ip());
+        }
+        Ok(Program {
+            port,
+            host,
+            ops,
+            server_ip,
+        })
     }
 
     /// Compiles `actions[from..]`, naming each action by its index in the
@@ -1106,7 +1193,7 @@ flows:
             Op::UpgradeTls(TlsUpgrade {
                 profile: "strict".into(),
                 role: None,
-                server_name: Some("mail.example.test".into()),
+                server_name: Some(Template::literal("mail.example.test")),
                 from_transport: false,
             })
         );
@@ -1148,7 +1235,7 @@ flows:
             Op::UpgradeTls(TlsUpgrade {
                 profile: "strict".into(),
                 role: None,
-                server_name: Some("www.example.test".into()),
+                server_name: Some(Template::literal("www.example.test")),
                 from_transport: true,
             })
         );

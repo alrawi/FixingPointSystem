@@ -106,6 +106,8 @@ impl<S: SessionIo> SessionIo for Tap<S> {
 pub struct OneShot<S> {
     io: Option<S>,
     pub requests: Vec<(fps_interp::OpenKind, Option<Vec<u8>>, u16)>,
+    /// What the opener says of the address of the server.
+    pub server_ip: Option<std::net::IpAddr>,
 }
 
 impl<S> OneShot<S> {
@@ -113,6 +115,7 @@ impl<S> OneShot<S> {
         OneShot {
             io: Some(io),
             requests: Vec::new(),
+            server_ip: None,
         }
     }
 }
@@ -125,6 +128,10 @@ impl<S: SessionIo> Opener for OneShot<S> {
             .push((request.kind, request.host.map(<[u8]>::to_vec), request.port));
         let io = self.io.take();
         async move { io.ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "used")) }
+    }
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<std::net::IpAddr> {
+        self.server_ip
     }
 }
 
