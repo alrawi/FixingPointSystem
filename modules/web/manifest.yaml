@@ -24,7 +24,7 @@ parameters:
     web_port: { type: integer, minimum: 1, maximum: 65535, description: TCP port of the web server. The default is 443, and 80 for visit_plain. }
     page_size: { type: integer, minimum: 10000, maximum: 99999, default: 30000, description: Smallest size of a page in bytes. Most pages are near it, and a few reach 99999. }
     object_size: { type: integer, minimum: 10000, maximum: 60000, default: 12000, description: Smallest size of an object in bytes. Most objects are near it, and a few reach 60000. }
-    objects: { type: integer, minimum: 0, maximum: 100, default: 6, description: Images that visit_http1 and visit_plain fetch after the page. A visit over HTTP/2 always fetches six objects. }
+    objects: { type: integer, minimum: 0, maximum: 100, default: 6, description: Images that visit_http1 and visit_plain fetch after the page. Do not set it for visit, which always fetches six and has no such variable. }
 scenarios:
   - scenarios/visit.yaml
   - scenarios/visit_http1.yaml

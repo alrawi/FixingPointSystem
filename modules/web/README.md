@@ -32,6 +32,7 @@ mix:
 **Limits.**
 
 - The client connects to the server of the test and not to the address in the answer. The two are the same address unless a device between them translates addresses.
+- `visit` always fetches six objects. The agents refuse a test that sets `objects` for it.
 - A browser asks for an A, an AAAA, and often an HTTPS record. A visit asks for one.
 - A session counts one visit, with both connections. Its response time is that of the lookup, the first flow.
 - The module needs agents of `engine_api` 0.2.15 or later. The controller refuses the test with an older one.
