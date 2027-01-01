@@ -38,6 +38,7 @@ import {
 } from "../runs/format";
 import { useSignOutWhenUnauthorized } from "./modulesQuery";
 import { useRunReport } from "./reportQuery";
+import { FailureSamples } from "./FailureSamples";
 import { StateBadge } from "./StateBadge";
 import { useHeadingFocus } from "./useHeadingFocus";
 import { warmupSentence } from "../runs/warmup";
@@ -75,6 +76,7 @@ export function ReportPage() {
           <VerdictSection run={report.data.run} />
           <RunFacts run={report.data.run} />
           <CriteriaSection run={report.data.run} />
+          <FailureSamples run={report.data.run} />
           <RealismSection results={report.data.realism} run={report.data.run} />
           <CapturesSection captures={report.data.captures} />
           <ScenariosSection scenarios={report.data.scenarios} run={report.data.run} />

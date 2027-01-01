@@ -30,6 +30,7 @@ import {
 import { useRunMetrics, type FeedStatus } from "../runs/useRunMetrics";
 import { useSignOutWhenUnauthorized } from "./modulesQuery";
 import { runKey, useRun, useStopRun } from "./runsQuery";
+import { FailureSamples } from "./FailureSamples";
 import { StateBadge } from "./StateBadge";
 import { useHeadingFocus } from "./useHeadingFocus";
 
@@ -97,6 +98,7 @@ function RunView({ id }: { id: string }) {
         <>
           <RunHeader run={run.data} history={history} />
           <Sides run={run.data} />
+          <FailureSamples run={run.data} />
           <p role="status" aria-live="polite" className="feed-status">
             {FEED_TEXT[status]}
             {metrics.error !== undefined && ` ${metrics.error}`}

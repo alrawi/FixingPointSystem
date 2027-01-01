@@ -538,6 +538,36 @@ export interface components {
                  */
                 xdp_mode?: "generic" | "native" | "zero_copy";
             }[];
+            /** @description What the first failed sessions saw, one entry for each kind of failure. Absent when no session failed and when the agent is older than protocol 0.2.16. A controller older than 0.22.0 does not send it. */
+            failure_samples?: components["schemas"]["FailureSample"][];
+        };
+        /** @description One kind of failure of one mix entry on one agent: the same action of the same side with the same reason. The agent looks at the first 64 failed sides of a mix entry and keeps at most 8 kinds. */
+        FailureSample: {
+            /** @description Scenario of the mix entry, such as web/visit. */
+            scenario: string;
+            /** @description Id of the mix entry in the plan. */
+            mix_entry: string;
+            /** @description Id of the flow that failed. */
+            flow: string;
+            /**
+             * @description Side that failed.
+             * @enum {string}
+             */
+            side: "client" | "server";
+            /**
+             * @description Place of the failing action in the program of the side. Actions count from 1.
+             * @example action 3: loop: action 1: assert
+             */
+            action: string;
+            /** @description The failure reason, a value of the label `reason` of the metric catalog. */
+            reason: string;
+            /**
+             * @description One line that says what the first failure of the kind saw. It can hold up to 64 bytes that the peer sent, with the bytes outside printable ASCII escaped. Show it as text and never as markup.
+             * @example the value is "HTTP/1.1 403" and must equal "HTTP/1.1 200"
+             */
+            detail: string;
+            /** @description How many of the failures that the agent looked at are of this kind. `sessions_failed` says how many sessions failed. */
+            count: number;
         };
         /** @description One change of the calibration factor of a run. */
         CalibrationStep: {
