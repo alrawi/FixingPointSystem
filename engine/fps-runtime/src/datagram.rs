@@ -370,6 +370,18 @@ enum Plan {
 impl DatagramOpener for DatagramFlowOpener {
     type Io = DatagramSession;
 
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        match &self.kind {
+            DatagramNet::Connect { ctx, session, .. } => {
+                let servers = &ctx.config.servers;
+                let to = crate::opener::destination(servers, *session, None, request);
+                to.ok().map(|to| to.ip())
+            }
+            DatagramNet::Accepted(io) => io.as_ref().map(|io| io.local_addr().ip()),
+            DatagramNet::Bind { ip, .. } => Some(*ip),
+        }
+    }
+
     fn open(
         &mut self,
         request: OpenRequest<'_>,
@@ -468,6 +480,10 @@ impl<O: DatagramOpener<Io = DatagramSession>> DatagramOpener for TapDatagramOpen
                 None => TappedDatagram::new(io, None),
             })
         }
+    }
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.inner.server_ip(request)
     }
 }
 

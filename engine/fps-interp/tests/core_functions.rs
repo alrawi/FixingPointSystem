@@ -163,3 +163,95 @@ async fn http_date_beyond_year_9999_fails_as_template_error() {
     let f = pair.client.expect_err("year 10000");
     assert_eq!(f.reason, Reason::TemplateError, "{f}");
 }
+
+/// CON-43. Each side renders the address that its opener names, and a side
+/// whose opener names none fails as a template error.
+#[tokio::test(start_paused = true)]
+async fn session_server_ip_is_what_the_opener_says() {
+    let text = r#"
+scenario: address
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: { port: 80 }
+      - send: "to {{ session.server_ip }}\n"
+      - expect: { pattern: "at 10.0.0.7\n", timeout_ms: 1000 }
+      - close: fin
+    server:
+      - accept: { port: 80 }
+      - expect: { pattern: "to 2001:db8::7\n", timeout_ms: 1000 }
+      - send: "at {{ session.server_ip }}\n"
+      - close: fin
+"#;
+    let s = common::compile(text);
+    let run = |client: &'static str, server: &'static str| {
+        let (a, b) = fps_io::memory::duplex(4096);
+        let (mut a, mut b) = (common::OneShot::new(a), common::OneShot::new(b));
+        a.server_ip = client.parse().ok();
+        b.server_ip = server.parse().ok();
+        let s = &s;
+        async move { common::run_with(s, &mut a, &mut b, common::Opts::default()).await }
+    };
+    // A socket for both families names an IPv4 peer as a mapped address.
+    let pair = run("2001:db8::7", "::ffff:10.0.0.7").await;
+    pair.client.unwrap();
+    pair.server.unwrap();
+    for unknown in ["", "0.0.0.0", "::"] {
+        let pair = run(unknown, "10.0.0.7").await;
+        let reason = pair.client.unwrap_err().reason;
+        assert_eq!(reason, fps_interp::Reason::TemplateError, "{unknown}");
+    }
+}
+
+/// CON-44. An `assert` that holds changes nothing, and one that does not
+/// fails its side as a mismatch and names both values.
+#[tokio::test(start_paused = true)]
+async fn an_assert_judges_what_the_peer_sent() {
+    for (rule, other, holds) in [
+        ("equals", "HTTP/1.1 403", true),
+        ("equals", "HTTP/1.1 200", false),
+        ("equals", "HTTP/1.1 403 ", false),
+        ("not_equals", "HTTP/1.1 200", true),
+        ("not_equals", "{{ vars.status }}", false),
+        ("contains", "{{ vars.code }}", true),
+        ("contains", "", true),
+        ("contains", "200", false),
+    ] {
+        let text = format!(
+            r#"
+scenario: judge
+vars: {{ code: 403 }}
+flows:
+  - id: s
+    module: m
+    client:
+      - connect: {{ port: 80 }}
+      - send: "GET\n"
+      - expect: {{ bytes: 12, timeout_ms: 1000 }}
+      - set: {{ status: "{{{{ last }}}}" }}
+      - assert: {{ value: "{{{{ vars.status }}}}", {rule}: "{other}" }}
+      - close: fin
+    server:
+      - accept: {{ port: 80 }}
+      - expect: {{ pattern: "\n", timeout_ms: 1000 }}
+      - send: "HTTP/1.1 403"
+      - close: fin
+"#
+        );
+        let pair = common::run_pair(&text, common::Opts::default()).await;
+        if holds {
+            pair.client.unwrap();
+            continue;
+        }
+        let failure = pair.client.unwrap_err();
+        assert_eq!(failure.reason, fps_interp::Reason::PatternMismatch);
+        assert_eq!(
+            (failure.action_index, failure.action_type),
+            (4, "assert"),
+            "{rule}"
+        );
+        let text = failure.kind.to_string();
+        assert!(text.contains("the value is \"HTTP/1.1 403\""), "{text}");
+    }
+}

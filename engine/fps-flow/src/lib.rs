@@ -35,4 +35,4 @@ pub use function::{ArgValue, CallArgs, FnCall, FnError, FnErrorKind, TemplateFn,
 pub use location::{Location, Side, Step};
 pub use manifest::{Manifest, ManifestError, ModuleContext, ModuleSet};
 pub use program::{LoadError, Scenario, Warning};
-pub use template::{Profiles, Template, TemplateError, Value, Vars};
+pub use template::{Names, Profiles, Template, TemplateError, Value, Vars};

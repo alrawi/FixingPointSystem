@@ -64,6 +64,19 @@ fn pair(rule: &str, level: &str, passing: &str) -> Json {
     found[0].clone()
 }
 
+/// Bug 1063. The controller refuses a number in `set`, so the check does too.
+#[test]
+fn what_the_contract_schema_refuses_is_an_error() {
+    let f = pair("contract-schema", "error", "pass");
+    let message = f["message"].as_str().expect("message");
+    assert!(
+        message.contains("/flows/0/client/1/set/seen must be text"),
+        "{f}"
+    );
+    assert_eq!(f["line"], 11, "{f}");
+    assert!(f["advice"].as_str().expect("advice").contains("quotes"));
+}
+
 #[test]
 fn a_placeholder_in_a_pattern_is_an_error() {
     let f = pair("pattern-placeholder", "error", "pass");

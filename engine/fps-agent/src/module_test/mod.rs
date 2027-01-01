@@ -45,7 +45,7 @@ use fps_flow::program::{Op, StopRule, L4};
 use fps_flow::template::Filler;
 use fps_flow::{FnErrorKind, ModuleSet, Scenario, TemplateError, Value};
 use fps_interp::{
-    Cause, DetailBudget, FailureDetail, FailureKind, InstanceConfig, InstanceError, Limits, Reason,
+    Cause, DetailBudget, FailureKind, InstanceConfig, InstanceError, Limits, Reason,
     ScenarioInstance, Side, SideRecord, Sides, Waited,
 };
 use serde_json::{json, Value as Json};
@@ -85,6 +85,9 @@ const STUCK: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// How far `expected_bytes` may be from the measured payload, as a share.
 const BYTES_TOLERANCE: f64 = 0.05;
+
+/// The largest share that the chance of drawn sizes adds to it.
+const SPREAD_LIMIT: f64 = 0.25;
 
 /// What a test runs.
 #[derive(Debug)]
@@ -131,6 +134,8 @@ struct ScenarioReport {
     sessions: u64,
     /// The mean payload of a session with the defaults.
     bytes: Option<u64>,
+    /// How far that mean can be off by chance, see [`spread`].
+    spread: f64,
     expected: Option<f64>,
     failed: bool,
 }
@@ -510,19 +515,6 @@ fn waited_text(waited: &Waited) -> String {
     }
 }
 
-fn action_text(detail: &FailureDetail) -> String {
-    let at = detail.location().to_string();
-    let at = at
-        .split_once(&format!(": {}: ", side_name(detail.side)))
-        .map_or(at.as_str(), |(_, a)| a)
-        .to_owned();
-    if at.ends_with(detail.action_type) || at.ends_with("transport") {
-        at
-    } else {
-        format!("{at}: {}", detail.action_type)
-    }
-}
-
 fn side_name(side: Side) -> &'static str {
     match side {
         Side::Client => "client",
@@ -646,10 +638,10 @@ async fn hint(
     Some(format!(
         "Both sides wait: the {} at {} for {mine}, and the {} of flow '{}' at {} {theirs}. Neither sends what the other expects.",
         side_name(side),
-        action_text(detail),
+        detail.action(),
         side_name(next.side),
         next.flow,
-        action_text(peer),
+        peer.action(),
     ))
 }
 
@@ -707,7 +699,7 @@ async fn describe(
     }
     if let Some(record) = record {
         if let Some(detail) = record.detail.as_deref() {
-            out.action = action_text(detail);
+            out.action = detail.action();
             if let Cause::Expect {
                 waited,
                 received,
@@ -969,7 +961,9 @@ pub fn run(options: &Options) -> Result<Report, String> {
         };
         #[allow(clippy::cast_precision_loss)]
         let measured = bytes as f64;
-        if (measured - expected).abs() <= BYTES_TOLERANCE * measured {
+        if (measured - expected).abs()
+            <= (BYTES_TOLERANCE * measured).max(done.spread.min(SPREAD_LIMIT * measured))
+        {
             continue;
         }
         let mut message = format!(
@@ -996,6 +990,21 @@ pub fn run(options: &Options) -> Result<Report, String> {
         std::fs::write(&path, manifest).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(report)
+}
+
+/// Returns how far the mean of `payload` can be from the mean of very many
+/// sessions by chance, as three standard errors. A scenario that draws its
+/// sizes has such a spread, and one that moves the same bytes each time has
+/// none.
+#[allow(clippy::cast_precision_loss)]
+fn spread(payload: &[u64]) -> f64 {
+    let n = payload.len() as f64;
+    if n < 2.0 {
+        return 0.0;
+    }
+    let mean = payload.iter().map(|b| *b as f64).sum::<f64>() / n;
+    let squares = payload.iter().map(|b| (*b as f64 - mean).powi(2));
+    3.0 * (squares.sum::<f64>() / (n - 1.0) / n).sqrt()
 }
 
 /// Runs every parameter set of one scenario.
@@ -1038,6 +1047,7 @@ async fn one(
         sets: 0,
         sessions: 0,
         bytes: None,
+        spread: 0.0,
         expected: doc
             .get("expected_bytes")
             .and_then(|e| e.get(name.as_str()))
@@ -1155,6 +1165,7 @@ async fn one(
         summary.sessions += result.sessions;
         if defaults && !result.payload.is_empty() {
             summary.bytes = Some(result.payload.iter().sum::<u64>() / result.payload.len() as u64);
+            summary.spread = spread(&result.payload);
         }
         for mut failure in result.failures {
             // The defaults pass, so only the value of this set meets a limit.
@@ -1430,6 +1441,18 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scenario that draws its sizes gets no warning for a chance result,
+    /// and one with fixed sizes keeps the tolerance.
+    #[test]
+    fn the_spread_is_that_of_the_mean() {
+        assert_eq!(spread(&[]), 0.0);
+        assert_eq!(spread(&[7]), 0.0);
+        assert_eq!(spread(&[500; 40]), 0.0);
+        // Mean 20, standard deviation 10.05 over 100 sessions.
+        let half: Vec<u64> = [10, 30].repeat(50);
+        assert!((spread(&half) - 3.015).abs() < 0.001, "{}", spread(&half));
+    }
 
     #[test]
     fn only_the_number_of_the_scenario_changes() {

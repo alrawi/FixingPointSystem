@@ -13,6 +13,7 @@ This page is the reference for a module that lives outside the project. It holds
 | Rule | Level | Section |
 |---|---|---|
 | `load-error` | error | [How the agent loads a module](#how-the-agent-loads-a-module), [Actions](#actions), and [Templates](#templates) |
+| `contract-schema` | error | [The manifest](#the-manifest) and [Actions](#actions) |
 | `missing-module` | error | [Check and test](#check-and-test) |
 | `missing-scenario-file` | error | [Module layout](#module-layout) |
 | `pattern-placeholder` | error | [Actions](#actions) |
@@ -56,7 +57,7 @@ Three contracts define a module, and the validator enforces the first two.
 | Contract | Version | File |
 |---|---|---|
 | Module manifest | v0.5 | `contracts/schemas/module-manifest.schema.json` |
-| Scenario | v0.6 | `contracts/schemas/scenario.schema.json` |
+| Scenario | v0.7 | `contracts/schemas/scenario.schema.json` |
 | Extension interface | `fps:extension@0.1.0` | `contracts/extension/fps-extension.wit` and `contracts/extension/README.md` |
 
 The versions come from the `description` of each schema and from [Contracts](Contracts.md#contract-files). A field is never removed or renamed in a minor version, and deprecation lasts two minor releases (Coding Standards, [Contracts section](Coding-Standards.md)).
@@ -233,10 +234,11 @@ An action is a mapping with exactly one key.
 | `expect` | One of `pattern`, `bytes`, `min_bytes`, plus `timeout_ms` and, for UDP, `max_datagram` | `pattern` is literal text: placeholders are not rendered in it, so `{{ vars.x }}` waits for those very characters. It consumes through the first match, `bytes` consumes exactly N, `min_bytes` waits for N and consumes everything buffered. `bytes` and `min_bytes` may be templates. The default timeout is 10,000 ms. The consumed bytes become `last`. |
 | `delay` | `ms`, or `dist` with `exponential`, `uniform`, `lognormal`, or `pareto` and their parameters | `lognormal` parameters apply to the natural log of the delay in `unit`, which defaults to seconds |
 | `set` | A mapping from variable names to templates | The variable keeps the rendered bytes. It is an `int`, `float`, or `boolean` only when that value renders back to the same bytes, so `42` binds an integer. `03`, `.4`, `2.`, and `+5` stay text, and bytes that are not UTF-8 stay bytes. Text such as `03` still reads as 3 in a count, in a core function, and in an `int` or `float` parameter that takes the variable. White space around an integer in digits does not matter in a count and in an `int` argument of a core function, so a length that was read with its CR LF is a count (MOD-33). A float form, such as `2.` or `1e3`, must stand without white space there. A parameter of a module function gets such text as it is. Command line overrides and test parameters read `03` as the integer 3 |
+| `assert` | `value`, and one of `equals`, `not_equals`, `contains`, all templates | Fails the session with the reason `pattern_mismatch` when the bytes do not compare. Use it for the status of a response: without it, the page of a firewall that blocks the request counts as a success. Needs agents of `engine_api` 0.2.15 |
 | `loop` | `count` (integer or template) and `do` | |
 | `branch` | A list of at least two arms with `p` and `do` | The probabilities must sum to 1 |
 | `spawn` | `flow` | The named flow must declare `spawned: true` |
-| `tls_upgrade` | `profile` (required), `role`, `server_name` | TCP only. Wraps the running session in TLS, and every later action runs over TLS. |
+| `tls_upgrade` | `profile` (required), `role`, `server_name` | TCP only. `server_name` is a template. The agent must know its values before the run, so use text, a variable, or `pick()`, and no module function. Wraps the running session in TLS, and every later action runs over TLS. |
 | `close` | `fin`, `rst`, or `half` | `fin` shuts down the write side and drains until the peer closes. `rst` aborts. `half` shuts down the write side and goes on. |
 | `raw` | `hex` | Only in `strike` and `fuzzer` modules. Writes the decoded bytes without templating. `hex` is an even number of hexadecimal digits with no spaces, and at least one byte. Any other module type fails to load with `ReservedAction`. |
 
@@ -260,12 +262,14 @@ The references and the core functions are these (`contracts/README.md`, `tools/c
 |---|---|---|
 | `vars.<name>` | type of the variable | A scenario variable, after the parameter overrides |
 | `session.id`, `session.flow` | int, text | The number of the run of the flow that renders the template, shared by both sides and different for every flow and every run of a spawned flow, and the flow id |
+| `session.server_ip` | text | The address of the server of the connection, for a server that must name itself, such as a DNS or an FTP server. Not in `connect` or `accept`. Needs agents of `engine_api` 0.2.15 |
 | `last` | bytes | The bytes that the previous `expect` of the same side consumed |
 | `profiles.<name>` | text | The entries of a scenario profile, rendered as `Name: value` lines that end with CRLF, in declaration order |
 | `fill(n)` | text | `n` printable bytes from the seeded generator |
 | `hex(s)` | bytes | The bytes that the hexadecimal string `s` encodes, which needs an even number of digits |
 | `rand_int(a, b)` | int | A uniform integer in the range `a` to `b` from the seeded generator |
 | `int_bytes(value, width, endianness)` | bytes | An unsigned integer as exactly `width` bytes (1 to 8), `'big'` by default or `'little'` |
+| `pick(list)` | text | One name of a list with commas, such as `'a.test, www[1-40].b.test'`, from the seeded generator. Bind it with `set` to use the same name twice. Needs agents of `engine_api` 0.2.15 |
 | `now(format)` | text or int | The wall clock as `'http_date'`, `'epoch_s'`, or `'epoch_ms'`. Golden tests must pin the clock. |
 | `dist.pareto`, `dist.lognormal`, `dist.exponential`, `dist.uniform` | int | A draw from the seeded generator, limited by `cap` |
 

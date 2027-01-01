@@ -11,7 +11,7 @@ use std::time::Duration;
 use fps_capture::CaptureCell;
 use fps_flow::program::Op;
 use fps_flow::template::Filler;
-use fps_interp::{session_rng, Session, SessionCtx, Side, TransactionSink};
+use fps_interp::{session_rng, DetailBudget, Session, SessionCtx, Side, TransactionSink};
 use fps_sched::{Clock, Objective, RateHandle, Schedule};
 use fps_stats::Shard;
 use tokio::sync::{watch, Notify};
@@ -31,7 +31,7 @@ use crate::opener::{global_session_id, Accepted, ClientOpener, Endpoints, TapOpe
 use crate::runtime::WorkerExit;
 use crate::tls::{SessionTls, TlsEvent};
 use crate::transport::{StreamListener, Transport as NetTransport};
-use crate::{RuntimeError, SessionKey, TlsProfiles, Transport};
+use crate::{FailureLog, RuntimeError, SessionKey, TlsProfiles, Transport};
 
 /// What a worker thread receives from the runtime.
 pub(crate) struct WorkerStart {
@@ -136,6 +136,9 @@ pub(crate) struct Worker {
     /// profiles, so its sessions get an upgrader that reports to the metrics.
     uses_tls: bool,
     tls_metrics: TlsMetrics,
+    /// How many failed sessions the worker still looks at, for
+    /// [`FlowRef::failures`].
+    pub(crate) details: Arc<DetailBudget>,
 }
 
 impl Worker {
@@ -178,6 +181,7 @@ impl Worker {
                         .any(|p| p.ops.iter().any(|op| matches!(op, Op::UpgradeTls(_))))
                 }),
             tls_metrics: TlsMetrics::new(flow.port.as_deref()),
+            details: FailureLog::budget(),
         })
     }
 
@@ -296,8 +300,16 @@ impl Worker {
             if let Some(tls) = &tls {
                 session.set_tls_upgrader(tls);
             }
+            if self.flow.failures.is_some() {
+                session.set_detail_budget(&self.details);
+            }
             let outcome = session.run_program(&mut opener, program, stop).await;
             let stats = session.stats();
+            if let (Some(log), Err(e), Some(detail)) =
+                (&self.flow.failures, &outcome, session.take_detail())
+            {
+                log.add(&detail, e.reason);
+            }
             drop(session);
             if let Some(tls) = &tls {
                 self.record_tls(tls.take_events());

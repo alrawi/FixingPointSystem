@@ -7,13 +7,14 @@
 
 use std::future::Future;
 use std::io::{self, IoSlice};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::{Buf, BytesMut};
-use fps_flow::program::{CloseMode, Op, Program, StopRule, TlsRole, TlsUpgrade};
-use fps_flow::template::{Filler, Part, RenderCtx};
+use fps_flow::program::{CloseMode, Comparison, Op, Program, StopRule, TlsRole, TlsUpgrade};
+use fps_flow::template::{Filler, Part, RenderCtx, SERVER_IP};
 use fps_flow::{Clock, Step, SystemClock, Template, TemplateFn, Value, Vars};
 use fps_io::{DatagramIo, DatagramIoExt, SessionIo, MAX_DATAGRAM};
 use rand::Rng;
@@ -451,6 +452,8 @@ impl<'a> Session<'a> {
             host: program.host.as_ref().map(|_| host.as_slice()),
             port,
         };
+        let server = program.server_ip.then(|| opener.server_ip(&request));
+        self.keep_server_ip(server.flatten());
         let opened = race(stop, self.limits.open_timeout, opener.open(request)).await;
         self.wbuf = host;
         self.finish_open(opened, port, program.host.is_some())
@@ -469,9 +472,22 @@ impl<'a> Session<'a> {
             host: program.host.as_ref().map(|_| host.as_slice()),
             port,
         };
+        let server = program.server_ip.then(|| opener.server_ip(&request));
+        self.keep_server_ip(server.flatten());
         let opened = race(stop, self.limits.open_timeout, opener.open(request)).await;
         self.wbuf = host;
         self.finish_open(opened, port, program.host.is_some())
+    }
+
+    /// Keeps the address that `session.server_ip` renders in the overlay,
+    /// which costs memory only in a session that reads it. The listener on
+    /// every address of a host names none of them.
+    fn keep_server_ip(&mut self, server: Option<IpAddr>) {
+        let server = server.map(|ip| ip.to_canonical());
+        if let Some(ip) = server.filter(|ip| !ip.is_unspecified()) {
+            let ip = Value::Str(ip.to_string());
+            self.overlay.insert(SERVER_IP.into(), ip);
+        }
     }
 
     /// Forgets the detail of an earlier run.
@@ -619,6 +635,11 @@ impl<'a> Session<'a> {
                         self.overlay.insert(name.clone(), value);
                     }
                 }
+                Op::Assert {
+                    value,
+                    comparison,
+                    other,
+                } => self.assert(value, *comparison, other)?,
                 Op::LoopStart { count, end } => {
                     let n = self.render_int(count)?;
                     if n < 0 {
@@ -720,10 +741,14 @@ impl<'a> Session<'a> {
             Side::Client => TlsRole::Client,
             Side::Server => TlsRole::Server,
         });
+        let server_name = match &upgrade.server_name {
+            Some(t) if role == TlsRole::Client => Some(self.render_name(t)?),
+            _ => None,
+        };
         let request = UpgradeRequest {
             role,
             profile: &upgrade.profile,
-            server_name: upgrade.server_name.as_deref(),
+            server_name: server_name.as_deref(),
         };
         let Some(inner) = io.take() else {
             return Err(FailureKind::from_io(io::Error::new(
@@ -746,6 +771,51 @@ impl<'a> Session<'a> {
             Ok(Err(UpgradeError::Unavailable(detail))) => Err(FailureKind::Invalid(detail)),
             Ok(Err(UpgradeError::Handshake(source))) => Err(FailureKind::Tls { source }),
         }
+    }
+
+    /// Fails the session unless `value` compares with `other`. Both render
+    /// into the write buffer, one after the other.
+    fn assert(
+        &mut self,
+        value: &Template,
+        comparison: Comparison,
+        other: &Template,
+    ) -> Result<(), FailureKind> {
+        self.wbuf.clear();
+        let (mut ctx, out) = self.split();
+        let rendered = value
+            .render_into(&mut ctx, out)
+            .map(|_| out.len())
+            .and_then(|at| other.render_into(&mut ctx, out).map(|_| at));
+        let at = rendered.map_err(|source| FailureKind::Render { source })?;
+        let (value, other) = self.wbuf.split_at(at);
+        if comparison.holds(value, other) {
+            return Ok(());
+        }
+        let shown = |bytes: &[u8]| {
+            let more = if bytes.len() > HEAD_BYTES { "..." } else { "" };
+            format!("\"{}{more}\"", detail::head(bytes).escape_ascii())
+        };
+        let rule = match comparison {
+            Comparison::Equals => "must equal",
+            Comparison::NotEquals => "must not equal",
+            Comparison::Contains => "must contain",
+        };
+        let text = format!("the value is {} and {rule} {}", shown(value), shown(other));
+        // An answer arrived, but not the one that the scenario asks for.
+        self.transaction_failed();
+        Err(FailureKind::Assertion(text))
+    }
+
+    /// Renders the server name of a `tls_upgrade`. The TLS layer judges the
+    /// name itself, and a name that is not text cannot reach it.
+    fn render_name(&mut self, t: &Template) -> Result<String, FailureKind> {
+        let (mut ctx, _) = self.split();
+        let name = t
+            .render_to_vec(&mut ctx)
+            .map_err(|source| FailureKind::Render { source })?;
+        String::from_utf8(name)
+            .map_err(|_| FailureKind::Invalid("the server name of tls_upgrade is not text".into()))
     }
 
     /// Queues the start of the same side of `flow` with the variables that
@@ -1409,17 +1479,9 @@ fn locate(ops: &[Op], pc: usize) -> (usize, &'static str) {
 }
 
 fn op_uses_last(op: &Op) -> bool {
-    match op {
-        Op::Send(t)
-        | Op::Expect {
-            rule: StopRule::Bytes(t) | StopRule::MinBytes(t),
-            ..
-        }
-        | Op::Delay(fps_flow::program::Delay::Fixed(t))
-        | Op::LoopStart { count: t, .. } => t.uses_last(),
-        Op::Set(binds) => binds.iter().any(|(_, t)| t.uses_last()),
-        _ => false,
-    }
+    let mut found = false;
+    op.templates(&mut |t| found |= t.uses_last());
+    found
 }
 
 fn millis(d: Duration) -> u64 {

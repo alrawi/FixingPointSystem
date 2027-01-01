@@ -73,7 +73,7 @@ use tokio::time::{sleep, Instant};
 use crate::data_ports::DataPorts;
 use crate::datagram::{DatagramFlowOpener, DatagramNet, TapDatagramOpener};
 use crate::extension::close_reason_of;
-use crate::opener::{destination, global_session_id, invalid, source_address, TapOpener};
+use crate::opener::{destination, global_session_id, invalid, own_ip, source_address, TapOpener};
 use crate::tls::SessionTls;
 use crate::transport::{DatagramSession, StreamSession};
 use crate::worker::{ClientCtx, Worker};
@@ -203,6 +203,17 @@ enum Plan {
 
 impl Opener for FlowOpener {
     type Io = StreamSession;
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        match &self.kind {
+            FlowNet::Connect { ctx, session, .. } => {
+                let to = destination(&ctx.config.servers, *session, None, request);
+                to.ok().map(|to| to.ip())
+            }
+            FlowNet::Accepted(io) => own_ip(io.as_ref()),
+            FlowNet::Bind { ip, .. } => Some(*ip),
+        }
+    }
 
     fn open(
         &mut self,
@@ -534,6 +545,9 @@ pub(crate) async fn run(worker: Rc<Worker>, local_id: u64, peer: Peer) {
             limits: worker.flow.limits,
         },
     );
+    if worker.flow.failures.is_some() {
+        instance.set_detail_budget(Arc::clone(&worker.details));
+    }
     // The first side that fails fails the instance, and so the session of its
     // entry flow, with its reason. The sides that the failure cuts short add
     // no count of their own.
@@ -573,6 +587,11 @@ fn finish(
             record.flow,
             record.session_id
         );
+        if let (Some(samples), Some(reason), Some(detail)) =
+            (&worker.flow.failures, record.failed, &record.detail)
+        {
+            samples.add(detail, reason);
+        }
         let Some(log) = log else { continue };
         recorded[k] = true;
         totals.bytes_tx = totals.bytes_tx.saturating_add(record.stats.bytes_tx);

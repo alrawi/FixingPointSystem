@@ -286,6 +286,53 @@ fn a_plan_that_names_an_unknown_tls_profile_is_refused_at_prepare() {
     assert!(prepare(plan, &repo_modules(), Sides::Both, &ModulePolicy::default()).is_err());
 }
 
+/// CON-43. The sites come from a parameter of the test and not from the
+/// scenario, and the certificate carries them all the same.
+#[test]
+fn the_certificate_carries_the_names_that_a_parameter_sets() {
+    let plan = |sites: &str| {
+        let mut plan = https_plan(
+            &[("https_fetch", 18_856)],
+            (109, 110),
+            3,
+            &json!([
+                { "metric": "sessions.failed", "op": "CRITERION_OP_EQ", "value": 0 },
+                { "metric": "sessions.succeeded", "op": "CRITERION_OP_GT", "value": 4 },
+            ]),
+            |s| {
+                let name = "server_name: \"{{ pick(vars.sites) }}\"";
+                let edited = s.replace("server_name: www.example.test", name);
+                assert_ne!(edited, s);
+                edited.replace("vars:\n", "vars:\n  sites: www.example.test\n")
+            },
+        );
+        plan["mix"][0]["params"]["sites"] = sites.into();
+        plan
+    };
+    let path = write_plan(
+        "https-sites",
+        &plan("intranet.corp.test, www[1-500].shop.test"),
+    );
+    let (mut out, mut log) = (Vec::new(), Vec::new());
+    let summary = run(&RunOptions::new(path, repo_modules()), &mut out, &mut log).expect("run");
+    let log = String::from_utf8(log).unwrap();
+    assert_eq!(summary.outcome, Outcome::Pass, "{log}");
+
+    // The limit and the syntax are judged on the parameter too.
+    for (sites, want) in [("a[1-5000].test", "more than 100"), ("a.test,,", "pick()")] {
+        let plan = Plan::parse(&plan(sites).to_string()).expect("plan");
+        let e =
+            prepare(plan, &repo_modules(), Sides::Both, &ModulePolicy::default()).expect_err(sites);
+        let mut text = e.to_string();
+        let mut cause = std::error::Error::source(&e);
+        while let Some(c) = cause {
+            text.push_str(&c.to_string());
+            cause = c.source();
+        }
+        assert!(text.contains(want), "{sites}: {text}");
+    }
+}
+
 #[test]
 fn a_client_process_and_a_server_process_with_one_seed_trust_each_other() {
     // Each prepare builds its own authority from the seed, as two agents do.

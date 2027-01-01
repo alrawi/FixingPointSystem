@@ -100,6 +100,8 @@ pub enum Cause {
     Template(Box<TemplateError>),
     /// A value was out of range, or the action cannot run here.
     Invalid(String),
+    /// An `assert` did not hold, with both values, cut short.
+    Assertion(String),
     /// Any other failure, such as a write that met a closed peer.
     Transport {
         /// The kind of the transport error, when there was one.
@@ -113,6 +115,7 @@ impl Cause {
         match kind {
             FailureKind::Render { source } => Cause::Template(Box::new(clip_template(source))),
             FailureKind::Invalid(text) => Cause::Invalid(clip(text)),
+            FailureKind::Assertion(text) => Cause::Assertion(text.clone()),
             FailureKind::Refused { source }
             | FailureKind::Reset { source }
             | FailureKind::BrokenPipe { source }
@@ -143,6 +146,22 @@ pub struct FailureDetail {
 }
 
 impl FailureDetail {
+    /// Returns the path of the failing action with its type, for example
+    /// `action 3: loop: action 1: send`. Actions count from 1, and the opening
+    /// action is the first.
+    pub fn action(&self) -> String {
+        let at = Location {
+            actions: self.path.clone(),
+            ..Location::default()
+        }
+        .to_string();
+        if at.ends_with(self.action_type) || at.ends_with("transport") {
+            at
+        } else {
+            format!("{at}: {}", self.action_type)
+        }
+    }
+
     /// Returns the path as a loader [`Location`], whose `Display` prints for
     /// example `flow 'page': client: action 3: loop: action 1`.
     ///
@@ -264,6 +283,7 @@ pub(crate) fn name(op: &Op) -> &'static str {
         Op::Close(_) => "close",
         Op::Spawn(_) => "spawn",
         Op::UpgradeTls(_) => "tls_upgrade",
+        Op::Assert { .. } => "assert",
     }
 }
 

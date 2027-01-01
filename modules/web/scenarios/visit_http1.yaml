@@ -1,0 +1,89 @@
+scenario: visit_http1
+description: >-
+  The same visit as visit to a server that speaks HTTP/1.1 only. The browser offers
+  h2 and http/1.1 in the TLS handshake, the server selects http/1.1, and the
+  browser fetches the page and then one image after the other on that connection.
+vars:
+  sites: "www.example.test, news.example.test, shop[1-12].example.test, www.campus.test, portal.campus.test, library.campus.test, www.bank.test, online.bank.test, video[1-8].media.test, www.media.test, www.travel.test, docs.office.test, files.office.test, img[1-20].cdn.test"
+  qtype: A
+  dns_port: 53
+  web_port: 443
+  page_size: 30000
+  object_size: 12000
+  objects: 6
+flows:
+  - id: lookup
+    module: web
+    l4: udp
+    client:
+      - connect: { port: "{{ vars.dns_port }}" }
+      # The flow that follows reads the name.
+      - set: { site: "{{ pick(vars.sites) }}" }
+      - send: "{{ dns.query(name=vars.site, qtype=vars.qtype) }}"
+      - expect: { min_bytes: 12, max_datagram: 512, timeout_ms: 2000 }
+      - set: { answer: "{{ dns.answer_ip(last) }}" }
+      # A browser takes a moment, and the web server listens by then.
+      - delay: { dist: uniform, min_ms: 2, max_ms: 8 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.dns_port }}" }
+      - expect: { min_bytes: 12, max_datagram: 512, timeout_ms: 2000 }
+      - delay: { dist: lognormal, mu: 1.0, sigma: 0.8, unit: ms }
+      # The web server of every site has the address that the query reached.
+      - send: "{{ dns.response(last, address=session.server_ip, ttl=rand_int(30, 3600)) }}"
+      - close: fin
+  - id: page
+    module: web
+    after: lookup
+    client:
+      - connect: { port: "{{ vars.web_port }}" }
+      - branch:
+          - p: 0.7
+            do:
+              - tls_upgrade: { profile: chrome-136, server_name: "{{ vars.site }}" }
+              - set: { object_request: "HTTP/1.1\r\nHost: {{ vars.site }}\r\nConnection: keep-alive\r\nsec-ch-ua: \"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"Windows\"\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36\r\nAccept: image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: image\r\nReferer: https://{{ vars.site }}/\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\n\r\n" }
+              - send: "GET / HTTP/1.1\r\nHost: {{ vars.site }}\r\nConnection: keep-alive\r\nsec-ch-ua: \"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"Windows\"\r\nUpgrade-Insecure-Requests: 1\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\nSec-Fetch-Site: none\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-User: ?1\r\nSec-Fetch-Dest: document\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\n\r\n"
+          - p: 0.15
+            do:
+              - tls_upgrade: { profile: edge-134, server_name: "{{ vars.site }}" }
+              - set: { object_request: "HTTP/1.1\r\nHost: {{ vars.site }}\r\nConnection: keep-alive\r\nsec-ch-ua: \"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"Windows\"\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0\r\nAccept: image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: image\r\nReferer: https://{{ vars.site }}/\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\n\r\n" }
+              - send: "GET / HTTP/1.1\r\nHost: {{ vars.site }}\r\nConnection: keep-alive\r\nsec-ch-ua: \"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"\r\nsec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"Windows\"\r\nUpgrade-Insecure-Requests: 1\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\nSec-Fetch-Site: none\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-User: ?1\r\nSec-Fetch-Dest: document\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nAccept-Language: en-US,en;q=0.9\r\n\r\n"
+          - p: 0.15
+            do:
+              - tls_upgrade: { profile: firefox-139, server_name: "{{ vars.site }}" }
+              - set: { object_request: "HTTP/1.1\r\nHost: {{ vars.site }}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:139.0) Gecko/20100101 Firefox/139.0\r\nAccept: image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5\r\nAccept-Language: en-US,en;q=0.5\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nReferer: https://{{ vars.site }}/\r\nSec-Fetch-Dest: image\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Site: same-origin\r\nPriority: u=5, i\r\n\r\n" }
+              - send: "GET / HTTP/1.1\r\nHost: {{ vars.site }}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:139.0) Gecko/20100101 Firefox/139.0\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-US,en;q=0.5\r\nAccept-Encoding: gzip, deflate, br, zstd\r\nConnection: keep-alive\r\nUpgrade-Insecure-Requests: 1\r\nSec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: none\r\nSec-Fetch-User: ?1\r\nPriority: u=0, i\r\n\r\n"
+      # The page. Every size has five digits, so the browser reads five.
+      - expect: { bytes: 12, timeout_ms: 5000 }
+      - assert: { value: "{{ last }}", equals: "HTTP/1.1 200" }
+      - expect: { pattern: "\r\nContent-Length: ", timeout_ms: 5000 }
+      - expect: { bytes: 5, timeout_ms: 5000 }
+      - set: { size: "{{ last }}" }
+      - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+      - expect: { bytes: "{{ vars.size }}", timeout_ms: 5000 }
+      - delay: { dist: lognormal, mu: 3.5, sigma: 0.7, unit: ms }
+      - loop:
+          count: "{{ vars.objects }}"
+          do:
+            - send: "GET /images/{{ rand_int(1000, 99999) }}.webp {{ vars.object_request }}"
+            - expect: { bytes: 12, timeout_ms: 5000 }
+            - assert: { value: "{{ last }}", equals: "HTTP/1.1 200" }
+            - expect: { pattern: "\r\nContent-Length: ", timeout_ms: 5000 }
+            - expect: { bytes: 5, timeout_ms: 5000 }
+            - set: { size: "{{ last }}" }
+            - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+            - expect: { bytes: "{{ vars.size }}", timeout_ms: 5000 }
+      - close: fin
+    server:
+      - accept: { port: "{{ vars.web_port }}" }
+      - tls_upgrade: { profile: server-tls13 }
+      - expect: { pattern: "\r\n\r\n", timeout_ms: 5000 }
+      - set: { size: "{{ dist.pareto(1.8, vars.page_size, 99999) }}" }
+      - send: "HTTP/1.1 200 OK\r\nServer: nginx/1.26.2\r\nDate: {{ now('http_date') }}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {{ vars.size }}\r\nConnection: keep-alive\r\nVary: Accept-Encoding\r\n\r\n{{ fill(vars.size) }}"
+      - loop:
+          count: "{{ vars.objects }}"
+          do:
+            - expect: { pattern: "\r\n\r\n", timeout_ms: 30000 }
+            - set: { size: "{{ dist.pareto(1.3, vars.object_size, 60000) }}" }
+            - send: "HTTP/1.1 200 OK\r\nServer: nginx/1.26.2\r\nDate: {{ now('http_date') }}\r\nContent-Type: image/webp\r\nContent-Length: {{ vars.size }}\r\nConnection: keep-alive\r\nCache-Control: public, max-age=31536000\r\n\r\n{{ fill(vars.size) }}"
+      - close: fin

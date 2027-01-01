@@ -114,6 +114,9 @@ func TestInstallRejectsBadScenarios(t *testing.T) {
 		{"low above high", edit("dist.lognormal(3.0, 0.8)", "dist.uniform(9, 5)"), "low greater than high"},
 		{"dist without a call", edit("dist.lognormal(3.0, 0.8)", "dist.lognormal"), "call it with parentheses"},
 		{"syntax error", edit("dist.lognormal(3.0, 0.8)", "dist.lognormal(3.0,)"), "cannot parse expression"},
+		{"broken list of names", edit("dist.lognormal(3.0, 0.8)", "pick('a.test,,b.test')"), "pick() takes names"},
+		{"range that runs backwards", edit("dist.lognormal(3.0, 0.8)", "pick(list='a[9-1].test')"), "pick() takes names"},
+		{"address before the connection", edit("connect: { port: \"{{ vars.server_port }}\" }", "connect: { port: 80, host: \"{{ session.server_ip }}\" }"), "known once the connection is open"},
 		{"unbalanced braces", edit("{{ dist.lognormal(3.0, 0.8) }}", "{{ dist.lognormal(3.0, 0.8) }} }}"), "unbalanced"},
 	}
 	for _, tt := range tests {

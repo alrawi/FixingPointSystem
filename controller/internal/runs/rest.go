@@ -315,6 +315,19 @@ func agentRuns(in []AgentRun) []api.AgentRun {
 			}
 			o.Ports = &ports
 		}
+		if len(a.Failures) > 0 {
+			samples := make([]api.FailureSample, 0, len(a.Failures))
+			for _, f := range a.Failures {
+				s := api.FailureSample{
+					Scenario: f.Scenario, MixEntry: f.MixEntry, Flow: f.Flow, Side: api.FailureSampleSide(f.Side),
+					Action: f.Action, Reason: f.Reason, Detail: f.Detail, Count: int(f.Count),
+				}
+				if s.Side.Valid() {
+					samples = append(samples, s)
+				}
+			}
+			o.FailureSamples = &samples
+		}
 		out = append(out, o)
 	}
 	return out

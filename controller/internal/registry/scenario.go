@@ -109,6 +109,9 @@ type scenarioScope struct {
 	// vars maps a variable to its value type, or to any for a variable that a
 	// set action binds.
 	vars map[string]string
+	// opening is true for connect and accept, which render before the
+	// connection is open.
+	opening bool
 }
 
 // checkScenarioTemplates applies the template rules of scenario contract v0.3
@@ -138,6 +141,13 @@ func checkScenarioTemplates(doc map[string]any) []tplIssue {
 	var out []tplIssue
 	for i, f := range flows {
 		fm, _ := f.(map[string]any)
+		if tr, ok := fm["transport"].(map[string]any); ok {
+			if s, ok := tr["server_name"].(string); ok {
+				for _, msg := range checkTemplate(s, sc) {
+					out = append(out, tplIssue{at: pointer([]string{"flows", strconv.Itoa(i), "transport", "server_name"}), msg: msg})
+				}
+			}
+		}
 		for _, side := range []string{"client", "server"} {
 			acts, _ := fm[side].([]any)
 			out = append(out, checkActions(acts, []string{"flows", strconv.Itoa(i), side}, sc)...)
@@ -201,6 +211,7 @@ func checkActions(actions []any, path []string, sc scenarioScope) []tplIssue {
 			continue
 		}
 		here := append(append([]string(nil), path...), strconv.Itoa(i), kind)
+		sc.opening = kind == "connect" || kind == "accept"
 		field := func(key, text string) {
 			p := here
 			if key != "" {
@@ -218,6 +229,20 @@ func checkActions(actions []any, path []string, sc scenarioScope) []tplIssue {
 		case "connect", "accept", "expect", "loop", "delay":
 			if m, ok := body.(map[string]any); ok {
 				for _, key := range templateKeys {
+					if s, ok := m[key].(string); ok {
+						field(key, s)
+					}
+				}
+			}
+		case "tls_upgrade":
+			if m, ok := body.(map[string]any); ok {
+				if s, ok := m["server_name"].(string); ok {
+					field("server_name", s)
+				}
+			}
+		case "assert":
+			if m, ok := body.(map[string]any); ok {
+				for _, key := range []string{"value", "equals", "not_equals", "contains"} {
 					if s, ok := m[key].(string); ok {
 						field(key, s)
 					}
@@ -519,11 +544,48 @@ var (
 
 // coreResult is the result type of the core functions. now is not in the
 // table, because its type follows its literal format, see nowResult.
-var coreResult = map[string]string{"fill": "text", "hex": "bytes", "rand_int": "int", "int_bytes": "bytes"}
+var coreResult = map[string]string{"fill": "text", "hex": "bytes", "rand_int": "int", "int_bytes": "bytes", "pick": "text"}
 
 // nowResult is the type that now(format) renders for each literal format
 // (scenario contract v0.6).
 var nowResult = map[string]string{"http_date": "text", "epoch_s": "int", "epoch_ms": "int"}
+
+// literalArg returns the first argument of a core function, or the one called
+// name, when it is a text literal.
+func literalArg(c callNode, name string) (string, bool) {
+	var arg exprNode
+	if len(c.pos) > 0 {
+		arg = c.pos[0]
+	} else {
+		for _, k := range c.kw {
+			if k.name == name {
+				arg = k.val
+			}
+		}
+	}
+	lit, ok := arg.(litNode)
+	return lit.str, ok && lit.typ == "text"
+}
+
+// pickEntry is one entry of the list of pick(): a name with at most one range.
+var pickEntry = regexp.MustCompile(`^[^\[\],]*(?:\[([0-9]{1,9})-([0-9]{1,9})\][^\[\],]*)?$`)
+
+// validPickList applies the rule of pick() in scenario contract v0.7.
+func validPickList(list string) bool {
+	for _, entry := range strings.Split(list, ",") {
+		entry = strings.TrimSpace(entry)
+		m := pickEntry.FindStringSubmatch(entry)
+		if entry == "" || m == nil {
+			return false
+		}
+		first, _ := strconv.Atoi(m[1])
+		last, _ := strconv.Atoi(m[2])
+		if first > last {
+			return false
+		}
+	}
+	return true
+}
 
 // coreCallResult returns the type of a call of a core function. A call of now
 // gets the type that its literal format fixes, and any for a format that is
@@ -554,7 +616,7 @@ func coreCallResult(c callNode) string {
 	return "any"
 }
 
-var sessionFields = map[string]string{"id": "int", "flow": "text"}
+var sessionFields = map[string]string{"id": "int", "flow": "text", "server_ip": "text"}
 
 func compatible(param, arg string) bool {
 	if param == "any" || arg == "any" || param == arg {
@@ -598,6 +660,9 @@ func checkRef(r refNode, sc scenarioScope, issues *[]string) string {
 		return "any"
 	case "session":
 		if len(r.parts) == 2 {
+			if r.parts[1] == "server_ip" && sc.opening {
+				*issues = append(*issues, "'session.server_ip' is known once the connection is open, so connect and accept cannot use it")
+			}
 			if t, ok := sessionFields[r.parts[1]]; ok {
 				return t
 			}
@@ -622,6 +687,11 @@ func checkCall(c callNode, sc scenarioScope, issues *[]string) string {
 		// the manifests. Their results only need a type for outer dist calls.
 		if c.module != "" {
 			return "bytes"
+		}
+		if c.name == "pick" {
+			if lit, ok := literalArg(c, "list"); ok && !validPickList(lit) {
+				*issues = append(*issues, fmt.Sprintf("pick() takes names with commas between them, each with at most one range such as [1-20], got '%s'", lit))
+			}
 		}
 		return coreCallResult(c)
 	}

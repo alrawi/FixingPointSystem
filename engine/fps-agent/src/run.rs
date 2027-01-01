@@ -412,12 +412,16 @@ pub fn prepare_selected(
     // with numbers and not a ceiling that fails every further connect (bug 839).
     crate::fdlimit::ensure(&plan, sides, backend)?;
     let loaded = modules::load(&plan, modules_dir, policy)?;
-    let needs = tls::scan(plan.mix.iter().filter_map(|e| {
-        loaded
-            .scenarios
-            .get(&e.scenario)
-            .map(|s| (e.scenario.as_str(), s))
-    }))?;
+    // With the parameters of each entry, because they can name other sites.
+    let mut mix = Vec::with_capacity(plan.mix.len());
+    for e in &plan.mix {
+        if let Some(s) = loaded.scenarios.get(&e.scenario) {
+            let s = modules::with_params(&e.id, s, &e.params)?;
+            mix.push((e.scenario.as_str(), s));
+        }
+    }
+    let needs = tls::scan(mix.iter().map(|(name, s)| (*name, s)))?;
+    drop(mix);
     let assembly = assemble(&plan, &loaded, sides, backend)?;
     let profile = load_profile(&plan)?;
     // The run seed and not the seed of the agent: the client and the server of
@@ -513,6 +517,12 @@ impl Prepared {
     /// kernel backend when [`Prepared::fallback`] holds a cause.
     pub fn backend(&self) -> BackendKind {
         self.backend
+    }
+
+    /// Returns the failure logs of the mix entries, which the workers fill
+    /// while the run lasts and which outlive it.
+    pub fn failures(&self) -> &[crate::assemble::EntryFailures] {
+        &self.assembly.failures
     }
 
     /// Returns why the run starts the kernel backend although the agent
@@ -1103,6 +1113,7 @@ pub fn run_with_backend(
         // The values in force, as `k v` pairs.
         writeln!(log, "fps-agent: {}", prepared.tuning().line())?;
     }
+    let failures = prepared.failures().to_vec();
     let started = start(&prepared)?;
     for port in started.ports() {
         writeln!(log, "fps-agent: backend af_xdp bound {port}")?;
@@ -1188,6 +1199,19 @@ pub fn run_with_backend(
                 total.counter_total(metric::SESSIONS_FAILED)
             )?;
         }
+    }
+    for s in crate::assemble::failure_samples(&failures) {
+        writeln!(
+            log,
+            "fps-agent: {} of the first failures of {}: flow {} {} {}: {}: {}",
+            s.sample.count,
+            s.scenario,
+            s.sample.flow,
+            s.sample.side.as_str(),
+            s.sample.action,
+            s.sample.reason.as_str(),
+            s.sample.detail
+        )?;
     }
     for c in &skipped {
         writeln!(

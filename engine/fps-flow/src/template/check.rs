@@ -25,6 +25,8 @@ pub struct CheckScope<'a> {
     pub profiles: &'a HashSet<String>,
     /// True when an `expect` earlier on the same side always runs first.
     pub last: bool,
+    /// True once the connection is open, so `session.server_ip` is known.
+    pub open: bool,
 }
 
 /// A problem that [`Template::check`] finds.
@@ -115,6 +117,17 @@ impl Checker<'_, '_> {
                 .ok_or_else(|| TemplateError::UndefinedVariable(name.clone()))?,
             Expr::SessionId => ValueType::Int,
             Expr::SessionFlow => ValueType::Text,
+            Expr::ServerIp => {
+                if !self.scope.open {
+                    return Err(TemplateError::NoServerAddress.into());
+                }
+                ValueType::Text
+            }
+            Expr::Pick(list) => {
+                let t = self.node(list)?;
+                arg_type("pick", "list", ValueType::Text, t)?;
+                ValueType::Text
+            }
             Expr::Profile(name) => {
                 if !self.scope.profiles.contains(name) {
                     return Err(TemplateError::UndefinedProfile(name.clone()).into());
@@ -305,10 +318,28 @@ mod tests {
                 modules: Some(&ctx),
                 profiles: &profiles,
                 last,
+                open: true,
             },
             &mut warnings,
         );
         (r, warnings)
+    }
+
+    #[test]
+    fn the_address_of_the_server_needs_an_open_connection() {
+        let vars = HashMap::new();
+        let profiles = HashSet::new();
+        for (open, ok) in [(true, true), (false, false)] {
+            let scope = CheckScope {
+                vars: &vars,
+                modules: None,
+                profiles: &profiles,
+                last: false,
+                open,
+            };
+            let t = Template::compile("{{ session.server_ip }}").unwrap();
+            assert_eq!(t.check(scope, &mut Vec::new()).is_ok(), ok);
+        }
     }
 
     #[test]

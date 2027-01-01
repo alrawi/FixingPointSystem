@@ -16,7 +16,7 @@ use fps_interp::Limits;
 use fps_sched::ScheduleConfig;
 
 use crate::transport::Transport;
-use crate::{ExtensionSet, KernelTransport, RuntimeError, TlsProfiles};
+use crate::{ExtensionSet, FailureLog, KernelTransport, RuntimeError, TlsProfiles};
 
 /// Builds the module functions of one session.
 ///
@@ -52,6 +52,9 @@ pub struct FlowRef {
     /// The name of the test port that the flow runs on, the value of the
     /// `port` label of the `tls.*` series. `None` labels them `default`.
     pub port: Option<String>,
+    /// Where the sessions of the flow leave what their first failures saw, or
+    /// `None` to keep nothing. The workers of one mix entry share it.
+    pub failures: Option<Arc<FailureLog>>,
 }
 
 impl FlowRef {
@@ -66,6 +69,7 @@ impl FlowRef {
             entry: None,
             extensions: None,
             port: None,
+            failures: None,
         }
     }
 

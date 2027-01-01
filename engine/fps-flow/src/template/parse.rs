@@ -28,6 +28,7 @@ const INT_BYTES: &[(&str, ValueType)] = &[
     ("endianness", ValueType::Text),
 ];
 const NOW: &[(&str, ValueType)] = &[("format", ValueType::Text)];
+const PICK: &[(&str, ValueType)] = &[("list", ValueType::Text)];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -292,6 +293,7 @@ fn lower(node: Node) -> Result<Expr, TemplateError> {
                 ["vars", name] => Ok(Expr::Var((*name).to_string())),
                 ["session", "id"] => Ok(Expr::SessionId),
                 ["session", "flow"] => Ok(Expr::SessionFlow),
+                ["session", "server_ip"] => Ok(Expr::ServerIp),
                 ["profiles", name] => Ok(Expr::Profile((*name).to_string())),
                 _ => Err(TemplateError::UnknownReference(parts.join("."))),
             }
@@ -308,6 +310,7 @@ fn lower(node: Node) -> Result<Expr, TemplateError> {
                 "rand_int" => RAND_INT,
                 "int_bytes" => INT_BYTES,
                 "now" => NOW,
+                "pick" => PICK,
                 _ => return Err(TemplateError::UnknownFunction(name)),
             };
             // `int_bytes` takes the network byte order unless told otherwise.
@@ -323,6 +326,7 @@ fn lower(node: Node) -> Result<Expr, TemplateError> {
                 "hex" => Expr::Hex(next()),
                 "int_bytes" => lower_int_bytes(next(), next(), next())?,
                 "now" => lower_now(next())?,
+                "pick" => lower_pick(next())?,
                 _ => Expr::RandInt(next(), next()),
             })
         }
@@ -389,6 +393,14 @@ fn lower_int_bytes(
         super::int_bytes(*v, width_lit.unwrap_or(8), "big")?;
     }
     Ok(Expr::IntBytes(value, width, order))
+}
+
+/// Checks the literal list of `pick()`.
+fn lower_pick(list: Box<Expr>) -> Result<Expr, TemplateError> {
+    if let Expr::Const(Const::Text(l)) = &*list {
+        super::names(l)?;
+    }
+    Ok(Expr::Pick(list))
 }
 
 /// Checks the literal format of `now()`.

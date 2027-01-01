@@ -93,6 +93,8 @@ type Options struct {
 	// default, which is an agent of 0.2.6 or earlier that reports nothing.
 	RunBackend agentpb.Backend
 	RunPorts   []*agentpb.RunPort
+	// Failures is what the agent reports as failure_samples with its plan.
+	Failures []*agentpb.FailureSample
 	// Traffic turns on the traffic simulation, which reports counters while the
 	// agent runs and follows UpdateRates. Without it, the agent reports no
 	// counters of its own.
@@ -281,6 +283,7 @@ func (a *Agent) heartbeatMsg() (*agentpb.SessionRequest, uint64) {
 	switch a.state {
 	case agentpb.AgentState_AGENT_STATE_RUNNING, agentpb.AgentState_AGENT_STATE_STOPPING, agentpb.AgentState_AGENT_STATE_STOPPED:
 		hb.RunBackend = a.opts.RunBackend
+		hb.FailureSamples = a.opts.Failures
 		for _, p := range a.opts.RunPorts {
 			hb.RunPorts = append(hb.RunPorts, &agentpb.RunPort{Name: p.GetName(), InterfaceName: p.GetInterfaceName(), XdpMode: p.GetXdpMode()})
 		}

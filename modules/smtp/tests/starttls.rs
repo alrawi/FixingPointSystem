@@ -93,7 +93,10 @@ fn the_manifest_lists_the_scenario_and_it_upgrades_once_per_side() {
     let client = upgrades(&flow.client.ops);
     assert_eq!(client.len(), 1);
     assert_eq!(client[0].profile, PROFILE);
-    assert_eq!(client[0].server_name.as_deref(), Some(SERVER_NAME));
+    assert_eq!(
+        client[0].server_name.as_ref().and_then(|t| t.as_static()),
+        Some(SERVER_NAME.as_bytes())
+    );
     assert!(client[0].role.is_none() || client[0].role == Some(TlsRole::Client));
     let server = upgrades(&flow.server.as_ref().expect("server side").ops);
     assert_eq!(server.len(), 1);

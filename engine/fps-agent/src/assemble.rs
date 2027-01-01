@@ -40,7 +40,9 @@ use fps_backend_kernel::{ConnectConfig, ListenConfig, OsProfile, SocketOptions};
 use fps_flow::program::{Program, L4};
 use fps_flow::Scenario;
 use fps_hosts::{HostPool, HostRange, HostSelector, PoolSpec, Selection};
-use fps_runtime::{ClientConfig, FlowRef, Role, ServerConfig, SourceHosts, WorkerConfig};
+use fps_runtime::{
+    ClientConfig, FailureLog, FailureSample, FlowRef, Role, ServerConfig, SourceHosts, WorkerConfig,
+};
 use fps_sched::{stream_id, LoadProfile, Objective, Phase, ScheduleConfig, Shape};
 
 use crate::modules::{with_params, LoadedModules};
@@ -94,6 +96,54 @@ pub struct Assembly {
     /// a child that dials before its server flow binds reaches a listener
     /// (bug #689).
     pub spawned_tcp_ports: Vec<u16>,
+    /// What the first failures of each mix entry saw, in mix order (CON-45).
+    pub failures: Vec<EntryFailures>,
+}
+
+/// The failure log of one mix entry, which its client and server workers fill.
+#[derive(Clone, Debug)]
+pub struct EntryFailures {
+    /// The id of the mix entry.
+    pub entry: String,
+    /// The scenario ref of the entry.
+    pub scenario: String,
+    /// The log.
+    pub log: Arc<FailureLog>,
+}
+
+/// The most failure samples of one plan, which bounds a heartbeat.
+pub const MAX_SAMPLES: usize = 24;
+
+/// One kind of failure of one mix entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntrySample {
+    /// The id of the mix entry.
+    pub entry: String,
+    /// The scenario ref of the entry.
+    pub scenario: String,
+    /// The sample.
+    pub sample: FailureSample,
+}
+
+/// Returns the samples of `logs`, at most [`MAX_SAMPLES`]. Every entry gives
+/// its most frequent kind before one gives its second, so an entry with many
+/// kinds hides no other.
+pub fn failure_samples(logs: &[EntryFailures]) -> Vec<EntrySample> {
+    let all: Vec<(&EntryFailures, Vec<FailureSample>)> =
+        logs.iter().map(|e| (e, e.log.samples())).collect();
+    let deepest = all.iter().map(|(_, s)| s.len()).max().unwrap_or(0);
+    (0..deepest)
+        .flat_map(|rank| {
+            all.iter()
+                .filter_map(move |(e, s)| Some((*e, s.get(rank)?)))
+        })
+        .take(MAX_SAMPLES)
+        .map(|(e, sample)| EntrySample {
+            entry: e.entry.clone(),
+            scenario: e.scenario.clone(),
+            sample: sample.clone(),
+        })
+        .collect()
 }
 
 impl Assembly {
@@ -323,6 +373,15 @@ pub fn assemble(
         let l4 = s.flows[0].l4;
         flows.push((Arc::new(s), l4));
     }
+    let failures: Vec<EntryFailures> = plan
+        .mix
+        .iter()
+        .map(|e| EntryFailures {
+            entry: e.id.clone(),
+            scenario: e.scenario.clone(),
+            log: Arc::default(),
+        })
+        .collect();
     // `port` is the name of the test port that the side runs on, which labels
     // the tls series of the flow.
     let flow_ref = |i: usize, port: &str| {
@@ -331,6 +390,7 @@ pub fn assemble(
         f.extensions = loaded.extensions.clone();
         // UpdateRates names mix entries, and two entries may share a scenario.
         f.entry = Some(plan.mix[i].id.clone());
+        f.failures = failures.get(i).map(|e| Arc::clone(&e.log));
         f.port = (!port.is_empty()).then(|| port.to_owned());
         f
     };
@@ -352,7 +412,10 @@ pub fn assemble(
         .and_then(|s| u16::try_from(s.port).ok())
         .filter(|p| *p != 0);
 
-    let mut out = Assembly::default();
+    let mut out = Assembly {
+        failures: failures.clone(),
+        ..Assembly::default()
+    };
     if sides.client() && clients_allowed {
         for w in &plan.workers {
             for rate in &w.rates {

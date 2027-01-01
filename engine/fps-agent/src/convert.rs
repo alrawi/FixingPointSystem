@@ -757,6 +757,23 @@ pub fn run_ports_to_pb(ports: &[crate::backend::RunPort]) -> Vec<pb::RunPort> {
         .collect()
 }
 
+/// Returns what the heartbeat carries of the failure logs of a run.
+pub fn failure_samples_to_pb(logs: &[crate::assemble::EntryFailures]) -> Vec<pb::FailureSample> {
+    crate::assemble::failure_samples(logs)
+        .into_iter()
+        .map(|s| pb::FailureSample {
+            mix_entry: s.entry,
+            scenario: s.scenario,
+            flow: s.sample.flow,
+            side: s.sample.side.as_str().to_owned(),
+            action: s.sample.action,
+            reason: s.sample.reason.as_str().to_owned(),
+            detail: s.sample.detail,
+            count: s.sample.count,
+        })
+        .collect()
+}
+
 /// Fills the generated `Capabilities` from the hand written mirror.
 pub fn capabilities_to_pb(c: &proto::Capabilities) -> pb::Capabilities {
     pb::Capabilities {

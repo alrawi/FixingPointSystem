@@ -254,6 +254,9 @@ type AgentRun struct {
 	SelectedBackend string
 	// Ports has one entry for each port of the plan, in plan order.
 	Ports []AgentRunPort
+	// Failures says what the first failed sessions saw, the most frequent
+	// kind of each mix entry first (agent protocol 0.2.16).
+	Failures []agents.FailureSample
 	// Role and Split are those of the AgentPlan of the agent.
 	Role  multiagent.Role
 	Split bool
@@ -326,6 +329,7 @@ type runAgent struct {
 	version    string
 	runBackend string
 	runPorts   []AgentRunPort
+	failures   []agents.FailureSample
 	// serversOnly is true when the agent only serves while others start
 	// sessions.
 	serversOnly bool
@@ -403,6 +407,11 @@ func (a *runAgent) absorbRun(ev agents.Event) {
 		return
 	}
 	a.runBackend = name
+	if len(ev.Failures) > 0 {
+		// The samples of a plan only grow, so an empty list is the one of a
+		// released plan.
+		a.failures = slices.Clone(ev.Failures)
+	}
 	a.runPorts = nil
 	for _, p := range ev.RunPorts {
 		a.runPorts = append(a.runPorts, AgentRunPort{Name: p.Name, InterfaceName: p.InterfaceName, XdpMode: xdpModeNames[p.XdpMode]})
@@ -852,6 +861,7 @@ func (r *run) copy() Run {
 		out.AgentRuns = slices.Clone(r.AgentRuns)
 		for i := range out.AgentRuns {
 			out.AgentRuns[i].Ports = slices.Clone(out.AgentRuns[i].Ports)
+			out.AgentRuns[i].Failures = slices.Clone(out.AgentRuns[i].Failures)
 		}
 	}
 	for _, id := range r.Agents {
@@ -859,7 +869,7 @@ func (r *run) copy() Run {
 		if a == nil || a.runBackend == "" {
 			continue
 		}
-		run := AgentRun{Agent: id, Version: a.version, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts)}
+		run := AgentRun{Agent: id, Version: a.version, Backend: a.runBackend, SelectedBackend: a.selected, Ports: slices.Clone(a.runPorts), Failures: slices.Clone(a.failures)}
 		if i := slices.IndexFunc(r.AgentPlans, func(p AgentPlan) bool { return p.Agent == id }); i >= 0 {
 			run.Role, run.Split = r.AgentPlans[i].Role, r.AgentPlans[i].Split
 		}

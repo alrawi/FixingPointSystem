@@ -9,6 +9,7 @@
 
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 
 use fps_io::{DatagramIo, SessionIo};
 
@@ -45,6 +46,15 @@ pub trait Opener {
 
     /// Opens the session that `request` describes.
     fn open(&mut self, request: OpenRequest<'_>) -> impl Future<Output = io::Result<Self::Io>>;
+
+    /// Returns the address of the server of the connection that
+    /// [`Opener::open`] will open for `request`: the peer on the client side
+    /// and the own address on the server side. `None`, the default, is for a
+    /// transport that knows no address. The interpreter asks before it opens,
+    /// and only for a program that reads `session.server_ip`.
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        None
+    }
 }
 
 /// Opens the datagram socket of one UDP session side.
@@ -62,4 +72,9 @@ pub trait DatagramOpener {
 
     /// Opens the session that `request` describes.
     fn open(&mut self, request: OpenRequest<'_>) -> impl Future<Output = io::Result<Self::Io>>;
+
+    /// Returns the address of the server, see [`Opener::server_ip`].
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        None
+    }
 }

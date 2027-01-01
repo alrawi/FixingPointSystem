@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alrawi/FixingPointSystem/controller/internal/agents"
 	"github.com/alrawi/FixingPointSystem/controller/internal/compiler"
 	"github.com/alrawi/FixingPointSystem/controller/internal/metrics"
 	"github.com/alrawi/FixingPointSystem/controller/internal/report"
@@ -208,5 +209,36 @@ func TestPageTellsAgentAndEngineAPIVersionsApart(t *testing.T) {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+}
+
+func renderText(t *testing.T, p Page) string {
+	t.Helper()
+	out, err := Render(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// TestFailuresAreTextOnThePage checks CON-45: the page names what the first
+// failed sessions saw, and markup that a peer sent stays text.
+func TestFailuresAreTextOnThePage(t *testing.T) {
+	r := testReport()
+	if strings.Contains(renderText(t, FromReport(r, Options{})), "Why sessions failed") {
+		t.Error("a run without samples has the section")
+	}
+	r.Run.AgentRuns = []runs.AgentRun{{Agent: "a", Backend: "kernel", Failures: []agents.FailureSample{{
+		Scenario: "web/visit", Flow: "page", Side: "client", Action: "action 5: assert", Reason: "pattern_mismatch",
+		Detail: `the value is "<script>x</script>"`, Count: 3,
+	}}}}
+	page := renderText(t, FromReport(r, Options{}))
+	for _, want := range []string{"Why sessions failed", "flow page, action 5: assert", "&lt;script&gt;x&lt;/script&gt;"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "<script>x") {
+		t.Error("the page holds the markup of a peer")
 	}
 }

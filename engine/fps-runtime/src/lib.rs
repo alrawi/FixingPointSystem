@@ -42,6 +42,7 @@ mod data_ports;
 mod datagram;
 mod error;
 mod extension;
+mod failures;
 mod instance;
 mod kernel;
 mod metrics;
@@ -63,6 +64,7 @@ pub use extension::{
     close_reason, extension_rng, ExtensionError, ExtensionSet, SessionExtensions, SessionKey,
     EXTENSION_FILE,
 };
+pub use failures::{FailureLog, FailureSample};
 pub use fps_wasm::Transport;
 pub use kernel::KernelTransport;
 pub use opener::{global_session_id, ClientOpener};

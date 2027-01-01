@@ -65,7 +65,12 @@ fn write_expr(out: &mut String, indent: usize, prefix: &str, e: &Expr) {
         Expr::Var(n) => line(out, indent, format_args!("{prefix}vars.{n}")),
         Expr::SessionId => line(out, indent, format_args!("{prefix}session.id")),
         Expr::SessionFlow => line(out, indent, format_args!("{prefix}session.flow")),
+        Expr::ServerIp => line(out, indent, format_args!("{prefix}session.server_ip")),
         Expr::Last => line(out, indent, format_args!("{prefix}last")),
+        Expr::Pick(list) => {
+            line(out, indent, format_args!("{prefix}pick"));
+            write_expr(out, child, "list = ", list);
+        }
         Expr::Fill(n) => {
             line(out, indent, format_args!("{prefix}fill"));
             write_expr(out, child, "n = ", n);

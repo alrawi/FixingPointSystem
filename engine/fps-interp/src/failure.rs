@@ -22,7 +22,7 @@ pub enum Reason {
     ConnectRefused,
     /// An `expect`, or the drain of `close: fin`, did not finish in time.
     ExpectTimeout,
-    /// Received data cannot match the stop rule.
+    /// Received data cannot match the stop rule, or an `assert` did not hold.
     PatternMismatch,
     /// The peer reset the session while the program did not expect a close.
     UnexpectedReset,
@@ -149,6 +149,9 @@ pub enum FailureKind {
         /// The stop rule, such as `bytes 12`.
         rule: String,
     },
+    /// An `assert` did not hold. The text holds both values, cut short.
+    #[error("{0}")]
+    Assertion(String),
     /// The peer reset the session.
     #[error("peer reset the session")]
     Reset {
@@ -209,7 +212,9 @@ impl FailureKind {
             FailureKind::ExpectTimeout { .. } | FailureKind::DrainTimeout { .. } => {
                 Reason::ExpectTimeout
             }
-            FailureKind::PatternOverflow { .. } => Reason::PatternMismatch,
+            FailureKind::PatternOverflow { .. } | FailureKind::Assertion(_) => {
+                Reason::PatternMismatch
+            }
             FailureKind::DatagramTooLarge { .. } | FailureKind::DatagramMismatch { .. } => {
                 Reason::DatagramRejected
             }

@@ -27,10 +27,11 @@ The table lists the modules that exist today.
 | [`ntp`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/ntp) | `fps-module-ntp` with `ntp.query`, `ntp.reply`, `ntp.field`, and `ntp.idle_ms` for NTPv4 packets | `sntp_query`, `iburst`, `poll_cycle`, `kod_rate`, `symmetric_peer` | Committed capture of 30 sessions, nDPI ratio 1.0 for NTP, no tshark parser error |
 | [`telnet`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/telnet) | `fps-module-telnet` with eight functions for names, commands and their output, and single keystrokes | `shell_session`, `router_console`, `login_failed` | Committed capture of 12 sessions, 12 of 12 classified as Telnet by nDPI 4.14.0, tshark clean |
 | [`sap`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/sap) | none, the scenarios use the core functions alone | `announce_audio`, `announce_video` | none, `engine/fps-agent/tests/module_test.rs` checks each field |
+| [`web`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/web) | none, the scenarios use the functions of `dns`, `http1`, and `http2` | `visit`, `visit_http1`, `visit_plain` | none, `engine/fps-agent/tests/module_test.rs` checks that one visit names one site everywhere |
 
 ### Byte estimates
 
-Every scenario of the sixteen modules with scenarios has an entry in `expected_bytes` of its manifest (MOD-25), which the controller reads for the bytes basis and the `throughput_bps` objective (CTL-47). The estimate is the mean payload of both directions of every connection of a session at the default parameters, above any TLS layer. Each module has a test `default_parameters_move_the_expected_bytes` in its `scenarios` test file that fails when a session differs from the manifest by 2 percent or more. A scenario with drawn sizes is averaged over 10 to 100 session ids, because for example `ftp/retr_epsv` moves between 46000 and 413000 bytes. [Module Development](Module-Development.md#expected_bytes-bytes-per-session-of-each-scenario) describes the measurement for module authors. The `tls` module is a transport module without scenarios, the `content` module has none, and `strike` belongs to MOD-27. MOD-25 also corrected four hand written `sip_rtp` estimates (`call_pcma`, `call_g729`, `call_opus`, and `busy`), which were 12 to 21 percent above the measurement.
+Every scenario of the seventeen modules with scenarios has an entry in `expected_bytes` of its manifest (MOD-25), which the controller reads for the bytes basis and the `throughput_bps` objective (CTL-47). The estimate is the mean payload of both directions of every connection of a session at the default parameters, above any TLS layer. Each module has a test `default_parameters_move_the_expected_bytes` in its `scenarios` test file that fails when a session differs from the manifest by 2 percent or more. A scenario with drawn sizes is averaged over 10 to 100 session ids, because for example `ftp/retr_epsv` moves between 46000 and 413000 bytes. [Module Development](Module-Development.md#expected_bytes-bytes-per-session-of-each-scenario) describes the measurement for module authors. The `tls` module is a transport module without scenarios, the `content` module has none, and `strike` belongs to MOD-27. MOD-25 also corrected four hand written `sip_rtp` estimates (`call_pcma`, `call_g729`, `call_opus`, and `busy`), which were 12 to 21 percent above the measurement.
 
 ## The http1 module
 
@@ -233,6 +234,12 @@ The `telnet` module under [`modules/telnet`](https://github.com/alrawi/FixingPoi
 ## The sap module
 
 The `sap` module under [`modules/sap`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/sap) announces audio and video streams after RFC 2974 on UDP port 9875. It is the first application module without a native crate: the core functions write the header, and the SDP text is plain. It does not join the realism job, because nDPI has no name for the protocol. Real senders use a multicast address, and the module sends to the unicast address of a server, as every flow of the engine does.
+
+## The web module
+
+The `web` module under [`modules/web`](https://github.com/alrawi/FixingPointSystem/tree/main/modules/web) makes the traffic of people who browse: a DNS lookup of one site out of a list, and then the page and its objects from that site, by Chrome, Edge, or Firefox. It came out of the comparison with captures of another generator (#1058), which showed many names where our modules showed one. It uses scenario contract v0.7: `pick()` draws the site, `session.server_ip` gives the DNS server its answer, and `server_name` is a template. The flows belong to the module `web`, so the metrics count a visit as the application `web`. It does not join the realism job, because `dns`, `http1`, and `http2` have the captures of its protocols.
+
+On two agents with the kernel backend, 6,051 of 6,051 visits at 400 a second passed (2027-01-01). In a capture of 371 visits every connection followed an answer with the address of its server, and the handshakes named 51 sites.
 
 ## Joining the realism job
 

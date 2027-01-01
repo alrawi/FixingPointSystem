@@ -12,8 +12,10 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -107,6 +109,54 @@ type RunPort struct {
 	XdpMode agentpb.XdpMode
 }
 
+// FailureSample is one kind of failure of the loaded plan, from the
+// failure_samples of a heartbeat (agent protocol 0.2.16).
+type FailureSample struct {
+	MixEntry string
+	Scenario string
+	Flow     string
+	Side     string
+	Action   string
+	Reason   string
+	Detail   string
+	Count    uint32
+}
+
+// maxFailureSamples and maxSampleText bound what the controller keeps of one
+// agent. The agent keeps both bounds itself.
+const (
+	maxFailureSamples = 24
+	maxSampleText     = 512
+)
+
+// failureSamples copies the failure_samples of a heartbeat. The detail can
+// hold what a peer of the test sent, so a character that controls a terminal
+// or the direction of text never gets further than here.
+func failureSamples(in []*agentpb.FailureSample) []FailureSample {
+	in = in[:min(len(in), maxFailureSamples)]
+	clean := func(s string) string {
+		s = strings.Map(func(c rune) rune {
+			if unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp) {
+				return ' '
+			}
+			return c
+		}, strings.ToValidUTF8(s, "?"))
+		if len(s) > maxSampleText {
+			s = strings.ToValidUTF8(s[:maxSampleText], "")
+		}
+		return s
+	}
+	out := make([]FailureSample, 0, len(in))
+	for _, f := range in {
+		out = append(out, FailureSample{
+			MixEntry: clean(f.GetMixEntry()), Scenario: clean(f.GetScenario()), Flow: clean(f.GetFlow()),
+			Side: clean(f.GetSide()), Action: clean(f.GetAction()), Reason: clean(f.GetReason()),
+			Detail: clean(f.GetDetail()), Count: f.GetCount(),
+		})
+	}
+	return out
+}
+
 // runPorts copies the run_ports of a heartbeat.
 func runPorts(in []*agentpb.RunPort) []RunPort {
 	if len(in) == 0 {
@@ -168,6 +218,9 @@ type Event struct {
 	// the heartbeat reported, as Agent.RunBackend and Agent.RunPorts say.
 	RunBackend agentpb.Backend
 	RunPorts   []RunPort
+	// Failures are the failure samples of the loaded plan that the heartbeat
+	// reported. They replace the earlier ones of the plan.
+	Failures []FailureSample
 	// Reason explains EventOffline, such as heartbeat timeout.
 	Reason string
 	// Snapshot is the snapshot of EventSnapshot.
@@ -197,6 +250,7 @@ type record struct {
 	message    string
 	runBackend agentpb.Backend
 	runPorts   []RunPort
+	failures   []FailureSample
 	token      string
 	reservedBy string
 	sess       *session

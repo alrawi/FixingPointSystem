@@ -236,6 +236,24 @@ func (e CaptureFileEndedBy) Valid() bool {
 	}
 }
 
+// Defines values for FailureSampleSide.
+const (
+	FailureSampleSideClient FailureSampleSide = "client"
+	FailureSampleSideServer FailureSampleSide = "server"
+)
+
+// Valid indicates whether the value is a known member of the FailureSampleSide enum.
+func (e FailureSampleSide) Valid() bool {
+	switch e {
+	case FailureSampleSideClient:
+		return true
+	case FailureSampleSideServer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FindingSeverity.
 const (
 	FindingSeverityError   FindingSeverity = "error"
@@ -463,6 +481,9 @@ type AgentRun struct {
 	// Backend The backend that ran the plan of the agent. It can differ from `selected_backend`: an agent that nobody forced to a backend may run a plan that its AF_XDP datapath refuses on the kernel backend.
 	Backend AgentRunBackend `json:"backend"`
 
+	// FailureSamples What the first failed sessions saw, one entry for each kind of failure. Absent when no session failed and when the agent is older than protocol 0.2.16. A controller older than 0.22.0 does not send it.
+	FailureSamples *[]FailureSample `json:"failure_samples,omitempty"`
+
 	// Ports One entry for each port of the plan, in plan order.
 	Ports *[]struct {
 		// InterfaceName Interface of the agent that the port is bound to, which is the name of an entry of `Agent.ports`.
@@ -641,6 +662,36 @@ type CriterionResult struct {
 	// Where The label filter of the criterion, exactly as `criteria[].where` of the test configuration states it: label names with the values that a series must carry for the criterion to count it, for example `{application: dns}`. Absent when the criterion has no filter. The controller does not add a `side` entry that the configuration left out, and a criterion without one counts the client side only for a metric that has the side label. Two results with the same metric, op, and value that differ only in their filter are told apart by this field.
 	Where *map[string]string `json:"where,omitempty"`
 }
+
+// FailureSample One kind of failure of one mix entry on one agent: the same action of the same side with the same reason. Each worker of the agent runs one side and looks at its first 32 failed sessions, and the agent keeps at most 8 kinds for a mix entry.
+type FailureSample struct {
+	// Action Place of the failing action in the program of the side. Actions count from 1.
+	Action string `json:"action"`
+
+	// Count How many of the failures that the agent looked at are of this kind. `sessions_failed` says how many sessions failed.
+	Count int `json:"count"`
+
+	// Detail One line that says what the first failure of the kind saw. It can hold text of the scenario, the values that an assert compared, and up to 64 bytes that the peer sent, with the bytes outside printable ASCII escaped. Show it as text and never as markup.
+	Detail string `json:"detail"`
+
+	// Flow Id of the flow that failed.
+	Flow string `json:"flow"`
+
+	// MixEntry Id of the mix entry in the plan.
+	MixEntry string `json:"mix_entry"`
+
+	// Reason The failure reason, a value of the label `reason` of the metric catalog.
+	Reason string `json:"reason"`
+
+	// Scenario Scenario of the mix entry, such as web/visit.
+	Scenario string `json:"scenario"`
+
+	// Side Side that failed.
+	Side FailureSampleSide `json:"side"`
+}
+
+// FailureSampleSide Side that failed.
+type FailureSampleSide string
 
 // Finding defines model for Finding.
 type Finding struct {

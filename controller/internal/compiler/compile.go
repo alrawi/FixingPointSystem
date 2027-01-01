@@ -30,6 +30,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // DefaultEngineAPI is the engine contract version that plans target when the
@@ -225,6 +227,9 @@ func compile(req Request) ([]Plan, error) {
 		return nil, err
 	}
 	if err := c.checkDrainSupport(agents); err != nil {
+		return nil, err
+	}
+	if err := c.checkSiteNamesSupport(agents); err != nil {
 		return nil, err
 	}
 
@@ -1035,6 +1040,77 @@ func (c *compiled) checkDrainSupport(agents []Agent) error {
 		if ag.EngineAPI != "" && !engineAtLeast(ag.EngineAPI, DrainEngineAPI) {
 			return fmt.Errorf("%w: load.drain_s needs engine_api %s or later, and agent %s reports %s; remove load.drain_s or upgrade the agent",
 				ErrAgentTooOld, DrainEngineAPI, ag.ID, ag.EngineAPI)
+		}
+	}
+	return nil
+}
+
+// SiteNamesEngineAPI is the first engine_api version whose agents run the
+// scenario contract v0.7: a server_name that is a template, session.server_ip,
+// and pick() (CON-43), and the action assert (CON-44).
+const SiteNamesEngineAPI = "0.2.15"
+
+var (
+	placeholders = regexp.MustCompile(`(?s)\{\{(.*?)\}\}`)
+	quotedText   = regexp.MustCompile(`'[^']*'`)
+	// siteNames matches the two new names of the contract in a placeholder.
+	// A function of a module, such as x.pick(), is another one.
+	siteNames = regexp.MustCompile(`(?:^|[^\w.])(pick\s*\(|session\s*\.\s*server_ip\b)`)
+)
+
+// usesSiteNames returns what the decoded scenario uses of contract v0.7, or "".
+func usesSiteNames(v any) string {
+	switch v := v.(type) {
+	case string:
+		for _, p := range placeholders.FindAllStringSubmatch(v, -1) {
+			if m := siteNames.FindStringSubmatch(quotedText.ReplaceAllString(p[1], "''")); m != nil {
+				if strings.HasPrefix(m[1], "pick") {
+					return "pick()"
+				}
+				return "session.server_ip"
+			}
+		}
+	case []any:
+		for _, e := range v {
+			if found := usesSiteNames(e); found != "" {
+				return found
+			}
+		}
+	case map[string]any:
+		if name, ok := v["server_name"].(string); ok && strings.Contains(name, "{{") {
+			return "a server_name with a placeholder"
+		}
+		if body, ok := v["assert"].(map[string]any); ok && body["value"] != nil {
+			return "the action assert"
+		}
+		for _, k := range sortedKeys(v) {
+			if found := usesSiteNames(v[k]); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
+}
+
+// checkSiteNamesSupport refuses a scenario of contract v0.7 when an agent of
+// the run reports an older engine_api. Such an agent takes the server_name as
+// it stands, so its clients would send the text of the placeholder as SNI and
+// every handshake would fail with no word about the version.
+func (c *compiled) checkSiteNamesSupport(agents []Agent) error {
+	for _, sc := range c.scenarios {
+		var doc map[string]any
+		if yaml.Unmarshal([]byte(sc.Source), &doc) != nil {
+			continue // the agent reports a file that does not parse
+		}
+		feature := usesSiteNames(doc)
+		if feature == "" {
+			continue
+		}
+		for _, ag := range agents {
+			if ag.EngineAPI != "" && !engineAtLeast(ag.EngineAPI, SiteNamesEngineAPI) {
+				return fmt.Errorf("%w: scenario %s uses %s, which needs engine_api %s or later, and agent %s reports %s; remove the scenario from the mix or upgrade the agent",
+					ErrAgentTooOld, sc.Ref, feature, SiteNamesEngineAPI, ag.ID, ag.EngineAPI)
+			}
 		}
 	}
 	return nil

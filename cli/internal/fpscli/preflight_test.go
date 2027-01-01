@@ -179,6 +179,12 @@ func TestPreflightFindings(t *testing.T) {
 			[]string{"Blocked in part. 5 of 20 sessions did not arrive at the servers.", lastBlocked}},
 		{"some fail", pfStub{counts: one(20, 18, 20, 18)}, 1, "some_fail",
 			[]string{"Blocked in part. 2 of 20 sessions did not succeed.", lastBlocked}},
+		{"the page of a firewall", pfStub{counts: one(20, 0, 20, 20), reasons: map[string]uint64{"pattern_mismatch": 20}, agents: `[
+			{"agent":"a1","role":"clients","failure_samples":[
+				{"scenario":"http1/web_get","flow":"page","side":"client","action":"action 2: expect","reason":"expect_timeout","detail":"other","count":30},
+				{"scenario":"http1/web_get","flow":"page","side":"client","action":"action 4: assert","reason":"pattern_mismatch","detail":"the value is 403","count":20}]},
+			{"agent":"b1","role":"servers"}]`}, 1, "no_answers",
+			[]string{"\nThe first failure on the clients: flow page, action 4: assert: the value is 403\n", lastBlocked}},
 		{"not started", pfStub{counts: one(0, 0, 0, 0)}, 2, "not_started",
 			[]string{"No session started, so nothing was tested.", lastSetup}},
 		{"real servers answer", pfStub{topology: "client_sim", counts: one(20, 20, 0, 0)}, 0, "ok", []string{lastOK}},

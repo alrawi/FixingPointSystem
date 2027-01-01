@@ -40,14 +40,15 @@ use fps_flow::program::Program;
 use fps_flow::template::Filler;
 use fps_flow::TemplateFn;
 use fps_interp::{
-    session_rng, DatagramOpener, Failure, OpenKind, OpenRequest, Reason, Session, SessionCtx, Side,
-    SideStats, TransactionSink,
+    session_rng, DatagramOpener, DetailBudget, Failure, OpenKind, OpenRequest, Reason, Session,
+    SessionCtx, Side, SideStats, TransactionSink,
 };
 use fps_io::DatagramIo;
 use fps_runtime::transport::{DatagramListener, DatagramSession, Transport};
 use fps_runtime::{
-    global_session_id, yield_to_batch, ClientConfig, Collector, FlowRef, Role, ServerConfig,
-    SessionKey, SourceHosts, TokioClock, WorkerConfig, WorkerSnapshot, CLOSED_LOOP_BATCH,
+    global_session_id, yield_to_batch, ClientConfig, Collector, FailureLog, FlowRef, Role,
+    ServerConfig, SessionKey, SourceHosts, TokioClock, WorkerConfig, WorkerSnapshot,
+    CLOSED_LOOP_BATCH,
 };
 use fps_sched::{Clock, Objective, RateControl, Schedule};
 use fps_stats::Side as StatsSide;
@@ -486,6 +487,9 @@ struct Worker {
     abort: watch::Sender<bool>,
     capture: CaptureCell,
     tap_servers: bool,
+    /// How many failed sessions the worker still looks at, for
+    /// `FlowRef::failures`.
+    details: Arc<DetailBudget>,
 }
 
 impl Worker {
@@ -518,6 +522,7 @@ impl Worker {
             abort: watch::channel(false).0,
             capture: start.hooks.capture.clone(),
             tap_servers: start.hooks.tap_servers,
+            details: FailureLog::budget(),
         })
     }
 
@@ -594,10 +599,18 @@ impl Worker {
             limits: self.flow.limits,
         });
         session.set_transaction_sink(&*self);
+        if self.flow.failures.is_some() {
+            session.set_detail_budget(&self.details);
+        }
         let outcome = session
             .run_datagram_program(&mut opener, program, stop)
             .await;
         let stats = session.stats();
+        if let (Some(log), Err(e), Some(detail)) =
+            (&self.flow.failures, &outcome, session.take_detail())
+        {
+            log.add(&detail, e.reason);
+        }
         drop(session);
         if let Some(w) = wrapped {
             // The outcome is recorded below, so a failing on-close hook
@@ -1016,6 +1029,10 @@ impl DatagramOpener for ClientOpener<'_> {
         })();
         std::future::ready(opened)
     }
+
+    fn server_ip(&self, request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.destination(request).ok().map(|to| to.ip())
+    }
 }
 
 /// Hands the interpreter one session that a listener already opened.
@@ -1044,6 +1061,10 @@ impl DatagramOpener for Accepted {
             OpenKind::Connect => Err(invalid("a server opener cannot connect".into())),
         };
         std::future::ready(io)
+    }
+
+    fn server_ip(&self, _request: &OpenRequest<'_>) -> Option<IpAddr> {
+        self.io.as_ref().map(|io| io.local_addr().ip())
     }
 }
 
