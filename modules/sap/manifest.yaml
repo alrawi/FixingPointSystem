@@ -1,0 +1,26 @@
+apiVersion: fixingpoint.dev/v1alpha1
+kind: Module
+name: sap
+version: 0.1.0
+type: app
+summary: Session announcements of RFC 2974 over UDP, which tell receivers of audio and video streams what is on air, with an SDP description in each.
+engine_api: ">=0.2, <0.3"
+license: GPL-3.0-only
+provides:
+  - { protocol: sap, transport: udp, port: 9875 }
+parameters:
+  type: object
+  additionalProperties: false
+  properties:
+    server_port: { type: integer, minimum: 1, maximum: 65535, default: 9875, description: UDP port that receives the announcements. }
+    repeats: { type: integer, minimum: 1, maximum: 1000, default: 3, description: Announcements of one stream before the message that withdraws it. }
+    interval_ms: { type: integer, minimum: 1, maximum: 300000, default: 1000, description: "Time between two announcements in ms. RFC 2974 asks real senders for 300,000 or more, and a short test needs less." }
+scenarios:
+  - scenarios/announce_audio.yaml
+  - scenarios/announce_video.yaml
+expected_bytes:
+  announce_audio: 630
+  announce_video: 1056
+provenance:
+  source: synthetic
+  notes: The header follows RFC 2974 and the description RFC 8866. The senders have addresses in 10.0.0.0/8, and the streams have addresses in the organization local multicast range 239.192.0.0/14 of RFC 2365.
