@@ -13,7 +13,7 @@ vars:
   objects: 6
 flows:
   - id: lookup
-    module: dns
+    module: web
     l4: udp
     client:
       - connect: { port: "{{ vars.dns_port }}" }
@@ -22,6 +22,8 @@ flows:
       - send: "{{ dns.query(name=vars.site, qtype=vars.qtype) }}"
       - expect: { min_bytes: 12, max_datagram: 512, timeout_ms: 2000 }
       - set: { answer: "{{ dns.answer_ip(last) }}" }
+      # A browser takes a moment, and the web server listens by then.
+      - delay: { dist: uniform, min_ms: 2, max_ms: 8 }
       - close: fin
     server:
       - accept: { port: "{{ vars.dns_port }}" }
@@ -31,7 +33,7 @@ flows:
       - send: "{{ dns.response(last, address=session.server_ip, ttl=rand_int(30, 3600)) }}"
       - close: fin
   - id: page
-    module: http1
+    module: web
     after: lookup
     client:
       - connect: { port: "{{ vars.web_port }}" }

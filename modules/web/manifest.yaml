@@ -29,6 +29,10 @@ scenarios:
   - scenarios/visit.yaml
   - scenarios/visit_http1.yaml
   - scenarios/visit_plain.yaml
+expected_bytes:
+  visit: 220500
+  visit_http1: 224000
+  visit_plain: 221500
 provenance:
   source: synthetic
   notes: The queries follow RFC 1035, and the requests RFC 9110, RFC 9112, and RFC 9113. The order of the headers and the HTTP/2 settings are those of the browsers that the scenarios name. Every site lies under the reserved .test domain, and every body comes from the seeded fill() generator.

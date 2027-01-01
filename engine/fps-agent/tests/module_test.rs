@@ -527,3 +527,59 @@ fn sap_messages_follow_rfc_2974() {
         }
     }
 }
+
+fn lines_after<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
+    text.split("\r\n")
+        .filter_map(|l| l.strip_prefix(name))
+        .collect()
+}
+
+/// CON-43. One visit asks the DNS server, the TLS handshake, and the web
+/// server for the same site, the answer names the web server, and the visits
+/// of a run go to many sites with more than one browser.
+#[test]
+fn a_web_visit_asks_everywhere_for_the_site_that_it_looked_up() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let (mut sites, mut agents) = (BTreeSet::new(), BTreeSet::new());
+    for seed in 1..=12 {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("web-{seed}"));
+        let _ = fs::remove_dir_all(&out);
+        let report = module_test::run(&Options {
+            dir: root.join("web"),
+            modules: root.clone(),
+            scenario: Some("visit_plain".into()),
+            transcript: Some(out.clone()),
+            write_expected_bytes: false,
+            seed,
+            work: 1,
+            session_bytes: 1 << 20,
+        })
+        .expect("web runs");
+        assert_eq!(report.json()["failures"], serde_json::json!([]));
+        let read = |name: &str| fs::read(out.join(format!("visit_plain.{name}.bin"))).unwrap();
+
+        let request = String::from_utf8(read("page.client-to-server")).expect("text");
+        let hosts = lines_after(&request, "Host: ");
+        assert_eq!(hosts.len(), 7, "a page and six images");
+        let site = hosts[0];
+        assert!(hosts.iter().all(|h| *h == site), "{hosts:?}");
+        let referers = lines_after(&request, "Referer: ");
+        assert_eq!(referers, vec![format!("http://{site}/"); 6]);
+
+        // The question holds the site as labels, each after its length.
+        let query = read("lookup.client-to-server");
+        let labels: Vec<u8> = site
+            .split('.')
+            .flat_map(|l| [&[l.len() as u8][..], l.as_bytes()].concat())
+            .collect();
+        assert!(query[12..].starts_with(&labels), "{site}");
+        // The last four octets of the answer are the address of the server.
+        let answer = read("lookup.server-to-client");
+        assert!(answer.ends_with(&[192, 0, 2, 10]), "{answer:?}");
+
+        sites.insert(site.to_owned());
+        agents.insert(lines_after(&request, "User-Agent: ")[0].to_owned());
+    }
+    assert!(sites.len() >= 8, "{sites:?}");
+    assert!(agents.len() >= 2, "{agents:?}");
+}

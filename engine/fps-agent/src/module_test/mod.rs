@@ -131,6 +131,8 @@ struct ScenarioReport {
     sessions: u64,
     /// The mean payload of a session with the defaults.
     bytes: Option<u64>,
+    /// How far that mean can be off by chance, see [`spread`].
+    spread: f64,
     expected: Option<f64>,
     failed: bool,
 }
@@ -969,7 +971,7 @@ pub fn run(options: &Options) -> Result<Report, String> {
         };
         #[allow(clippy::cast_precision_loss)]
         let measured = bytes as f64;
-        if (measured - expected).abs() <= BYTES_TOLERANCE * measured {
+        if (measured - expected).abs() <= (BYTES_TOLERANCE * measured).max(done.spread) {
             continue;
         }
         let mut message = format!(
@@ -996,6 +998,21 @@ pub fn run(options: &Options) -> Result<Report, String> {
         std::fs::write(&path, manifest).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(report)
+}
+
+/// Returns how far the mean of `payload` can be from the mean of very many
+/// sessions by chance, as three standard errors. A scenario that draws its
+/// sizes has such a spread, and one that moves the same bytes each time has
+/// none.
+#[allow(clippy::cast_precision_loss)]
+fn spread(payload: &[u64]) -> f64 {
+    let n = payload.len() as f64;
+    if n < 2.0 {
+        return 0.0;
+    }
+    let mean = payload.iter().map(|b| *b as f64).sum::<f64>() / n;
+    let squares = payload.iter().map(|b| (*b as f64 - mean).powi(2));
+    3.0 * (squares.sum::<f64>() / (n - 1.0) / n).sqrt()
 }
 
 /// Runs every parameter set of one scenario.
@@ -1038,6 +1055,7 @@ async fn one(
         sets: 0,
         sessions: 0,
         bytes: None,
+        spread: 0.0,
         expected: doc
             .get("expected_bytes")
             .and_then(|e| e.get(name.as_str()))
@@ -1155,6 +1173,7 @@ async fn one(
         summary.sessions += result.sessions;
         if defaults && !result.payload.is_empty() {
             summary.bytes = Some(result.payload.iter().sum::<u64>() / result.payload.len() as u64);
+            summary.spread = spread(&result.payload);
         }
         for mut failure in result.failures {
             // The defaults pass, so only the value of this set meets a limit.
@@ -1430,6 +1449,18 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scenario that draws its sizes gets no warning for a chance result,
+    /// and one with fixed sizes keeps the tolerance.
+    #[test]
+    fn the_spread_is_that_of_the_mean() {
+        assert_eq!(spread(&[]), 0.0);
+        assert_eq!(spread(&[7]), 0.0);
+        assert_eq!(spread(&[500; 40]), 0.0);
+        // Mean 20, standard deviation 10.05 over 100 sessions.
+        let half: Vec<u64> = [10, 30].repeat(50);
+        assert!((spread(&half) - 3.015).abs() < 0.001, "{}", spread(&half));
+    }
 
     #[test]
     fn only_the_number_of_the_scenario_changes() {

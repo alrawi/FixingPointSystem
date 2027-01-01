@@ -25,8 +25,9 @@ from realism import labels as realism_labels
 LIBRARIES = {"content", "tls", "_template"}
 
 # Modules without a fixture capture, which the run would score against. nDPI has
-# no name for a session announcement, so it can give no verdict on sap.
-NO_CAPTURE = {"sap"}
+# no name for a session announcement, so it can give no verdict on sap. The
+# flows of web are those of dns, http1, and http2, which have their captures.
+NO_CAPTURE = {"sap", "web"}
 
 
 def modules() -> list[str]:
