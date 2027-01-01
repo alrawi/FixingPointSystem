@@ -13,14 +13,13 @@ Run this in the directory of the download, as a user that is not root:
 ./fps module new acme_kv
 ./fps module check ./acme_kv
 ./fps module test ./acme_kv
-./fps module install ./acme_kv
-./fps run start "$(./fps config upload acme_kv-test.yaml)" --agent local --watch
+./fps module install ./acme_kv --run
 ```
 
 `new` writes a module that passes as it is. Change it, then repeat from `check`. After a change, install it with a new version, because a version never changes:
 
 ```bash
-./fps module install ./acme_kv --bump
+./fps module install ./acme_kv --bump --run
 ```
 
 `check` finds what a run would refuse. `test` runs the clients against the servers in memory, with each integer parameter at its minimum, minimum + 1, default, and maximum. Correct every warning too.

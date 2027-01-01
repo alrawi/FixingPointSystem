@@ -171,7 +171,7 @@ An author of a module needs only the download of a release: no checkout, no Pyth
 ./fps module test ./acme_ping       # every scenario in memory, without a controller
 ./fps module install ./acme_ping    # check, upload, and give it to the local agent
 # edit, then
-./fps module install ./acme_ping --bump
+./fps module install ./acme_ping --bump --run   # and run its test
 ```
 
 Every command ends with the next step, and `fps module --help` shows the loop.
@@ -184,7 +184,9 @@ Every command ends with the next step, and `fps module --help` shows the loop.
 
 **pack** `DIR [--output FILE]` writes `NAME-VERSION.tar.gz` with `manifest.yaml` at its root and prints the tree digest that the controller computes. It leaves out and names files and directories that start with a dot, editor backups (`*~`, `#*#`, `*.bak`, `*.orig`, `*.rej`, `*.swp`, `*.swo`), `target/` and `__pycache__/` directories, the `AGENTS.md` at the root of the module, and earlier archives of the module. It refuses links, special files, and names that the registry refuses. The same tree gives the same bytes.
 
-**install** `DIR [--force] [--bump]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
+**install** `DIR [--force] [--bump] [--run]` runs the check first. When the check does not pass, nothing is uploaded and the exit code is that of the check, unless `--force` is given. Then it uploads the archive and places the tree for the agent. The tree is replaced in one step, and its digest is that of the upload.
+
+After 1.2.0, `--run` then does what the printed command does: it uploads `NAME-test.yaml`, runs it on the local agent, and follows the run. The exit code is 0 when the run met its criteria, and 1 when it did not. When sessions failed, the output ends with why. `--run` works only with a controller on this computer. Where only root can place the tree, the printed `sudo` command has `--run`. With `--json`, the output is that of `run start --watch --json`.
 
 | Controller | Where the tree goes |
 |---|---|

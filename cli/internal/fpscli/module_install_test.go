@@ -27,6 +27,7 @@ type moduleStub struct {
 	modules map[string]string // "name version" to tree digest
 	index   string            // the index file of the registry, when it has one
 	agents  string            // the answer of GET /v1/agents, "" for an error
+	run     string            // the answer for the run of the module's test
 }
 
 func newModuleStub(t *testing.T) *moduleStub {
@@ -45,6 +46,10 @@ func newModuleStub(t *testing.T) *moduleStub {
 				return
 			}
 			writeJSON(w, 200, m.agents)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/configs" && m.run != "":
+			writeJSON(w, 201, `{"id":"cfg_1","name":"acme"}`)
+		case r.URL.Path == "/v1/runs" || r.URL.Path == "/v1/runs/run_1":
+			writeJSON(w, 200, m.run)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/modules":
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -233,6 +238,75 @@ func TestModuleInstallLocal(t *testing.T) {
 	if res = e.run(t, "module", "install", e.mod); res.code != ExitOK || digestOf(t, placed) != e.srv.modules["acme 0.1.0"] {
 		t.Errorf("lost tree: exit %d, %s", res.code, res.stderr)
 	}
+}
+
+func TestModuleInstallRunsTheTest(t *testing.T) {
+	sent := func(e *installEnv, path string) []string {
+		e.srv.stub.mu.Lock()
+		defer e.srv.stub.mu.Unlock()
+		var out []string
+		for _, r := range e.srv.reqs {
+			if r.method == http.MethodPost && r.path == path {
+				out = append(out, r.body)
+			}
+		}
+		return out
+	}
+	t.Run("passes", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		e.srv.run = `{"id":"run_1","config_id":"cfg_1","state":"completed","verdict":{"passed":true,"criteria":[]}}`
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitOK || !strings.Contains(res.stdout, "installed acme 0.1.0") || !strings.Contains(res.stdout, "started run run_1") {
+			t.Fatalf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+		if strings.Contains(res.stdout, "Next: ") && strings.Contains(res.stdout, "config upload") {
+			t.Errorf("it prints the command that it ran:\n%s", res.stdout)
+		}
+		if c := sent(e, "/v1/configs"); len(c) != 1 || !strings.Contains(c[0], "acme/request_response") {
+			t.Errorf("uploaded %q", c)
+		}
+		if r := sent(e, "/v1/runs"); len(r) != 1 || !strings.Contains(r[0], `"cfg_1"`) || !strings.Contains(r[0], `"local"`) {
+			t.Errorf("started %q", r)
+		}
+	})
+	t.Run("fails", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		e.srv.run = `{"id":"run_1","config_id":"cfg_1","state":"completed","verdict":{"passed":false,"criteria":[]}}`
+		if res := e.run(t, "module", "install", e.mod, "--run"); res.code != ExitFailed {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+	})
+	t.Run("a test of something else", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		put(t, filepath.Join(filepath.Dir(e.mod), "acme-test.yaml"), "kind: Test\n")
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitFailed || !strings.Contains(res.stderr, "names no scenario of this module") || len(sent(e, "/v1/runs")) != 0 {
+			t.Errorf("exit %d, %s", res.code, res.stderr)
+		}
+	})
+	t.Run("no agent", func(t *testing.T) {
+		e := newInstallEnv(t, true)
+		e.srv.agents = `[]`
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitFailed || !strings.Contains(res.stderr, "is installed, and its test did not run: no agent is online") {
+			t.Errorf("exit %d, %s", res.code, res.stderr)
+		}
+	})
+	t.Run("a controller elsewhere", func(t *testing.T) {
+		e := newInstallEnv(t, false)
+		res := e.run(t, "module", "install", e.mod, "--run")
+		if res.code != ExitUsage || e.srv.uploads() != 0 || !strings.Contains(res.stderr, "--run needs a controller that fps started on this computer") {
+			t.Errorf("exit %d, uploads %d, %s", res.code, e.srv.uploads(), res.stderr)
+		}
+	})
+	t.Run("a permanent install", func(t *testing.T) {
+		e := newInstallEnv(t, false)
+		e.permanent(t)
+		res := e.runAs(t, 1000, "module", "install", e.mod, "--run")
+		if res.code != ExitOK || !strings.HasSuffix(strings.TrimRight(res.stdout, "\n"), " module install --run "+e.mod) || strings.Contains(res.stdout, "run the test") {
+			t.Errorf("exit %d, %s %s", res.code, res.stdout, res.stderr)
+		}
+	})
 }
 
 func TestModuleInstallOtherFiles(t *testing.T) {

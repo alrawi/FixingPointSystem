@@ -37,6 +37,7 @@ type moduleInstaller struct {
 	tree  *moduleTree
 	force bool
 	bump  bool
+	run   bool
 	// flags are the global flags of the command line, which a printed command
 	// repeats.
 	flags []string
@@ -46,6 +47,7 @@ func (a *app) moduleInstall(ctx context.Context, args []string) error {
 	fl := a.newFlagSet("fps module install")
 	force := fl.Bool("force", false, "upload although the check failed")
 	bump := fl.Bool("bump", false, "when the version is taken by other files, raise the patch number in manifest.yaml")
+	run := fl.Bool("run", false, "then run the test of the module, follow it, and exit by its outcome")
 	pos, err := parse(fl, args)
 	if err != nil {
 		return err
@@ -53,7 +55,7 @@ func (a *app) moduleInstall(ctx context.Context, args []string) error {
 	if err := wantArgs("module install", pos, "DIR"); err != nil {
 		return err
 	}
-	in := &moduleInstaller{a: a, dir: pos[0], force: *force, bump: *bump, flags: a.givenFlags()}
+	in := &moduleInstaller{a: a, dir: pos[0], force: *force, bump: *bump, run: *run, flags: a.givenFlags()}
 	if err := in.check(ctx); err != nil {
 		return err
 	}
@@ -66,6 +68,9 @@ func (a *app) moduleInstall(ctx context.Context, args []string) error {
 	c, err := a.newClient()
 	if err != nil {
 		return err
+	}
+	if in.run && !a.local {
+		return usagef("--run needs a controller that fps started on this computer, and this command uses %s. Start one with %s up, or install without --run, which prints the steps for the agents of another computer", a.g.URL, a.self())
 	}
 	if err := in.upload(ctx, c); err != nil {
 		return err
@@ -509,6 +514,9 @@ func (in *moduleInstaller) askRoot(ctx context.Context, c *Client) error {
 	if in.force {
 		words = append(words, "--force")
 	}
+	if in.run {
+		words = append(words, "--run")
+	}
 	command := strings.Join(append(words, shellWord(dir)), " ")
 	list := in.listAgents(ctx, c)
 	test, err := in.writeTest(list)
@@ -523,7 +531,7 @@ func (in *moduleInstaller) askRoot(ctx context.Context, c *Client) error {
 		})
 	}
 	a.printf("The agent does not have it yet: only root writes %s.\n", a.at(modulesDir))
-	if test != "" {
+	if test != "" && !in.run {
 		a.printf("After the next command, run the test %s with:\n  %s\n", test, in.runCommand(test, in.runAgent(list)))
 	}
 	if noAgent {
@@ -732,6 +740,9 @@ func (in *moduleInstaller) writeTest(list []apiAgent) (string, error) {
 		if !slices.ContainsFunc(scenarios, func(s scenarioInfo) bool {
 			return strings.Contains(string(old), in.tree.name+"/"+s.name)
 		}) {
+			if in.run {
+				return "", fmt.Errorf("%s names no scenario of this module; delete it, and install --run writes a new one", path)
+			}
 			in.a.eprintf("fps: warning: %s names no scenario of this module; delete it, and the next install writes a new one\n", path)
 		}
 		return path, nil
@@ -776,6 +787,9 @@ func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 	} else if err != nil {
 		a.eprintf("fps: warning: %v\n", err)
 	}
+	if in.run {
+		return in.runTest(ctx, test, in.runAgent(list), err)
+	}
 	if a.g.JSON {
 		return printValue(a.env.Stdout, map[string]any{
 			"name": in.tree.name, "version": in.tree.version, "digest": in.tree.digest(),
@@ -796,4 +810,32 @@ func (in *moduleInstaller) finish(ctx context.Context, c *Client) error {
 	}
 	a.printf("%s %s %s\nThe test of this module is %s;%s run it with:\nNext: %s\n", done, in.tree.name, in.tree.version, test, when, next)
 	return nil
+}
+
+// runTest does what the printed command does: it uploads the test file, runs
+// it, and follows it. why is the reason when there is no test file.
+func (in *moduleInstaller) runTest(ctx context.Context, test, agent string, why error) error {
+	a := in.a
+	if test == "" {
+		if why == nil {
+			why = errors.New("there is no test file")
+		}
+		return fmt.Errorf("%s %s is installed, and its test did not run: %w", in.tree.name, in.tree.version, why)
+	}
+	if !a.g.JSON {
+		a.printf("installed %s %s\nThe test of this module is %s\n", in.tree.name, in.tree.version, test)
+	}
+	data, ctype, source, err := a.readDocument(test, "")
+	if err != nil {
+		return err
+	}
+	c, err := a.newClient()
+	if err != nil {
+		return err
+	}
+	ref, _, err := a.upload(ctx, c, data, ctype, source)
+	if err != nil {
+		return err
+	}
+	return a.runStart(ctx, []string{ref.ID, "--agent", agent, "--watch"})
 }

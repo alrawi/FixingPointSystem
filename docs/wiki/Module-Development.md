@@ -505,7 +505,7 @@ The signature is not part of the module tree, so signing changes no digest. Keep
 
 ## Upload
 
-`fps module install DIR` checks, packs, and uploads a module and gives its tree to the agent of the same computer. The section explains what it does, and the request that a signed upload needs.
+`fps module install DIR` checks, packs, and uploads a module and gives its tree to the agent of the same computer. With `--run` it then runs the test of the module. The section explains what it does, and the request that a signed upload needs.
 
 The controller keeps modules in a local registry, a directory with `index.json` and one tree per installed module (`controller/internal/registry/doc.go`). An operator installs a module with `POST /v1/modules`, the operation `installModule`. It needs a token with the scope `admin` (`contracts/openapi/fps-api-v1.yaml`). The body is the archive. The contract names the content type `application/octet-stream`, and the controller takes `application/gzip` as well, which `fps` sends.
 
