@@ -47,3 +47,8 @@ def test_a_change_needs_a_new_version(tmp_path: Path) -> None:
     found = mv.problems(old, mv.current(tmp_path), "1")
     assert len(found) == 1
     assert found[0].startswith("modules/a: the files differ from those of release 1")
+
+    (tmp_path / "modules/a/manifest.yaml").write_text("name: a\nversion: 0.0.9\ntype: app\n")
+    found = mv.problems(old, mv.current(tmp_path), "1")
+    assert len(found) == 1
+    assert "version 0.0.9 is lower than 0.1.0" in found[0]

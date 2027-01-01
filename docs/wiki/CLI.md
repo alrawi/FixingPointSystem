@@ -83,7 +83,16 @@ setup fetches nothing from the network and changes no firewall, sysctl, kernel m
 
 **The bundle must be safe to read as root.** The files of the bundle, its directory, and every directory above it must belong to root or to the user who runs `sudo`, and no other user may write to them. A group may write when its only member is the owner, which is how many systems set up home directories, and a shared directory with the sticky bit, such as `/tmp`, may be above the bundle. A download unpacked in your home directory passes. `SHA256SUMS` must list every installed file. setup copies a file, checks the copy, and only then renames it into place. `SHA256SUMS` finds damage, not forgery: take the download from the release page.
 
-**Who can use it.** setup makes the token and never prints it. `sudo /usr/local/bin/fps token`, or `fps token` of a member, shows it when somebody asks for the password of the web UI. Only `--operator USER` adds a user to the group `fps`, and setup prints who can read the token. A member can do everything that the API allows, including the upload of modules. Since 1.3.0 the agent runs an uploaded module at once when it has no native functions and no `extension.wasm`. Every other module waits until root places it in `/opt/fixingpoint/modules`. The user logs in again before the group applies. Without `--url`, the commands use the `fps up` install of the user while that runs, and otherwise the permanent install. They send the token only when every socket on the port belongs to the user `fps`.
+**Who can use it.** setup makes the token and never prints it. `sudo /usr/local/bin/fps token`, or `fps token` of a member, shows it when somebody asks for the password of the web UI. Only `--operator USER` adds a user to the group `fps`, and setup prints who can read the token. A member can do everything that the API allows, including the upload of modules. Since 1.3.0 the agent runs an uploaded module at once when it has no native functions and no `extension.wasm`. Every other module waits until root places it in `/opt/fixingpoint/modules`. A member can also upload a higher version of such a module of the download, for example `web`, and every test then uses it. An agent with a module trust store still asks for a valid signature. The user logs in again before the group applies. Without `--url`, the commands use the `fps up` install of the user while that runs, and otherwise the permanent install. They send the token only when every socket on the port belongs to the user `fps`.
+
+**Installed modules only.** To keep the agent from running uploaded modules that root did not place, give it the flag `--installed-modules-only`. Run this again after an update, because the line of the service can change:
+
+```bash
+sudo mkdir -p /etc/systemd/system/fps-agent.service.d
+{ echo '[Service]'; echo 'ExecStart='; grep '^ExecStart=' /etc/systemd/system/fps-agent.service | sed 's/$/ --installed-modules-only/'; } | sudo tee /etc/systemd/system/fps-agent.service.d/modules.conf
+sudo systemctl daemon-reload
+sudo systemctl restart fps-agent
+```
 
 **Network.** The controller listens on `127.0.0.1` only, ports 8443 to 8445 (`--port N` moves all three). There is no `--listen`, because this address speaks plain HTTP. From another computer: `ssh -L 8443:127.0.0.1:8443 <host>`, then open `http://127.0.0.1:8443/`. A test can send traffic to other hosts: only the control ports stay local.
 

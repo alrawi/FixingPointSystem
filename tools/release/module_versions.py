@@ -72,9 +72,20 @@ def at_ref(root: Path, ref: str) -> dict[str, dict[str, str]]:
     return out
 
 
+def key(version: str) -> list[int]:
+    """The numbers of a version, without a suffix."""
+    return [int(part) for part in re.split(r"[-+]", version)[0].split(".")]
+
+
 def problems(released: dict[str, dict[str, str]], now: dict[str, dict[str, str]], release: str) -> list[str]:
     """What an update from the release would not install."""
-    return [
+    lower = [
+        f"modules/{name}: version {now[name]['version']} is lower than {old['version']} of release {release}. "
+        "A test uses the highest version, so an update would keep the old one."
+        for name, old in sorted(released.items())
+        if name in now and key(now[name]["version"]) < key(old["version"])
+    ]
+    return lower + [
         f"modules/{name}: the files differ from those of release {release}, and the version is still "
         f"{now[name]['version']}. An update would keep the old files: raise `version` in its manifest.yaml."
         for name, old in sorted(released.items())
